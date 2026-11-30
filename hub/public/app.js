@@ -293,16 +293,21 @@ function providerSelect(value = '') {
 function settingSelects(t) {
   const sel = (label, dflt, opts, v) => h('select', { 'aria-label': label }, dflt ? h('option', { value: '' }, dflt) : null,
     Object.entries(opts).map(([k, l]) => h('option', { value: k, selected: k === v }, l)));
-  return { model: sel('Model', 'Default', MODELS, t?.model), effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto') };
+  // skills: Auto routes every request through stack-router; Manual uses one only when you invoke it from the / menu.
+  // New threads start with whatever you last picked.
+  const lastRouting = (() => { try { return localStorage.getItem('hub.routing') ?? ''; } catch { return ''; } })();
+  const routing = sel('Skills', 'Auto (stack-router)', { manual: 'Manual (/ menu only)' }, t ? t.routing : lastRouting);
+  routing.addEventListener('change', () => { try { localStorage.setItem('hub.routing', routing.value); } catch {} });
+  return { model: sel('Model', 'Default', MODELS, t?.model), effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing };
 }
 // account/model/effort/permissions folded into one tappable line
 function settingsLine(prov, set) {
   const sum = h('span', { class: 'sum' });
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), field('Model', set.model), field('Effort', set.effort)));
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), field('Model', set.model), field('Effort', set.effort), field('Skills', set.routing, 'span2')));
   const paint = () => { sum.textContent = [prov.value ? SHORT[prov.value] : 'Auto account', MODELS[set.model.value] ?? 'Default model',
-    set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort', MODES[set.mode.value]].join(' · '); };
-  for (const x of [prov, set.model, set.effort, set.mode]) x.addEventListener('change', paint);
+    set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort', MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · '); };
+  for (const x of [prov, set.model, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
   paint();
   return { opts, paint };
 }
@@ -328,7 +333,7 @@ function newThreadForm(id, projects, project, onClose) {
     send.disabled = true;
     try {
       const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || undefined,
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, images: att.take() } });
+        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -515,7 +520,7 @@ function thread(id, tid) {
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value } });
+  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
@@ -551,7 +556,7 @@ function thread(id, tid) {
   }
   function endEdit() { editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, model: set.model.value, effort: set.effort.value, mode: set.mode.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
@@ -563,7 +568,7 @@ function thread(id, tid) {
     busy = true; send.disabled = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, images: att.take() } });
+      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, images: att.take() } });
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); prov.value = ''; paintOpts(); opts.open = false;
     } catch (err) { toast(err.message); }
     busy = false; send.disabled = false; paintSend();
@@ -675,7 +680,7 @@ function thread(id, tid) {
       h('a', { class: 'fc-row', href: viewHref(it.stored, it.src) }, icon(it.image ? 'image' : 'file', 'sm'),
         h('span', { class: 'fc-b' }, h('span', { class: 'fc-n' }, it.name), h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
         icon('chev', 'chev')),
-      h('a', { class: 'fc-dl', href: `${raw}&download=1`, download: it.name, 'aria-label': `Download ${it.name}`, title: 'Download' }, icon('download', 'sm')));
+      h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'), ...locate(id, it.src, it.stored)));
   }
   function userBubble(turn) {
     const wrap = h('div', { class: 'msg-user-wrap', 'data-id': turn.id, 'data-k': turn.id });
@@ -756,7 +761,7 @@ function thread(id, tid) {
     where.textContent = whereText();
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
     primed = true;
-    if (!settingsShown) { set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    if (!settingsShown) { set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
   }
 
@@ -857,6 +862,20 @@ function browse(id, params, mode) {
   go(cur);
 }
 
+// where a file lives: in the app's own Files browser, and in the computer's file manager (Files/Explorer/Finder).
+// `src` is where the agent had it; `stored` is the hub's kept copy, used when the original has moved.
+function locate(id, src, stored, cls = 'act') {
+  const dirOf = f => f.replace(/[\\/][^\\/]*$/, '') || '/';
+  const files = h('a', { class: cls, href: `#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(dirOf(src || stored))}` }, icon('folder', 'sm'), 'Show in Files');
+  const os = h('button', { class: cls, type: 'button', title: `Opens the folder on ${id}'s screen`, onclick: async () => {
+    os.disabled = true;
+    try { await api(`${dev(id)}fs/reveal`, { method: 'POST', body: { path: src } }); toast(`Opened in the file manager on ${id}`); }
+    catch { try { await api(`${dev(id)}fs/reveal`, { method: 'POST', body: { path: stored } }); toast(`The original moved; opened the hub's copy on ${id}`); } catch (e) { toast(e.message); } }
+    os.disabled = false;
+  } }, icon('folder', 'sm'), `Open folder on ${id}`);
+  return [files, os];
+}
+
 // ---------- file viewer (read-only for now; editing will add a Save to this screen) ----------
 function csvRows(text, sep) { // quoted fields, doubled quotes, newlines inside quotes
   const rows = []; let row = [], cell = '', q = false;
@@ -883,6 +902,7 @@ function fileView(id, params) {
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
     h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(shown); toast('Path copied'); } catch { toast('Couldn’t copy'); } } }, 'Copy path'),
     h('span', { class: 'grow' }),
+    ...locate(id, shown, p, 'btn quiet sm'),
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? 'Chat' : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,

@@ -9,6 +9,8 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // same levels
 // Claude --permission-mode values that make sense unattended ('manual' would just deny every prompt)
 // 'manual' asks: each permission prompt goes to the phone through approve.mjs
 export const MODES = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermissions'];
+// skill routing: 'auto' runs every request through stack-router; 'manual' uses a skill only when the user invokes it (/name)
+export const ROUTING = ['auto', 'manual'];
 // Codex has no permission modes; the sandbox is the nearest thing
 export const codexSandbox = mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
 const NEAR = 0.9; // 5-hour window utilization where an account starts yielding to one with more room

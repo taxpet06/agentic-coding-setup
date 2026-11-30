@@ -29,6 +29,8 @@ const UPLOADS = path.join(STATE, 'uploads');
 const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals and /api/attach
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
+// manual skill routing: this overrides the global "load stack-router first" instruction for the thread
+const MANUAL_SKILLS = 'Skill routing is manual in this conversation: do not load stack-router or any other skill on your own, even where CLAUDE.md or a hook says to. Use a skill only when the user invokes it by name (for example /impeccable) or explicitly asks for it.';
 // what every agent should know about where its user is
 // slash commands: Claude reports the full list at the start of every turn; until it has, the skills folder stands in
 const SKILLS = path.join(HOME, '.claude', 'skills');
@@ -188,7 +190,7 @@ function saveThread(t, now = false) {
 const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
-  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length };
 };
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
@@ -237,7 +239,8 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const c = command('claude');
     if (!c) return Promise.resolve({ ok: false, limited: false, text: 'claude is not installed on this machine.' });
     cmd = c.cmd; shell = c.shell;
-    env = { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p) };
+    // HUB_ROUTING=manual silences the stack-router UserPromptSubmit hook (claude/settings.json)
+    env = { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p), HUB_ROUTING: t.routing === 'manual' ? 'manual' : 'auto' };
     args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE];
     if (resumeId) args.push('--resume', resumeId);
     const model = t.model || process.env.HUB_CLAUDE_MODEL;
@@ -245,7 +248,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', HUB_NOTE, '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', t.routing === 'manual' ? `${HUB_NOTE}\n\n${MANUAL_SKILLS}` : HUB_NOTE, '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -350,7 +353,7 @@ async function runTurn(t, turn, force) {
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
     const hint = family !== 'codex' ? '' : (cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
-      + '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n'
+      + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
       + `[${HUB_NOTE}]\n\n`;
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
     const slash = family !== 'codex' && userTurn.text.startsWith('/'); // a command only runs as the first thing in the prompt
@@ -378,7 +381,7 @@ async function runTurn(t, turn, force) {
 // model/effort/mode stick to the thread until changed; '' means the default
 function parseSettings(p) {
   const out = {};
-  for (const [k, ok] of [['model', lib.MODELS], ['effort', lib.EFFORTS], ['mode', lib.MODES]]) {
+  for (const [k, ok] of [['model', lib.MODELS], ['effort', lib.EFFORTS], ['mode', lib.MODES], ['routing', lib.ROUTING]]) {
     if (p[k] === undefined) continue;
     if (p[k] !== '' && !ok.includes(p[k])) throw new HttpError(400, `Unknown ${k} ${p[k]}`);
     out[k] = p[k] || null;
@@ -445,7 +448,7 @@ function startTurn(t, text, force, images = [], files = []) {
     if (m) t.project = { name: m.name, path: m.path };
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now,
-    model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null };
+    model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null };
   t.turns.push(turn);
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
@@ -705,6 +708,20 @@ async function local(req, res, parts) {
         const st = await fsp.stat(path.join(dir, e.name)).catch(() => null);
         return { name: e.name, path: path.join(dir, e.name), size: st?.size ?? null, mtime: st?.mtimeMs ?? null };
       }))).sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true })) : undefined });
+  }
+  if (a === 'fs' && b === 'reveal' && m === 'POST') { // show a file in this computer's file manager (Files/Explorer/Finder)
+    const f = path.resolve(str((await body(req)).path, 4000) ?? '');
+    const st = await fsp.stat(f).catch(() => null);
+    if (!st) throw new HttpError(404, `There's nothing at ${f} any more.`);
+    const dir = st.isDirectory() ? f : path.dirname(f);
+    const tryRun = (cmd, args) => run(cmd, args, { timeout: 8000, windowsHide: false }).then(() => true, () => false);
+    let ok;
+    if (WIN) { spawn('explorer.exe', st.isDirectory() ? [f] : [`/select,${f}`], { detached: true, stdio: 'ignore' }).unref(); ok = true; } // explorer exits non-zero even when it works
+    else if (process.platform === 'darwin') ok = await tryRun('open', st.isDirectory() ? [f] : ['-R', f]);
+    else ok = (!st.isDirectory() && await tryRun('gdbus', ['call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
+        '--method', 'org.freedesktop.FileManager1.ShowItems', `['${new URL(`file://${f}`).href.replace(/'/g, '%27')}']`, ''])) || await tryRun('xdg-open', [dir]);
+    if (!ok) throw new HttpError(500, `Couldn't open a file manager on ${me.id} (is anyone logged in to its desktop?).`);
+    return json(res, 200, { ok: true, dir });
   }
   if (a === 'fs' && b === 'mkdir' && m === 'POST') {
     const p = await body(req);
