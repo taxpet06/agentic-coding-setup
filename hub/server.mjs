@@ -163,7 +163,8 @@ function markLimited(p, until) {
   saveAccounts();
 }
 const LABEL = { personal: 'Claude personal', school: 'Claude school', codex: 'Codex' };
-const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// reset times always name their timezone: the phone reading them may be somewhere else ("7:50 AM EST")
+const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // ---------- threads ----------
 const threads = new Map();
@@ -335,7 +336,8 @@ async function runTurn(t, turn, force) {
         : 'No agent account is logged in on this device. Run claude-personal, claude-school or codex login here once.' });
       return;
     }
-    if (t.provider && p !== t.provider) addItem(t, turn, { kind: 'seam', from: t.provider, to: p, reason: seamReason(t.provider, p, prevLimited, !tried.length && force === p) });
+    if (t.provider && p !== t.provider) addItem(t, turn, { kind: 'seam', from: t.provider, to: p, reason: seamReason(t.provider, p, prevLimited, !tried.length && force === p),
+      until: effectiveAccounts()[t.provider]?.limitedUntil ?? undefined }); // the app counts down to it
     turn.provider = p; t.provider = p; setTurn(t, turn);
 
     const family = lib.CLAUDE.has(p) ? 'claude' : 'codex';

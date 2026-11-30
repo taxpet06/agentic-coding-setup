@@ -65,7 +65,10 @@ function ago(ms) {
   if (s < 7 * 86400) return new Date(ms).toLocaleDateString([], { weekday: 'short' });
   return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
-const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
+const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+const countdown = ms => { const m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh >= 48 ? `${Math.round(hh / 24)}d` : hh ? `${hh}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+const resetIn = (at, now = Date.now()) => `${countdown(at - now)} (${clock(at)})`;
 const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; };
 
 let devicesCache = null;
@@ -101,13 +104,14 @@ function meters(info) {
     // the live dot (and the reserved blue) is the account running a turn now; the one used next just says so, in neutral text
     const out = a.limitedUntil && a.limitedUntil > now, off = !a.installed || !a.loggedIn, live = !!info.live?.includes(p), next = !live && info.next === p;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
-    const state = out ? `back ${clock(a.limitedUntil)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : pct != null ? 'used' : '';
+    const resets = a.resetsAt > now ? a.resetsAt : null;
+    const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets in ${countdown(resets - now)}` : pct != null ? 'used' : '';
     return h('div', { class: `cell c-${p}${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
-      style: { '--w': `${pct ?? 0}%` }, 'aria-label': `${LABEL[p]}: ${out ? `out of usage until ${clock(a.limitedUntil)}` : pct != null ? `${pct}% used` : state}${live ? ', running now' : next ? ', used next' : ''}` },
+      style: { '--w': `${pct ?? 0}%` }, 'aria-label': `${LABEL[p]}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
       h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, SHORT[p])),
       h('div', { class: 'score num', 'aria-hidden': 'true' }, out ? 'Out' : off ? 'Off' : pct == null ? 'Ready' : [String(pct), h('small', {}, '%')]),
       h('div', { class: 'bar-t', 'aria-hidden': 'true' }, h('i')),
-      h('div', { class: 'v', 'aria-hidden': 'true' }, next && !out && !off ? 'next up' : state));
+      h('div', { class: 'v', 'aria-hidden': 'true' }, next && !out && !off ? (resets ? `next · ${countdown(resets - now)}` : 'next up') : state));
   }));
 }
 // elapsed clock: 04:31, or 1:04:31 past an hour
@@ -272,7 +276,7 @@ function accountsPanel(id, info, onChange) {
     const out = a.limitedUntil && a.limitedUntil > now;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? 'Logged out: run the login once on this machine'
-      : out ? `Out until ${clock(a.limitedUntil)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets ${clock(a.resetsAt)}` : ''}`
+      : out ? `Out of usage, back in ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets in ${resetIn(a.resetsAt, now)}` : ''}`
       : p === 'codex' ? 'Ready. Used once both Claude accounts are out' : 'Ready. Usage shows after its first turn';
     return h('div', { class: `acct c-${p}${out ? ' out' : ''}` },
       h('div', { class: 'who' }, h('span', { class: 'dot' }), LABEL[p], info.next === p ? h('span', { class: 'tag' }, 'next') : null),
@@ -641,7 +645,7 @@ function thread(id, tid) {
       if (it.kind === 'text') el.append(prose(it.text));
       else if (it.kind === 'seam') el.append(h('div', { class: 'seam', role: 'note' }, h('span', { class: 'lab' },
         h('span', { class: 'dot from', style: { '--cf': `var(--${it.from})` } }), '→', h('span', { class: 'dot to', style: { '--ct': `var(--${it.to})` } }),
-        ` ${LABEL[it.to]} took over · ${it.reason}`)));
+        ` ${LABEL[it.to]} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
       else if (it.kind === 'approval') el.append(approvalCard(it));
       else if (it.kind === 'question') el.append(questionCard(it));
       else if (it.kind === 'changes') el.append(changesCard(it));
