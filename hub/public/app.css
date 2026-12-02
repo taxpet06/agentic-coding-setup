@@ -662,24 +662,21 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 /* ---------- working, at a glance: the loudest state on every screen ---------- */
 .st-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; letter-spacing: 0.01em; margin-bottom: 3px; }
 .st-badge.run { color: var(--live); }
-.st-badge.ask { color: var(--warn); }
 .st-badge .spin { width: 12px; height: 12px; border-width: 2px; }
 .st-badge .dot { width: 8px; height: 8px; }
 .st-badge .elapsed { font-weight: 600; font-variant-numeric: tabular-nums; }
 .row.is-run { background: color-mix(in srgb, var(--live) 9%, var(--panel)); }
-.row.is-ask { background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
 .row .doing { margin-top: 2px; font-size: 13.5px; color: var(--text); opacity: 0.82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the machine card lists what's running on it */
 .running-list { display: grid; gap: 6px; margin-top: 12px; }
 .run-item { display: grid; gap: 1px; padding: 8px 10px; border-radius: 10px; color: var(--text); text-decoration: none;
   background: color-mix(in srgb, var(--live) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 28%, transparent); }
-.run-item.is-ask { background: color-mix(in srgb, var(--warn) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent); }
+.run-item.is-ask { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--seam-strong); }
 .run-item .st-badge { margin-bottom: 1px; }
 .ri-t { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ri-d { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-item:active { background: color-mix(in srgb, var(--live) 16%, transparent); }
 /* sidebar */
-.side-t.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .side-t .st-badge { font-size: 12px; margin-bottom: 1px; }
 /* the open thread: the band is unmistakable while it works */
 @media (prefers-reduced-motion: reduce) { .st-badge .spin, .band .what > .spin { animation: none; border-top-color: currentColor; } }
@@ -726,24 +723,28 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 /* the selected thread: a bright outline, on top of whatever its state colour is (working keeps its account tint) */
 .side-t.on { background: var(--press); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 88%, transparent); }
 .side-t.on.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
-.side-t.on.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .side-t.on .t { font-weight: 650; }
 
-/* ---------- the open thread's status: one centred pill under the title ----------
-   working: the account's colour, a spinner and the live clock; needs you: yellow; failed: red; done/stopped: quiet */
-.band { justify-content: center; padding-top: 7px; padding-bottom: 7px; }
-.band .what { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 5px 14px; border-radius: 999px;
-  background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); color: var(--text-2); font-size: 13.5px; white-space: nowrap; }
-.band .what b { font-weight: 650; color: var(--text); }
-.band .what > .spin { flex: none; width: 13px; height: 13px; margin: 0; }
-.band .clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
-.band .band-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
-.band .what > * + .band-meta::before, .band .what > .clock + .band-meta::before { content: "· "; color: var(--text-3); }
+/* ---------- thread state: a symbol for each state; only finished threads (done, stopped) are greyed out ---------- */
+.st-ic { flex: none; }
+svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
+.lead { flex: none; width: 15px; display: grid; place-items: center; color: var(--text); }
+.lead.done, .lead.stopped, .lead.idle { color: var(--text-3); }
+.lead .spin { width: 13px; height: 13px; }
+.row > .lead, .side-t > .lead { align-self: center; }
+.row.top > .lead, .side-t > .lead { align-self: flex-start; margin-top: 3px; }
+.st-badge.ask { color: var(--text); }
+.acct-tag { display: inline-flex; align-items: center; gap: 5px; }
+.acct-tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
+/* the open thread: a plain centred line under the title, "◌ Working 00:12 · ● School · 1 queued" */
+.band { justify-content: center; padding-top: 8px; padding-bottom: 8px; }
+.band .what { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; font-size: 13.5px; color: var(--text); white-space: nowrap; }
+.band .what b { font-weight: 650; color: inherit; }
+.band .what .spin { width: 13px; height: 13px; }
+.band .clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); }
+.band .band-meta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); } /* a block, not flex: flex drops the spaces around ' · ' */
+.band .band-meta::before { content: "·"; margin-right: 8px; color: var(--text-3); }
 .band .deck { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--text-2); font-size: 12.5px; }
-.band.running .what { background: color-mix(in srgb, var(--c, var(--live)) 16%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--live)) 45%, transparent); }
-.band.running .what b, .band.running .clock { color: var(--c, var(--live)); }
-.band.ask .what { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
-.band.ask .what b { color: var(--warn); }
-.band.failed .what { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 55%, transparent); }
-.band.failed .what b { color: var(--bad); }
-.band.stopped .what b { color: var(--text-2); }
+.band.running .what b { color: var(--c, var(--live)); }
+.band.quiet .what, .band.quiet .band-meta, .band.quiet .clock { color: var(--text-3); }
+.band.quiet .acct-tag::before { opacity: 0.55; }

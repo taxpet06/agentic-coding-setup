@@ -284,14 +284,23 @@ function tabTitle() {
   const ask = ds.reduce((k, d) => k + (d.info?.runningThreads ?? []).filter(t => t.waiting).length, 0);
   document.title = ask ? `(${ask}) needs you · Hub` : n ? `(${n}) working · Hub` : 'Hub';
 }
+// one state per thread, shown by a symbol: working (spinner, in the account's colour), needs you (question), failed (warning),
+// and the finished ones, done (check) and stopped (square), which are the only states drawn greyed out
+const stateOf = t => t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'failed'
+  : t.lastStatus === 'stopped' || t.lastStatus === 'interrupted' ? 'stopped' : t.lastStatus === 'done' ? 'done' : 'idle';
+const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
+const stateIcon = (k, cls = '') => k === 'run' ? h('span', { class: `spin st-ic ${cls}`, 'aria-hidden': 'true' })
+  : icon({ ask: 'ask', failed: 'alert', stopped: 'stop', done: 'check', idle: 'check' }[k], `sm st-ic ${k} ${cls}`);
+// the account, as its name with its colour dot ("● School")
+const acctTag = p => p ? h('span', { class: 'acct-tag', style: { '--c': acctColor(p) } }, acctShort(p)) : null;
+const joinDots = parts => parts.filter(Boolean).flatMap((x, i) => i ? [' · ', x] : [x]);
 function stateBadge(t, mark = true) {
-  if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : null, 'Needs you');
+  if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? stateIcon('ask') : null, 'Needs you');
   if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', t.startedAt ? [' ', elapsed(t.startedAt)] : null);
   return null;
 }
-// the leading mark in a list row: spinner while working, a pulsing yellow dot when it needs you, else the status dot
-const leadMark = t => t.waiting ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : t.status === 'running' ? h('span', { class: 'spin lead', 'aria-hidden': 'true' })
-  : h('span', { class: `dot ${t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.lastStatus === 'failed' ? {} : { background: acctColor(t.provider) } });
+// the leading mark in a list row is the state's symbol
+const leadMark = t => h('span', { class: `lead ${stateOf(t)}`, title: STATE_WORD[stateOf(t)] }, stateIcon(stateOf(t)));
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -315,7 +324,7 @@ function folder(key, list, row, current) {
     h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
       h('span', { class: 'fb' }, h('span', { class: 'fn' }, key ? short(key) : 'No project'),
         h('span', { class: 'fm num' }, [`${list.length} threads`, key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
-      asks.length ? h('span', { class: 'st-badge ask' }, h('span', { class: 'dot ask', 'aria-hidden': 'true' }), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
+      asks.length ? h('span', { class: 'st-badge ask' }, stateIcon('ask'), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
         : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
     h('div', { class: 'fbody' }, list.map(t => row(t, true)))); // rows inside a folder skip the project name
   d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
@@ -330,7 +339,7 @@ function threadRow(id, t, inFolder = false) {
     h('div', { class: 'body' },
       live ? stateBadge(t, false) : null,
       h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, [inFolder ? null : short(t.project?.name), t.provider ? acctShort(t.provider) : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
+      h('div', { class: 'meta num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
@@ -719,9 +728,11 @@ function thread(id, tid) {
     const word = asks ? (pending.some(i => i.kind === 'question') ? 'Claude asks' : 'Needs you') : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
-    bandWhat.replaceChildren(...[running && !asks ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, h('b', {}, word),
+    const kind = asks ? 'ask' : running ? 'run' : last?.status === 'failed' ? 'failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? 'stopped' : 'done';
+    band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
+    bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
       running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - last.startedAt)} so far` }, gameClock(Date.now() - last.startedAt)) : null,
-      [who, time].some(Boolean) ? h('span', { class: 'band-meta' }, [who, time].filter(Boolean).join(' · ')) : null,
+      last?.provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(last?.provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
@@ -1082,7 +1093,7 @@ async function paintSide(fetch = true) {
             ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideThreads[d.id], (t, inFolder) => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
                 leadMark(t),
                 h('span', { class: 'b' }, stateBadge(t, false), h('span', { class: 't' }, t.title),
-                  h('span', { class: 'm num' }, [inFolder ? null : short(t.project?.name), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)].filter(Boolean).join(' · ')))), { current: at.tid })]
+                  h('span', { class: 'm num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))), { current: at.tid })]
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
   } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
