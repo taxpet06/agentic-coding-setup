@@ -698,15 +698,32 @@ function thread(id, tid) {
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
   mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=threads`, label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, turnsEl), jump, form);
-  const onScroll = () => { jump.hidden = nearBottom(); };
-  addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
+  let follow = true, autoScroll = false, stickFrame = 0;
+  const onScroll = () => {
+    const bottom = nearBottom();
+    if (bottom) follow = true;
+    else if (!autoScroll) follow = false;
+    jump.hidden = bottom;
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  onCleanup(() => { removeEventListener('scroll', onScroll); cancelAnimationFrame(stickFrame); });
   input.value = saved.get(dkey); grow();
   att.bind(input, form);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${form.offsetHeight}px`));
   ro.observe(form); onCleanup(() => ro.disconnect());
 
   const nearBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
-  const stick = f => { const was = nearBottom(); f(); if (was) requestAnimationFrame(() => scrollTo({ top: document.documentElement.scrollHeight })); };
+  const stick = f => {
+    const was = follow && nearBottom();
+    f();
+    if (was) stickFrame = requestAnimationFrame(() => {
+      stickFrame = 0;
+      if (!follow) return;
+      autoScroll = true;
+      scrollTo({ top: document.documentElement.scrollHeight });
+      requestAnimationFrame(() => { autoScroll = false; });
+    });
+  };
 
   // while a turn runs, Stop is always there; Send joins it (as "queue") once there's something to send
   function paintSend() {
