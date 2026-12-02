@@ -276,7 +276,14 @@ async function device(id, params) {
 }
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
 // running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
-const elapsed = start => h('span', { class: 'elapsed num', 'data-start': start }, gameClock(Date.now() - start));
+const elapsedSince = new Map();
+const elapsed = (id, start) => {
+  const reported = Number(start);
+  const since = reported || elapsedSince.get(id) || Date.now();
+  if (reported) elapsedSince.set(id, reported);
+  else elapsedSince.set(id, since);
+  return h('span', { class: 'elapsed num', 'data-start': since }, gameClock(Date.now() - since));
+};
 setInterval(() => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() - Number(e.dataset.start)); }, 1000);
 // desktop: the browser tab says how many are working, or waiting on you
 function tabTitle() {
@@ -296,7 +303,7 @@ const acctTag = p => p ? h('span', { class: 'acct-tag', style: { '--c': acctColo
 const joinDots = parts => parts.filter(Boolean).flatMap((x, i) => i ? [' · ', x] : [x]);
 function stateBadge(t, mark = true) {
   if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? stateIcon('ask') : null, 'Needs you');
-  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', t.startedAt ? [' ', elapsed(t.startedAt)] : null);
+  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', [' ', elapsed(t.id, t.startedAt)]);
   return null;
 }
 // the leading mark in a list row is the state's symbol
