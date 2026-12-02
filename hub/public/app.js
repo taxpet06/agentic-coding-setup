@@ -584,7 +584,7 @@ const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__atta
 
 // ---------- thread ----------
 function thread(id, tid) {
-  let t = null, live = '', liveTurn = null, settingsShown = false;
+  let t = null, live = '', liveTurn = null, settingsShown = false, fallbackTurn = null, fallbackSince = 0;
   // new things ease in once; everything on screen at first paint just appears
   const seen = new Set(); let primed = false;
   const markNew = root => {
@@ -720,6 +720,9 @@ function thread(id, tid) {
     if (!t) return;
     const last = t.turns.at(-1);
     const running = t.status === 'running';
+    if (!running) { fallbackTurn = null; fallbackSince = 0; }
+    else if (fallbackTurn !== last?.id) { fallbackTurn = last?.id; fallbackSince = last?.startedAt ?? Date.now(); }
+    const startedAt = last?.startedAt ?? fallbackSince;
     const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
     const asks = pending.length;
     band.style.setProperty('--c', acctColor(last?.provider));
@@ -731,7 +734,7 @@ function thread(id, tid) {
     const kind = asks ? 'ask' : running ? 'run' : last?.status === 'failed' ? 'failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? 'stopped' : 'done';
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
-      running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - last.startedAt)} so far` }, gameClock(Date.now() - last.startedAt)) : null,
+      running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - startedAt)} so far` }, gameClock(Date.now() - startedAt)) : null,
       last?.provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(last?.provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
@@ -888,7 +891,8 @@ function thread(id, tid) {
     else if (ev.type === 'turn') { Object.assign(turn, ev.turn, { items: turn.items }); t.status = ev.thread.status; t.provider = ev.thread.provider; t.project = ev.thread.project; if (turn.status !== 'running') live = ''; repaintTurn(turn); paintBand(); where.textContent = whereText(); }
   };
   es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
-  every(1000, () => t?.status === 'running' && paintBand());
+  const tick = setInterval(() => t?.status === 'running' && paintBand(), 1000);
+  onCleanup(() => clearInterval(tick));
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
