@@ -434,7 +434,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     if (!text.value.trim() && !att.count()) return text.focus();
     send.disabled = true;
     try {
-      const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || undefined,
+      const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
         model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
@@ -624,7 +624,7 @@ function thread(id, tid) {
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } });
+  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
@@ -660,7 +660,7 @@ function thread(id, tid) {
   }
   function endEdit() { editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
@@ -672,8 +672,8 @@ function thread(id, tid) {
     busy = true; send.disabled = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
-      cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); prov.value = ''; paintOpts(); opts.open = false;
+      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
+      cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
     } catch (err) { toast(err.message); }
     busy = false; send.disabled = false; paintSend();
   } }, h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, stop, send)));
@@ -869,7 +869,7 @@ function thread(id, tid) {
     where.textContent = whereText();
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
     primed = true;
-    if (!settingsShown) { set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
   }
 

@@ -271,7 +271,7 @@ function saveThread(t, now = false) {
 const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
-  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length,
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
@@ -414,7 +414,7 @@ async function runTurn(t, turn, force) {
   const tried = [];
   let prevLimited = false;
   for (;;) {
-    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready(), exclude: tried, prefer: t.provider, force: tried.length ? undefined : force });
+    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready(), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
     if (!p) {
       const backs = accountIds().map(x => effectiveAccounts()[x]?.limitedUntil).filter(Boolean);
       turn.status = 'failed';
@@ -485,7 +485,7 @@ function enqueue(t, p, { front = false, images, files } = {}) {
   if (!images) ({ images, files } = saveAttachments(t, p.images));
   files ??= [];
   const text = str(p.text)?.trim() || (images.length && !files.length ? 'Look at the attached image.' : 'Look at the attached files.');
-  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, settings, images, files, at: Date.now() };
+  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now() };
   if (front) t.queue.unshift(q); else t.queue.push(q);
   drain(t);
 }
@@ -519,7 +519,8 @@ function drain(t) {
   const q = t.queue.shift();
   Object.assign(t, q.settings);
   queueChanged(t);
-  startTurn(t, q.text, q.provider || undefined, q.images, q.files);
+  if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
+  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files);
 }
 
 function startTurn(t, text, force, images = [], files = []) {
@@ -840,7 +841,7 @@ async function local(req, res, parts) {
     }
     const t = { id: crypto.randomUUID(), title: (text ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'), auto: !project,
       project: project ? { name: project.name, path: project.path } : null, createdAt: Date.now(), updatedAt: Date.now(),
-      status: 'idle', provider: null, model: null, effort: null, mode: null, queue: [], sessions: { claude: null, codex: null }, turns: [] };
+      status: 'idle', provider: null, providerChoice: null, model: null, effort: null, mode: null, queue: [], sessions: { claude: null, codex: null }, turns: [] };
     threads.set(t.id, t);
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
