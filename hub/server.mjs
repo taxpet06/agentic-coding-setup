@@ -272,9 +272,10 @@ const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length,
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
+const threadSnapshot = t => ({ ...t, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -848,7 +849,7 @@ async function local(req, res, parts) {
   }
   const t = a === 'threads' && b ? threads.get(b) : null;
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
-  if (t && !c && m === 'GET') return json(res, 200, t);
+  if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
     threads.delete(t.id);
@@ -918,7 +919,7 @@ async function local(req, res, parts) {
   }
   if (t && c === 'events' && m === 'GET') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-    res.write(`data: ${JSON.stringify({ type: 'snapshot', thread: t })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: 'snapshot', thread: threadSnapshot(t) })}\n\n`);
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
     watchers.get(t.id).add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 20_000);

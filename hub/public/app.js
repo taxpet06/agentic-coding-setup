@@ -276,15 +276,20 @@ async function device(id, params) {
 }
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
 // running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
-const elapsedSince = new Map();
-const elapsed = (id, start) => {
+const elapsedSince = new Map(), clockOffsets = new Map();
+const serverClock = (id, serverNow) => {
+  if (Number(serverNow)) clockOffsets.set(id, Number(serverNow) - Date.now());
+  return Date.now() + (clockOffsets.get(id) ?? 0);
+};
+const elapsed = (id, start, serverNow) => {
   const reported = Number(start);
   const since = reported || elapsedSince.get(id) || Date.now();
   if (reported) elapsedSince.set(id, reported);
   else elapsedSince.set(id, since);
-  return h('span', { class: 'elapsed num', 'data-start': since }, gameClock(Date.now() - since));
+  const offset = serverClock(id, serverNow) - Date.now();
+  return h('span', { class: 'elapsed num', 'data-start': since, 'data-offset': offset }, gameClock(Date.now() + offset - since));
 };
-const refreshElapsed = () => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() - Number(e.dataset.start)); };
+const refreshElapsed = () => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() + Number(e.dataset.offset || 0) - Number(e.dataset.start)); };
 setInterval(refreshElapsed, 1000);
 addEventListener('visibilitychange', refreshElapsed);
 // desktop: the browser tab says how many are working, or waiting on you
@@ -305,7 +310,7 @@ const acctTag = p => p ? h('span', { class: 'acct-tag', style: { '--c': acctColo
 const joinDots = parts => parts.filter(Boolean).flatMap((x, i) => i ? [' · ', x] : [x]);
 function stateBadge(t, mark = true) {
   if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? stateIcon('ask') : null, 'Needs you');
-  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', [' ', elapsed(t.id, t.startedAt)]);
+  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', [' ', elapsed(t.id, t.startedAt, t.serverNow)]);
   return null;
 }
 // the leading mark in a list row is the state's symbol
@@ -731,7 +736,7 @@ function thread(id, tid) {
     const running = t.status === 'running';
     if (!running) { fallbackTurn = null; fallbackSince = 0; }
     else if (fallbackTurn !== last?.id) { fallbackTurn = last?.id; fallbackSince = last?.startedAt ?? Date.now(); }
-    const startedAt = last?.startedAt ?? fallbackSince;
+    const now = serverClock(t.id, t.serverNow), startedAt = last?.startedAt ?? fallbackSince;
     const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
     const asks = pending.length;
     band.style.setProperty('--c', acctColor(last?.provider));
@@ -743,7 +748,7 @@ function thread(id, tid) {
     const kind = asks ? 'ask' : running ? 'run' : last?.status === 'failed' ? 'failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? 'stopped' : 'done';
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
-      running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - startedAt)} so far` }, gameClock(Date.now() - startedAt)) : null,
+      running ? h('span', { class: 'clock num', 'aria-label': `${dur(now - startedAt)} so far` }, gameClock(now - startedAt)) : null,
       last?.provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(last?.provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
@@ -897,7 +902,7 @@ function thread(id, tid) {
     if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn); }
-    else if (ev.type === 'turn') { Object.assign(turn, ev.turn, { items: turn.items }); t.status = ev.thread.status; t.provider = ev.thread.provider; t.project = ev.thread.project; if (turn.status !== 'running') live = ''; repaintTurn(turn); paintBand(); where.textContent = whereText(); }
+    else if (ev.type === 'turn') { Object.assign(turn, ev.turn, { items: turn.items }); Object.assign(t, ev.thread); if (turn.status !== 'running') live = ''; repaintTurn(turn); paintBand(); where.textContent = whereText(); }
   };
   es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
   const tick = setInterval(() => t?.status === 'running' && paintBand(), 1000);
