@@ -728,3 +728,30 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .side-t.is-run:not(.on) { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
 .band.running { background: color-mix(in srgb, var(--c, var(--live)) 13%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--c, var(--live)) 38%, transparent); }
 .turn { --run: var(--c, var(--live)); }
+
+/* ---------- thread lists: sort toggle and project folders ---------- */
+.seg.sort { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; margin: 0 0 10px; border-radius: 10px; background: var(--panel-2); }
+.seg.sort button { min-height: 34px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 14px; font-weight: 600; }
+.seg.sort button[aria-selected="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+.tfolder > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 14px; cursor: pointer; }
+.tfolder > summary::-webkit-details-marker { display: none; }
+.tfolder > summary .chev { width: 14px; height: 14px; color: var(--text-3); transition: transform 160ms var(--ease); }
+.tfolder[open] > summary .chev { transform: rotate(90deg); }
+.tfolder > summary > svg.i.sm { color: var(--text-2); }
+.tfolder .fb { flex: 1; min-width: 0; display: grid; }
+.tfolder .fn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tfolder .fm { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tfolder > summary .st-badge { flex: none; margin: 0; }
+.tfolder > summary:active { background: var(--press); }
+.group .tfolder .fbody { background: color-mix(in srgb, var(--bg) 40%, var(--panel)); }
+.group .tfolder .fbody > * { padding-left: 38px; }
+.group .tfolder .fbody > * + *, .group .tfolder .fbody > :first-child { box-shadow: inset 0 1px 0 var(--seam); }
+/* sidebar: the same, compact */
+.side-sort { display: flex; gap: 2px; margin: 0 4px 4px; }
+.side-sort button { flex: 1; min-height: 28px; border: 0; border-radius: 7px; background: none; color: var(--text-3); font-size: 12.5px; font-weight: 600; }
+.side-sort button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
+.side-threads .tfolder > summary { min-height: 40px; padding: 6px 8px; gap: 8px; border-radius: 8px; }
+.side-threads .tfolder .fn { font-size: 14px; }
+.side-threads .tfolder .fm { font-size: 12px; }
+.side-threads .tfolder .fbody { display: grid; gap: 1px; padding-left: 14px; margin-left: 12px; box-shadow: inset 1px 0 0 var(--seam-strong); }
+@media (hover: hover) { .tfolder > summary:hover, .side-sort button:not([aria-selected="true"]):hover { background: var(--press); } }

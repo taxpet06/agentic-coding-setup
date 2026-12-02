@@ -226,10 +226,10 @@ async function device(id, params) {
     sub.textContent = `${id} · ${info.os ?? ''} · ${info.running ? `${info.running} running` : 'idle'}${info.remoteControl ? ' · Remote Control on' : ''}`;
     if (tab === 'threads') {
       if (!threads) return;
-      content.replaceChildren(threads.length ? h('div', { class: 'group' }, threads.map(t => threadRow(id, t)))
-        : h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
+      content.replaceChildren(...(threads.length ? [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(threads, (t, f) => threadRow(id, t, f)))]
+        : [h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
           h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
-          h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => openComposer() }, icon('plus', 'sm'), 'New thread')));
+          h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => openComposer() }, icon('plus', 'sm'), 'New thread'))]));
     } else if (tab === 'projects') {
       if (!projects) return;
       const q = h('input', { type: 'search', placeholder: `Search ${projects.length} projects`, 'aria-label': 'Search projects', autocapitalize: 'off', autocorrect: 'off' });
@@ -291,7 +291,35 @@ function stateBadge(t, mark = true) {
 const leadMark = t => t.waiting ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : t.status === 'running' ? h('span', { class: 'spin lead', 'aria-hidden': 'true' })
   : h('span', { class: `dot ${t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.lastStatus === 'failed' ? {} : { background: acctColor(t.provider) } });
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
-function threadRow(id, t) {
+// ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
+const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const sortMode = () => store.get('hub.sort', 'latest');
+function sortToggle(onChange, cls = 'seg sort') {
+  return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['latest', 'Latest'], ['project', 'By project']].map(([m, label]) =>
+    h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); onChange(); } }, label)));
+}
+// threads arrive newest first; in project mode, groups keep that order (a group sits where its newest thread would)
+function sortedThreads(threads, row, { current } = {}) {
+  if (sortMode() !== 'project') return threads.map(t => row(t)); // (not .map(row): the index would read as "in a folder")
+  const groups = new Map();
+  for (const t of threads) { const k = t.project?.name ?? ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  return [...groups].map(([k, list]) => list.length === 1 ? row(list[0]) : folder(k, list, row, current));
+}
+function folder(key, list, row, current) {
+  const working = list.filter(t => t.status === 'running' && !t.waiting), asks = list.filter(t => t.waiting);
+  const active = working.length || asks.length || list.some(t => t.id === current);
+  const saved = store.get(`hub.fold.${key}`, null);
+  const d = h('details', { class: 'tfolder', open: saved == null ? !!active : saved === '1' },
+    h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
+      h('span', { class: 'fb' }, h('span', { class: 'fn' }, key ? short(key) : 'No project'),
+        h('span', { class: 'fm num' }, [`${list.length} threads`, key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
+      asks.length ? h('span', { class: 'st-badge ask' }, h('span', { class: 'dot ask', 'aria-hidden': 'true' }), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
+        : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
+    h('div', { class: 'fbody' }, list.map(t => row(t, true)))); // rows inside a folder skip the project name
+  d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
+  return d;
+}
+function threadRow(id, t, inFolder = false) {
   const st = t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'bad' : '';
   const stWord = t.waiting ? 'needs you' : t.status === 'running' ? 'working' : { failed: 'failed', stopped: 'stopped', interrupted: 'interrupted' }[t.lastStatus] ?? '';
   const live = t.waiting || t.status === 'running';
@@ -300,7 +328,7 @@ function threadRow(id, t) {
     h('div', { class: 'body' },
       live ? stateBadge(t, false) : null,
       h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, [short(t.project?.name), t.provider ? acctShort(t.provider) : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
+      h('div', { class: 'meta num' }, [inFolder ? null : short(t.project?.name), t.provider ? acctShort(t.provider) : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
@@ -1039,10 +1067,10 @@ async function paintSide(fetch = true) {
           open && d.hub && info ? meters(info) : null,
           open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
           open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
-            ? sideThreads[d.id].map(t => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
+            ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideThreads[d.id], (t, inFolder) => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
                 leadMark(t),
                 h('span', { class: 'b' }, stateBadge(t, false), h('span', { class: 't' }, t.title),
-                  h('span', { class: 'm num' }, [short(t.project?.name), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)].filter(Boolean).join(' · ')))))
+                  h('span', { class: 'm num' }, [inFolder ? null : short(t.project?.name), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)].filter(Boolean).join(' · ')))), { current: at.tid })]
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
   } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
