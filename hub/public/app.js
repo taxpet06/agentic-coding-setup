@@ -218,7 +218,9 @@ async function device(id, params) {
   mount(h('main', { class: 'screen' }, bar({ mid: label, end: [plus] }), h('h1', { class: 'title' }, label), sub, composerSlot, content));
 
   function openComposer(project, focus = true) {
-    composerSlot.replaceChildren(newThreadForm(id, projects ?? [], project, () => { saved.set(`${id}/new`, ''); composerSlot.replaceChildren(); }));
+    // projects used by recent threads lead the picker
+    const recent = [...new Set((threads ?? []).map(t => t.project?.name).filter(Boolean))].slice(0, 5);
+    composerSlot.replaceChildren(newThreadForm(id, projects ?? [], project, () => { saved.set(`${id}/new`, ''); composerSlot.replaceChildren(); }, recent));
     if (focus) composerSlot.querySelector('textarea')?.focus();
   }
   function paint() {
@@ -268,7 +270,7 @@ async function device(id, params) {
       plus.disabled = true;
     }
   }
-  if (params.get('new') != null) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(params.get('new') || undefined); }
+  if (params.get('new') != null) { [projects, threads] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), api(`${dev(id)}threads`).catch(() => null)]); openComposer(params.get('new') || undefined); } // threads: for the Recent group
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
 }
@@ -392,11 +394,21 @@ function settingsLine(prov, set) {
   return { opts, paint };
 }
 const field = (label, el, cls = '') => h('label', { class: `field ${cls}` }, h('span', {}, label), el);
-function newThreadForm(id, projects, project, onClose) {
+function newThreadForm(id, projects, project, onClose, recent = []) {
+  // the system's own picker (the iOS wheel, the OS menu), organised the native way: short names under their folder
+  const parent = n => n.includes('/') ? n.slice(0, n.lastIndexOf('/')) : 'Home';
+  const folders = new Map();
+  for (const p of [...projects].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))) {
+    if (!folders.has(parent(p.name))) folders.set(parent(p.name), []);
+    folders.get(parent(p.name)).push(p);
+  }
+  const opt = (p, text) => h('option', { value: p.name, selected: p.name === project }, text);
+  const recents = recent.map(n => projects.find(p => p.name === n)).filter(Boolean);
   const proj = h('select', { 'aria-label': 'Project', onchange: () => { if (proj.value === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`; } },
     h('option', { value: '' }, 'Auto: from your message'),
-    projects.map(p => h('option', { value: p.name, selected: p.name === project }, p.name.includes('/') ? `${short(p.name)} · ${p.name.slice(0, p.name.lastIndexOf('/'))}` : p.name)),
-    h('option', { value: '\u0000new' }, 'New project from a folder…'));
+    recents.length ? h('optgroup', { label: 'Recent' }, recents.map(p => h('option', { value: p.name }, short(p.name)))) : null,
+    [...folders].sort(([a], [b]) => (a === 'Home') - (b === 'Home') || a.localeCompare(b)).map(([dir, list]) => h('optgroup', { label: dir }, list.map(p => opt(p, short(p.name))))),
+    h('optgroup', { label: 'More' }, h('option', { value: '\u0000new' }, 'New project from a folder…')));
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
   const text = h('textarea', { placeholder: project ? `What should happen in ${short(project)}?` : 'e.g. fix the camera jitter in battlefield', rows: 4, 'aria-label': 'Message' });

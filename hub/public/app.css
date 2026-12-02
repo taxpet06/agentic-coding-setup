@@ -487,8 +487,6 @@ body.wide .msg-user { max-width: 72%; }
 .side-t > .dot { margin-top: 6px; width: 7px; height: 7px; }
 .side-t .b { display: grid; min-width: 0; }
 .side-t .t { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-t.on { background: color-mix(in srgb, var(--accent) 13%, transparent); }
-.side-t.on .t { font-weight: 600; }
 .side-empty { font-size: 13px; color: var(--text-3); margin: 2px 8px 6px; }
 @media (hover: hover) { .side-dev-row:hover, .side-t:not(.on):hover { background: var(--press); } }
 
@@ -601,7 +599,7 @@ h2.section { font-size: 15px; font-weight: 600; color: var(--text-2); }
 .composer { background: color-mix(in srgb, var(--bg) 88%, transparent); }
 .composer .box { background: var(--panel); }
 body.wide #side { background: var(--housing); border-right: 1px solid var(--seam); }
-.side-t.on, .side-link.on, .side-dev-row[aria-current="page"] { background: var(--housing-2); }
+.side-link.on, .side-dev-row[aria-current="page"] { background: var(--housing-2); }
 .group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q { background: var(--panel); }
 .msg-user { background: var(--user); }
 
@@ -704,8 +702,7 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .ri-d { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-item:active { background: color-mix(in srgb, var(--live) 16%, transparent); }
 /* sidebar */
-.side-t.is-run:not(.on) { background: color-mix(in srgb, var(--live) 9%, transparent); }
-.side-t.is-ask:not(.on) { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.side-t.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .side-t .st-badge { font-size: 12px; margin-bottom: 1px; }
 /* the open thread: the band is unmistakable while it works */
 .band.running { background: color-mix(in srgb, var(--live) 12%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--live) 35%, transparent); }
@@ -725,7 +722,7 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .row.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
 .run-item { background: color-mix(in srgb, var(--c, var(--live)) 11%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--live)) 30%, transparent); }
 .run-item:active { background: color-mix(in srgb, var(--c, var(--live)) 17%, transparent); }
-.side-t.is-run:not(.on) { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
+.side-t.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
 .band.running { background: color-mix(in srgb, var(--c, var(--live)) 13%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--c, var(--live)) 38%, transparent); }
 .turn { --run: var(--c, var(--live)); }
 
@@ -755,3 +752,9 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .side-threads .tfolder .fm { font-size: 12px; }
 .side-threads .tfolder .fbody { display: grid; gap: 1px; padding-left: 14px; margin-left: 12px; box-shadow: inset 1px 0 0 var(--seam-strong); }
 @media (hover: hover) { .tfolder > summary:hover, .side-sort button:not([aria-selected="true"]):hover { background: var(--press); } }
+
+/* the selected thread: a bright outline, on top of whatever its state colour is (working keeps its account tint) */
+.side-t.on { background: var(--press); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 88%, transparent); }
+.side-t.on.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
+.side-t.on.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.side-t.on .t { font-weight: 650; }
