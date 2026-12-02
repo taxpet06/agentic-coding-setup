@@ -191,8 +191,17 @@ const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length };
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length,
+    ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt, activity: activityOf(last) } : {}) };
 };
+// what a running turn is doing right now, for glanceable lists: its latest visible step ({ name, text }), or null while it thinks
+const QUIET_TOOLS = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']);
+function activityOf(turn) {
+  const it = [...(turn.items ?? [])].reverse().find(i => i.kind === 'tool' && !QUIET_TOOLS.has(i.name));
+  if (!it) return null;
+  const text = it.view?.desc || (it.view?.path ? path.basename(it.view.path) : it.detail) || '';
+  return { name: it.name, text: text.slice(0, 120), done: it.output != null };
+}
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -598,7 +607,9 @@ async function info() {
   return { id: me.id, dns: me.dns, os: me.os, version: VERSION, hubDir: HUB_DIR, accounts: effectiveAccounts(), ready: ready(),
     next: lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready() }),
     live: [...new Set([...running.keys()].map(id => threads.get(id)?.provider).filter(Boolean))], // accounts running a turn right now
-    running: running.size, threads: threads.size, projects: projects().length, remoteControl: await remoteControl(),
+    running: running.size, threads: threads.size,
+    runningThreads: [...running.keys()].map(id => threads.get(id)).filter(Boolean).map(summary), // for the machine card
+    projects: projects().length, remoteControl: await remoteControl(),
     pushSubs: push.subs.length, now: Date.now() };
 }
 async function devices(fresh = false) {

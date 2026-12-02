@@ -683,3 +683,38 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .fc-acts { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 6px 6px; margin-top: -4px; }
 .fc-acts .act { min-height: 34px; }
 .fc-acts a.act { text-decoration: none; }
+
+/* ---------- working, at a glance: the loudest state on every screen ---------- */
+.st-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; letter-spacing: 0.01em; margin-bottom: 3px; }
+.st-badge.run { color: var(--live); }
+.st-badge.ask { color: var(--warn); }
+.st-badge .spin { width: 12px; height: 12px; border-width: 2px; }
+.st-badge .dot { width: 8px; height: 8px; }
+.st-badge .elapsed { font-weight: 600; font-variant-numeric: tabular-nums; }
+.row.is-run { background: color-mix(in srgb, var(--live) 9%, var(--panel)); }
+.row.is-ask { background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+.row .doing { margin-top: 2px; font-size: 13.5px; color: var(--text); opacity: 0.82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the machine card lists what's running on it */
+.running-list { display: grid; gap: 6px; margin-top: 12px; }
+.run-item { display: grid; gap: 1px; padding: 8px 10px; border-radius: 10px; color: var(--text); text-decoration: none;
+  background: color-mix(in srgb, var(--live) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--live) 28%, transparent); }
+.run-item.is-ask { background: color-mix(in srgb, var(--warn) 9%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent); }
+.run-item .st-badge { margin-bottom: 1px; }
+.ri-t { font-weight: 600; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ri-d { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-item:active { background: color-mix(in srgb, var(--live) 16%, transparent); }
+/* sidebar */
+.side-t.is-run:not(.on) { background: color-mix(in srgb, var(--live) 9%, transparent); }
+.side-t.is-ask:not(.on) { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.side-t .st-badge { font-size: 12px; margin-bottom: 1px; }
+/* the open thread: the band is unmistakable while it works */
+.band.running { background: color-mix(in srgb, var(--live) 12%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--live) 35%, transparent); }
+.band.ask { background: color-mix(in srgb, var(--warn) 10%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.band .what > .spin { flex: none; width: 14px; height: 14px; margin-right: 8px; }
+.band .band-doing { min-width: 0; margin-left: 8px; color: var(--text); opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .st-badge .spin, .band .what > .spin { animation: none; border-top-color: currentColor; } }
+.spin.lead { width: 12px; height: 12px; border-width: 2px; flex: none; }
+.row > .spin.lead { margin: 0 -1px; }
+.row.top > .spin.lead, .side-t > .spin.lead { margin-top: 5px; }
+.band .band-meta { flex: none; margin-left: 8px; color: var(--text-2); }
+.band .band-meta::before { content: "· "; }

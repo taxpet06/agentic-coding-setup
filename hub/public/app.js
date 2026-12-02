@@ -127,7 +127,7 @@ async function home() {
   async function load(fresh) {
     try {
       const ds = await api(`devices${fresh ? '?fresh=1' : ''}`);
-      devicesCache = ds; paintNav();
+      devicesCache = ds; tabTitle(); paintNav();
       const hubs = ds.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
       const running = hubs.reduce((n, d) => n + (d.info?.running ?? 0), 0);
       sub.textContent = `${hubs.filter(d => d.hub).length} of ${hubs.length} ${hubs.length === 1 ? 'machine' : 'machines'} online · ${running} running`;
@@ -148,7 +148,10 @@ function deviceRow(d) {
       h('div', { class: 'name' }, d.id, d.self ? h('span', { class: 'tag' }, 'serving this app') : null,
         d.hub ? h('span', { class: `count num${info.running ? ' on' : ''}` }, String(info.running ?? 0), h('small', {}, ' running')) : null),
       h('div', { class: 'meta num' }, meta),
-      info && d.hub ? meters(info) : null),
+      info && d.hub ? meters(info) : null,
+      d.hub && info?.runningThreads?.length ? h('div', { class: 'running-list' }, info.runningThreads.map(t =>
+        h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, onclick: e => e.stopPropagation() },
+          stateBadge(t), h('span', { class: 'ri-t' }, t.title), t.waiting ? null : h('span', { class: 'ri-d' }, doing(t.activity))))) : null),
     icon('chev', 'chev'));
 }
 
@@ -259,14 +262,37 @@ async function device(id, params) {
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
 }
+// ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
+// running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
+const elapsed = start => h('span', { class: 'elapsed num', 'data-start': start }, gameClock(Date.now() - start));
+setInterval(() => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() - Number(e.dataset.start)); }, 1000);
+// desktop: the browser tab says how many are working, or waiting on you
+function tabTitle() {
+  const ds = devicesCache ?? [], n = ds.reduce((k, d) => k + (d.info?.running ?? 0), 0);
+  const ask = ds.reduce((k, d) => k + (d.info?.runningThreads ?? []).filter(t => t.waiting).length, 0);
+  document.title = ask ? `(${ask}) needs you · Hub` : n ? `(${n}) working · Hub` : 'Hub';
+}
+const doing = a => a ? `${toolLabel(a.name)}${a.text ? ` · ${a.text}` : ''}` : 'Thinking';
+function stateBadge(t, mark = true) {
+  if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : null, 'Needs you');
+  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', t.startedAt ? [' ', elapsed(t.startedAt)] : null);
+  return null;
+}
+// the leading mark in a list row: spinner while working, a pulsing yellow dot when it needs you, else the status dot
+const leadMark = t => t.waiting ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : t.status === 'running' ? h('span', { class: 'spin lead', 'aria-hidden': 'true' })
+  : h('span', { class: `dot ${t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.lastStatus === 'failed' ? {} : { background: `var(--${t.provider ?? 'text-3'})` } });
+const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 function threadRow(id, t) {
   const st = t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'bad' : '';
   const stWord = t.waiting ? 'needs you' : t.status === 'running' ? 'working' : { failed: 'failed', stopped: 'stopped', interrupted: 'interrupted' }[t.lastStatus] ?? '';
-  return h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/t/${t.id}` },
-    h('span', { class: `dot ${st}`, style: st ? {} : { background: `var(--${t.provider ?? 'text-3'})` } }),
+  const live = t.waiting || t.status === 'running';
+  return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}` },
+    leadMark(t),
     h('div', { class: 'body' },
+      live ? stateBadge(t, false) : null,
       h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, [short(t.project?.name), t.provider ? SHORT[t.provider] : null, stWord, ago(t.updatedAt)].filter(Boolean).join(' · '))),
+      t.status === 'running' && !t.waiting ? h('div', { class: 'doing' }, doing(t.activity)) : null,
+      h('div', { class: 'meta num' }, [short(t.project?.name), t.provider ? SHORT[t.provider] : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
@@ -623,8 +649,11 @@ function thread(id, tid) {
     const word = asks ? (pending.some(i => i.kind === 'question') ? 'Claude asks' : 'Needs you') : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
-    bandWhat.replaceChildren(...[h('b', {}, word), running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - last.startedAt)} so far` }, gameClock(Date.now() - last.startedAt)) : null,
-      [who, time].filter(Boolean).map(s => ` · ${s}`).join(''),
+    const step = running && !asks ? [...(last.items ?? [])].reverse().find(i => i.kind === 'tool' && !HIDDEN.has(i.name)) : null;
+    bandWhat.replaceChildren(...[running && !asks ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, h('b', {}, word),
+      running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - last.startedAt)} so far` }, gameClock(Date.now() - last.startedAt)) : null,
+      running && !asks ? h('span', { class: 'band-doing' }, step ? doing({ name: step.name, text: step.view?.desc || (step.view?.path ? base(step.view.path) : step.detail) }) : 'Thinking') : null,
+      [who, time].some(Boolean) ? h('span', { class: 'band-meta' }, [who, time].filter(Boolean).join(' · ')) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
@@ -966,7 +995,7 @@ async function paintSide(fetch = true) {
   side.hidden = !wide.matches;
   if (!wide.matches) return;
   try {
-    if (fetch || !devicesCache) devicesCache = await api('devices');
+    if (fetch || !devicesCache) { devicesCache = await api('devices'); tabTitle(); }
     const hubs = devicesCache.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
     const cur = at.dev ?? hubs[0]?.id;
     if (fetch && cur && hubs.find(d => d.id === cur)?.hub) sideThreads[cur] = await api(`${dev(cur)}threads`).catch(() => sideThreads[cur] ?? []);
@@ -982,9 +1011,10 @@ async function paintSide(fetch = true) {
           open && d.hub && info ? meters(info) : null,
           open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
           open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
-            ? sideThreads[d.id].map(t => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, 'aria-current': t.id === at.tid ? 'page' : null },
-                h('span', { class: `dot ${t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.waiting || t.status === 'running' || t.lastStatus === 'failed' ? {} : { background: `var(--${t.provider ?? 'text-3'})` } }),
-                h('span', { class: 'b' }, h('span', { class: 't' }, t.title), h('span', { class: 'm num' }, [short(t.project?.name), t.waiting ? 'needs you' : t.status === 'running' ? 'working' : null, ago(t.updatedAt)].filter(Boolean).join(' · ')))))
+            ? sideThreads[d.id].map(t => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, 'aria-current': t.id === at.tid ? 'page' : null },
+                leadMark(t),
+                h('span', { class: 'b' }, stateBadge(t, false), h('span', { class: 't' }, t.title),
+                  t.status === 'running' && !t.waiting ? h('span', { class: 'm' }, doing(t.activity)) : h('span', { class: 'm num' }, [short(t.project?.name), ago(t.updatedAt)].filter(Boolean).join(' · ')))))
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
   } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
