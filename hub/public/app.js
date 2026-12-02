@@ -284,7 +284,9 @@ const elapsed = (id, start) => {
   else elapsedSince.set(id, since);
   return h('span', { class: 'elapsed num', 'data-start': since }, gameClock(Date.now() - since));
 };
-setInterval(() => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() - Number(e.dataset.start)); }, 1000);
+const refreshElapsed = () => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() - Number(e.dataset.start)); };
+setInterval(refreshElapsed, 1000);
+addEventListener('visibilitychange', refreshElapsed);
 // desktop: the browser tab says how many are working, or waiting on you
 function tabTitle() {
   const ds = devicesCache ?? [], n = ds.reduce((k, d) => k + (d.info?.running ?? 0), 0);
@@ -899,7 +901,9 @@ function thread(id, tid) {
   };
   es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
   const tick = setInterval(() => t?.status === 'running' && paintBand(), 1000);
-  onCleanup(() => clearInterval(tick));
+  const resume = () => t?.status === 'running' && paintBand();
+  addEventListener('visibilitychange', resume);
+  onCleanup(() => { clearInterval(tick); removeEventListener('visibilitychange', resume); });
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
