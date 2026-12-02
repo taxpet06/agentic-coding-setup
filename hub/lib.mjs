@@ -134,6 +134,21 @@ export function parseClaude(line) {
 }
 
 // One line of `codex exec --json` -> events
+// Codex's plan usage, from the newest token_count line in a session log (`codex exec --json` never reports it).
+// primary = the 5-hour window (shown like Claude's); a full weekly window also means out until it resets.
+export function codexLimits(text) {
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"rate_limits"')) continue;
+    let r; try { r = JSON.parse(lines[i]).payload?.rate_limits; } catch { continue; }
+    if (!r?.primary) continue;
+    const at = w => w?.resets_at ? w.resets_at * 1000 : null;
+    const full = [r.primary, r.secondary].filter(w => w?.used_percent >= 100);
+    return { utilization: r.primary.used_percent / 100, resetsAt: at(r.primary), status: full.length ? 'rejected' : 'allowed',
+      limitedUntil: full.length ? Math.max(...full.map(at)) : undefined };
+  }
+  return null;
+}
 export function parseCodex(line) {
   let o; try { o = JSON.parse(line); } catch { return []; }
   const it = o.item;

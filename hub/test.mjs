@@ -141,3 +141,12 @@ test('slash commands: menu, descriptions, Codex rewrite', () => {
   assert.equal(codexCommand('/compact', () => false), '/compact', 'Claude-only built-ins pass through');
   assert.equal(codexCommand('fix /etc/hosts', () => true), 'fix /etc/hosts', 'only a leading command is rewritten');
 });
+
+test('Codex usage comes from its session log', async () => {
+  const { codexLimits } = await import('./lib.mjs');
+  const line = (p, s) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: p, window_minutes: 300, resets_at: 1000 }, secondary: { used_percent: s, window_minutes: 10080, resets_at: 9000 } } } });
+  const u = codexLimits([line(5, 0), line(37, 10), '{"type":"event_msg","payload":{"type":"agent_message"}}', ''].join('\n'));
+  assert.deepEqual(u, { utilization: 0.37, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined }, 'the newest snapshot wins');
+  assert.equal(codexLimits(line(40, 100)).limitedUntil, 9_000_000, 'a full weekly window means out until it resets');
+  assert.equal(codexLimits('{"payload":{"rate_limits":null}}'), null);
+});

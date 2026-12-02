@@ -157,6 +157,7 @@ function effectiveAccounts(now = Date.now()) {
   const out = {};
   for (const p of accountIds()) {
     const a = { ...(accounts[p] ?? {}) };
+    if (lib.familyOf(p) === 'codex') { const c = codexUsage(p); if (c && !(a.seenAt > c.seenAt)) Object.assign(a, c); }
     if (a.resetsAt && a.resetsAt < now) a.utilization = 0; // window rolled over since we last saw it
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
     out[p] = { ...a, ...providerState[p] };
@@ -186,6 +187,26 @@ function codexModels() {
     return JSON.parse(fs.readFileSync(path.join(acct('codex')?.home ?? path.join(HOME, '.codex'), 'models_cache.json'), 'utf8')).models
       .filter(m => m.visibility !== 'hide').sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)).map(m => ({ id: m.slug, label: m.display_name ?? m.slug }));
   } catch { return []; }
+}
+// Codex usage: the latest snapshot in its newest session log (hub turns and plain `codex` runs alike), re-read at most every 15s
+const codexSeen = {};
+function codexUsage(p) {
+  const memo = codexSeen[p];
+  if (memo && Date.now() - memo.at < 15_000) return memo.val;
+  let val = null;
+  try {
+    const newest = d => fs.readdirSync(d).sort().reverse().map(n => path.join(d, n));
+    const days = newest(path.join(acct(p).home, 'sessions')).flatMap(newest).flatMap(newest).slice(0, 3);
+    const files = days.flatMap(d => newest(d).filter(f => f.endsWith('.jsonl'))).map(f => ({ f, t: fs.statSync(f).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const { f, t } of files.slice(0, 5)) { // the newest log may have none yet (a turn that failed at once)
+      const fd = fs.openSync(f, 'r'), size = fs.fstatSync(fd).size, len = Math.min(size, 512 * 1024), buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len); fs.closeSync(fd);
+      const c = lib.codexLimits(buf.toString('utf8'));
+      if (c) { val = { ...c, seenAt: t }; break; }
+    }
+  } catch {}
+  codexSeen[p] = { at: Date.now(), val };
+  return val;
 }
 function noteUsage(p, ev) {
   const a = (accounts[p] ??= {});
