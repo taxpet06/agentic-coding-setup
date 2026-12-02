@@ -281,7 +281,32 @@ const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user',
 
 // live streams per thread
 const watchers = new Map();
-function emit(id, ev) { for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`); }
+const statusWatchers = new Set();
+function statusSnapshot() {
+  const list = [...threads.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt);
+  const active = list.filter(t => t.status === 'running');
+  return { threads: list, info: { now: Date.now(), running: active.length, threads: list.length, runningThreads: active,
+    live: [...new Set(active.map(t => t.provider).filter(Boolean))], accounts: effectiveAccounts(),
+    providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })) } };
+}
+function publishStatus() {
+  devCache.t = 0;
+  if (statusWatchers.size) {
+    const data = `data: ${JSON.stringify(statusSnapshot())}\n\n`;
+    for (const res of statusWatchers) res.write(data);
+  }
+}
+function eventStream(req, res, clients, snapshot) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  clients.add(res);
+  res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+  const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+  res.on('close', () => { clearInterval(ping); clients.delete(res); });
+}
+function emit(id, ev) {
+  for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+  if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
+}
 function addItem(t, turn, item) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
 function setTurn(t, turn) { saveThread(t); emit(t.id, { type: 'turn', turn: { ...turn, items: undefined }, thread: summary(t) }); }
@@ -409,8 +434,6 @@ async function runTurn(t, turn, force) {
   // Claude opens attachments with its Read tool (images, PDFs, text); Codex gets images as --image and file paths in the text
   const fileNote = files.length ? `\n\n[Attached ${files.length === 1 ? 'file' : 'files'}: ${files.join(', ')}]` : '';
   const claudeText = userTurn.text + (images.length ? `\n\n[Attached ${images.length === 1 ? 'image' : 'images'}: open with the Read tool: ${images.join(', ')}]` : '') + fileNote;
-  turn.base ??= await gitHead(cwd);
-  baseUntracked.set(turn.id, new Set(turn.base ? await untracked(cwd) : []));
   const intro = t.rewound ? lib.REWOUND : t.forked ? lib.FORKED : undefined;
   const tried = [];
   let prevLimited = false;
@@ -427,6 +450,12 @@ async function runTurn(t, turn, force) {
     if (t.provider && p !== t.provider) addItem(t, turn, { kind: 'seam', from: t.provider, to: p, reason: seamReason(t.provider, p, prevLimited, !tried.length && force === p),
       until: effectiveAccounts()[t.provider]?.limitedUntil ?? undefined }); // the app counts down to it
     turn.provider = p; t.provider = p; setTurn(t, turn);
+
+    if (!baseUntracked.has(turn.id)) {
+      turn.base ??= await gitHead(cwd);
+      baseUntracked.set(turn.id, new Set(turn.base ? await untracked(cwd) : []));
+    }
+    if (job.stopped) { turn.status = 'stopped'; return; }
 
     const family = lib.familyOf(p);
     // a Codex session lives in its account's CODEX_HOME: another Codex account starts fresh with the transcript
@@ -540,7 +569,7 @@ function startTurn(t, text, force, images = [], files = []) {
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
   saveThread(t, true);
-  emit(t.id, { type: 'snapshot', thread: t });
+  emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
   const job = { child: null, stopped: false };
   running.set(t.id, job);
   (async () => {
@@ -550,6 +579,7 @@ function startTurn(t, text, force, images = [], files = []) {
       running.delete(t.id);
       turn.endedAt = Date.now(); t.status = 'idle'; delete t.rewound; delete t.forked;
       for (const a of approvals.values()) if (a.t === t) a.done(false, 'expired');
+      setTurn(t, turn);
       const where = t.project?.path ?? HUB_DIR;
       const ch = await changesSince(where, turn.base, baseUntracked.get(turn.id)).catch(() => null);
       baseUntracked.delete(turn.id);
@@ -723,6 +753,7 @@ const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v 
 
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
+  if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'projects' && m === 'GET') return json(res, 200, projects());
   if (a === 'scan' && m === 'POST') { await run(process.execPath, [HUB_CLI, 'scan'], { timeout: 120_000 }).catch(() => {}); return json(res, 200, projects()); }
@@ -853,6 +884,7 @@ async function local(req, res, parts) {
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
     threads.delete(t.id);
+    publishStatus();
     await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
     return json(res, 200, { ok: true });
   }
@@ -910,6 +942,7 @@ async function local(req, res, parts) {
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
+    publishStatus();
     return json(res, 201, summary(f));
   }
   if (t && c === 'stop' && m === 'POST') {
@@ -918,13 +951,8 @@ async function local(req, res, parts) {
     return json(res, 200, { ok: true });
   }
   if (t && c === 'events' && m === 'GET') {
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
-    res.write(`data: ${JSON.stringify({ type: 'snapshot', thread: threadSnapshot(t) })}\n\n`);
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
-    watchers.get(t.id).add(res);
-    const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
-    req.on('close', () => { clearInterval(ping); watchers.get(t.id)?.delete(res); });
-    return;
+    return eventStream(req, res, watchers.get(t.id), { type: 'snapshot', thread: threadSnapshot(t) });
   }
   throw new HttpError(404, 'Not found');
 }

@@ -1,6 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow } from './clock.js';
+import { stateOf, providerOf } from './status.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
 // ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
@@ -9,7 +10,15 @@ const FALLBACK = [{ id: 'personal', family: 'claude', label: 'Claude personal', 
   { id: 'school', family: 'claude', label: 'Claude school', short: 'School', color: '#a995ff' }, { id: 'codex', family: 'codex', label: 'Codex', short: 'Codex', color: '#43cdb6' }];
 const ACCT = Object.fromEntries(FALLBACK.map(a => [a.id, a]));
 const infoCache = {}; // device id -> its latest /info
-function noteInfo(id, info) { if (!info) return; infoCache[id] = info; for (const a of info.providers ?? []) ACCT[a.id] = a; }
+function noteInfo(id, info) {
+  if (!info) return;
+  const previous = infoCache[id];
+  if (previous?.now > (info.now ?? 0)) info = { ...info, ...previous };
+  infoCache[id] = info;
+  const device = devicesCache?.find(d => d.id === id);
+  if (device?.hub) device.info = info;
+  for (const a of info.providers ?? []) ACCT[a.id] = a;
+}
 const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info ?? null;
 const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
 const acctLabel = p => ACCT[p]?.label ?? p;
@@ -88,6 +97,41 @@ const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 
 let devicesCache = null;
 const commandsCache = {}; // device -> promise of its command menu
 const selfId = () => devicesCache?.find(d => d.self)?.id;
+const machineStatus = new EventTarget();
+let statusRevision = 0;
+function watchMachine(id) {
+  let stream, closed = false;
+  const connect = () => {
+    stream?.close();
+    if (closed) return;
+    stream = new EventSource(`/api/${dev(id)}events`);
+    const current = stream;
+    stream.onmessage = e => {
+      if (closed || stream !== current) return;
+      const data = JSON.parse(e.data);
+      if (!Array.isArray(data.threads) || !data.info) return;
+      statusRevision++;
+      syncClock(id, data.info.now);
+      sideThreads[id] = data.threads;
+      noteInfo(id, { ...infoOf(id), ...data.info });
+      const device = devicesCache?.find(d => d.id === id);
+      if (device) device.info = infoOf(id);
+      tabTitle();
+      machineStatus.dispatchEvent(new CustomEvent('status', { detail: { id } }));
+      paintSide(false);
+    };
+  };
+  const resume = () => { if (document.visibilityState === 'visible') connect(); };
+  addEventListener('visibilitychange', resume);
+  addEventListener('online', resume);
+  onCleanup(() => { closed = true; stream?.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); });
+  connect();
+}
+function onMachineStatus(id, refresh) {
+  const listener = e => { if (!id || e.detail.id === id) refresh(); };
+  machineStatus.addEventListener('status', listener);
+  onCleanup(() => machineStatus.removeEventListener('status', listener));
+}
 
 // ---------- screen lifecycle ----------
 let cleanups = [];
@@ -138,15 +182,14 @@ const gameClock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), hh = Mat
 
 // ---------- home: devices ----------
 async function home() {
+  let watching = false, closed = false;
+  onCleanup(() => { closed = true; });
   const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const others = h('div');
   const sub = h('p', { class: 'subtitle num' }, 'Looking for machines on your tailnet…');
   const refresh = navIcon('refresh', 'Refresh', () => load(true));
   mount(h('main', { class: 'screen' }, bar({ mid: 'Machines', end: [refresh] }), h('h1', { class: 'title' }, 'Machines'), sub, list, notifySection(), others));
-  async function load(fresh) {
-    try {
-      const ds = await api(`devices${fresh ? '?fresh=1' : ''}`);
-      devicesCache = ds; for (const d of ds) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); paintNav();
+  function paint(ds) {
       const hubs = ds.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
       const running = hubs.reduce((n, d) => n + (d.info?.running ?? 0), 0);
       sub.textContent = `${hubs.filter(d => d.hub).length} of ${hubs.length} ${hubs.length === 1 ? 'machine' : 'machines'} online · ${running} running`;
@@ -154,8 +197,18 @@ async function home() {
       const rest = ds.filter(d => !d.hub && !d.lastInfo);
       others.replaceChildren(h('p', { class: 'hint foot' }, 'To add a machine, run ', h('code', {}, 'hub app'), ' on it.',
         rest.length ? ` ${rest.length} other ${rest.length === 1 ? 'device' : 'devices'} on your tailnet ${rest.length === 1 ? 'isn’t' : 'aren’t'} running it.` : ''));
-    } catch (e) { list.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
+  async function load(fresh) {
+    const revision = statusRevision;
+    try {
+      const ds = await api(`devices${fresh ? '?fresh=1' : ''}`);
+      if (closed || revision !== statusRevision) return;
+      devicesCache = ds; for (const d of ds) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); paintNav();
+      if (!watching && selfId()) { watching = true; watchMachine(selfId()); }
+      paint(ds);
+    } catch (e) { if (!closed && revision === statusRevision) list.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+  }
+  onMachineStatus(null, () => { if (devicesCache) paint(devicesCache); });
   load(); every(6000, () => load());
 }
 function deviceRow(d) {
@@ -267,19 +320,27 @@ async function device(id, params) {
     }
   }
   async function load() {
+    const revision = statusRevision;
     try {
       const [i, t] = await Promise.all([api(`${dev(id)}info`), api(`${dev(id)}threads`)]);
-      info = i; threads = t; noteInfo(id, i);
+      info = revision === statusRevision ? i : { ...i, ...infoOf(id) };
+      threads = revision === statusRevision ? t : sideThreads[id] ?? t;
+      noteInfo(id, info);
       plus.disabled = false;
       if (!projects) projects = await api(`${dev(id)}projects`);
       if (tab !== 'projects' || !content.querySelector('input[type="search"]')) paint();
     } catch (e) {
+      if (revision !== statusRevision) return;
       const d = devicesCache?.find(x => x.id === id);
       content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline. Its threads come back when it does.` : e.message));
       if (d?.lastSeen) sub.textContent = `offline · seen ${ago(Date.parse(d.lastSeen))} ago`;
       plus.disabled = true;
     }
   }
+  onMachineStatus(id, () => {
+    info = infoOf(id); threads = sideThreads[id]; plus.disabled = false;
+    if (tab === 'threads' || (tab === 'accounts' && !content.contains(document.activeElement))) paint();
+  });
   if (params.get('new') != null) { [projects, threads] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), api(`${dev(id)}threads`).catch(() => null)]); openComposer(params.get('new') || undefined); } // threads: for the Recent group
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
@@ -314,8 +375,6 @@ function tabTitle() {
 }
 // one state per thread, shown by a symbol: working (spinner, in the account's colour), needs you (question), failed (warning),
 // and the finished ones, done (check) and stopped (square), which are the only states drawn greyed out
-const stateOf = t => t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'failed'
-  : t.lastStatus === 'stopped' || t.lastStatus === 'interrupted' ? 'stopped' : t.lastStatus === 'done' ? 'done' : 'idle';
 const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 const stateIcon = (k, cls = '') => k === 'run' ? h('span', { class: `spin st-ic ${cls}`, 'aria-hidden': 'true' })
   : icon({ ask: 'ask', failed: 'alert', stopped: 'stop', done: 'check', idle: 'check' }[k], `sm st-ic ${k} ${cls}`);
@@ -743,7 +802,8 @@ function thread(id, tid) {
     const running = t?.status === 'running', has = !!input.value.trim() || att.count() > 0;
     stop.hidden = !running || !!editing; if (!running) stop.disabled = false;
     send.hidden = running && !has && !editing;
-    send.disabled = !has;
+    send.disabled = busy || !has;
+    send.setAttribute('aria-busy', String(busy));
     send.setAttribute('aria-label', editing ? 'Send edited message' : running ? 'Queue message' : 'Send');
     input.placeholder = editing ? 'Edit your message' : running ? 'Queue a follow-up…' : 'Follow up…';
   }
@@ -763,29 +823,24 @@ function thread(id, tid) {
   function paintBand() {
     if (!t) return;
     const last = t.turns.at(-1);
-    const provider = last?.provider ?? t.provider;
-    const running = t.status === 'running';
-    const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
-    const asks = pending.length;
+    const reported = sideThreads[id]?.find(x => x.id === tid);
+    const view = reported && reported.serverNow >= (t.serverNow ?? 0) ? reported : t;
+    const provider = providerOf(view), kind = stateOf(view);
+    const running = view.status === 'running';
     band.style.setProperty('--c', acctColor(provider));
-    band.className = `band${asks ? ' ask' : running ? ' running' : last?.status === 'failed' ? ' failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? ' stopped' : ''}`;
-    const word = asks ? 'Needs you' : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
+    band.className = `band${kind === 'ask' ? ' ask' : running ? ' running' : kind === 'failed' ? ' failed' : kind === 'stopped' ? ' stopped' : ''}`;
+    const word = STATE_WORD[kind];
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
-    const kind = asks ? 'ask' : running ? 'run' : last?.status === 'failed' ? 'failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? 'stopped' : 'done';
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
-      running ? elapsed(id, t.id, last?.startedAt ?? t.startedAt) : null,
+      running ? elapsed(id, t.id, view.startedAt ?? last?.startedAt) : null,
       provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
-    const row = sideThreads[id]?.find(x => x.id === tid);
-    if (row) {
-      Object.assign(row, { status: t.status, provider, startedAt: last?.startedAt, lastStatus: last?.status, waiting: asks, updatedAt: t.updatedAt });
-      paintSide(false);
-    }
   }
+  onMachineStatus(id, paintBand);
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
     const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
@@ -1136,11 +1191,20 @@ async function paintSide(fetch = true) {
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
   if (!wide.matches) return;
+  const revision = statusRevision;
   try {
-    if (fetch || !devicesCache) { devicesCache = await api('devices'); for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); }
+    if (fetch || !devicesCache) {
+      const ds = await api('devices');
+      if (revision !== statusRevision) return;
+      devicesCache = ds; for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle();
+    }
     const hubs = devicesCache.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
     const cur = at.dev ?? hubs[0]?.id;
-    if (fetch && cur && hubs.find(d => d.id === cur)?.hub) sideThreads[cur] = await api(`${dev(cur)}threads`).catch(() => sideThreads[cur] ?? []);
+    if (fetch && cur && hubs.find(d => d.id === cur)?.hub) {
+      const list = await api(`${dev(cur)}threads`).catch(() => sideThreads[cur] ?? []);
+      if (revision !== statusRevision) return;
+      sideThreads[cur] = list;
+    }
     side.replaceChildren(
       h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Hub'),
         cur ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(cur)}?new`, 'aria-label': `New thread on ${cur}`, title: 'New thread' }, icon('plus')) : null),
@@ -1160,7 +1224,7 @@ async function paintSide(fetch = true) {
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
     refreshElapsed();
-  } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
+  } catch (e) { if (revision === statusRevision) side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
 wide.addEventListener('change', () => paintSide());
 setInterval(() => document.visibilityState === 'visible' && wide.matches && paintSide(), 5000);
@@ -1196,6 +1260,7 @@ function route() {
   scrollTo(0, 0);
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
+  if (at.dev) watchMachine(at.dev);
   paintNav(!parts[0] ? 'machines' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideThreads[at.dev]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);

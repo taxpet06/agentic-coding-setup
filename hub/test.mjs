@@ -2,10 +2,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow } from './public/clock.js';
+import { stateOf, providerOf } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
+
+test('thread status has the same provider and state for summaries and detailed views', () => {
+  const detail = { status: 'running', provider: 'codex', turns: [{provider:'personal', status:'running', items:[]}] };
+  const summary = {status:'running',provider:'codex',turns:1,waiting:0,lastStatus:'running'};
+  assert.equal(providerOf(detail), 'codex', 'the current thread provider wins over stale turn metadata');
+  assert.equal(providerOf(summary), 'codex');
+  assert.equal(stateOf(detail), stateOf(summary));
+  detail.turns[0].items.push({kind:'question',status:'pending'});
+  assert.equal(stateOf(detail), 'ask');
+  assert.equal(stateOf({...summary,waiting:1}), 'ask');
+  assert.equal(stateOf({...summary,status:'idle',lastStatus:'failed'}), 'failed');
+  assert.equal(stateOf({...summary,status:'idle',lastStatus:'done'}), 'done');
+  assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
+});
 
 test('thread clocks advance from receipt time, ignore cached samples, and isolate devices', t => {
   let clientNow = now + 120_000;
