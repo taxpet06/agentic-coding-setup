@@ -221,6 +221,31 @@ function markLimited(p, until) {
   a.limitedUntil = until; a.status = 'rejected'; a.seenAt = Date.now();
   saveAccounts();
 }
+// Live plan usage straight from each provider, every minute: turns and logs on one machine only see that machine's runs,
+// so another device (or a plain `claude`/`codex` run) left the numbers stale. Where the local login can't be asked
+// (expired token, macOS keychain), the newest reading any other hub on the tailnet has wins instead.
+const USAGE_API = {
+  claude: home => { const t = readJSON(path.join(home, '.credentials.json'), {}).claudeAiOauth?.accessToken;
+    return t && ['https://api.anthropic.com/api/oauth/usage', { authorization: `Bearer ${t}`, 'anthropic-beta': 'oauth-2025-04-20' }]; },
+  codex: home => { const t = readJSON(path.join(home, 'auth.json'), {}).tokens;
+    return t?.access_token && ['https://chatgpt.com/backend-api/wham/usage', { authorization: `Bearer ${t.access_token}`, 'chatgpt-account-id': t.account_id ?? '' }]; },
+};
+async function pollUsage() {
+  const peers = (await devices().catch(() => [])).filter(d => !d.self && d.info);
+  await Promise.all(ACCTS.map(async a => {
+    try {
+      const [url, headers] = USAGE_API[a.family](a.home) || [];
+      const r = url && await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+      const u = r?.ok && lib.apiUsage(a.family, await r.json());
+      if (u) { accounts[a.id] = { ...u, seenAt: Date.now() }; return; } // the provider's word replaces any limit a turn guessed
+    } catch {}
+    for (const d of peers) {
+      const { utilization, resetsAt, status, limitedUntil, seenAt } = d.info.accounts?.[a.id] ?? {};
+      if (seenAt > (accounts[a.id]?.seenAt ?? 0)) accounts[a.id] = { utilization, resetsAt, status, limitedUntil, seenAt };
+    }
+  }));
+  saveAccounts();
+}
 // reset times always name their timezone: the phone reading them may be somewhere else ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
@@ -975,6 +1000,7 @@ setInterval(async () => { await loadSelf(); for (const ip of me.ips.filter(i => 
 for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip);
 await checkProviders();
 setInterval(checkProviders, 10 * 60_000).unref();
+pollUsage(); setInterval(pollUsage, 60_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) writeJSON(path.join(THREADS, `${t.id}.json`), t); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {

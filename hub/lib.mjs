@@ -134,20 +134,29 @@ export function parseClaude(line) {
 }
 
 // One line of `codex exec --json` -> events
+// A plan's usage windows (the 5-hour one first, then weekly) -> what the app shows; any full window means out until it resets.
+function planUsage(wins) {
+  wins = wins.filter(w => w?.pct != null);
+  if (!wins.length) return null;
+  const full = wins.filter(w => w.pct >= 100);
+  return { utilization: wins[0].pct / 100, resetsAt: wins[0].at, status: full.length ? 'rejected' : 'allowed',
+    limitedUntil: full.length ? Math.max(...full.map(w => w.at ?? 0)) : undefined };
+}
 // Codex's plan usage, from the newest token_count line in a session log (`codex exec --json` never reports it).
-// primary = the 5-hour window (shown like Claude's); a full weekly window also means out until it resets.
 export function codexLimits(text) {
   const lines = text.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!lines[i].includes('"rate_limits"')) continue;
     let r; try { r = JSON.parse(lines[i]).payload?.rate_limits; } catch { continue; }
     if (!r?.primary) continue;
-    const at = w => w?.resets_at ? w.resets_at * 1000 : null;
-    const full = [r.primary, r.secondary].filter(w => w?.used_percent >= 100);
-    return { utilization: r.primary.used_percent / 100, resetsAt: at(r.primary), status: full.length ? 'rejected' : 'allowed',
-      limitedUntil: full.length ? Math.max(...full.map(at)) : undefined };
+    return planUsage([r.primary, r.secondary].map(w => w && { pct: w.used_percent, at: w.resets_at ? w.resets_at * 1000 : null }));
   }
   return null;
+}
+// The provider's own usage report for an account (Claude: /api/oauth/usage, Codex: /backend-api/wham/usage)
+export function apiUsage(family, j) {
+  if (family === 'codex') { const r = j?.rate_limit; return planUsage([r?.primary_window, r?.secondary_window].map(w => w && { pct: w.used_percent, at: w.reset_at ? w.reset_at * 1000 : null })); }
+  return planUsage([j?.five_hour, j?.seven_day].map(w => w && { pct: w.utilization, at: w.resets_at ? Date.parse(w.resets_at) : null }));
 }
 export function parseCodex(line) {
   let o; try { o = JSON.parse(line); } catch { return []; }

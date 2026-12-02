@@ -150,3 +150,13 @@ test('Codex usage comes from its session log', async () => {
   assert.equal(codexLimits(line(40, 100)).limitedUntil, 9_000_000, 'a full weekly window means out until it resets');
   assert.equal(codexLimits('{"payload":{"rate_limits":null}}'), null);
 });
+
+test('apiUsage: the providers own usage reports', async () => {
+  const { apiUsage } = await import('./lib.mjs');
+  const c = apiUsage('claude', { five_hour: { utilization: 26, resets_at: '2026-12-02T11:50:00+00:00' }, seven_day: { utilization: 100, resets_at: '2026-12-08T01:00:00+00:00' } });
+  assert.deepEqual(c, { utilization: 0.26, resetsAt: Date.parse('2026-12-02T11:50:00Z'), status: 'rejected', limitedUntil: Date.parse('2026-12-08T01:00:00Z') });
+  assert.equal(apiUsage('claude', { five_hour: { utilization: 49, resets_at: null }, seven_day: null }).status, 'allowed', 'enterprise has no weekly window');
+  assert.deepEqual(apiUsage('codex', { rate_limit: { primary_window: { used_percent: 1, reset_at: 1000 }, secondary_window: { used_percent: 0, reset_at: 9000 } } }),
+    { utilization: 0.01, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined });
+  assert.equal(apiUsage('claude', { error: 'x' }), null);
+});
