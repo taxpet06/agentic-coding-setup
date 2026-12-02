@@ -1,5 +1,6 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
+import { syncClock, serverNow } from './clock.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
 // ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
@@ -62,6 +63,9 @@ async function api(path, { method = 'GET', body } = {}) {
   const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status });
+  const device = /^d\/([^/]+)\//.exec(path)?.[1];
+  if (device) syncClock(decodeURIComponent(device), j.serverNow ?? j.now ?? (Array.isArray(j) ? j[0]?.serverNow : null));
+  if (path.startsWith('devices')) for (const d of j) if (d.hub) syncClock(d.id, d.info?.now);
   return j;
 }
 const dev = id => `d/${encodeURIComponent(id)}/`;
@@ -161,7 +165,7 @@ function deviceRow(d) {
       info && d.hub ? meters(info) : null,
       d.hub && info?.runningThreads?.length ? h('div', { class: 'running-list' }, info.runningThreads.map(t =>
         h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, onclick: e => e.stopPropagation() },
-          stateBadge(t), h('span', { class: 'ri-t' }, t.title)))) : null),
+          stateBadge(t, true, d.id), h('span', { class: 'ri-t' }, t.title)))) : null),
     icon('chev', 'chev'));
 }
 
@@ -276,22 +280,26 @@ async function device(id, params) {
 }
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
 // running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
-const elapsedSince = new Map(), clockOffsets = new Map();
-const serverClock = (id, serverNow) => {
-  if (Number(serverNow)) clockOffsets.set(id, Number(serverNow) - Date.now());
-  return Date.now() + (clockOffsets.get(id) ?? 0);
-};
-const elapsed = (id, start, serverNow) => {
+const elapsedSince = new Map();
+const elapsed = (device, id, start) => {
   const reported = Number(start);
-  const since = reported || elapsedSince.get(id) || Date.now();
-  if (reported) elapsedSince.set(id, reported);
-  else elapsedSince.set(id, since);
-  const offset = serverClock(id, serverNow) - Date.now();
-  return h('span', { class: 'elapsed num', 'data-start': since, 'data-offset': offset }, gameClock(Date.now() + offset - since));
+  const key = `${device}/${id}`;
+  const since = reported || elapsedSince.get(key) || serverNow(device);
+  elapsedSince.set(key, since);
+  return h('span', { class: 'elapsed clock num', 'data-start': since, 'data-device': device, 'aria-hidden': 'true' }, gameClock(serverNow(device) - since));
 };
-const refreshElapsed = () => { for (const e of document.querySelectorAll('.elapsed[data-start]')) e.textContent = gameClock(Date.now() + Number(e.dataset.offset || 0) - Number(e.dataset.start)); };
+const refreshElapsed = () => {
+  const now = new Map();
+  for (const e of document.querySelectorAll('.elapsed[data-start]')) {
+    const device = e.dataset.device;
+    if (!now.has(device)) now.set(device, serverNow(device));
+    const text = gameClock(now.get(device) - Number(e.dataset.start));
+    if (e.textContent !== text) e.textContent = text;
+  }
+};
 setInterval(refreshElapsed, 1000);
 addEventListener('visibilitychange', refreshElapsed);
+addEventListener('pageshow', refreshElapsed);
 // desktop: the browser tab says how many are working, or waiting on you
 function tabTitle() {
   const ds = devicesCache ?? [], n = ds.reduce((k, d) => k + (d.info?.running ?? 0), 0);
@@ -308,9 +316,9 @@ const stateIcon = (k, cls = '') => k === 'run' ? h('span', { class: `spin st-ic 
 // the account, as its name with its colour dot ("● School")
 const acctTag = p => p ? h('span', { class: 'acct-tag', style: { '--c': acctColor(p) } }, acctShort(p)) : null;
 const joinDots = parts => parts.filter(Boolean).flatMap((x, i) => i ? [' · ', x] : [x]);
-function stateBadge(t, mark = true) {
+function stateBadge(t, mark = true, device) {
   if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? stateIcon('ask') : null, 'Needs you');
-  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', [' ', elapsed(t.id, t.startedAt, t.serverNow)]);
+  if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', [' ', elapsed(device, t.id, t.startedAt)]);
   return null;
 }
 // the leading mark in a list row is the state's symbol
@@ -351,7 +359,7 @@ function threadRow(id, t, inFolder = false) {
   return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
-      live ? stateBadge(t, false) : null,
+      live ? stateBadge(t, false, id) : null,
       h('div', { class: 'name' }, t.title),
       h('div', { class: 'meta num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     icon('chev', 'chev'));
@@ -598,7 +606,7 @@ const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__atta
 
 // ---------- thread ----------
 function thread(id, tid) {
-  let t = null, live = '', liveTurn = null, settingsShown = false, fallbackTurn = null, fallbackSince = 0;
+  let t = null, live = '', liveTurn = null, settingsShown = false;
   // new things ease in once; everything on screen at first paint just appears
   const seen = new Set(); let primed = false;
   const markNew = root => {
@@ -752,20 +760,17 @@ function thread(id, tid) {
     const last = t.turns.at(-1);
     const provider = last?.provider ?? t.provider;
     const running = t.status === 'running';
-    if (!running) { fallbackTurn = null; fallbackSince = 0; }
-    else if (fallbackTurn !== last?.id) { fallbackTurn = last?.id; fallbackSince = last?.startedAt ?? Date.now(); }
-    const now = serverClock(t.id, t.serverNow), startedAt = last?.startedAt ?? fallbackSince;
     const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
     const asks = pending.length;
     band.style.setProperty('--c', acctColor(provider));
     band.className = `band${asks ? ' ask' : running ? ' running' : last?.status === 'failed' ? ' failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? ' stopped' : ''}`;
-    const word = asks ? (pending.some(i => i.kind === 'question') ? 'Claude asks' : 'Needs you') : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
+    const word = asks ? 'Needs you' : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
     const kind = asks ? 'ask' : running ? 'run' : last?.status === 'failed' ? 'failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? 'stopped' : 'done';
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
-      running ? h('span', { class: 'clock num', 'aria-label': `${dur(now - startedAt)} so far` }, gameClock(now - startedAt)) : null,
+      running ? elapsed(id, t.id, last?.startedAt ?? t.startedAt) : null,
       provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
@@ -911,6 +916,7 @@ function thread(id, tid) {
   onCleanup(() => es.close());
   es.onmessage = e => {
     const ev = JSON.parse(e.data);
+    syncClock(id, ev.thread?.serverNow);
     if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
     if (!t) return;
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
@@ -921,7 +927,7 @@ function thread(id, tid) {
         if (turn.status !== 'running') live = '';
         repaintTurn(turn);
       }
-      Object.assign(t, ev.thread);
+      Object.assign(t, ev.thread, { turns: t.turns });
       paintBand();
       where.textContent = whereText();
       return;
@@ -933,10 +939,6 @@ function thread(id, tid) {
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn); }
   };
   es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
-  const tick = setInterval(() => t?.status === 'running' && paintBand(), 1000);
-  const resume = () => t?.status === 'running' && paintBand();
-  addEventListener('visibilitychange', resume);
-  onCleanup(() => { clearInterval(tick); removeEventListener('visibilitychange', resume); });
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
@@ -1140,7 +1142,7 @@ async function paintSide(fetch = true) {
           open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
             ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideThreads[d.id], (t, inFolder) => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
                 leadMark(t),
-                h('span', { class: 'b' }, stateBadge(t, false), h('span', { class: 't' }, t.title),
+                h('span', { class: 'b' }, stateBadge(t, false, d.id), h('span', { class: 't' }, t.title),
                   h('span', { class: 'm num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))), { current: at.tid })]
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));

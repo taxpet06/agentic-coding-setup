@@ -1,10 +1,29 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { syncClock, serverNow } from './public/clock.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
+
+test('thread clocks advance from receipt time, ignore cached samples, and isolate devices', t => {
+  let clientNow = now + 120_000;
+  t.mock.method(Date, 'now', () => clientNow);
+  syncClock('linux', now);
+  syncClock('windows', now + 30_000);
+  clientNow += 5_000;
+  assert.equal(serverNow('linux'), now + 5_000, 'header and list keep advancing without a fresh event');
+  syncClock('linux', now);
+  assert.equal(serverNow('linux'), now + 5_000, 'rendering a cached summary must not reset the clock');
+  assert.equal(serverNow('windows'), now + 35_000, 'a different device has its own clock');
+  clientNow += 60_000;
+  assert.equal(serverNow('linux'), now + 65_000, 'resuming a suspended tab catches up');
+  syncClock('linux', now + 65_000);
+  syncClock('linux', null);
+  syncClock('linux', NaN);
+  assert.equal(serverNow('linux'), now + 65_000);
+});
 
 test('pickProvider: order, limits, stickiness, near-limit balancing', () => {
   assert.equal(pickProvider({}, now, { installed: all }), 'personal');
