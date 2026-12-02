@@ -124,10 +124,38 @@ async function authorized(req) {
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
 let providerState = {}; // p -> { installed, loggedIn }
+// ---------- the accounts on this machine: any number ----------
+// Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
+// Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
+// when present, else Claude accounts by name, then Codex ones. Colours come from per-family palettes, so the first
+// two Claude accounts stay amber and violet and the first Codex account stays teal however many are added.
+const PALETTE = { claude: ['#eda64a', '#a995ff', '#ff7aa8', '#5fc8ff', '#b8dc4a', '#ff9f6b', '#e0a3ff'], codex: ['#43cdb6', '#7fe3a0', '#5ab0ff', '#ffd36b'] };
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+let ACCTS = [];
+function discoverAccounts() {
+  const names = fs.readdirSync(HOME, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
+  const used = d => ['.claude.json', '.credentials.json', 'projects'].some(f => fs.existsSync(path.join(HOME, d, f))); // a profile that has been used
+  const ids = [
+    ...names.filter(n => /^\.claude-[\w.-]+$/.test(n) && used(n)).map(n => n.slice('.claude-'.length)).sort(),
+    ...(names.includes('.codex') ? ['codex'] : []), ...names.filter(n => /^\.codex-[\w.-]+$/.test(n)).map(n => `codex-${n.slice('.codex-'.length)}`).sort(),
+  ];
+  let order = []; try { order = fs.readFileSync(path.join(STATE, 'accounts.order'), 'utf8').split(/\s+/).filter(Boolean); } catch {}
+  ids.sort((a, b) => ((order.indexOf(a) + 1 || 1e3) - (order.indexOf(b) + 1 || 1e3)) || (lib.familyOf(a) === lib.familyOf(b) ? 0 : lib.familyOf(a) === 'claude' ? -1 : 1));
+  const seen = { claude: 0, codex: 0 };
+  ACCTS = ids.map(id => {
+    const family = lib.familyOf(id), name = family === 'codex' ? id.slice('codex-'.length) : id;
+    const plain = family === 'codex' && id === 'codex';
+    return { id, family, label: plain ? 'Codex' : family === 'codex' ? `Codex ${cap(name)}` : `Claude ${name}`, short: plain ? 'Codex' : cap(name),
+      color: PALETTE[family][seen[family]++ % PALETTE[family].length], home: path.join(HOME, family === 'codex' ? (plain ? '.codex' : `.codex-${name}`) : `.claude-${id}`) };
+  });
+}
+const acct = p => ACCTS.find(a => a.id === p);
+const labelOf = p => acct(p)?.label ?? p;
+const accountIds = () => ACCTS.map(a => a.id);
 const saveAccounts = () => writeJSON(ACCOUNTS, accounts);
 function effectiveAccounts(now = Date.now()) {
   const out = {};
-  for (const p of lib.PROVIDERS) {
+  for (const p of accountIds()) {
     const a = { ...(accounts[p] ?? {}) };
     if (a.resetsAt && a.resetsAt < now) a.utilization = 0; // window rolled over since we last saw it
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
@@ -135,21 +163,29 @@ function effectiveAccounts(now = Date.now()) {
   }
   return out;
 }
-const ready = () => lib.PROVIDERS.filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
+const ready = () => accountIds().filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
 async function checkProviders() {
-  const claude = command('claude');
-  for (const p of ['personal', 'school']) {
-    const dir = path.join(HOME, `.claude-${p}`);
-    let installed = !!claude && fs.existsSync(dir), loggedIn = false;
-    if (installed) {
-      try { loggedIn = !!JSON.parse((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout).loggedIn; } catch {}
+  discoverAccounts();
+  const claude = command('claude'), codex = command('codex');
+  const state = {};
+  await Promise.all(ACCTS.map(async a => {
+    let loggedIn = false;
+    if (a.family === 'claude' && claude) {
+      try { loggedIn = !!JSON.parse((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout).loggedIn; } catch {}
     }
-    providerState[p] = { installed, loggedIn };
-  }
-  const codex = command('codex');
-  let loggedIn = false;
-  if (codex) { try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {} }
-  providerState.codex = { installed: !!codex, loggedIn };
+    if (a.family === 'codex' && codex) {
+      try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {}
+    }
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn };
+  }));
+  providerState = state;
+}
+// Codex's own model list (visible ones, in its order), for the model picker when a Codex account is chosen
+function codexModels() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(acct('codex')?.home ?? path.join(HOME, '.codex'), 'models_cache.json'), 'utf8')).models
+      .filter(m => m.visibility !== 'hide').sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99)).map(m => ({ id: m.slug, label: m.display_name ?? m.slug }));
+  } catch { return []; }
 }
 function noteUsage(p, ev) {
   const a = (accounts[p] ??= {});
@@ -164,7 +200,6 @@ function markLimited(p, until) {
   a.limitedUntil = until; a.status = 'rejected'; a.seenAt = Date.now();
   saveAccounts();
 }
-const LABEL = { personal: 'Claude personal', school: 'Claude school', codex: 'Codex' };
 // reset times always name their timezone: the phone reading them may be somewhere else ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
@@ -190,18 +225,10 @@ function saveThread(t, now = false) {
 const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
-  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length,
-    ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt, activity: activityOf(last) } : {}) };
+    ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-// what a running turn is doing right now, for glanceable lists: its latest visible step ({ name, text }), or null while it thinks
-const QUIET_TOOLS = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']);
-function activityOf(turn) {
-  const it = [...(turn.items ?? [])].reverse().find(i => i.kind === 'tool' && !QUIET_TOOLS.has(i.name));
-  if (!it) return null;
-  const text = it.view?.desc || (it.view?.path ? path.basename(it.view.path) : it.detail) || '';
-  return { name: it.name, text: text.slice(0, 120), done: it.output != null };
-}
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -241,7 +268,7 @@ function claudeResume(t, profile, cwd) {
 }
 
 function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
-  const isClaude = lib.CLAUDE.has(p);
+  const isClaude = lib.familyOf(p) === 'claude';
   let cmd, args, env = process.env, shell = false;
   if (isClaude) {
     // what claude-personal / claude-school do: link the shared config into the profile, then run claude in it
@@ -263,11 +290,13 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const c = command('codex');
     if (!c) return Promise.resolve({ ok: false, limited: false, text: 'codex is not installed on this machine.' });
     cmd = c.cmd; shell = c.shell;
+    env = { ...process.env, CODEX_HOME: acct(p)?.home ?? path.join(HOME, '.codex') }; // each Codex account is its own CODEX_HOME
     const cfg = ['-c', `sandbox_mode="${lib.codexSandbox(t.mode || PERMISSION_MODE)}"`, '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=true'];
     if (t.effort) cfg.push('-c', `model_reasoning_effort="${t.effort}"`);
+    if (t.codexModel) cfg.push('-c', `model=${JSON.stringify(t.codexModel)}`);
     // the hub's attach_file tool, as a Codex MCP server (TOML values; JSON strings and arrays are valid TOML)
-    const env = Object.entries(hubEnv(t, turn, 'attach_file')).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(',');
-    cfg.push('-c', `mcp_servers.hub.command=${JSON.stringify(process.execPath)}`, '-c', `mcp_servers.hub.args=${JSON.stringify([MCP])}`, '-c', `mcp_servers.hub.env={${env}}`,
+    const tomlEnv = Object.entries(hubEnv(t, turn, 'attach_file')).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(',');
+    cfg.push('-c', `mcp_servers.hub.command=${JSON.stringify(process.execPath)}`, '-c', `mcp_servers.hub.args=${JSON.stringify([MCP])}`, '-c', `mcp_servers.hub.env={${tomlEnv}}`,
       '-c', 'mcp_servers.hub.default_tools_approval_mode="approve"'); // with approval_policy=never Codex refuses MCP tools that aren't pre-approved
     if (cwd === HUB_DIR) cfg.push('-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(HOME)}]`);
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
@@ -285,7 +314,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
           sessionId = ev.id;
           if (isClaude) t.sessions.claude = { id: ev.id, profile: p, seen: t.sessions.claude?.seen ?? 0 };
           if (isClaude && Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
-          else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.seen ?? 0 };
+          else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
           saveThread(t);
         } else if (ev.kind === 'text') addItem(t, turn, { kind: 'text', text: ev.text });
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
@@ -315,12 +344,12 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
 
 function seamReason(prev, next, prevLimited, forced) {
   const a = effectiveAccounts()[prev] ?? {};
-  if (prevLimited) return `${LABEL[prev]} hit its limit${a.limitedUntil ? ` · back ${clock(a.limitedUntil)}` : ''}`;
+  if (prevLimited) return `${labelOf(prev)} hit its limit${a.limitedUntil ? ` · back ${clock(a.limitedUntil)}` : ''}`;
   if (forced) return 'picked by you';
-  if (a.limitedUntil) return `${LABEL[prev]} is out until ${clock(a.limitedUntil)}`;
-  if ((a.utilization ?? 0) >= 0.9) return `${LABEL[prev]} at ${Math.round(a.utilization * 100)}% of its 5-hour window`;
-  if (prev === 'codex' && lib.CLAUDE.has(next)) return 'Claude has room again';
-  return `${LABEL[next]} has more room`;
+  if (a.limitedUntil) return `${labelOf(prev)} is out until ${clock(a.limitedUntil)}`;
+  if ((a.utilization ?? 0) >= 0.9) return `${labelOf(prev)} at ${Math.round(a.utilization * 100)}% of its 5-hour window`;
+  if (lib.familyOf(prev) === 'codex' && lib.familyOf(next) === 'claude') return 'Claude has room again';
+  return `${labelOf(next)} has more room`;
 }
 
 async function runTurn(t, turn, force) {
@@ -341,7 +370,7 @@ async function runTurn(t, turn, force) {
   for (;;) {
     const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready(), exclude: tried, prefer: t.provider, force: tried.length ? undefined : force });
     if (!p) {
-      const backs = lib.PROVIDERS.map(x => effectiveAccounts()[x]?.limitedUntil).filter(Boolean);
+      const backs = accountIds().map(x => effectiveAccounts()[x]?.limitedUntil).filter(Boolean);
       turn.status = 'failed';
       addItem(t, turn, { kind: 'note', tone: 'error', text: ready().length
         ? `Every account is out right now.${backs.length ? ` First one back at ${clock(Math.min(...backs))}.` : ''}`
@@ -352,8 +381,9 @@ async function runTurn(t, turn, force) {
       until: effectiveAccounts()[t.provider]?.limitedUntil ?? undefined }); // the app counts down to it
     turn.provider = p; t.provider = p; setTurn(t, turn);
 
-    const family = lib.CLAUDE.has(p) ? 'claude' : 'codex';
-    let resumeId = family === 'claude' ? claudeResume(t, p, cwd) : t.sessions.codex?.id ?? null;
+    const family = lib.familyOf(p);
+    // a Codex session lives in its account's CODEX_HOME: another Codex account starts fresh with the transcript
+    let resumeId = family === 'claude' ? claudeResume(t, p, cwd) : (t.sessions.codex?.account ?? 'codex') === p ? t.sessions.codex?.id ?? null : null;
     const seen = resumeId ? t.sessions[family]?.seen ?? 0 : 0;
     // work this turn already did on an account that ran out, so the next one doesn't start over
     const partial = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
@@ -390,7 +420,7 @@ async function runTurn(t, turn, force) {
 // model/effort/mode stick to the thread until changed; '' means the default
 function parseSettings(p) {
   const out = {};
-  for (const [k, ok] of [['model', lib.MODELS], ['effort', lib.EFFORTS], ['mode', lib.MODES], ['routing', lib.ROUTING]]) {
+  for (const [k, ok] of [['model', lib.MODELS], ['codexModel', codexModels().map(m => m.id)], ['effort', lib.EFFORTS], ['mode', lib.MODES], ['routing', lib.ROUTING]]) {
     if (p[k] === undefined) continue;
     if (p[k] !== '' && !ok.includes(p[k])) throw new HttpError(400, `Unknown ${k} ${p[k]}`);
     out[k] = p[k] || null;
@@ -401,7 +431,7 @@ function parseSettings(p) {
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
 function enqueue(t, p, { front = false, images, files } = {}) {
-  if (p.provider && !lib.PROVIDERS.includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
+  if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
   const settings = parseSettings(p);
@@ -449,7 +479,7 @@ function drain(t) {
 function startTurn(t, text, force, images = [], files = []) {
   if (running.has(t.id)) throw new HttpError(409, 'This thread is still working. Stop it first, or wait.');
   if (!text?.trim()) throw new HttpError(400, 'Message is empty.');
-  if (force && !lib.PROVIDERS.includes(force)) throw new HttpError(400, `Unknown account ${force}`);
+  if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
   t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}) });
   if (t.auto && !t.project) {
@@ -457,7 +487,7 @@ function startTurn(t, text, force, images = [], files = []) {
     if (m) t.project = { name: m.name, path: m.path };
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now,
-    model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null };
+    model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null };
   t.turns.push(turn);
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
@@ -487,7 +517,7 @@ function startTurn(t, text, force, images = [], files = []) {
       const proj = (t.project?.name ?? 'hub').split('/').pop();
       const verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length)) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${LABEL[turn.provider]})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      if (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length)) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
       try { drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
     }
   })();
@@ -605,6 +635,7 @@ async function remoteControl() { // `hub serve`: a tmux session on Linux/macOS, 
 }
 async function info() {
   return { id: me.id, dns: me.dns, os: me.os, version: VERSION, hubDir: HUB_DIR, accounts: effectiveAccounts(), ready: ready(),
+    providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })), codexModels: codexModels(),
     next: lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready() }),
     live: [...new Set([...running.keys()].map(id => threads.get(id)?.provider).filter(Boolean))], // accounts running a turn right now
     running: running.size, threads: threads.size,
@@ -648,7 +679,7 @@ async function local(req, res, parts) {
   if (a === 'projects' && m === 'GET') return json(res, 200, projects());
   if (a === 'scan' && m === 'POST') { await run(process.execPath, [HUB_CLI, 'scan'], { timeout: 120_000 }).catch(() => {}); return json(res, 200, projects()); }
   if (a === 'accounts' && b && c === 'reset' && m === 'POST') {
-    if (!lib.PROVIDERS.includes(b)) throw new HttpError(404, 'No such account');
+    if (!accountIds().includes(b)) throw new HttpError(404, 'No such account');
     delete accounts[b]?.limitedUntil; if (accounts[b]) accounts[b].status = 'allowed'; saveAccounts();
     return json(res, 200, effectiveAccounts());
   }

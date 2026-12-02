@@ -7,7 +7,7 @@ In practice, this gives you one coding entry point:
 - shared Claude/Codex rules, skills, hooks, MCP configuration, and project context;
 - project discovery by name, without typing a local path;
 - Graphify code graphs that agents can query before searching source files;
-- Claude personal → Claude school → Codex account fallback with transcript handoff;
+- multiple configured Claude accounts → Codex fallback with transcript handoff;
 - a phone PWA for starting, following, approving, and steering work;
 - guarded pull/commit/push automation after agent turns.
 
@@ -18,8 +18,8 @@ This is a personal setup repository. It contains configuration and skills, not c
 On a new machine:
 
 ```bash
-git clone <repository-url> ~/agentic-coding-setup
-cd ~/agentic-coding-setup
+git clone <repository-url> ~/coding-setup
+cd ~/coding-setup
 ./bootstrap.sh
 ```
 
@@ -28,8 +28,8 @@ cd ~/agentic-coding-setup
 It does not perform interactive logins. After it finishes, log in as needed:
 
 ```bash
-claude-personal
-claude-school
+<claude-launcher-a>
+<claude-launcher-b>
 codex login
 gh auth login                 # needed for private GitHub project creation/push
 tailscale_up                  # Unix; Windows uses the Tailscale tray app
@@ -43,7 +43,7 @@ From a terminal:
 
 ```bash
 hub scan                 # index Git repositories under $HOME
-hub find battlefield     # search the index by any path fragment
+hub find my-project      # search the index by any path fragment
 hub scan --graph         # build or refresh Graphify graphs too
 hub app                  # start the phone-facing Hub app
 hub serve                # start Claude Code Remote Control
@@ -53,7 +53,7 @@ hub selftest             # test app logic and guarded Git syncing
 For phone use, enable HTTPS certificates in Tailscale DNS once, run `tailscale_up` and `hub app`, then open the HTTPS address it prints in Safari and choose **Add to Home Screen**. In Hub, start a thread and write something like:
 
 ```text
-fix the camera jitter in battlefield
+fix the camera jitter in my-project
 ```
 
 Hub matches the project name against `~/.claude/hub/projects.tsv`, runs on the selected machine, streams the work, and notifies you when the turn finishes. A thread can be pinned to a project or machine, or left in Auto mode. Account fallback keeps the same conversation moving when a Claude account reaches its limit.
@@ -82,7 +82,7 @@ The app is a PWA served by each machine's Hub agent. Tailscale supplies identity
 
 ## Git synchronization and safety
 
-Global hooks pull repositories at session start, remember repositories touched by edits, and attempt a guarded sync after each turn. The sync only pushes origins allowed by `HUB_PUSH_ONLY` (default: `github.com/taxpet06/`), refuses `.env*`, keys, certificates, credentials, and SQLite databases, uses fast-forward-only pulls and `pull --rebase --autostash`, never force-pushes, serializes concurrent syncs, and records failures in `~/.claude/hub/failed` with optional ntfy notifications.
+Global hooks pull repositories at session start, remember repositories touched by edits, and attempt a guarded sync after each turn. The sync only pushes origins allowed by `HUB_PUSH_ONLY` (set this to your own GitHub organization or account; the private default is intentionally omitted here), refuses `.env*`, keys, certificates, credentials, and SQLite databases, uses fast-forward-only pulls and `pull --rebase --autostash`, never force-pushes, serializes concurrent syncs, and records failures in `~/.claude/hub/failed` with optional ntfy notifications.
 
 Use `hub pull` or `hub push <repo>...` for explicit recovery. Do not manually pull, commit, or push a project from a Hub agent session; the hooks are responsible for that lifecycle.
 
