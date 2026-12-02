@@ -21,6 +21,13 @@ test('pickProvider: order, limits, stickiness, near-limit balancing', () => {
   assert.equal(pickProvider({}, now, { installed: all, force: 'codex' }), 'codex');
   assert.equal(pickProvider({}, now, { installed: all, prefer: 'codex' }), 'personal', 'Codex is a last resort: go back to Claude when it has room');
   assert.equal(pickProvider({ codex: { limitedUntil: now + 1 } }, now, { installed: all, force: 'codex' }), 'personal', 'forced but limited falls back');
+  // any number of accounts: six, in the machine's order
+  const six = ['personal', 'school', 'work', 'codex', 'codex-work', 'codex-lab'];
+  const out = p => ({ limitedUntil: now + 1, utilization: 1 });
+  assert.equal(pickProvider({ personal: out(), school: out() }, now, { installed: six }), 'work', 'a third Claude account is next in line');
+  assert.equal(pickProvider({ personal: out(), school: out(), work: out(), codex: out() }, now, { installed: six }), 'codex-work', 'then the Codex accounts, in order');
+  assert.equal(pickProvider({}, now, { installed: ['codex-lab'] }), 'codex-lab', 'a machine with only Codex');
+  assert.equal(pickProvider({}, now, { installed: [] }), null, 'no accounts at all');
 });
 
 const P = [

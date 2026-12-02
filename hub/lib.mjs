@@ -1,8 +1,9 @@
 // Pure decisions for the hub agent: which account runs a turn, which project a sentence means,
 // and how each CLI's event stream maps onto one shape. No I/O here; hub/test.mjs covers it.
 
-export const PROVIDERS = ['personal', 'school', 'codex'];
-export const CLAUDE = new Set(['personal', 'school']);
+// Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
+// ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
+export const familyOf = id => (id === 'codex' || String(id).startsWith('codex-') ? 'codex' : 'claude');
 // Claude model ids for --model ('' = the account's settings.json default). Codex keeps its config.toml model.
 export const MODELS = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // same levels for claude --effort and codex model_reasoning_effort
@@ -15,15 +16,17 @@ export const ROUTING = ['auto', 'manual'];
 export const codexSandbox = mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
 const NEAR = 0.9; // 5-hour window utilization where an account starts yielding to one with more room
 
-// accounts: { personal: { limitedUntil, utilization }, ... }  (ms epoch, 0..1)
-export function pickProvider(accounts, now, { installed = PROVIDERS, exclude = [], prefer, force } = {}) {
+// accounts: { personal: { limitedUntil, utilization }, ... }  (ms epoch, 0..1). `installed` is the machine's accounts
+// in priority order. Claude accounts are tried in that order (yielding early near the end of a window); Codex accounts
+// only once every Claude account is out.
+export function pickProvider(accounts, now, { installed = [], exclude = [], prefer, force } = {}) {
   const ok = p => installed.includes(p) && !exclude.includes(p) && !((accounts[p]?.limitedUntil ?? 0) > now);
   const util = p => accounts[p]?.utilization ?? 0;
   if (force && ok(force)) return force;
-  if (prefer && CLAUDE.has(prefer) && ok(prefer) && util(prefer) < NEAR) return prefer; // stay put: no session copy, no handoff
-  const claude = PROVIDERS.filter(p => CLAUDE.has(p) && ok(p));
+  if (prefer && familyOf(prefer) === 'claude' && ok(prefer) && util(prefer) < NEAR) return prefer; // stay put: no session copy, no handoff
+  const claude = installed.filter(p => familyOf(p) === 'claude' && ok(p));
   if (claude.length) return claude.find(p => util(p) < NEAR) ?? claude.reduce((a, b) => (util(b) < util(a) ? b : a));
-  return ok('codex') ? 'codex' : null; // Codex only once both Claude accounts are out
+  return installed.find(p => familyOf(p) === 'codex' && ok(p)) ?? null; // Codex is the last resort
 }
 
 // Words that appear in requests but never name a project.
