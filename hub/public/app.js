@@ -106,6 +106,11 @@ function bar({ back, mid, end = [], always = false }) {
     h('div', { class: 'end' }, end));
   const onScroll = () => b.classList.toggle('scrolled', scrollY > 24);
   addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
+  const ro = new ResizeObserver(() => {
+    b.parentElement?.style.setProperty('--bar-h', `${b.offsetHeight}px`);
+    b.style.setProperty('--bar-side', `${Math.max(b.firstElementChild.scrollWidth, b.lastElementChild.scrollWidth)}px`);
+  });
+  ro.observe(b); onCleanup(() => ro.disconnect());
   return b;
 }
 const navIcon = (name, label, onclick, attrs = {}) => h('button', { class: 'navbtn', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
@@ -257,7 +262,7 @@ async function device(id, params) {
     } else {
       content.replaceChildren(accountsPanel(id, info, next => { info = next; paint(); }),
         h('p', { class: 'hint', style: { 'margin-top': '14px' } },
-          'New turns use Claude personal, then Claude school, then Codex. An account near the end of its 5-hour window hands over early, and the conversation carries across.'),
+          'Auto account follows this machine’s account order. An account near the end of its usage window hands over early, and the conversation carries across.'),
         ...(info.remoteControl ? [h('p', { class: 'hint', style: { 'margin-top': '10px' } }, 'Remote Control is running too: Claude app → Code → hub, for interactive approvals.')] : [])); // (replaceChildren would print a null)
     }
   }
@@ -265,8 +270,9 @@ async function device(id, params) {
     try {
       const [i, t] = await Promise.all([api(`${dev(id)}info`), api(`${dev(id)}threads`)]);
       info = i; threads = t; noteInfo(id, i);
+      plus.disabled = false;
       if (!projects) projects = await api(`${dev(id)}projects`);
-      paint();
+      if (tab !== 'projects' || !content.querySelector('input[type="search"]')) paint();
     } catch (e) {
       const d = devicesCache?.find(x => x.id === id);
       content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline. Its threads come back when it does.` : e.message));
@@ -353,8 +359,6 @@ function folder(key, list, row, current) {
   return d;
 }
 function threadRow(id, t, inFolder = false) {
-  const st = t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'bad' : '';
-  const stWord = t.waiting ? 'needs you' : t.status === 'running' ? 'working' : { failed: 'failed', stopped: 'stopped', interrupted: 'interrupted' }[t.lastStatus] ?? '';
   const live = t.waiting || t.status === 'running';
   return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
@@ -621,7 +625,8 @@ function thread(id, tid) {
   const turnsEl = h('div', { class: 'turns' });
   const bandWhat = h('div', { class: 'what num' }, 'Loading…');
   const band = h('div', { class: 'band', role: 'status' }, bandWhat);
-  const titleEl = h('span', { class: 't1' }, ''), where = h('span', { class: 't2' }, '');
+  const connection = h('p', { class: 'connection', role: 'status', hidden: true }, 'Reconnecting… updates may be delayed.');
+  const titleEl = h('h1', { class: 't1' }, ''), where = h('span', { class: 't2' }, '');
   const stopTurn = async () => { stop.disabled = true; try { await api(`${dev(id)}threads/${tid}/stop`, { method: 'POST' }); } catch (e) { toast(e.message); stop.disabled = false; } };
   const archive = navIcon('archive', 'Archive thread', async () => {
     try { await api(`${dev(id)}threads/${tid}`, { method: 'DELETE' }); location.hash = `#/d/${encodeURIComponent(id)}`; } catch (e) { toast(e.message); }
@@ -686,7 +691,7 @@ function thread(id, tid) {
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
-  const form = h('form', { class: 'composer', onsubmit: async e => {
+  const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: async e => {
     e.preventDefault();
     if (busy) return;
     const text = input.value.trim();
@@ -705,7 +710,7 @@ function thread(id, tid) {
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
-  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=threads`, label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, turnsEl), jump, form);
+  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=threads`, label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
   let follow = true, autoScroll = false, stickFrame = 0;
   const onScroll = () => {
     const bottom = nearBottom();
@@ -775,6 +780,11 @@ function thread(id, tid) {
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
+    const row = sideThreads[id]?.find(x => x.id === tid);
+    if (row) {
+      Object.assign(row, { status: t.status, provider, startedAt: last?.startedAt, lastStatus: last?.status, waiting: asks, updatedAt: t.updatedAt });
+      paintSide(false);
+    }
   }
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
@@ -917,6 +927,7 @@ function thread(id, tid) {
   es.onmessage = e => {
     const ev = JSON.parse(e.data);
     syncClock(id, ev.thread?.serverNow);
+    connection.hidden = true;
     if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
     if (!t) return;
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
@@ -937,8 +948,10 @@ function thread(id, tid) {
     if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn); }
+    if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
-  es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
+  es.onopen = () => { connection.hidden = true; };
+  es.onerror = () => { connection.hidden = false; if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
@@ -970,7 +983,7 @@ function browse(id, params, mode) {
   const github = h('input', { type: 'checkbox', checked: true });
   const ghRow = h('label', { class: 'check' }, github, 'Private GitHub repo');
   const start = h('button', { class: 'btn', type: 'button', onclick: () => setup() }, 'Start project here');
-  const bar2 = files ? null : h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
+  const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
   mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
     h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
@@ -1146,6 +1159,7 @@ async function paintSide(fetch = true) {
                   h('span', { class: 'm num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))), { current: at.tid })]
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
+    refreshElapsed();
   } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
 wide.addEventListener('change', () => paintSide());

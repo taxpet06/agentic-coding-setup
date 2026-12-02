@@ -14,7 +14,7 @@ colors:
   seam-strong: "rgba(255, 255, 255, 0.13)"
   text: "#f2f2f3"
   text-secondary: "#a3a3a9"
-  text-tertiary: "#7d7d84"
+  text-tertiary: "#8e8e95"
   accent: "#f2f2f3"
   on-accent: "#0b0b0c"
   account-personal: "#eda64a"
