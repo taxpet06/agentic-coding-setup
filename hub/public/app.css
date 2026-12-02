@@ -748,3 +748,11 @@ svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
 .band.running .what b { color: var(--c, var(--live)); }
 .band.quiet .what, .band.quiet .band-meta, .band.quiet .clock { color: var(--text-3); }
 .band.quiet .acct-tag::before { opacity: 0.55; }
+
+/* Reduced motion removes decoration, not the live status signals people use to tell whether work is active. */
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: turn 800ms linear infinite !important; }
+  .dot.run { animation: breathe-run 1.6s ease-in-out infinite !important; }
+  .dot.ask { animation: breathe 1.2s ease-in-out infinite !important; }
+  .prose.live::after, .note.live::after, .skel { animation: breathe 1.6s ease-in-out infinite !important; }
+}
