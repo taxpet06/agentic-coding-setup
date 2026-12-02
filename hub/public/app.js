@@ -750,15 +750,15 @@ function thread(id, tid) {
   function paintBand() {
     if (!t) return;
     const last = t.turns.at(-1);
+    const provider = last?.provider ?? t.provider;
     const running = t.status === 'running';
     if (!running) { fallbackTurn = null; fallbackSince = 0; }
     else if (fallbackTurn !== last?.id) { fallbackTurn = last?.id; fallbackSince = last?.startedAt ?? Date.now(); }
     const now = serverClock(t.id, t.serverNow), startedAt = last?.startedAt ?? fallbackSince;
     const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
     const asks = pending.length;
-    band.style.setProperty('--c', acctColor(last?.provider));
+    band.style.setProperty('--c', acctColor(provider));
     band.className = `band${asks ? ' ask' : running ? ' running' : last?.status === 'failed' ? ' failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? ' stopped' : ''}`;
-    const who = last?.provider ? acctShort(last.provider) : running ? 'picking an account' : '';
     const word = asks ? (pending.some(i => i.kind === 'question') ? 'Claude asks' : 'Needs you') : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
@@ -766,7 +766,7 @@ function thread(id, tid) {
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
       running ? h('span', { class: 'clock num', 'aria-label': `${dur(now - startedAt)} so far` }, gameClock(now - startedAt)) : null,
-      last?.provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(last?.provider), time])) : null,
+      provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
@@ -914,12 +914,23 @@ function thread(id, tid) {
     if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
     if (!t) return;
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
+    if (ev.type === 'turn') {
+      const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
+      if (turn) {
+        Object.assign(turn, ev.turn, { items: turn.items });
+        if (turn.status !== 'running') live = '';
+        repaintTurn(turn);
+      }
+      Object.assign(t, ev.thread);
+      paintBand();
+      where.textContent = whereText();
+      return;
+    }
     const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
     if (!turn) return;
     if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn); }
-    else if (ev.type === 'turn') { Object.assign(turn, ev.turn, { items: turn.items }); Object.assign(t, ev.thread); if (turn.status !== 'running') live = ''; repaintTurn(turn); paintBand(); where.textContent = whereText(); }
   };
   es.onerror = () => { if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
   const tick = setInterval(() => t?.status === 'running' && paintBand(), 1000);
