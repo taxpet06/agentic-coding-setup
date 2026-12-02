@@ -386,7 +386,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after { transition: none !important; }
 }
 @media (hover: hover) {
   a.row:hover, button.row:hover, .step > summary:hover, .attach:hover, details.changes > summary:hover, .act:hover, .qb:hover, .composer .opts > summary:hover { background: var(--press); }
@@ -679,7 +679,6 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 /* sidebar */
 .side-t .st-badge { font-size: 12px; margin-bottom: 1px; }
 /* the open thread: the band is unmistakable while it works */
-@media (prefers-reduced-motion: reduce) { .st-badge .spin, .band .what > .spin { animation: none; border-top-color: currentColor; } }
 .spin.lead { width: 12px; height: 12px; border-width: 2px; flex: none; }
 .row > .spin.lead { margin: 0 -1px; }
 .row.top > .spin.lead, .side-t > .spin.lead { margin-top: 5px; }
@@ -748,11 +747,3 @@ svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
 .band.running .what b { color: var(--c, var(--live)); }
 .band.quiet .what, .band.quiet .band-meta, .band.quiet .clock { color: var(--text-3); }
 .band.quiet .acct-tag::before { opacity: 0.55; }
-
-/* Reduced motion removes decoration, not the live status signals people use to tell whether work is active. */
-@media (prefers-reduced-motion: reduce) {
-  .spin { animation: turn 800ms linear infinite !important; }
-  .dot.run { animation: breathe-run 1.6s ease-in-out infinite !important; }
-  .dot.ask { animation: breathe 1.2s ease-in-out infinite !important; }
-  .prose.live::after, .note.live::after, .skel { animation: breathe 1.6s ease-in-out infinite !important; }
-}
