@@ -170,11 +170,6 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
   background: color-mix(in srgb, var(--bg) 97%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--seam);
 }
-.band .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.band .what b { color: var(--text); font-weight: 600; }
-.band.running .what b { color: var(--run); }
-.band.failed .what b { color: var(--bad); }
-.band.ask .what b { color: var(--warn); }
 
 .msg-user-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin: 18px 0 10px; }
 .msg-user { max-width: 86%; width: fit-content; background: var(--user); padding: 10px 14px; border-radius: 18px 18px 6px 18px;
@@ -400,13 +395,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 
 /* ---------- feel ---------- */
 /* the working seam: while an agent runs, the band's hairline carries a moving pulse of the run colour */
-.band { overflow: hidden; }
-.band.running::after, .band.ask::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--run) 50%, transparent) no-repeat; background-size: 40% 100%;
-  animation: sweep 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
-.band.ask::after { background-image: linear-gradient(90deg, transparent, var(--warn) 50%, transparent); animation-duration: 2.4s; }
 @keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
-.band.ask .what b { animation: breathe 1.6s ease-in-out infinite; }
 .screen.thread { padding-top: calc(var(--top) + 8px); }
 .screen.thread .band { margin-top: 0; }
 
@@ -455,7 +444,6 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .hint.foot { margin-top: 24px; }
 .new .opts { margin-top: -4px; }
 .new .attach { margin-left: -6px; }
-@media (prefers-reduced-motion: reduce) { .band.running::after, .band.ask::after { animation: none; background-position: 50% 0; } }
 .opt .ol b { font-size: 15px; font-weight: 600; }
 .qq-set.multi .opt .mark { border-radius: 5px; }
 
@@ -494,8 +482,6 @@ body.wide .msg-user { max-width: 72%; }
 body.wide .screen.thread .bar a.navbtn[aria-label^="Back"] { visibility: hidden; }
 body.wide .screen.thread { max-width: none; }
 body.wide .screen.thread .turns { max-width: 760px; margin: 0 auto; }
-body.wide .screen.thread .band { justify-content: center; }
-body.wide .screen.thread .band .what { flex: 0 1 760px; }
 /* with a mouse, message actions wait for hover instead of sitting under every message */
 @media (hover: hover) and (pointer: fine) {
   .turn > .acts, .msg-user-wrap .acts { display: flex; opacity: 0; transition: opacity 160ms var(--ease); }
@@ -625,15 +611,6 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 #side .cell .score { font-size: 15px; }
 
 /* thread band: state word, elapsed time, queue count; plain text, coloured by state */
-.band { background: color-mix(in srgb, var(--bg) 92%, transparent); }
-.band .what { display: flex; align-items: center; gap: 0; }
-.band .what b { font-weight: 600; margin-right: 2px; }
-.band .clock { flex: none; font-size: 13px; color: var(--text-2); margin: 0 2px 0 8px; }
-.band.running .what b { color: var(--live); }
-.band.ask .what b { color: var(--warn); }
-.band.failed .what b { color: var(--bad); }
-.band.stopped .what b { color: var(--text-2); }
-.band .deck { flex: none; margin-left: 10px; font-size: 13px; color: var(--text-2); }
 
 /* the reading column keeps a fixed measure, whatever the screen */
 .prose > p, .prose > ul, .prose > ol, .prose > blockquote, .prose > h1, .prose > h2, .prose > h3, .prose > h4 { max-width: 68ch; }
@@ -705,25 +682,18 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .side-t.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .side-t .st-badge { font-size: 12px; margin-bottom: 1px; }
 /* the open thread: the band is unmistakable while it works */
-.band.running { background: color-mix(in srgb, var(--live) 12%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--live) 35%, transparent); }
-.band.ask { background: color-mix(in srgb, var(--warn) 10%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--warn) 35%, transparent); }
-.band .what > .spin { flex: none; width: 14px; height: 14px; margin-right: 8px; }
-.band .band-doing { min-width: 0; margin-left: 8px; color: var(--text); opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .st-badge .spin, .band .what > .spin { animation: none; border-top-color: currentColor; } }
 .spin.lead { width: 12px; height: 12px; border-width: 2px; flex: none; }
 .row > .spin.lead { margin: 0 -1px; }
 .row.top > .spin.lead, .side-t > .spin.lead { margin-top: 5px; }
-.band .band-meta { flex: none; margin-left: 8px; color: var(--text-2); }
-.band .band-meta::before { content: "· "; }
 
 /* working takes the colour of the account doing the work (--c is set per row, chip, band) */
 .is-run, .band.running, .run-item { --run: var(--c, var(--live)); }
-.st-badge.run, .band.running .what b { color: var(--c, var(--live)); }
+.st-badge.run { color: var(--c, var(--live)); }
 .row.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
 .run-item { background: color-mix(in srgb, var(--c, var(--live)) 11%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--live)) 30%, transparent); }
 .run-item:active { background: color-mix(in srgb, var(--c, var(--live)) 17%, transparent); }
 .side-t.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
-.band.running { background: color-mix(in srgb, var(--c, var(--live)) 13%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--c, var(--live)) 38%, transparent); }
 .turn { --run: var(--c, var(--live)); }
 
 /* ---------- thread lists: sort toggle and project folders ---------- */
@@ -758,3 +728,22 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .side-t.on.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
 .side-t.on.is-ask { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .side-t.on .t { font-weight: 650; }
+
+/* ---------- the open thread's status: one centred pill under the title ----------
+   working: the account's colour, a spinner and the live clock; needs you: yellow; failed: red; done/stopped: quiet */
+.band { justify-content: center; padding-top: 7px; padding-bottom: 7px; }
+.band .what { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 5px 14px; border-radius: 999px;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); color: var(--text-2); font-size: 13.5px; white-space: nowrap; }
+.band .what b { font-weight: 650; color: var(--text); }
+.band .what > .spin { flex: none; width: 13px; height: 13px; margin: 0; }
+.band .clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+.band .band-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.band .what > * + .band-meta::before, .band .what > .clock + .band-meta::before { content: "· "; color: var(--text-3); }
+.band .deck { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--text-2); font-size: 12.5px; }
+.band.running .what { background: color-mix(in srgb, var(--c, var(--live)) 16%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--live)) 45%, transparent); }
+.band.running .what b, .band.running .clock { color: var(--c, var(--live)); }
+.band.ask .what { background: color-mix(in srgb, var(--warn) 14%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
+.band.ask .what b { color: var(--warn); }
+.band.failed .what { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 55%, transparent); }
+.band.failed .what b { color: var(--bad); }
+.band.stopped .what b { color: var(--text-2); }
