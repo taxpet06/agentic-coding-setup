@@ -606,7 +606,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .msg-user { background: var(--user); }
 
 /* accounts: three quiet meters, one per account; the one running now gets the live dot */
-.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 12px 10px; margin-top: 14px; } /* any number of accounts: as many columns as fit, then wrap */
 .cell { min-width: 0; display: grid; gap: 3px; align-content: start; }
 .cell .k { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .cell .k::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
@@ -616,7 +616,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .cell .bar-t { height: 3px; border-radius: 2px; background: var(--panel-2); overflow: hidden; margin-top: 2px; }
 .cell .bar-t i { display: block; height: 100%; width: var(--w, 0%); background: var(--c); border-radius: inherit; }
 .cell .v { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cell .poss { order: 2; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.cell .poss { order: 2; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 .cell.live .k { color: var(--text); }
 .cell.next .v { color: var(--text-2); }
 .cell.out .score { color: var(--bad); }
@@ -643,7 +643,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .machine .name { display: flex; align-items: center; gap: 8px; }
 .machine .name .tag { margin-left: 0; }
 .machine .count { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--text-3); }
-.machine .count.on { color: var(--live); }
+.machine .count.on { color: var(--text); }
 .machine .meta { color: var(--text-2); }
 /* a running dot never fades out of sight */
 .dot.run { animation: breathe-run 1.6s ease-in-out infinite; }
@@ -718,3 +718,13 @@ body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, se
 .row.top > .spin.lead, .side-t > .spin.lead { margin-top: 5px; }
 .band .band-meta { flex: none; margin-left: 8px; color: var(--text-2); }
 .band .band-meta::before { content: "· "; }
+
+/* working takes the colour of the account doing the work (--c is set per row, chip, band) */
+.is-run, .band.running, .run-item { --run: var(--c, var(--live)); }
+.st-badge.run, .band.running .what b { color: var(--c, var(--live)); }
+.row.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
+.run-item { background: color-mix(in srgb, var(--c, var(--live)) 11%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--live)) 30%, transparent); }
+.run-item:active { background: color-mix(in srgb, var(--c, var(--live)) 17%, transparent); }
+.side-t.is-run:not(.on) { background: color-mix(in srgb, var(--c, var(--live)) 10%, transparent); }
+.band.running { background: color-mix(in srgb, var(--c, var(--live)) 13%, var(--bg)); border-bottom-color: color-mix(in srgb, var(--c, var(--live)) 38%, transparent); }
+.turn { --run: var(--c, var(--live)); }

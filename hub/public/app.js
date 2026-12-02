@@ -2,9 +2,19 @@ import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
-const PROVIDERS = ['personal', 'school', 'codex'];
-const LABEL = { personal: 'Claude personal', school: 'Claude school', codex: 'Codex' };
-const SHORT = { personal: 'Personal', school: 'School', codex: 'Codex' };
+// ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
+// { id, family: 'claude' | 'codex', label, short, color }. FALLBACK covers hubs too old to report their own.
+const FALLBACK = [{ id: 'personal', family: 'claude', label: 'Claude personal', short: 'Personal', color: '#eda64a' },
+  { id: 'school', family: 'claude', label: 'Claude school', short: 'School', color: '#a995ff' }, { id: 'codex', family: 'codex', label: 'Codex', short: 'Codex', color: '#43cdb6' }];
+const ACCT = Object.fromEntries(FALLBACK.map(a => [a.id, a]));
+const infoCache = {}; // device id -> its latest /info
+function noteInfo(id, info) { if (!info) return; infoCache[id] = info; for (const a of info.providers ?? []) ACCT[a.id] = a; }
+const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info ?? null;
+const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
+const acctLabel = p => ACCT[p]?.label ?? p;
+const acctShort = p => ACCT[p]?.short ?? p;
+const acctColor = p => ACCT[p]?.color ?? 'var(--text-3)';
+const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
 const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
@@ -99,16 +109,16 @@ const navIcon = (name, label, onclick, attrs = {}) => h('button', { class: 'navb
 // a machine's three accounts as quiet usage meters; the live dot marks the one running now
 function meters(info) {
   const now = info.now ?? Date.now();
-  return h('div', { class: 'board', role: 'list', 'aria-label': 'Agent accounts' }, PROVIDERS.map(p => {
+  return h('div', { class: 'board', role: 'list', 'aria-label': 'Agent accounts', style: { '--n': acctsOf(info).length } }, acctsOf(info).map(({ id: p }) => {
     const a = info.accounts?.[p] ?? {};
     // the live dot (and the reserved blue) is the account running a turn now; the one used next just says so, in neutral text
     const out = a.limitedUntil && a.limitedUntil > now, off = !a.installed || !a.loggedIn, live = !!info.live?.includes(p), next = !live && info.next === p;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const resets = a.resetsAt > now ? a.resetsAt : null;
     const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets in ${countdown(resets - now)}` : pct != null ? 'used' : '';
-    return h('div', { class: `cell c-${p}${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
-      style: { '--w': `${pct ?? 0}%` }, 'aria-label': `${LABEL[p]}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
-      h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, SHORT[p])),
+    return h('div', { class: `cell${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
+      style: { '--w': `${pct ?? 0}%`, '--c': acctColor(p) }, 'aria-label': `${acctLabel(p)}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
+      h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, acctShort(p))),
       h('div', { class: 'score num', 'aria-hidden': 'true' }, out ? 'Out' : off ? 'Off' : pct == null ? 'Ready' : [String(pct), h('small', {}, '%')]),
       h('div', { class: 'bar-t', 'aria-hidden': 'true' }, h('i')),
       h('div', { class: 'v', 'aria-hidden': 'true' }, next && !out && !off ? (resets ? `next · ${countdown(resets - now)}` : 'next up') : state));
@@ -127,7 +137,7 @@ async function home() {
   async function load(fresh) {
     try {
       const ds = await api(`devices${fresh ? '?fresh=1' : ''}`);
-      devicesCache = ds; tabTitle(); paintNav();
+      devicesCache = ds; for (const d of ds) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); paintNav();
       const hubs = ds.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
       const running = hubs.reduce((n, d) => n + (d.info?.running ?? 0), 0);
       sub.textContent = `${hubs.filter(d => d.hub).length} of ${hubs.length} ${hubs.length === 1 ? 'machine' : 'machines'} online · ${running} running`;
@@ -150,8 +160,8 @@ function deviceRow(d) {
       h('div', { class: 'meta num' }, meta),
       info && d.hub ? meters(info) : null,
       d.hub && info?.runningThreads?.length ? h('div', { class: 'running-list' }, info.runningThreads.map(t =>
-        h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, onclick: e => e.stopPropagation() },
-          stateBadge(t), h('span', { class: 'ri-t' }, t.title), t.waiting ? null : h('span', { class: 'ri-d' }, doing(t.activity))))) : null),
+        h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, onclick: e => e.stopPropagation() },
+          stateBadge(t), h('span', { class: 'ri-t' }, t.title)))) : null),
     icon('chev', 'chev'));
 }
 
@@ -248,7 +258,7 @@ async function device(id, params) {
   async function load() {
     try {
       const [i, t] = await Promise.all([api(`${dev(id)}info`), api(`${dev(id)}threads`)]);
-      info = i; threads = t;
+      info = i; threads = t; noteInfo(id, i);
       if (!projects) projects = await api(`${dev(id)}projects`);
       paint();
     } catch (e) {
@@ -272,7 +282,6 @@ function tabTitle() {
   const ask = ds.reduce((k, d) => k + (d.info?.runningThreads ?? []).filter(t => t.waiting).length, 0);
   document.title = ask ? `(${ask}) needs you · Hub` : n ? `(${n}) working · Hub` : 'Hub';
 }
-const doing = a => a ? `${toolLabel(a.name)}${a.text ? ` · ${a.text}` : ''}` : 'Thinking';
 function stateBadge(t, mark = true) {
   if (t.waiting) return h('span', { class: 'st-badge ask' }, mark ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : null, 'Needs you');
   if (t.status === 'running') return h('span', { class: 'st-badge run' }, mark ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, 'Working', t.startedAt ? [' ', elapsed(t.startedAt)] : null);
@@ -280,43 +289,47 @@ function stateBadge(t, mark = true) {
 }
 // the leading mark in a list row: spinner while working, a pulsing yellow dot when it needs you, else the status dot
 const leadMark = t => t.waiting ? h('span', { class: 'dot ask', 'aria-hidden': 'true' }) : t.status === 'running' ? h('span', { class: 'spin lead', 'aria-hidden': 'true' })
-  : h('span', { class: `dot ${t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.lastStatus === 'failed' ? {} : { background: `var(--${t.provider ?? 'text-3'})` } });
+  : h('span', { class: `dot ${t.lastStatus === 'failed' ? 'bad' : ''}`, style: t.lastStatus === 'failed' ? {} : { background: acctColor(t.provider) } });
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 function threadRow(id, t) {
   const st = t.waiting ? 'ask' : t.status === 'running' ? 'run' : t.lastStatus === 'failed' ? 'bad' : '';
   const stWord = t.waiting ? 'needs you' : t.status === 'running' ? 'working' : { failed: 'failed', stopped: 'stopped', interrupted: 'interrupted' }[t.lastStatus] ?? '';
   const live = t.waiting || t.status === 'running';
-  return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}` },
+  return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
       live ? stateBadge(t, false) : null,
       h('div', { class: 'name' }, t.title),
-      t.status === 'running' && !t.waiting ? h('div', { class: 'doing' }, doing(t.activity)) : null,
-      h('div', { class: 'meta num' }, [short(t.project?.name), t.provider ? SHORT[t.provider] : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
+      h('div', { class: 'meta num' }, [short(t.project?.name), t.provider ? acctShort(t.provider) : null, live ? null : stWord, live ? null : ago(t.updatedAt)].filter(Boolean).join(' · '))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
   const now = info.now ?? Date.now();
-  return h('div', { class: 'group' }, PROVIDERS.map(p => {
+  return h('div', { class: 'group' }, acctsOf(info).map(({ id: p }) => {
     const a = info.accounts?.[p] ?? {};
     const out = a.limitedUntil && a.limitedUntil > now;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? 'Logged out: run the login once on this machine'
       : out ? `Out of usage, back in ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets in ${resetIn(a.resetsAt, now)}` : ''}`
-      : p === 'codex' ? 'Ready. Used once both Claude accounts are out' : 'Ready. Usage shows after its first turn';
-    return h('div', { class: `acct c-${p}${out ? ' out' : ''}` },
-      h('div', { class: 'who' }, h('span', { class: 'dot' }), LABEL[p], info.next === p ? h('span', { class: 'tag' }, 'next') : null),
-      out ? h('button', { class: 'btn quiet sm', onclick: async () => { try { const acc = await api(`${dev(id)}accounts/${p}/reset`, { method: 'POST' }); onChange({ ...info, accounts: acc }); toast(`${LABEL[p]} will be tried again`); } catch (e) { toast(e.message); } } }, 'Try again') : h('span'),
+      : isCodex(p) ? 'Ready. Used once every Claude account is out' : 'Ready. Usage shows after its first turn';
+    return h('div', { class: `acct${out ? ' out' : ''}`, style: { '--c': acctColor(p) } },
+      h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p), info.next === p ? h('span', { class: 'tag' }, 'next') : null),
+      out ? h('button', { class: 'btn quiet sm', onclick: async () => { try { const acc = await api(`${dev(id)}accounts/${p}/reset`, { method: 'POST' }); onChange({ ...info, accounts: acc }); toast(`${acctLabel(p)} will be tried again`); } catch (e) { toast(e.message); } } }, 'Try again') : h('span'),
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
       h('div', { class: `state num${out ? ' bad' : ''}` }, state));
   }));
 }
-function providerSelect(value = '') {
-  return h('select', { 'aria-label': 'Account' }, h('option', { value: '' }, 'Auto account'),
-    PROVIDERS.map(p => h('option', { value: p, selected: p === value }, LABEL[p])));
+// the account picker lists that machine's accounts; fillAccounts refreshes it once the machine's /info arrives
+function providerSelect(id, value = '') {
+  const sel = h('select', { 'aria-label': 'Account' });
+  fillAccounts(sel, id, value);
+  return sel;
+}
+function fillAccounts(sel, id, value = sel.value) {
+  sel.replaceChildren(h('option', { value: '' }, 'Auto account'), ...acctsOf(infoOf(id)).map(a => h('option', { value: a.id, selected: a.id === value }, a.label)));
 }
 // model applies to Claude turns (Codex keeps its own), effort to both, permissions map to Codex's sandbox
-function settingSelects(t) {
+function settingSelects(t, id) {
   const sel = (label, dflt, opts, v) => h('select', { 'aria-label': label }, dflt ? h('option', { value: '' }, dflt) : null,
     Object.entries(opts).map(([k, l]) => h('option', { value: k, selected: k === v }, l)));
   // skills: Auto routes every request through stack-router; Manual uses one only when you invoke it from the / menu.
@@ -324,16 +337,29 @@ function settingSelects(t) {
   const lastRouting = (() => { try { return localStorage.getItem('hub.routing') ?? ''; } catch { return ''; } })();
   const routing = sel('Skills', 'Auto (stack-router)', { manual: 'Manual (/ menu only)' }, t ? t.routing : lastRouting);
   routing.addEventListener('change', () => { try { localStorage.setItem('hub.routing', routing.value); } catch {} });
-  return { model: sel('Model', 'Default', MODELS, t?.model), effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing };
+  // Codex accounts get Codex's own models (from that machine's ~/.codex); fillCodexModels refreshes them once /info arrives
+  const codexModel = h('select', { 'aria-label': 'Codex model' });
+  fillCodexModels(codexModel, id, t?.codexModel ?? '');
+  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing };
+}
+function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
+  if (value) sel.dataset.want = value;
+  sel.replaceChildren(h('option', { value: '' }, 'Default (config.toml)'), ...(infoOf(id)?.codexModels ?? []).map(m => h('option', { value: m.id, selected: m.id === value }, m.label)));
 }
 // account/model/effort/permissions folded into one tappable line
 function settingsLine(prov, set) {
   const sum = h('span', { class: 'sum' });
+  const claudeModel = field('Model', set.model), codexModel = field('Model', set.codexModel);
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), field('Model', set.model), field('Effort', set.effort), field('Skills', set.routing, 'span2')));
-  const paint = () => { sum.textContent = [prov.value ? SHORT[prov.value] : 'Auto account', MODELS[set.model.value] ?? 'Default model',
-    set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort', MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · '); };
-  for (const x of [prov, set.model, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2')));
+  const paint = () => {
+    const cx = isCodex(prov.value); // a Codex account runs Codex's models; Auto and Claude accounts run Claude's
+    claudeModel.hidden = cx; codexModel.hidden = !cx;
+    const model = cx ? (set.codexModel.selectedOptions[0]?.value ? set.codexModel.selectedOptions[0].textContent : 'Default model') : MODELS[set.model.value] ?? 'Default model';
+    sum.textContent = [prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
+      MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · ');
+  };
+  for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
   paint();
   return { opts, paint };
 }
@@ -343,8 +369,8 @@ function newThreadForm(id, projects, project, onClose) {
     h('option', { value: '' }, 'Auto: from your message'),
     projects.map(p => h('option', { value: p.name, selected: p.name === project }, p.name.includes('/') ? `${short(p.name)} · ${p.name.slice(0, p.name.lastIndexOf('/'))}` : p.name)),
     h('option', { value: '\u0000new' }, 'New project from a folder…'));
-  const prov = providerSelect();
-  const set = settingSelects();
+  const prov = providerSelect(id);
+  const set = settingSelects(null, id);
   const text = h('textarea', { placeholder: project ? `What should happen in ${short(project)}?` : 'e.g. fix the camera jitter in battlefield', rows: 4, 'aria-label': 'Message' });
   const dkey = `${id}/new`;
   text.value = saved.get(dkey);
@@ -352,14 +378,15 @@ function newThreadForm(id, projects, project, onClose) {
   text.addEventListener('input', () => saved.set(dkey, text.value));
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
-  const { opts } = settingsLine(prov, set);
+  const { opts, paint: paintOpts } = settingsLine(prov, set);
+  if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); }).catch(() => {});
   const f = h('form', { class: 'new', onsubmit: async e => {
     e.preventDefault();
     if (!text.value.trim() && !att.count()) return text.focus();
     send.disabled = true;
     try {
       const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || undefined,
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, images: att.take() } });
+        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -530,9 +557,11 @@ function thread(id, tid) {
   });
 
   // composer: settings, queue, input, send (which turns into Stop while a turn runs and nothing is typed)
-  const prov = providerSelect();
-  const set = settingSelects();
+  const prov = providerSelect(id);
+  const set = settingSelects(null, id);
   const { opts, paint: paintOpts } = settingsLine(prov, set);
+  // opened straight from a link or notification: get this machine's accounts and Codex models for the pickers
+  if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); if (t) paintAll(); }).catch(() => {}); // redraw: names and colours
   const queueEl = h('div', { class: 'queue', hidden: true });
   const input = h('textarea', { rows: 1, placeholder: 'Follow up…', 'aria-label': 'Message' });
   const send = h('button', { class: 'round send', type: 'submit', 'aria-label': 'Send' }, icon('send'));
@@ -546,7 +575,7 @@ function thread(id, tid) {
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value } });
+  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
@@ -582,7 +611,7 @@ function thread(id, tid) {
   }
   function endEdit() { editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
@@ -594,7 +623,7 @@ function thread(id, tid) {
     busy = true; send.disabled = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, images: att.take() } });
+      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || undefined, model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); prov.value = ''; paintOpts(); opts.open = false;
     } catch (err) { toast(err.message); }
     busy = false; send.disabled = false; paintSend();
@@ -644,15 +673,14 @@ function thread(id, tid) {
     const running = t.status === 'running';
     const pending = (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
     const asks = pending.length;
+    band.style.setProperty('--c', acctColor(last?.provider));
     band.className = `band${asks ? ' ask' : running ? ' running' : last?.status === 'failed' ? ' failed' : last?.status === 'stopped' || last?.status === 'interrupted' ? ' stopped' : ''}`;
-    const who = last?.provider ? SHORT[last.provider] : running ? 'picking an account' : '';
+    const who = last?.provider ? acctShort(last.provider) : running ? 'picking an account' : '';
     const word = asks ? (pending.some(i => i.kind === 'question') ? 'Claude asks' : 'Needs you') : running ? 'Working' : { done: 'Done', failed: 'Failed', stopped: 'Stopped', interrupted: 'Interrupted' }[last?.status] ?? 'Idle';
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
     const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
-    const step = running && !asks ? [...(last.items ?? [])].reverse().find(i => i.kind === 'tool' && !HIDDEN.has(i.name)) : null;
     bandWhat.replaceChildren(...[running && !asks ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, h('b', {}, word),
       running ? h('span', { class: 'clock num', 'aria-label': `${dur(Date.now() - last.startedAt)} so far` }, gameClock(Date.now() - last.startedAt)) : null,
-      running && !asks ? h('span', { class: 'band-doing' }, step ? doing({ name: step.name, text: step.view?.desc || (step.view?.path ? base(step.view.path) : step.detail) }) : 'Thinking') : null,
       [who, time].some(Boolean) ? h('span', { class: 'band-meta' }, [who, time].filter(Boolean).join(' · ')) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
@@ -660,11 +688,11 @@ function thread(id, tid) {
   }
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
-    const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id });
+    const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
     // name whoever started the turn and how it ran; each handoff seam names who took over after that
     const first = turn.items.find(i => i.kind === 'seam')?.from ?? turn.provider;
     const how = [modelOf(turn, first), turn.effort ? `${EFFORTS[turn.effort]} effort` : null, turn.mode && turn.mode !== 'auto' ? MODES[turn.mode] : null].filter(Boolean);
-    if (first) el.append(h('div', { class: `who-line c-${first}` }, h('span', { class: 'dot' }), LABEL[first], how.length ? h('span', { class: 'how' }, ` · ${how.join(' · ')}`) : null));
+    if (first) el.append(h('div', { class: 'who-line', style: { '--c': acctColor(first) } }, h('span', { class: 'dot' }), acctLabel(first), how.length ? h('span', { class: 'how' }, ` · ${how.join(' · ')}`) : null));
     const skills = [...new Set(turn.items.filter(i => i.kind === 'tool' && i.name === 'Skill' && i.detail).map(i => i.detail))];
     if (skills.length) el.append(h('div', { class: 'skills' }, icon('step', 'sm'), h('span', {}, `Skills: ${skills.join(', ')}`)));
     const plan = turn.items.findLast(i => i.kind === 'tool' && i.name === 'TodoWrite' && i.view?.todos?.length);
@@ -678,8 +706,8 @@ function thread(id, tid) {
       const at = el.childElementCount;
       if (it.kind === 'text') el.append(prose(it.text));
       else if (it.kind === 'seam') el.append(h('div', { class: 'seam', role: 'note' }, h('span', { class: 'lab' },
-        h('span', { class: 'dot from', style: { '--cf': `var(--${it.from})` } }), '→', h('span', { class: 'dot to', style: { '--ct': `var(--${it.to})` } }),
-        ` ${LABEL[it.to]} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
+        h('span', { class: 'dot from', style: { '--cf': acctColor(it.from) } }), '→', h('span', { class: 'dot to', style: { '--ct': acctColor(it.to) } }),
+        ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
       else if (it.kind === 'approval') el.append(approvalCard(it));
       else if (it.kind === 'question') el.append(questionCard(it));
       else if (it.kind === 'changes') el.append(changesCard(it));
@@ -790,7 +818,7 @@ function thread(id, tid) {
     where.textContent = whereText();
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
     primed = true;
-    if (!settingsShown) { set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    if (!settingsShown) { set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
   }
 
@@ -995,7 +1023,7 @@ async function paintSide(fetch = true) {
   side.hidden = !wide.matches;
   if (!wide.matches) return;
   try {
-    if (fetch || !devicesCache) { devicesCache = await api('devices'); tabTitle(); }
+    if (fetch || !devicesCache) { devicesCache = await api('devices'); for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); }
     const hubs = devicesCache.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
     const cur = at.dev ?? hubs[0]?.id;
     if (fetch && cur && hubs.find(d => d.id === cur)?.hub) sideThreads[cur] = await api(`${dev(cur)}threads`).catch(() => sideThreads[cur] ?? []);
@@ -1011,10 +1039,10 @@ async function paintSide(fetch = true) {
           open && d.hub && info ? meters(info) : null,
           open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
           open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
-            ? sideThreads[d.id].map(t => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, 'aria-current': t.id === at.tid ? 'page' : null },
+            ? sideThreads[d.id].map(t => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
                 leadMark(t),
                 h('span', { class: 'b' }, stateBadge(t, false), h('span', { class: 't' }, t.title),
-                  t.status === 'running' && !t.waiting ? h('span', { class: 'm' }, doing(t.activity)) : h('span', { class: 'm num' }, [short(t.project?.name), ago(t.updatedAt)].filter(Boolean).join(' · ')))))
+                  h('span', { class: 'm num' }, [short(t.project?.name), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)].filter(Boolean).join(' · ')))))
             : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
       }));
   } catch (e) { side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
