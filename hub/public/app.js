@@ -244,16 +244,23 @@ function notifySection() {
     const sub = await reg.pushManager.getSubscription();
     if (sub && Notification.permission === 'granted') {
       return row('On. You’ll hear when a turn finishes, fails, or every account runs out.',
-        h('button', { class: 'btn quiet sm', onclick: async e => { e.target.disabled = true; try { await subscribe(); await api(`${dev(selfId())}push/test`, { method: 'POST' }); toast('Test sent'); } catch (err) { toast(err.message); } e.target.disabled = false; } }, 'Test'));
+        h('button', { class: 'btn quiet sm', onclick: async e => { e.target.disabled = true; try { await sendTest(await subscribe()); } catch (err) { toast(err.message); } e.target.disabled = false; } }, 'Test'));
     }
     row('Get a notification when an agent finishes or needs you.', h('button', { class: 'btn sm', onclick: async e => {
       e.target.disabled = true;
-      try { await subscribe(); toast('Notifications on'); } catch (err) { toast(err.message); }
+      try { await sendTest(await subscribe()); } catch (err) { toast(err.message); }
       paint();
     } }, 'Turn on'));
   }
   paint().catch(e => row(`Notifications unavailable: ${e.message}`));
   return h('section', {}, h('h2', { class: 'section' }, 'Notifications'), box);
+}
+// a test notification right away, so "on" means one actually arrived (or the push service's refusal is shown)
+async function sendTest(id) {
+  const r = await api(`${dev(id)}push/test`, { method: 'POST' });
+  if (!r.subs) throw new Error('The hub has no subscription for this phone');
+  if (r.failed?.length) throw new Error(`The push service refused it: ${r.failed[0]}`);
+  toast('Notifications on. A test is on its way');
 }
 async function subscribe() {
   if (await Notification.requestPermission() !== 'granted') throw new Error('Permission not granted');
@@ -265,6 +272,7 @@ async function subscribe() {
   if (sub && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey ?? []))).replace(/=+$/, '') !== btoa(String.fromCharCode(...key)).replace(/=+$/, '')) { await sub.unsubscribe(); sub = null; }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   await api(`${dev(id)}push/subscribe`, { method: 'POST', body: { subscription: sub.toJSON() } });
+  return id;
 }
 
 // ---------- device ----------

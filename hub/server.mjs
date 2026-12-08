@@ -690,16 +690,24 @@ async function askApproval(req, res) {
 const PUSHF = path.join(STATE, 'push.json');
 let push = readJSON(PUSHF, null);
 if (!push) { const k = webpush.generateVAPIDKeys(); push = { publicKey: k.publicKey, privateKey: k.privateKey, subs: [] }; writeJSON(PUSHF, push, 0o600); }
+// returns what went wrong, one line per phone the push service refused ([] = all delivered to the push service)
 async function sendPush(payload) {
-  if (!push.subs.length) return;
-  webpush.setVapidDetails(me.dns ? `https://${me.dns}` : 'mailto:hub@example.com', push.publicKey, push.privateKey);
+  const failed = [];
+  if (!push.subs.length) return failed;
+  try { webpush.setVapidDetails(me.dns ? `https://${me.dns}` : 'mailto:hub@example.com', push.publicKey, push.privateKey); }
+  catch (e) { log('push setup failed', e.message); return [e.message]; }
   const dead = [];
   await Promise.all(push.subs.map(s => webpush.sendNotification(s, JSON.stringify(payload), { TTL: 3600, urgency: 'normal' })
-    .catch(e => { if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint); else log('push failed', e.statusCode, e.body); })));
+    .catch(e => {
+      const host = new URL(s.endpoint).host, why = `${host}: ${e.statusCode ?? e.code ?? e.message}${e.body ? ` ${String(e.body).slice(0, 120)}` : ''}`;
+      if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint); else log('push failed', why);
+      failed.push(why);
+    })));
   if (dead.length) { push.subs = push.subs.filter(s => !dead.includes(s.endpoint)); writeJSON(PUSHF, push, 0o600); }
+  return failed;
 }
 async function notify(payload) {
-  await sendPush({ ...payload, device: me.id });
+  await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
 }
@@ -770,7 +778,10 @@ async function local(req, res, parts) {
     writeJSON(PUSHF, push, 0o600);
     return json(res, 200, { ok: true });
   }
-  if (a === 'push' && b === 'test' && m === 'POST') { await sendPush({ title: 'Hub', body: `Notifications from ${me.id} work.`, url: '/' }); return json(res, 200, { ok: true }); }
+  if (a === 'push' && b === 'test' && m === 'POST') { // the app shows what the push service said, so a refusal isn't silent
+    const subs = push.subs.length, failed = await sendPush({ title: 'Hub', body: `Notifications from ${me.id} work.`, url: '/' });
+    return json(res, 200, { ok: subs > 0 && !failed.length, subs, failed });
+  }
   if (a === 'push' && b === 'relay' && m === 'POST') {
     const p = await body(req);
     await sendPush({ title: str(p.title, 200) ?? 'Hub', body: str(p.body, 500) ?? '', url: str(p.url, 300) ?? '/', tag: str(p.tag, 100) ?? undefined, device: str(p.device, 100) });
