@@ -270,7 +270,10 @@ async function subscribe() {
   const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   let sub = await reg.pushManager.getSubscription();
   if (sub && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey ?? []))).replace(/=+$/, '') !== btoa(String.fromCharCode(...key)).replace(/=+$/, '')) { await sub.unsubscribe(); sub = null; }
-  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch(e => {
+    // Chromium's "push service error": the browser has no working connection to Google's push service
+    throw e.name === 'AbortError' ? new Error('This browser can’t reach its push service. In Brave turn on Settings → Privacy → “Use Google services for push messaging”. Plain Chromium has no push at all: use Chrome or Edge, or Hub on your iPhone.') : e;
+  });
   await api(`${dev(id)}push/subscribe`, { method: 'POST', body: { subscription: sub.toJSON() } });
   return id;
 }
