@@ -1,6 +1,6 @@
 # agentic-coding-setup
 
-Private repo holding this user's Claude Code + Codex setup. If the user says "set everything up" (or similar):
+Public repo holding this user's Claude Code + Codex setup. If the user says "set everything up" (or similar):
 
 1. Read `README.md` and `mcp.md`.
 2. Run `./bootstrap.sh`, read its output, and fix anything it flagged (missing node/pipx, etc.), then re-run until clean.

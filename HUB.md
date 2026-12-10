@@ -21,7 +21,7 @@ Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs
 ## Use it from a computer
 
 - **On the machine running the hub**: `hub app`, then open http://localhost:7787 in any browser. A browser on the machine itself gets in without Tailscale (`HUB_LOCAL=0` in the service turns that off on a shared computer).
-- **From any other computer**: sign it in to your tailnet (install Tailscale), then open `https://<machine>.<tailnet>.ts.net` (here: https://dell-linux.tailb356b0.ts.net). Every hub on the tailnet shows up in the sidebar, whichever one you open.
+- **From any other computer**: sign it in to your tailnet (install Tailscale), then open `https://<machine>.<tailnet>.ts.net`. Every hub on the tailnet shows up in the sidebar, whichever one you open.
 - **Not on the public internet, on purpose**: the hub runs agents that can edit and push your code, so it only answers your Tailscale identity or the local machine. Tailscale Funnel traffic is refused.
 - **Navigation**: a tab bar on every screen of the phone (Machines, Threads, Projects, Accounts, Files) reaches every section from anywhere, including from inside a thread. It points at the open machine, or else the last one you opened. It steps aside while the keyboard is up. On desktop the same sections sit under the open machine in the sidebar.
 - **Desktop layout** (1000px and wider): machines, account meters and threads in a sidebar, the open screen beside it. Enter sends, Shift+Enter is a new line. Chrome, Edge and Firefox can install it as an app (address bar → Install) and show its notifications.

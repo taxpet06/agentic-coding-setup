@@ -11,7 +11,7 @@ In practice, this gives you one coding entry point:
 - a phone PWA for starting, following, approving, and steering work;
 - guarded pull/commit/push automation after agent turns.
 
-This is a personal setup repository. It contains configuration and skills, not credentials. Login state, tokens, conversation history, account data, and machine-specific Hub state stay under your home directory.
+This is a public setup repository, so it contains only configuration and skills, never credentials. Login state, tokens, conversation history, account data, and machine-specific Hub state stay under your home directory.
 
 ## Install
 
