@@ -30,7 +30,10 @@ const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /
 const UPLOADS = path.join(STATE, 'uploads');
 const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals and /api/attach
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
-const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
+// HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
+// token, so approvals and attachments would be refused as "Not a hub turn"
+let turnPort = 0; // set once turnServer is listening
+const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
 // manual skill routing: this overrides the global "load stack-router first" instruction for the thread
 const MANUAL_SKILLS = 'Skill routing is manual in this conversation: do not load stack-router or any other skill on your own, even where CLAUDE.md or a hook says to. Use a skill only when the user invokes it by name (for example /impeccable) or explicitly asks for it.';
 // what every agent should know about where its user is
@@ -1096,6 +1099,10 @@ function listen(host) {
   bound.add(host);
 }
 await loadSelf();
+// a loopback port the OS picks, so it can only be this process: our own turns' mcp.mjs reaches the hub through it
+const turnServer = http.createServer(server.listeners('request')[0]);
+turnServer.requestTimeout = 0;
+turnServer.listen(0, '127.0.0.1', () => { turnPort = turnServer.address().port; log(`turn relay on http://127.0.0.1:${turnPort}`); });
 listen('127.0.0.1');
 setInterval(async () => { await loadSelf(); for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip); }, 30_000).unref();
 for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip);
