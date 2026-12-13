@@ -88,36 +88,40 @@ function getJSON(url, timeout = 2500, { method = 'GET', body } = {}) {
 }
 
 // ---------- tailscale identity ----------
-let me = { id: os.hostname().toLowerCase(), ips: [], dns: null, login: null, os: process.platform };
+let me = { id: os.hostname().toLowerCase(), ips: [], dns: null, login: null, os: process.platform, ts: false, tagged: false };
+const OWNERF = path.join(STATE, 'owner.json');
 const tsStatus = async () => JSON.parse((await run('tailscale', ['status', '--json'], { timeout: 5000 })).stdout);
 const idOf = node => (node.DNSName || node.HostName || '').split('.')[0].toLowerCase();
 async function loadSelf() {
   try {
     const s = await tsStatus();
-    me = { id: idOf(s.Self), ips: s.Self.TailscaleIPs ?? [], dns: s.Self.DNSName?.replace(/\.$/, '') || null, login: s.User?.[s.Self.UserID]?.LoginName ?? null, os: s.Self.OS };
+    const o = lib.ownerOf(s, readJSON(OWNERF, {}).login, process.env.HUB_OWNER);
+    if (o.learned) writeJSON(OWNERF, { login: o.learned });
+    if (o.tagged && !o.owner) log(`tagged ${s.Self.Tags.join(', ')} with no owner on record: only this computer can use the hub. Set HUB_OWNER=<your tailnet login> in the service.`);
+    me = { id: idOf(s.Self), ips: s.Self.TailscaleIPs ?? [], dns: s.Self.DNSName?.replace(/\.$/, '') || null, login: o.owner, os: s.Self.OS, ts: true, tagged: o.tagged };
   } catch { /* tailscale down: loopback-only until it comes up */ }
 }
 const whoisCache = new Map();
-async function whoisLogin(ip) {
+async function whois(ip) {
   const c = whoisCache.get(ip);
-  if (c && Date.now() - c.t < 300_000) return c.login;
-  let login = null;
-  try { login = JSON.parse((await run('tailscale', ['whois', '--json', ip], { timeout: 4000 })).stdout).UserProfile?.LoginName ?? null; } catch {}
-  whoisCache.set(ip, { login, t: Date.now() });
-  return login;
+  if (c && Date.now() - c.t < 300_000) return c.who;
+  let who = null;
+  try { const w = JSON.parse((await run('tailscale', ['whois', '--json', ip], { timeout: 4000 })).stdout); who = { login: w.UserProfile?.LoginName ?? null, tags: w.Node?.Tags ?? [] }; } catch {}
+  whoisCache.set(ip, { who, t: Date.now() });
+  return who;
 }
 // Who may drive agents on this machine: the tailnet owner only.
 async function authorized(req) {
   const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   if (ip === '127.0.0.1' || ip === '::1') {
     // via `tailscale serve`: it stamps the tailnet login. Funnel (public) traffic carries none and is refused.
-    if (!me.login) return true; // no tailscale at all: local use only
+    if (!me.ts) return true; // no tailscale at all: local use only
     // a browser on this machine (http://localhost:7787). tailscale serve keeps the *.ts.net Host, so proxied and
     // Funnel traffic never looks like this, and a DNS-rebinding page carries its own Host. HUB_LOCAL=0 turns it off.
     if (process.env.HUB_LOCAL !== '0' && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host ?? '')) return true;
-    return req.headers['tailscale-user-login'] === me.login;
+    return !!me.login && req.headers['tailscale-user-login'] === me.login; // tailscale serve, this machine's name or the shared svc:hub
   }
-  return !!me.login && (await whoisLogin(ip)) === me.login; // a peer hub, straight over the tailnet
+  return lib.trustedPeer(me.login, await whois(ip)); // a peer hub, straight over the tailnet
 }
 
 // ---------- providers & accounts ----------

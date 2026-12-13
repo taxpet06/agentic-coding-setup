@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -231,4 +231,20 @@ test('dictation: restarts per utterance, rebuilds revised results, stops cleanly
   assert.equal(flaky.listening, true); assert.equal(errors.length, 2);
   for (let i = 0; i < 3; i++) { made.at(-1).onerror({ error: 'network' }); made.at(-1).onend?.(); } // a service that's really down
   assert.equal(flaky.listening, false); assert.match(errors[2], /connection/);
+});
+
+test('owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub', () => {
+  const person = { Self: { UserID: 7 }, User: { 7: { LoginName: 'me@x.com' } } };
+  const tagged = { Self: { UserID: 9, Tags: ['tag:hub'] }, User: { 9: { LoginName: 'tagged-devices' } } };
+  assert.deepEqual(ownerOf(person, null, undefined), { owner: 'me@x.com', tagged: false, learned: 'me@x.com' });
+  assert.deepEqual(ownerOf(person, 'me@x.com', undefined), { owner: 'me@x.com', tagged: false, learned: null }); // already saved
+  assert.deepEqual(ownerOf(tagged, 'me@x.com', undefined), { owner: 'me@x.com', tagged: true, learned: null }); // never 'tagged-devices'
+  assert.deepEqual(ownerOf(tagged, null, undefined), { owner: null, tagged: true, learned: null }); // unknown: nobody remote gets in
+  assert.equal(ownerOf(tagged, null, 'me@x.com').owner, 'me@x.com'); // HUB_OWNER
+  assert.equal(trustedPeer('me@x.com', { login: 'me@x.com', tags: [] }), true);
+  assert.equal(trustedPeer('me@x.com', { login: 'tagged-devices', tags: ['tag:hub'] }), true);
+  assert.equal(trustedPeer('me@x.com', { login: 'tagged-devices', tags: ['tag:server'] }), false); // some other tagged box
+  assert.equal(trustedPeer('me@x.com', { login: 'friend@y.com', tags: [] }), false);
+  assert.equal(trustedPeer(null, { login: 'tagged-devices', tags: ['tag:hub'] }), false);
+  assert.equal(trustedPeer('me@x.com', null), false); // whois failed
 });

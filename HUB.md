@@ -26,6 +26,31 @@ Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs
 - **Navigation**: a tab bar on every screen of the phone (Machines, Threads, Projects, Accounts, Files) reaches every section from anywhere, including from inside a thread. It points at the open machine, or else the last one you opened. It steps aside while the keyboard is up. On desktop the same sections sit under the open machine in the sidebar.
 - **Desktop layout** (1000px and wider): machines, account meters and threads in a sidebar, the open screen beside it. Enter sends, Shift+Enter is a new line. Chrome, Edge and Firefox can install it as an app (address bar → Install) and show its notifications.
 
+## One address (one Home Screen icon for every machine)
+
+Each machine's own address (`https://<machine>.<tailnet>.ts.net`) only opens while that machine is on. A [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) gives you one name, `https://hub.<tailnet>.ts.net`, that every hub machine serves together; Tailscale sends you to whichever of them is on. Free on every plan (up to 10 Services). Needs Tailscale 1.86 or later on the machines, and a current Tailscale app on the iPhone.
+
+Once per tailnet:
+1. **Update first.** Every machine must run this version of the hub once *before* it's tagged: a tagged machine reports `tagged-devices` instead of your login, so the hub saves you as its owner (`~/.claude/hub/owner.json`) while it still can. A machine tagged without one lets nobody in remotely until you set `HUB_OWNER=<your tailnet login>` for its service.
+2. **Policy file** ([Access controls](https://login.tailscale.com/admin/acls)), merged into what's there:
+   ```json
+   "tagOwners":     { "tag:hub": ["autogroup:admin"] },
+   "autoApprovers": { "services": { "svc:hub": ["tag:hub"] } },
+   "grants":        [{ "src": ["autogroup:member"], "dst": ["svc:hub"], "ip": ["443"] }]
+   ```
+   If you replaced the default allow-all rule, hub machines also need to reach each other on port 7787.
+3. **Define the Service**: [Services](https://login.tailscale.com/admin/services) → Define a Service → name `hub`, endpoint `tcp:443`.
+
+Once per machine:
+1. [Machines](https://login.tailscale.com/admin/machines) → the machine → ⋯ → Edit ACL tags → `tag:hub`. A tagged machine belongs to the tailnet rather than to you: its key no longer expires, and rules written for your user no longer cover it.
+2. `hub app`. It still serves the machine's own address and now also `svc:hub`, and prints the shared address. `hub app stop` drains the machine out of the Service first.
+
+On the iPhone: open `https://hub.<tailnet>.ts.net` in Safari → Share → Add to Home Screen, open it, **Notifications → Turn on**, and delete the old per-machine icons. If the app says "Only the tailnet owner can use this hub", Tailscale isn't passing your login through the Service; keep using a machine address and tell the agent.
+
+Safety: the hub only accepts browsers carrying your tailnet login (Tailscale stamps it and strips forged ones), and peer hubs that are either yours or tagged `tag:hub`, which only a tailnet admin can apply. Before this, two tagged machines would have trusted each other's `tagged-devices`.
+
+Known gap: notifications are stored on whichever hub you turned them on through, and other hubs relay through it. If that machine is off when another one finishes a turn, that notification is lost.
+
 ## How the Hub app works
 
 ```

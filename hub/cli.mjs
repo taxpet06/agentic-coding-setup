@@ -144,6 +144,7 @@ async function app(arg) {
     if (WIN) { run('schtasks', ['/End', '/TN', TASK]); run('schtasks', ['/Delete', '/F', '/TN', TASK]); }
     killPid(pidOf('agent.pid'));
     run('tailscale', ['serve', '--https=443', 'off']);
+    if (tsSelf()?.Tags?.includes('tag:hub')) { run('tailscale', ['serve', 'drain', 'svc:hub'], { timeout: 20_000 }); run('tailscale', ['serve', 'clear', 'svc:hub'], { timeout: 20_000 }); } // out of the shared address first
     return console.log('hub app stopped');
   }
   if (arg === 'logs') {
@@ -194,7 +195,7 @@ WantedBy=default.target
     if (await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)) break;
     await new Promise(r => setTimeout(r, 1000));
   }
-  const dns = (() => { try { return JSON.parse(run('tailscale', ['status', '--json']).out).Self.DNSName.replace(/\.$/, ''); } catch { return null; } })();
+  const self = tsSelf(), dns = self?.DNSName?.replace(/\.$/, '') ?? null;
   const out = run('tailscale', ['serve', '--bg', String(PORT)], { timeout: 20_000 });
   if (run('tailscale', ['serve', 'status']).out.includes(String(PORT))) {
     console.log(`Hub app: https://${dns}/   (any device signed in to your tailnet)`);
@@ -206,7 +207,15 @@ WantedBy=default.target
     console.log((out.out + '\n' + out.err).trim().split('\n').slice(0, 6).map(l => `  ${l}`).join('\n'));
     console.log('  Enable HTTPS once at https://login.tailscale.com/admin/dns (HTTPS Certificates → Enable), then run: hub app');
   }
+  // one Home Screen address for every machine: svc:hub, served by each machine tagged tag:hub (HUB.md → One address)
+  if (!self?.Tags?.includes('tag:hub')) return console.log('  One address for all your machines: see "One address" in HUB.md');
+  if (!process.env.HUB_OWNER && !fs.existsSync(path.join(H, 'owner.json'))) console.log('  WARNING: tagged, but this hub never saw its owner. Set HUB_OWNER=<your tailnet login> or nobody can sign in remotely.');
+  const svc = run('tailscale', ['serve', '--service=svc:hub', '--https=443', `127.0.0.1:${PORT}`], { timeout: 20_000 });
+  const shared = dns ? `https://hub.${dns.split('.').slice(1).join('.')}/` : 'https://hub.<tailnet>.ts.net/';
+  console.log(svc.ok ? `Shared address: ${shared}   (served by every machine tagged tag:hub that's on)` : `Shared address not served yet:\n${(svc.out + '\n' + svc.err).trim().split('\n').slice(0, 6).map(l => `  ${l}`).join('\n')}`);
+  if (/approv/i.test(svc.out + svc.err)) console.log('  Approve this machine under Services → hub at https://login.tailscale.com/admin/services, or add the autoApprovers rule from HUB.md.');
 }
+const tsSelf = () => { try { return JSON.parse(run('tailscale', ['status', '--json']).out).Self; } catch { return null; } };
 
 // ---------- new projects ----------
 // Make a folder a project: git (secret-looking files go into .gitignore before the first commit), a private

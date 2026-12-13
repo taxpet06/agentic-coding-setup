@@ -240,3 +240,15 @@ export function codexCommand(text, hasSkill) {
   if (!hasSkill(name)) return text;
   return `Use the ${name} skill: read ~/.claude/skills/${name}/SKILL.md and follow it.${args ? `\n\n${args}` : ''}`;
 }
+
+// ---------- who owns this hub ----------
+// Machines serving the shared svc:hub address must be tagged, and a tagged machine reports "tagged-devices" instead
+// of a person. So the owner is learned while the machine is still a person's (and saved), or set with HUB_OWNER.
+export const HUB_TAG = 'tag:hub';
+export function ownerOf(status, saved, env) {
+  const tagged = !!status?.Self?.Tags?.length;
+  const login = tagged ? null : status?.User?.[status?.Self?.UserID]?.LoginName ?? null;
+  return { owner: env || login || saved || null, tagged, learned: !env && login && login !== saved ? login : null };
+}
+// a peer hub over the tailnet: one of the owner's own machines, or one the owner tagged tag:hub (only tag owners can)
+export const trustedPeer = (owner, who) => !!owner && (who?.login === owner || !!who?.tags?.includes(HUB_TAG));
