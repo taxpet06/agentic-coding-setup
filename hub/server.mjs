@@ -15,7 +15,9 @@ import * as lib from './lib.mjs';
 import { WIN, command, widenPath, childOpts, killTree, alive, background } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 
-const run = promisify(execFile);
+const execFileP = promisify(execFile);
+// windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
+const run = (cmd, args, opts = {}) => execFileP(cmd, args, { windowsHide: true, ...opts });
 const HOME = os.homedir();
 const PORT = Number(process.env.HUB_PORT || 7787);
 const STATE = process.env.HUB_STATE || path.join(HOME, '.claude/hub');
