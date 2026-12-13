@@ -817,17 +817,14 @@ function thread(id, tid) {
   ro.observe(form); onCleanup(() => ro.disconnect());
 
   const nearBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
+  const pin = () => { autoScroll = true; scrollTo({ top: document.documentElement.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
   const stick = f => {
-    const was = follow && nearBottom();
+    const was = follow && (nearBottom() || !primed); // opening a thread always lands on the latest message
     f();
-    if (was) stickFrame = requestAnimationFrame(() => {
-      stickFrame = 0;
-      if (!follow) return;
-      autoScroll = true;
-      scrollTo({ top: document.documentElement.scrollHeight });
-      requestAnimationFrame(() => { autoScroll = false; });
-    });
+    if (was) stickFrame = requestAnimationFrame(() => { stickFrame = 0; if (follow) pin(); });
   };
+  // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
+  turnsEl.addEventListener('load', () => { if (follow) pin(); }, true);
 
   // while a turn runs, Stop is always there; Send joins it (as "queue") once there's something to send
   function paintSend() {
