@@ -2,6 +2,7 @@ import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow } from './clock.js';
 import { stateOf, providerOf } from './status.js';
+import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
 // ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
@@ -523,10 +524,12 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   text.addEventListener('input', () => saved.set(dkey, text.value));
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
+  const mic = dictation(text);
   const { opts, paint: paintOpts } = settingsLine(prov, set);
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); }).catch(() => {});
   const f = h('form', { class: 'new', onsubmit: async e => {
     e.preventDefault();
+    mic.cancel(); // what's in the box is what gets sent
     if (!text.value.trim() && !att.count()) return text.focus();
     send.disabled = true;
     try {
@@ -538,10 +541,26 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   } },
   field('Project', proj),
   text, att.strip, att.input, opts,
-  h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), h('span', { class: 'grow' }),
-    h('button', { class: 'btn quiet', type: 'button', onclick: onClose }, 'Cancel'), send));
+  h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
+    h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send));
   text.addEventListener('keydown', e => sendKey(e, f));
   return f;
+}
+
+// ---------- dictation: a mic button that types what you say into the box ----------
+function dictation(field, { placeholder = field.placeholder, onText = () => {} } = {}) {
+  const btn = h('button', { class: 'attach mic', type: 'button', 'aria-label': 'Dictate', 'aria-pressed': 'false', title: 'Dictate', hidden: !speechSupported() }, icon('mic'));
+  const d = createDictation(field, {
+    onText: () => { field.dispatchEvent(new Event('input')); onText(); }, // the field's own input handler saves the draft and resizes
+    onState: on => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop dictation' : 'Dictate'); field.placeholder = on ? 'Listening…' : placeholder; },
+    onError: toast,
+  });
+  btn.addEventListener('click', () => (d.listening ? d.stop() : d.start()));
+  field.addEventListener('input', e => { if (e.isTrusted && d.listening) d.stop(); }); // typing takes over from the mic
+  const away = () => document.visibilityState === 'hidden' && d.stop();
+  document.addEventListener('visibilitychange', away);
+  onCleanup(() => { d.cancel(); document.removeEventListener('visibilitychange', away); });
+  return { btn, stop: d.stop, cancel: d.cancel };
 }
 
 // ---------- image attachments: downscaled on the phone, sent as base64 ----------
@@ -714,6 +733,7 @@ function thread(id, tid) {
   const stop = h('button', { class: 'round stop', type: 'button', 'aria-label': 'Stop this turn', hidden: true, onclick: stopTurn }, icon('stop'));
   const att = attacher(() => paintSend());
   const attach = h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image'));
+  const mic = dictation(input);
   // commands: "/" (button or typed) opens quick actions plus every skill and command this machine's Claude reported
   const cmdsEl = h('div', { class: 'cmds', hidden: true, role: 'listbox', 'aria-label': 'Commands' });
   const cmdBtn = h('button', { class: 'attach', type: 'button', 'aria-label': 'Commands', title: 'Commands', onclick: () => {
@@ -752,10 +772,10 @@ function thread(id, tid) {
     h('button', { type: 'button', class: 'qb', 'aria-label': 'Cancel editing', onclick: () => endEdit() }, icon('x', 'sm')));
   const dkey = `${id}/${tid}`;
   function startEdit(turn) {
-    editing = turn; editBar.hidden = false; attach.hidden = true; cmdBtn.hidden = true; cmdsEl.hidden = true; att.clear();
+    mic.cancel(); editing = turn; editBar.hidden = false; attach.hidden = true; cmdBtn.hidden = true; cmdsEl.hidden = true; att.clear();
     input.value = turn.text; grow(); paintSend(); input.focus();
   }
-  function endEdit() { editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
+  function endEdit() { mic.cancel(); editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
     try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } }); return true; }
     catch (e) { toast(e.message); return false; }
@@ -764,6 +784,7 @@ function thread(id, tid) {
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: async e => {
     e.preventDefault();
     if (busy) return;
+    mic.cancel(); // what's in the box is what gets sent
     const text = input.value.trim();
     if (!text && !att.count()) return input.focus();
     busy = true; send.disabled = true;
@@ -773,7 +794,7 @@ function thread(id, tid) {
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
     } catch (err) { toast(err.message); }
     busy = false; send.disabled = false; paintSend();
-  } }, h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, stop, send)));
+  } }, h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send)));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });

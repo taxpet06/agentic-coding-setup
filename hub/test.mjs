@@ -194,3 +194,33 @@ test('apiUsage: the providers own usage reports', async () => {
     { utilization: 0.01, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined });
   assert.equal(apiUsage('claude', { error: 'x' }), null);
 });
+
+test('dictation: restarts per utterance, rebuilds revised results, stops cleanly', async () => {
+  const { createDictation } = await import('./public/dictate.js');
+  const made = [];
+  class Fake { constructor() { made.push(this); } start() { this.on = true; } stop() { this.on = false; } abort() { this.on = false; }
+    say(...parts) { this.onresult?.({ results: parts.map(t => [{ transcript: t }]) }); } }
+  const field = { value: 'fix' }, errors = [], states = [];
+  const d = createDictation(field, { Recognition: Fake, onState: s => states.push(s), onError: e => errors.push(e) });
+  d.start();
+  made[0].say('the camera'); made[0].say('the camera', ' jitter'); // interim, then revised and extended
+  assert.equal(field.value, 'fix the camera jitter');
+  made[0].started = 0; made[0].onend(); // engine ends after a pause: a new session picks up
+  assert.equal(made.length, 2);
+  made[1].say('in battlefield');
+  assert.equal(field.value, 'fix the camera jitter in battlefield');
+  made[1].onerror({ error: 'no-speech' }); // silence is not an error
+  assert.deepEqual(errors, []);
+  d.stop();
+  assert.equal(made[1].on, false); assert.equal(d.listening, false); assert.deepEqual(states, [true, false]);
+  made[1].onresult?.({ results: [[{ transcript: 'late' }]] }); // late results after stop are ignored
+  assert.equal(field.value, 'fix the camera jitter in battlefield');
+
+  const blocked = createDictation({ value: '' }, { Recognition: Fake, onError: e => errors.push(e) });
+  blocked.start(); made.at(-1).onerror({ error: 'not-allowed' });
+  assert.equal(blocked.listening, false); assert.match(errors[0], /microphone/);
+
+  const spin = createDictation({ value: '' }, { Recognition: Fake, onError: e => errors.push(e) });
+  spin.start(); for (let i = 0; i < 3; i++) made.at(-1).onend(); // an engine that quits at once every time
+  assert.equal(spin.listening, false); assert.match(errors[1], /keeps stopping/);
+});
