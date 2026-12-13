@@ -15,7 +15,7 @@ export const speechSupported = (w = globalThis) => !!(w.SpeechRecognition || w.w
 
 // field: the textarea. onText(): after each change to field.value. onState(listening). onError(message).
 export function createDictation(field, { onText = () => {}, onState = () => {}, onError = () => {}, Recognition = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition, lang = globalThis.navigator?.language } = {}) {
-  let rec = null, on = false, base = '', heard = '', idle = 0, quickEnds = 0, started = 0;
+  let rec = null, on = false, base = '', heard = '', idle = 0, quickEnds = 0, started = 0, netFails = 0;
   const join = (a, b) => (!a || !b || /\s$/.test(a) ? a + b : `${a} ${b}`);
   const write = text => { heard = text; field.value = join(base, text); onText(); };
 
@@ -26,10 +26,11 @@ export function createDictation(field, { onText = () => {}, onState = () => {}, 
       if (rec !== r) return;
       // rebuilt from every result each time: engines resend and revise earlier ones
       write([...e.results].map(x => x[0]?.transcript ?? '').join('').trim());
-      quickEnds = 0; armIdle();
+      quickEnds = netFails = 0; armIdle();
     };
     r.onerror = e => {
       if (rec !== r || e.error === 'no-speech' || e.error === 'aborted') return; // silence just restarts; aborted is ours
+      if (e.error === 'network' && ++netFails < 3) return; // Edge reports silence and blips as 'network' too; onend retries
       finish(MESSAGES[e.error] ?? `Dictation stopped (${e.error}).`);
     };
     r.onend = () => {
@@ -59,7 +60,7 @@ export function createDictation(field, { onText = () => {}, onState = () => {}, 
     get listening() { return on; },
     start() {
       if (on) return;
-      on = true; base = field.value; heard = ''; quickEnds = 0;
+      on = true; base = field.value; heard = ''; quickEnds = netFails = 0;
       onState(true); armIdle(); session();
     },
     stop: () => finish(),

@@ -223,4 +223,12 @@ test('dictation: restarts per utterance, rebuilds revised results, stops cleanly
   const spin = createDictation({ value: '' }, { Recognition: Fake, onError: e => errors.push(e) });
   spin.start(); for (let i = 0; i < 3; i++) made.at(-1).onend(); // an engine that quits at once every time
   assert.equal(spin.listening, false); assert.match(errors[1], /keeps stopping/);
+
+  const flaky = createDictation({ value: '' }, { Recognition: Fake, onError: e => errors.push(e) });
+  flaky.start(); // Edge: a spurious 'network' error, then it works
+  made.at(-1).onerror({ error: 'network' }); made.at(-1).started = 0; made.at(-1).onend();
+  made.at(-1).say('hello');
+  assert.equal(flaky.listening, true); assert.equal(errors.length, 2);
+  for (let i = 0; i < 3; i++) { made.at(-1).onerror({ error: 'network' }); made.at(-1).onend?.(); } // a service that's really down
+  assert.equal(flaky.listening, false); assert.match(errors[2], /connection/);
 });
