@@ -1086,9 +1086,12 @@ function listen(host) {
   if (bound.has(host)) return;
   const s = host === '127.0.0.1' ? server : http.createServer(server.listeners('request')[0]);
   s.requestTimeout = 0;
-  s.on('error', e => {
+  s.once('error', e => { // once: one handler per attempt (on() piled up a handler per retry, so retries multiplied)
     bound.delete(host); log(`listen ${host}:${PORT} failed: ${e.code}`);
-    if (e.code === 'EADDRINUSE' && (tries[host] = (tries[host] ?? 0) + 1) < 30) setTimeout(() => listen(host), 1000); // the hub we replace is still letting go
+    if (e.code !== 'EADDRINUSE') return;
+    if ((tries[host] = (tries[host] ?? 0) + 1) < 30) return void setTimeout(() => listen(host), 1000); // the hub we replace is still letting go
+    // after 30 s someone else still has the port: another hub is running, so don't linger as a half-bound duplicate
+    if (host === '127.0.0.1') { log(`another hub is using port ${PORT}; this one exits (hub app restarts the right one)`); process.exit(0); }
   });
   s.listen(PORT, host, () => log(`hub agent on http://${host}:${PORT}`));
   bound.add(host);
@@ -1099,6 +1102,11 @@ setInterval(async () => { await loadSelf(); for (const ip of me.ips.filter(i => 
 for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip);
 await checkProviders();
 setInterval(checkProviders, 10 * 60_000).unref();
+// a login (or logout) shows up within seconds, not at the next 10-minute check: watch the accounts' login files
+const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(claude|codex)(-[\w.-]+)?$/.test(n))
+  .map(n => `${n}:${['.credentials.json', 'auth.json'].map(f => fs.statSync(path.join(HOME, n, f), { throwIfNoEntry: false })?.mtimeMs ?? 0)}`).join('|'); } catch { return ''; } };
+let lastLogin = loginStamp();
+setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) writeJSON(path.join(THREADS, `${t.id}.json`), t); };

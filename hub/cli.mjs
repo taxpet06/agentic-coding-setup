@@ -180,6 +180,8 @@ WantedBy=default.target
     if (!run('loginctl', ['show-user', os.userInfo().username, '-p', 'Linger']).out.includes('yes')) console.log(`  tip: 'sudo loginctl enable-linger ${os.userInfo().username}' keeps the agent running while you're logged out`);
   } else if (WIN) { // Windows: a logon task running a hidden launcher, so no console window stays open
     killPid(pidOf('agent.pid'));
+    // and any other hub still running (a self-restart or an earlier `hub app`, from any copy of this repo): agent.pid only names the newest
+    run('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\hub\\server.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"]);
     const vbs = path.join(H, 'hub-agent.vbs');
     const q = s => `""${s}""`;
     fs.writeFileSync(vbs, `' started at logon by the ${TASK} scheduled task (hub app)\r\nSet sh = CreateObject("WScript.Shell")\r\nsh.CurrentDirectory = "${HUB_DIR}"\r\nsh.Run "${q(process.execPath)} ${q(server)}", 0, False\r\n`);
