@@ -114,6 +114,7 @@ function watchMachine(id) {
       statusRevision++;
       syncClock(id, data.info.now);
       sideThreads[id] = data.threads;
+      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...data.threads.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
       noteInfo(id, { ...infoOf(id), ...data.info });
       const device = devicesCache?.find(d => d.id === id);
       if (device) device.info = infoOf(id);
@@ -531,13 +532,38 @@ function folder(key, list, row, current, name = key) {
 }
 function threadRow(id, t, inFolder = false, where = false) {
   const live = t.waiting || t.status === 'running';
-  return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
+  const name = h('div', { class: 'name' }, t.title);
+  const link = h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
       live ? stateBadge(t, false, id) : null,
-      h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, ...joinDots([where ? h('span', { class: 'on-m', title: `On ${id}` }, icon('machine', 'xs'), id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
-    icon('chev', 'chev'));
+      name,
+      h('div', { class: 'meta num' }, ...joinDots([where ? onMachine(id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
+    where ? null : icon('chev', 'chev'));
+  // the all-machines list: a pencil renames the thread right here
+  return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name)) : link;
+}
+const onMachine = id => h('span', { class: 'on-m', title: `On ${id}` }, icon('machine', 'xs'), id);
+// rename in place: the title turns into a field; Enter saves, Escape or leaving it cancels when unchanged
+function renameButton(t, device, nameEl) {
+  return h('button', { class: 'ren', type: 'button', 'aria-label': `Rename “${t.title}”`, title: 'Rename', onclick: e => {
+    e.preventDefault(); e.stopPropagation();
+    const f = h('input', { class: 'ren-field', value: t.title, 'aria-label': 'Thread name', maxlength: 120, enterkeyhint: 'done' });
+    let done = false;
+    const finish = async save => {
+      if (done) return; done = true;
+      const title = f.value.trim().replace(/\s+/g, ' ');
+      f.replaceWith(nameEl);
+      if (!save || !title || title === t.title) return;
+      const was = t.title; t.title = nameEl.textContent = title;
+      try { await api(`${dev(device)}threads/${t.id}`, { method: 'PATCH', body: { title } }); toast('Renamed'); }
+      catch (err) { t.title = nameEl.textContent = was; toast(err.message); }
+    };
+    f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); finish(true); } else if (ev.key === 'Escape') finish(false); });
+    f.addEventListener('blur', () => finish(true));
+    f.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); }); // typing inside a link mustn't open the thread
+    nameEl.replaceWith(f); f.focus(); f.select();
+  } }, icon('edit', 'sm'));
 }
 function accountsPanel(id, info, onChange) {
   const now = info.now ?? Date.now();
@@ -1341,10 +1367,29 @@ const wide = matchMedia('(min-width: 1000px)');
 const side = document.getElementById('side');
 const at = { dev: null, tid: null }; // what the main pane shows
 const sideThreads = {}; // device -> its threads, as last fetched
+// every machine's accounts as one board: an account is the same account on any machine, so it's listed once,
+// with its freshest usage, usable if it's logged in anywhere, and running if any machine is running it
+function allAccounts(hubs) {
+  const infos = hubs.map(d => infoOf(d.id) ?? d.info).filter(Boolean);
+  if (!infos.length) return null;
+  const providers = [], accounts = {}, live = new Set();
+  for (const info of infos) {
+    for (const p of acctsOf(info)) if (!providers.some(x => x.id === p.id)) providers.push(p);
+    for (const [id, a] of Object.entries(info.accounts ?? {})) {
+      const b = accounts[id];
+      accounts[id] = !b ? { ...a } : { ...((a.seenAt ?? 0) > (b.seenAt ?? 0) ? a : b), installed: a.installed || b.installed, loggedIn: (a.installed && a.loggedIn) || (b.installed && b.loggedIn),
+        limitedUntil: Math.max(a.limitedUntil ?? 0, b.limitedUntil ?? 0) || undefined };
+    }
+    for (const p of info.live ?? []) live.add(p);
+  }
+  return { now: Math.max(...infos.map(i => i.now ?? 0)) || Date.now(), providers, accounts, live: [...live] };
+}
+let sideAll = null; // every machine's threads, for the sidebar
 async function paintSide(fetch = true) {
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
   if (!wide.matches) return;
+  if (side.contains(document.activeElement) && document.activeElement.matches('input')) return; // mid-rename: don't repaint under it
   const revision = statusRevision;
   try {
     if (fetch || !devicesCache) {
@@ -1352,31 +1397,25 @@ async function paintSide(fetch = true) {
       if (revision !== statusRevision) return;
       devicesCache = ds; for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle();
     }
-    const hubs = devicesCache.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
-    const cur = at.dev ?? hubs[0]?.id;
-    if (fetch && cur && hubs.find(d => d.id === cur)?.hub) {
-      const list = await api(`${dev(cur)}threads`).catch(() => sideThreads[cur] ?? []);
-      if (revision !== statusRevision) return;
-      sideThreads[cur] = list;
-    }
+    if (fetch || !sideAll) sideAll = await api('all/threads').catch(() => sideAll ?? []);
+    if (side.contains(document.activeElement) && document.activeElement.matches('input')) return;
+    const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
+    const row = (t, inFolder) => {
+      const title = h('span', { class: 't' }, t.title), on = t.id === at.tid;
+      return h('div', { class: `side-t${on ? ' on' : ''}${stateClass(t)}`, style: { '--c': acctColor(t.provider) } },
+        h('a', { class: 'side-tl', href: `#/d/${encodeURIComponent(t.device)}/t/${t.id}`, 'aria-current': on ? 'page' : null },
+          leadMark(t),
+          h('span', { class: 'b' }, stateBadge(t, false, t.device), title,
+            h('span', { class: 'm num' }, ...joinDots([onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
+        renameButton(t, t.device, title));
+    };
     side.replaceChildren(
       h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Hub'),
-        cur ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(cur)}?new`, 'aria-label': `New thread on ${cur}`, title: 'New thread' }, icon('plus')) : null),
-      ...hubs.map(d => {
-        const info = d.info ?? d.lastInfo, open = d.id === cur;
-        return h('section', { class: `side-dev${open ? ' open' : ''}${d.hub ? '' : ' off'}` },
-          h('a', { class: 'side-dev-row', href: `#/d/${encodeURIComponent(d.id)}` },
-            h('span', { class: `dot${info?.running ? ' run' : d.hub ? ' on' : ''}` }), h('span', { class: 'n' }, d.id),
-            h('span', { class: 'm num' }, d.hub ? (info?.running ? `${info.running} running` : '') : 'offline')),
-          open && d.hub && info ? meters(info) : null,
-          open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: devHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
-          open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
-            ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideThreads[d.id], (t, inFolder) => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
-                leadMark(t),
-                h('span', { class: 'b' }, stateBadge(t, false, d.id), h('span', { class: 't' }, t.title),
-                  h('span', { class: 'm num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))), { current: at.tid })]
-            : h('p', { class: 'side-empty' }, d.hub ? 'No threads yet.' : 'Comes back when the machine does.')) : null);
-      }));
+        home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
+      board ? meters(board) : null,
+      h('nav', { class: 'side-nav', 'aria-label': 'Sections' }, NAV.map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, home), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))),
+      h('div', { class: 'side-threads' }, sideAll.length ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideAll, row, { current: at.tid })]
+        : h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')));
     refreshElapsed();
   } catch (e) { if (revision === statusRevision) side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
@@ -1447,7 +1486,7 @@ function route() {
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
   paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : devTab(parts[1], params));
-  paintSide(!devicesCache || !sideThreads[at.dev]);
+  paintSide(!devicesCache || !sideAll);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'files') return browse(parts[1], params, 'files');

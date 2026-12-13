@@ -470,20 +470,16 @@ body.wide .msg-user { max-width: 72%; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); text-decoration: none; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; }
-.side-dev { display: grid; gap: 4px; padding: 4px 0; }
-.side-dev + .side-dev { border-top: 1px solid var(--seam); padding-top: 8px; }
-.side-dev-row { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 8px; border-radius: 8px; color: var(--text); text-decoration: none; }
-.side-dev-row .n { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-dev-row .m, .side-t .m { font-size: 12px; color: var(--text-2); }
-.side-dev-row[aria-current="page"] { background: var(--press); }
-.side-dev.off .side-dev-row { color: var(--text-3); }
+.side-t .m { font-size: 12px; color: var(--text-2); }
 .side-threads { display: grid; gap: 1px; }
-.side-t { display: flex; align-items: flex-start; gap: 9px; padding: 7px 8px; border-radius: 8px; color: var(--text); text-decoration: none; }
+.side-t { display: flex; align-items: center; border-radius: 8px; }
+.side-tl { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 9px; padding: 8px 2px 8px 8px; border-radius: 8px; color: var(--text); text-decoration: none; }
 .side-t > .dot { margin-top: 6px; width: 7px; height: 7px; }
 .side-t .b { display: grid; min-width: 0; }
-.side-t .t { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-t .t { font-size: 14px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* two lines before it truncates */
+.side-t .m { margin-top: 2px; line-height: 1.4; } /* inline, so the ' · ' separators keep their spaces and long lines wrap */
 .side-empty { font-size: 13px; color: var(--text-3); margin: 2px 8px 6px; }
-@media (hover: hover) { .side-dev-row:hover, .side-t:not(.on):hover { background: var(--press); } }
+@media (hover: hover) { .side-t:not(.on):hover { background: var(--press); } }
 
 /* desktop thread: bar and band span the pane, the conversation keeps a reading column under the composer */
 body.wide .screen.thread .bar a.navbtn[aria-label^="Back"] { visibility: hidden; }
@@ -592,7 +588,7 @@ h2.section { font-size: 15px; font-weight: 600; color: var(--text-2); }
 .composer { background: color-mix(in srgb, var(--bg) 88%, transparent); }
 .composer .box { background: var(--panel); }
 body.wide #side { background: var(--housing); border-right: 1px solid var(--seam); }
-.side-link.on, .side-dev-row[aria-current="page"] { background: var(--housing-2); }
+.side-link.on { background: var(--housing-2); }
 .group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q { background: var(--panel); }
 .msg-user { background: var(--user); }
 
@@ -807,3 +803,16 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .bar .tt-edit { position: absolute; left: 12px; right: 12px; bottom: 9px; width: auto; max-width: 720px; margin: 0 auto; z-index: 3; }
 /* iOS Home Screen viewport bug: app.js sets --ios-gap when iOS reports the screen shorter than it is */
 #tabs, .composer, .jump { translate: 0 var(--ios-gap, 0px); }
+
+/* rename in place: a pencil on every thread in the all-machines lists (sidebar and Threads tab) */
+.ren { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); transition: color 140ms var(--ease), background-color 140ms var(--ease); }
+.ren:active { background: var(--press); transform: scale(0.94); }
+@media (hover: hover) { .ren:hover { color: var(--text); background: var(--press); } }
+.trow { display: flex; align-items: center; }
+.trow > a.row { flex: 1; min-width: 0; }
+.trow > .ren { width: 44px; height: 44px; margin-right: 6px; }
+.trow.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
+.trow > a.row.is-run { background: none; } /* the row's tint is on .trow, so the divider above shows across the whole row */
+.ren-field { width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }
+.ren-field:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.side-t .ren-field { font-size: 14px; }
