@@ -209,7 +209,7 @@ WantedBy=default.target
   }
   // one Home Screen address for every machine: svc:hub, served by each machine tagged tag:hub (HUB.md → One address)
   if (!self?.Tags?.includes('tag:hub')) return console.log('  One address for all your machines: see "One address" in HUB.md');
-  if (!process.env.HUB_OWNER && !fs.existsSync(path.join(H, 'owner.json'))) console.log('  WARNING: tagged, but this hub never saw its owner. Set HUB_OWNER=<your tailnet login> or nobody can sign in remotely.');
+  if (!process.env.HUB_OWNER && !fs.existsSync(path.join(H, 'owner.json'))) console.log(`  WARNING: tagged, but this hub never saw its owner, so nobody can sign in remotely. Fix: echo '{ "login": "<your tailnet login>" }' > ~/.claude/hub/owner.json`);
   const svc = run('tailscale', ['serve', '--service=svc:hub', '--https=443', `127.0.0.1:${PORT}`], { timeout: 20_000 });
   const shared = dns ? `https://hub.${dns.split('.').slice(1).join('.')}/` : 'https://hub.<tailnet>.ts.net/';
   console.log(svc.ok ? `Shared address: ${shared}   (served by every machine tagged tag:hub that's on)` : `Shared address not served yet:\n${(svc.out + '\n' + svc.err).trim().split('\n').slice(0, 6).map(l => `  ${l}`).join('\n')}`);

@@ -43,7 +43,7 @@ Each machine's own address (`https://<machine>.<tailnet>.ts.net`) only opens whi
 ### Set it up
 
 Once per tailnet, in the [Tailscale admin console](https://login.tailscale.com/admin):
-1. **Update first.** Every machine must run this version of the hub once *before* it's tagged: a tagged machine reports `tagged-devices` instead of your login, so the hub saves you as its owner (`~/.claude/hub/owner.json`) while it still can. Check with `cat ~/.claude/hub/owner.json` on each machine. A machine tagged without one lets nobody in remotely until you set `HUB_OWNER=<your tailnet login>` for its service.
+1. **Update first.** Every machine must run this version of the hub once *before* it's tagged: a tagged machine reports `tagged-devices` instead of your login, so the hub saves you as its owner (`~/.claude/hub/owner.json`) while it still can. Check with `cat ~/.claude/hub/owner.json` on each machine. A machine tagged without one lets nobody in remotely until you write it by hand on that machine: `echo '{ "login": "<your tailnet login>" }' > ~/.claude/hub/owner.json` (picked up within 30 seconds).
 2. **HTTPS certificates** on: [DNS](https://login.tailscale.com/admin/dns) → HTTPS Certificates → Enable (already done if a machine address works on the phone).
 3. **Policy file** ([Access controls](https://login.tailscale.com/admin/acls)), merged into what's there:
    ```json

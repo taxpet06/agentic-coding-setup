@@ -97,7 +97,7 @@ async function loadSelf() {
     const s = await tsStatus();
     const o = lib.ownerOf(s, readJSON(OWNERF, {}).login, process.env.HUB_OWNER);
     if (o.learned) writeJSON(OWNERF, { login: o.learned });
-    if (o.tagged && !o.owner) log(`tagged ${s.Self.Tags.join(', ')} with no owner on record: only this computer can use the hub. Set HUB_OWNER=<your tailnet login> in the service.`);
+    if (o.tagged && !o.owner) log(`tagged ${s.Self.Tags.join(', ')} with no owner on record: only this computer can use the hub. Write {"login": "<your tailnet login>"} to ${OWNERF}.`);
     me = { id: idOf(s.Self), ips: s.Self.TailscaleIPs ?? [], dns: s.Self.DNSName?.replace(/\.$/, '') || null, login: o.owner, os: s.Self.OS, ts: true, tagged: o.tagged };
   } catch { /* tailscale down: loopback-only until it comes up */ }
 }
