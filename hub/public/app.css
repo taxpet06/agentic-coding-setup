@@ -62,7 +62,7 @@ svg.i.sm { width: 16px; height: 16px; stroke-width: 2; }
 
 /* ---------- shell ---------- */
 .screen { min-height: 100dvh; padding: calc(var(--top) + 8px) 16px calc(var(--tabs-h) + var(--bottom) + 32px); max-width: 720px; margin: 0 auto; }
-.screen.has-composer { padding-bottom: calc(var(--composer-h, 120px) + var(--tabs-h) + 24px); }
+.screen.has-composer { padding-bottom: calc(var(--composer-h, 120px) + var(--tabs-top) + 24px); }
 .bar {
   position: sticky; top: 0; z-index: 5; margin: calc(-1 * var(--top) - 8px) -16px 0; padding: calc(var(--top) + 6px) 8px 6px;
   display: grid; grid-template-columns: var(--bar-side, 44px) minmax(0, 1fr) var(--bar-side, 44px); align-items: center; min-height: calc(var(--top) + 50px);
@@ -330,7 +330,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .note.bad { color: var(--bad); white-space: pre-wrap; font-family: var(--mono); font-size: 12.5px; }
 
 .composer {
-  position: fixed; left: 0; right: 0; bottom: var(--tabs-h); z-index: 6; padding: 6px 12px var(--composer-pb);
+  position: fixed; left: 0; right: 0; bottom: var(--tabs-top); z-index: 6; padding: 6px 12px var(--composer-pb);
   background: color-mix(in srgb, var(--bg) 90%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
   border-top: 1px solid var(--seam);
 }
@@ -388,7 +388,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .skel { background: var(--panel); border-radius: var(--r-row); height: 64px; margin-bottom: 1px; position: relative; overflow: hidden; }
 .skel { animation: breathe 1.6s ease-in-out infinite; }
 .error { background: color-mix(in srgb, var(--bad) 10%, var(--panel)); color: var(--bad); border-radius: var(--r-row); padding: 12px 14px; font-size: 15px; margin: 8px 0; }
-.toast { position: fixed; left: 50%; bottom: calc(var(--tabs-h) + var(--bottom) + 96px); transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
+.toast { position: fixed; left: 50%; bottom: calc(var(--tabs-top) + 96px); transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
   padding: 10px 16px; border-radius: 12px; font-size: 15px; max-width: calc(100vw - 32px); animation: rise 220ms var(--ease); }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
 
@@ -413,7 +413,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 @keyframes enter-right { from { opacity: 0; transform: translate(10px, 4px) scale(0.98); } }
 
 /* jump back to the newest message */
-.jump { position: fixed; right: 16px; bottom: calc(var(--composer-h, 120px) + var(--tabs-h) + 12px); z-index: 6; width: 40px; height: 40px; border-radius: 50%; border: 0;
+.jump { position: fixed; right: 16px; bottom: calc(var(--composer-h, 120px) + var(--tabs-top) + 12px); z-index: 6; width: 40px; height: 40px; border-radius: 50%; border: 0;
   display: grid; place-items: center; background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--seam-strong), 0 6px 18px rgba(0, 0, 0, 0.14);
   transition: transform 140ms var(--ease), opacity 160ms var(--ease); }
 .jump svg.i { transform: rotate(90deg); }
@@ -633,8 +633,8 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .crumbs button { color: var(--text-2); }
 
 /* ---------- tab bar: every section one tap away, on every screen (phone) ---------- */
-:root { --tabs-h: 50px; --composer-pb: 8px; } /* the bar adds the safe area itself, so things above it don't */
-body.wide, body:has(textarea:focus, input:not([type="checkbox"]):focus, select:focus) { --tabs-h: 0px; --composer-pb: calc(var(--bottom) + 8px); } /* keyboard up: the tab bar steps aside */
+:root { --tabs-h: 50px; --tabs-top: calc(var(--tabs-h) + var(--bottom)); --composer-pb: 8px; } /* --tabs-top: the bar's full height (it covers the home-indicator strip), where anything above it sits */
+body.wide, body:has(textarea:focus, input:not([type="checkbox"]):focus, select:focus) { --tabs-h: 0px; --tabs-top: 0px; --composer-pb: calc(var(--bottom) + 8px); } /* keyboard up: the tab bar steps aside */
 #tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   height: calc(var(--tabs-h) + var(--bottom)); padding-bottom: var(--bottom); border-top: 1px solid var(--seam);
   background: color-mix(in srgb, var(--housing) 94%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px); }
