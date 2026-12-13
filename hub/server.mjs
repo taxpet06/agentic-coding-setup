@@ -1084,11 +1084,13 @@ function listen(host) {
   const s = host === '127.0.0.1' ? server : http.createServer(server.listeners('request')[0]);
   s.requestTimeout = 0;
   s.once('error', e => { // once: one handler per attempt (on() piled up a handler per retry, so retries multiplied)
-    bound.delete(host); log(`listen ${host}:${PORT} failed: ${e.code}`);
+    bound.delete(host); if ((tries[host] ?? 0) < 3 || (tries[host] ?? 0) % 36 === 30) log(`listen ${host}:${PORT} failed: ${e.code}`);
     if (e.code !== 'EADDRINUSE') return;
-    if ((tries[host] = (tries[host] ?? 0) + 1) < 30) return void setTimeout(() => listen(host), 1000); // the hub we replace is still letting go
-    // after 30 s someone else still has the port: another hub is running, so don't linger as a half-bound duplicate
-    if (host === '127.0.0.1') { log(`another hub is using port ${PORT}; this one exits (hub app restarts the right one)`); process.exit(0); }
+    // the hub we replace is still letting go: every second at first, then every 10 s for as long as it takes. Never exit
+    // over it: whatever holds the port may be a leftover, and this hub is still reachable on its tailnet address meanwhile
+    const n = tries[host] = (tries[host] ?? 0) + 1;
+    if (n === 30) log(`port ${PORT} on ${host} is still taken; run \`hub app\` to stop leftover hubs (it shows what holds the port)`);
+    setTimeout(() => listen(host), n < 30 ? 1000 : 10_000);
   });
   s.listen(PORT, host, () => log(`hub agent on http://${host}:${PORT}`));
   bound.add(host);

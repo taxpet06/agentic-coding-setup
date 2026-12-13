@@ -181,7 +181,8 @@ WantedBy=default.target
   } else if (WIN) { // Windows: a logon task running a hidden launcher, so no console window stays open
     killPid(pidOf('agent.pid'));
     // and any other hub still running (a self-restart or an earlier `hub app`, from any copy of this repo): agent.pid only names the newest
-    run('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\hub\\server.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"]);
+    const killed = run('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*\\hub\\server.mjs*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"]);
+    if (/denied/i.test(killed.err)) console.log('  A hub started from an Administrator window is still running and only an Administrator window can stop it: open PowerShell with "Run as administrator" and run hub app there.');
     const vbs = path.join(H, 'hub-agent.vbs');
     const q = s => `""${s}""`;
     fs.writeFileSync(vbs, `' started at logon by the ${TASK} scheduled task (hub app)\r\nSet sh = CreateObject("WScript.Shell")\r\nsh.CurrentDirectory = "${HUB_DIR}"\r\nsh.Run "${q(process.execPath)} ${q(server)}", 0, False\r\n`);
@@ -200,6 +201,15 @@ WantedBy=default.target
   for (let i = 0; i < 15; i++) { // wait for it to answer
     if (await fetch(`http://127.0.0.1:${PORT}/`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false)) break;
     await new Promise(r => setTimeout(r, 1000));
+  }
+  if (WIN) { // the port must be this hub's: say who else holds it (a leftover from an Administrator window, WSL's port relay, …)
+    const holders = run('powershell', ['-NoProfile', '-Command', `Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)"; "$($_.LocalAddress)  pid $($_.OwningProcess)  $($p.Name)  $($p.CommandLine)" }`]).out.split('\n').filter(Boolean);
+    const others = holders.filter(l => !l.includes(server));
+    if (others.length) {
+      console.log(`  WARNING: port ${PORT} is also held by something other than this hub, so the app may not reach it:`);
+      for (const l of others) console.log(`    ${l}`);
+      console.log('  Stop that process (Task Manager → Details → End task on that PID; an Administrator one needs an Administrator PowerShell: Stop-Process -Id <pid> -Force), then run: hub app');
+    }
   }
   const self = tsSelf(), dns = self?.DNSName?.replace(/\.$/, '') ?? null;
   const out = run('tailscale', ['serve', '--bg', String(PORT)], { timeout: 20_000 });
