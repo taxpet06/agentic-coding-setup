@@ -32,13 +32,14 @@ Each machine's own address (`https://<machine>.<tailnet>.ts.net`) only opens whi
 
 ### What every machine shares (works on any address, shared or not)
 
-- **Threads tab**: every machine's threads in one list, newest first, each labelled with its machine. A machine that's off keeps its last known threads in the list (they open again when it's back).
-- **Projects tab**: every machine's projects in one list. Clones of the same remote are one project, however the remote is written (`git@github.com:a/b.git`, `https://github.com/A/b`, …): the row shows which machines have it, green when on. Tap it to start a thread; with copies on several machines that are on, pick one under **Start on**. Projects with no remote stay per machine. **Rescan every machine** re-indexes them all; **New project from a folder on** picks the machine to browse.
+- **One toolbar** on Threads and Projects: a search box, and (when more than one machine is on) machine chips: **All machines** or one machine. The choice is shared by both tabs and remembered. Machines that are off aren't shown at all.
+- **Threads tab**: every machine's threads together, each row naming its machine. **By project** (the default) shows the last 24 hours, plus anything working or waiting on you, grouped by project (clones of one repo on different machines are one group). **History** is every thread, newest first. Search matches titles, projects and machine names.
+- **Rename**: tap a thread's title at the top of the thread, type, Enter (Escape cancels). A rename doesn't count as activity, and a name you gave survives editing the first message.
+- **Projects tab**: every machine's projects together. Clones of the same remote are one project, however the remote is written (`git@github.com:a/b.git`, `https://github.com/A/b`, …): the row shows which machines have it. Tap it to start a thread; with copies on several machines, pick one under **Start on** (or pick the machine chip first). Projects with no remote stay per machine. Below the list: a new project from a folder, and a rescan, for the chosen machine or all of them.
 - **New thread form**: the project picker also lists projects that live only on other machines (under *On other machines*); picking one moves your draft to that machine.
 - **Same code**: each hub pulls this repo every 5 minutes while no turn runs and restarts onto it, so every machine behind the shared address serves the same app within minutes of a push.
 - **Same repos**: every turn starts with `git pull --ff-only` in its repo, so a project cloned on several machines starts from whatever the others pushed (until now only Claude turns did, through the session hook). If it can't fast-forward, the turn says so and works on that machine's copy; `hub push` after the turn reconciles.
 - **Notifications from any machine**: turning notifications on through one hub shares that phone with every other hub (with the keys it was made with), and hubs that were off catch up within 10 minutes of coming back. Any machine can notify you even when the one you signed up through is off. Those keys only travel hub to hub; a browser asking for them is refused.
-- **Machines that are off**: each hub remembers the last projects and threads it saw from the others (`~/.claude/hub/peers.json`).
 
 ### Set it up
 

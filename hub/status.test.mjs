@@ -69,4 +69,17 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const archived = await fetch(base + `threads/${fork.id}`, {method:'DELETE'});
   assert.equal(archived.status, 200);
   assert.deepEqual((await next()).threads.map(t => t.id), ['fixture'], 'archived thread disappears without polling');
+
+  // summaries keep every field the app sorts and badges by
+  const [sum] = await (await fetch(base + 'threads')).json();
+  for (const k of ['id', 'title', 'status', 'provider', 'updatedAt', 'createdAt', 'queued', 'waiting']) assert.ok(k in sum, `summary has ${k}`);
+  // rename: trimmed, not counted as activity, refused when empty, shown everywhere at once
+  const json = body => ({ method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const renamed = await (await fetch(base + 'threads/fixture', json({ title: '  New   name ' }))).json();
+  assert.equal(renamed.title, 'New name');
+  assert.equal(renamed.updatedAt, sum.updatedAt, 'a rename is not activity');
+  assert.equal((await next()).threads[0].title, 'New name');
+  assert.equal((await fetch(base + 'threads/fixture', json({ title: '   ' }))).status, 400);
+  const all = await (await fetch(base + 'all/threads')).json();
+  assert.equal(all[0].title, 'New name'); assert.ok(all[0].device, 'every thread says which machine it is on');
 });

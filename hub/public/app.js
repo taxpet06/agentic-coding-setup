@@ -358,80 +358,98 @@ async function device(id, params) {
   load(); every(5000, load);
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
-// threads from every hub, newest first; a machine that's off still shows its last known threads
+// One toolbar for both: search, and (with more than one machine on) which machine to show. The choice is shared.
+const machinePick = on => { const m = store.get('hub.on', ''); return on.includes(m) ? m : ''; };
+function toolbar(placeholder, on, onChange) {
+  const q = h('input', { type: 'search', placeholder, 'aria-label': placeholder, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
+  q.addEventListener('input', onChange);
+  const chips = h('div', { class: 'mfilter', role: 'group', 'aria-label': 'Machine' });
+  const paintChips = list => {
+    on = list; chips.hidden = on.length < 2;
+    chips.replaceChildren(...[['', 'All machines'], ...on.map(m => [m, m])].map(([v, label]) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(machinePick(on) === v),
+      onclick: () => { store.set('hub.on', v); paintChips(on); onChange(); } }, v ? [h('span', { class: 'dot on', 'aria-hidden': 'true' }), label] : label)));
+  };
+  paintChips(on);
+  return { el: h('div', { class: 'toolbar' }, q, chips), q, paintChips, machine: () => machinePick(on) };
+}
+const onlineHubs = async () => (await api('devices')).filter(d => d.hub).map(d => d.id);
+
+// threads from every machine that's on, each marked with its machine
 async function allThreads() {
-  let list = null, closed = false;
+  let list = null, on = [], closed = false;
   onCleanup(() => { closed = true; });
-  const sub = h('p', { class: 'subtitle num' }, 'Every machine');
+  const sub = h('p', { class: 'subtitle num' }, '');
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const plus = navIcon('plus', 'New thread', async () => { location.hash = `#/d/${encodeURIComponent(navDev() ?? (await api('devices')).find(d => d.self).id)}?new`; });
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, content));
+  const tb = toolbar('Search threads', on, () => list && paint());
+  const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, tb.el, content));
   function paint() {
-    const machines = new Set(list.map(t => t.device)).size, running = list.filter(t => t.status === 'running').length;
-    sub.textContent = `${machines} ${machines === 1 ? 'machine' : 'machines'} · ${running ? `${running} running` : 'none running'}`;
-    content.replaceChildren(...(list.length ? [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(list, (t, f) => threadRow(t.device, t, f, machines > 1)))]
-      : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'No threads yet'),
+    const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
+    const mine = list.filter(t => !m || t.device === m);
+    const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
+    const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
+    sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
+    content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
-        h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]));
+        h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
+      : s ? [hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)]
+      : [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(mine, (t, f) => threadRow(t.device, t, f, true)))]));
     refreshElapsed();
   }
   async function load() {
-    try { const l = await api('all/threads'); if (closed) return; list = l; paint(); }
-    catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+    try {
+      const [l, o] = await Promise.all([api('all/threads'), onlineHubs()]);
+      if (closed) return;
+      list = l; tb.paintChips(on = o); paint();
+    } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, load);
 }
-// projects from every hub; clones of the same remote are one project, started on whichever machine you pick
+// projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
-  let list = null, closed = false;
+  let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
   onCleanup(() => { closed = true; });
-  const sub = h('p', { class: 'subtitle num' }, 'Every machine');
-  const q = h('input', { type: 'search', placeholder: 'Search projects', 'aria-label': 'Search projects', autocapitalize: 'off', autocorrect: 'off' });
-  const rows = h('div', { class: 'group' }, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const folderPick = h('div');
-  const rescan = h('button', { class: 'btn quiet wide', style: { 'margin-top': '14px' }, onclick: async () => {
-    rescan.disabled = true;
-    const on = (await api('devices').catch(() => [])).filter(d => d.hub);
-    await Promise.all(on.map(d => api(`${dev(d.id)}scan`, { method: 'POST' }).catch(() => {})));
-    await load(); toast(`Rescanned ${on.length} ${on.length === 1 ? 'machine' : 'machines'}`); rescan.disabled = false;
-  } }, icon('refresh', 'sm'), 'Rescan every machine');
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, folderPick,
-    h('div', { style: { 'margin-bottom': '10px' } }, q), rows, rescan));
+  const sub = h('p', { class: 'subtitle num' }, '');
+  const tb = toolbar('Search projects', on, () => { open = null; list && paint(); });
+  const rows = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  const foot = h('div', { class: 'proj-foot' });
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, tb.el, rows, foot));
   const start = c => { location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; };
-  let open = null; // the project showing its machine choices
   function paint() {
-    const machines = new Set(list.flatMap(r => r.copies.map(c => c.device)));
-    sub.textContent = `${list.length} ${list.length === 1 ? 'project' : 'projects'} on ${machines.size} ${machines.size === 1 ? 'machine' : 'machines'}`;
-    const s = q.value.toLowerCase();
-    const hits = list.filter(r => r.name.toLowerCase().includes(s) || (r.origin ?? '').toLowerCase().includes(s));
-    rows.replaceChildren(...(hits.length ? hits.flatMap(r => {
-      const live = r.copies.filter(c => c.online), choosing = open === r.key && live.length > 1;
-      const row = h('button', { class: 'row', type: 'button', 'aria-expanded': live.length > 1 ? String(choosing) : null, onclick: () => {
-        if (live.length === 1) return start(live[0]);
-        if (!live.length) return toast(`${short(r.name)} is only on ${r.copies.map(c => c.device).join(' and ')}, which ${r.copies.length === 1 ? 'is' : 'are'} off right now.`);
-        open = choosing ? null : r.key; paint();
-      } },
+    const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
+    const shown = list.map(r => ({ ...r, live: r.copies.filter(c => c.online && (!m || c.device === m)) })).filter(r => r.live.length)
+      .filter(r => !s || r.name.toLowerCase().includes(s) || (r.origin ?? '').toLowerCase().includes(s));
+    const total = list.filter(r => r.copies.some(c => c.online && (!m || c.device === m))).length;
+    sub.textContent = `${total} ${total === 1 ? 'project' : 'projects'} · ${m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`}`;
+    rows.replaceChildren(shown.length ? h('div', { class: 'group' }, shown.flatMap(r => {
+      const choosing = open === r.key && r.live.length > 1;
+      const row = h('button', { class: 'row', type: 'button', 'aria-expanded': r.live.length > 1 ? String(choosing) : null,
+        onclick: () => { if (r.live.length === 1) return start(r.live[0]); open = choosing ? null : r.key; paint(); } },
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
-          h('div', { class: 'meta' }, r.origin ? r.key : r.copies[0].path),
-          h('div', { class: 'mchips' }, r.copies.map(c => h('span', { class: `mchip${c.online ? '' : ' off'}` }, h('span', { class: `dot${c.online ? ' on' : ''}`, 'aria-hidden': 'true' }), c.device, c.online ? null : h('span', { class: 'vh' }, ' (off)'))))),
+          h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
+          m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
         r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
-        icon(live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
-      return choosing ? [row, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : row;
-    }) : [h('div', { class: 'empty' }, h('p', {}, list.length ? `No project matches “${q.value}”.` : 'No projects yet. Run hub scan on a machine, or start one from a folder.'))]));
+        icon(r.live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
+      return choosing ? [row, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [row];
+    })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
+    const where = m ? [m] : on;
+    foot.replaceChildren(
+      where.length === 1 ? h('a', { class: 'btn quiet wide', href: `#/d/${encodeURIComponent(where[0])}/new-project` }, icon('folder', 'sm'), `New project from a folder${on.length > 1 ? ` on ${where[0]}` : ''}`)
+        : h('div', { class: 'pick top' }, h('span', { class: 'pick-l' }, icon('folder', 'sm'), 'New project from a folder on'), where.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d)}/new-project` }, d))),
+      h('button', { class: 'btn quiet wide', type: 'button', onclick: async e => {
+        const b = e.currentTarget; b.disabled = true;
+        await Promise.all(where.map(d => api(`${dev(d)}scan`, { method: 'POST' }).catch(() => {})));
+        await load(); toast(`Rescanned ${where.length === 1 ? where[0] : `${where.length} machines`}`); b.disabled = false;
+      } }, icon('refresh', 'sm'), m ? `Rescan ${m}` : 'Rescan every machine'));
   }
-  q.addEventListener('input', () => list && paint());
   async function load() {
     try {
-      const ds = api('devices');
-      const l = await api('all/projects');
+      const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
       if (closed) return;
-      list = l; paint();
-      const on = (await ds).filter(d => d.hub);
-      folderPick.replaceChildren(on.length === 1 ? h('a', { class: 'btn wide', href: `#/d/${encodeURIComponent(on[0].id)}/new-project`, style: { 'margin-bottom': '12px', 'text-decoration': 'none' } }, icon('folder', 'sm'), 'Start a project from a folder')
-        : h('div', { class: 'pick top' }, h('span', { class: 'pick-l' }, h('span', {}, icon('folder', 'sm')), 'New project from a folder on'), on.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d.id)}/new-project` }, d.id))));
+      list = l; tb.paintChips(on = o); paint();
     } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
-  load();
+  load(); every(15000, load);
 }
 
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
@@ -480,26 +498,31 @@ const leadMark = t => h('span', { class: `lead ${stateOf(t)}`, title: STATE_WORD
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-const sortMode = () => store.get('hub.sort', 'latest');
+// By project shows the last 24 hours (plus anything working or waiting on you), grouped; History is everything, newest first
+const sortMode = () => store.get('hub.sort', 'project') === 'project' ? 'project' : 'history';
+const RECENT = 24 * 3600_000;
+const recent = t => t.status === 'running' || t.waiting || Date.now() - t.updatedAt < RECENT;
 function sortToggle(onChange, cls = 'seg sort') {
-  return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['latest', 'Latest'], ['project', 'By project']].map(([m, label]) =>
+  return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['project', 'By project'], ['history', 'History']].map(([m, label]) =>
     h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); onChange(); } }, label)));
 }
 // threads arrive newest first; in project mode, groups keep that order (a group sits where its newest thread would)
 function sortedThreads(threads, row, { current } = {}) {
   if (sortMode() !== 'project') return threads.map(t => row(t)); // (not .map(row): the index would read as "in a folder")
-  const groups = new Map();
-  for (const t of threads) { const k = t.project?.name ?? ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
-  return [...groups].map(([k, list]) => list.length === 1 ? row(list[0]) : folder(k, list, row, current));
+  const shown = threads.filter(t => recent(t) || t.id === current);
+  if (!shown.length) return [h('p', { class: 'list-note' }, threads.length ? 'Nothing in the last 24 hours. Older threads are in History.' : 'No threads.')];
+  const groups = new Map(); // clones of one repo on different machines are one folder
+  for (const t of shown) { const k = t.repo ?? t.project?.name ?? ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
+  return [...groups].map(([k, list]) => list.length === 1 ? row(list[0]) : folder(k, list, row, current, list[0].project?.name ?? ''));
 }
-function folder(key, list, row, current) {
+function folder(key, list, row, current, name = key) {
   const working = list.filter(t => t.status === 'running' && !t.waiting), asks = list.filter(t => t.waiting);
   const active = working.length || asks.length || list.some(t => t.id === current);
   const saved = store.get(`hub.fold.${key}`, null);
   const d = h('details', { class: 'tfolder', open: saved == null ? !!active : saved === '1' },
     h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
-      h('span', { class: 'fb' }, h('span', { class: 'fn' }, key ? short(key) : 'No project'),
-        h('span', { class: 'fm num' }, [`${list.length} threads`, key.includes('/') ? key.slice(0, key.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
+      h('span', { class: 'fb' }, h('span', { class: 'fn' }, name ? short(name) : 'No project'),
+        h('span', { class: 'fm num' }, [`${list.length} threads`, name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
       asks.length ? h('span', { class: 'st-badge ask' }, stateIcon('ask'), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
         : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
     h('div', { class: 'fbody' }, list.map(t => row(t, true)))); // rows inside a folder skip the project name
@@ -513,7 +536,7 @@ function threadRow(id, t, inFolder = false, where = false) {
     h('div', { class: 'body' },
       live ? stateBadge(t, false, id) : null,
       h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, ...joinDots([inFolder ? null : short(t.project?.name), where ? (t.offline ? `${id}, off` : id) : null, acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
+      h('div', { class: 'meta num' }, ...joinDots([where ? h('span', { class: 'on-m', title: `On ${id}` }, icon('machine', 'xs'), id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
@@ -801,6 +824,23 @@ function thread(id, tid) {
   const band = h('div', { class: 'band', role: 'status' }, bandWhat);
   const connection = h('p', { class: 'connection', role: 'status', hidden: true }, 'Reconnecting… updates may be delayed.');
   const titleEl = h('h1', { class: 't1' }, ''), where = h('span', { class: 't2' }, '');
+  // tap the title to rename the thread
+  const titleBtn = h('button', { class: 'tt-btn', type: 'button', 'aria-label': 'Rename thread', title: 'Rename', onclick: () => {
+    if (!t) return;
+    const f = h('input', { class: 'tt-edit', value: t.title, 'aria-label': 'Thread name', maxlength: 120, enterkeyhint: 'done' });
+    let done = false;
+    const finish = async save => {
+      if (done) return; done = true;
+      const name = f.value.trim().replace(/\s+/g, ' ');
+      f.replaceWith(titleBtn);
+      if (!save || !name || name === t.title) return;
+      titleEl.textContent = name;
+      try { t = { ...t, ...(await api(`${dev(id)}threads/${tid}`, { method: 'PATCH', body: { title: name } })), turns: t.turns }; } catch (e) { titleEl.textContent = t.title; toast(e.message); }
+    };
+    f.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false); });
+    f.addEventListener('blur', () => finish(true));
+    titleBtn.replaceWith(f); f.focus(); f.select();
+  } }, titleEl);
   const stopTurn = async () => { stop.disabled = true; try { await api(`${dev(id)}threads/${tid}/stop`, { method: 'POST' }); } catch (e) { toast(e.message); stop.disabled = false; } };
   const archive = navIcon('archive', 'Archive thread', async () => {
     try { await api(`${dev(id)}threads/${tid}`, { method: 'DELETE' }); location.hash = `#/d/${encodeURIComponent(id)}`; } catch (e) { toast(e.message); }
@@ -886,7 +926,7 @@ function thread(id, tid) {
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
-  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
+  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
   let follow = true, autoScroll = false, stickFrame = 0;
   const onScroll = () => {
     const bottom = nearBottom();

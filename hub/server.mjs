@@ -280,7 +280,8 @@ function saveThread(t, now = false) {
 const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
-  return { id: t.id, title: t.title, project: t.project, auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  // repo: clones of one remote on different machines group together in the app
+  return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
@@ -775,23 +776,12 @@ async function devices(fresh = false) {
 }
 
 // ---------- every machine at once (the shared address shows them all) ----------
-// last good answer per machine, so a machine that's off still shows what it has (marked stale)
-const PEERS = path.join(STATE, 'peers.json');
-const peerCache = readJSON(PEERS, {});
-let peerSave = 0;
+// only machines that answer: the app doesn't show what's on a machine that's off
 async function fanOut(what, mine) {
-  const out = await Promise.all((await devices()).filter(d => d.hub || d.lastInfo || peerCache[d.id]?.[what]).map(async d => {
+  return (await Promise.all((await devices()).filter(d => d.hub).map(async d => {
     if (d.self) return { device: d.id, online: true, data: mine() };
-    if (d.hub) try {
-      const data = await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000);
-      (peerCache[d.id] ??= {})[what] = { data, t: Date.now() };
-      clearTimeout(peerSave); peerSave = setTimeout(() => writeJSON(PEERS, peerCache), 2000);
-      return { device: d.id, online: true, data };
-    } catch {}
-    const c = peerCache[d.id]?.[what];
-    return { device: d.id, online: false, stale: true, data: c?.data ?? [], seen: c?.t ?? null };
-  }));
-  return out;
+    try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000) }; } catch { return null; }
+  }))).filter(Boolean);
 }
 
 // ---------- HTTP ----------
@@ -945,6 +935,13 @@ async function local(req, res, parts) {
   const t = a === 'threads' && b ? threads.get(b) : null;
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
   if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
+  if (t && !c && m === 'PATCH') { // rename; a name you gave survives editing the first message
+    const title = str((await body(req)).title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
+    if (!title) throw new HttpError(400, 'A thread needs a name.');
+    t.title = title; t.renamed = true;
+    writeJSON(path.join(THREADS, `${t.id}.json`), t); publishStatus(); // not saveThread: a rename isn't activity, so it doesn't count as an update emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
+    return json(res, 200, summary(t));
+  }
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
     threads.delete(t.id);
@@ -979,7 +976,7 @@ async function local(req, res, parts) {
     const removed = t.turns.splice(i); // kept on disk, not shown
     fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
-    if (i === 0) t.title = text.replace(/\s+/g, ' ').slice(0, 80);
+    if (i === 0 && !t.renamed) t.title = text.replace(/\s+/g, ' ').slice(0, 80);
     enqueue(t, { ...p, text }, { front: true, images: orig.images ?? [], files: orig.files ?? [] });
     return json(res, 202, summary(t));
   }
@@ -1062,7 +1059,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'devices' && req.method === 'GET') return json(res, 200, await devices(new URL(req.url, 'http://x').searchParams.has('fresh')));
     if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projects)));
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
-      const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device, offline: !r.online || undefined })));
+      const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
       return json(res, 200, all.sort((x, y) => y.updatedAt - x.updatedAt));
     }
     if (parts[0] === 'd' && parts[1]) {
