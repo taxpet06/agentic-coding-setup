@@ -805,3 +805,5 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tt-edit:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 /* renaming takes the whole bar (below the status-bar inset), not the narrow title slot */
 .bar .tt-edit { position: absolute; left: 12px; right: 12px; bottom: 9px; width: auto; max-width: 720px; margin: 0 auto; z-index: 3; }
+/* iOS Home Screen viewport bug: app.js sets --ios-gap when iOS reports the screen shorter than it is */
+#tabs, .composer, .jump { translate: 0 var(--ios-gap, 0px); }

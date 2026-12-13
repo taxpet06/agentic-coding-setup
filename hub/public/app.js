@@ -1406,6 +1406,35 @@ function paintNav(active = navAt) {
   tabsEl.replaceChildren(...NAV.map(([k, label, ic]) => h('a', { class: 'tab', href: navHref(k, d), 'aria-current': k === active ? 'page' : null }, icon(ic), h('span', {}, label))));
 }
 
+// ---------- iOS Home Screen: the viewport that stays short after the keyboard closes ----------
+// iOS 26 bug (WebKit 300523): once the keyboard has been up, a Home Screen app's viewport can stay shorter than the screen
+// until the app is quit, so the tab bar and composer float above the bottom with the page showing underneath.
+// Fix: after the keyboard goes away, re-measure by flipping the full-height #app out and back (one synchronous reflow,
+// no paint in between); if iOS still reports it short, move the bottom bars down by the missing height.
+// iPhone only: on an iPad a short window is real (Split View, Stage Manager).
+if (/iPhone/.test(navigator.userAgent) && standalone) {
+  const root = document.documentElement, tallest = {}; // tallest viewport seen per orientation, never while typing
+  const side = () => (innerWidth <= innerHeight ? 'portrait' : 'landscape');
+  const typing = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]), textarea, select, [contenteditable]');
+  const setGap = px => root.style.setProperty('--ios-gap', `${px}px`);
+  const heal = () => {
+    if (typing()) return setGap(0); // the keyboard is up: bars belong above it, not shifted
+    tallest[side()] = Math.max(tallest[side()] ?? 0, innerHeight);
+    if (tallest[side()] - innerHeight <= 4) return setGap(0);
+    const y = scrollY;
+    app.style.display = 'none'; void app.offsetHeight; app.style.display = ''; // the re-measure
+    scrollTo(0, y);
+    const gap = tallest[side()] - innerHeight;
+    setGap(gap > 4 ? gap : 0);
+  };
+  addEventListener('focusout', () => setTimeout(heal, 140)); // the keyboard has finished closing by then
+  addEventListener('focusin', () => typing() && setGap(0));
+  addEventListener('resize', () => setTimeout(heal, 140));
+  addEventListener('pageshow', heal);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && heal());
+  heal();
+}
+
 // ---------- router ----------
 function route() {
   for (const f of cleanups) f();
