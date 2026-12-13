@@ -49,9 +49,10 @@ Once per tailnet, in the [Tailscale admin console](https://login.tailscale.com/a
    ```json
    "tagOwners":     { "tag:hub": ["autogroup:admin"] },
    "autoApprovers": { "services": { "svc:hub": ["tag:hub"] } },
-   "grants":        [{ "src": ["autogroup:member"], "dst": ["svc:hub"], "ip": ["443"] }]
+   "grants":        [{ "src": ["autogroup:member"], "dst": ["svc:hub"], "ip": ["443"] },
+                     { "src": ["tag:hub"], "dst": ["tag:hub"], "ip": ["7787"] }]
    ```
-   Merge into existing `tagOwners` / `autoApprovers` / `grants` blocks rather than adding second copies. If you replaced the default allow-all rule, hub machines also need to reach each other on port 7787.
+   Merge into existing `tagOwners` / `autoApprovers` / `grants` blocks rather than adding second copies. The second grant lets hub machines reach each other once they're tagged (a rule written for your devices doesn't cover tagged ones); without it each machine shows only itself. On Windows, `hub app` needs PowerShell opened with "Run as administrator" the first time, to create the task that starts the hub at sign-in.
 4. **Define the Service**: [Services](https://login.tailscale.com/admin/services) → Define a Service → name `hub`, endpoint `tcp:443`.
 
 Once per machine:

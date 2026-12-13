@@ -183,9 +183,13 @@ WantedBy=default.target
     const vbs = path.join(H, 'hub-agent.vbs');
     const q = s => `""${s}""`;
     fs.writeFileSync(vbs, `' started at logon by the ${TASK} scheduled task (hub app)\r\nSet sh = CreateObject("WScript.Shell")\r\nsh.CurrentDirectory = "${HUB_DIR}"\r\nsh.Run "${q(process.execPath)} ${q(server)}", 0, False\r\n`);
-    const made = run('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/RL', 'LIMITED', '/TN', TASK, '/TR', `wscript.exe "${vbs}"`]);
-    if (!made.ok) { console.log(`  couldn't register the logon task (${made.err || made.out}); starting it for this session only`); background([server], null, { cwd: HUB_DIR }); }
-    else run('schtasks', ['/Run', '/TN', TASK]);
+    // a logon task needs an Administrator terminal to create, but not to run: keep one that's already there (it runs this same .vbs)
+    const made = run('schtasks', ['/Query', '/TN', TASK]).ok ? { ok: true } : run('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/RL', 'LIMITED', '/TN', TASK, '/TR', `wscript.exe "${vbs}"`]);
+    if (!made.ok || !run('schtasks', ['/Run', '/TN', TASK]).ok) {
+      console.log(`  couldn't set up the logon task (${(made.err || made.out || 'access denied').trim()}), so the hub runs only until you sign out.`);
+      console.log('  To start it at every sign-in: run `hub app` once from PowerShell opened with "Run as administrator".');
+      background([server], null, { cwd: HUB_DIR });
+    }
   } else { // macOS, WSL without systemd: a background process for this login
     killPid(pidOf('agent.pid'));
     background([server], null, { cwd: HUB_DIR });
