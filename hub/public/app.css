@@ -771,3 +771,15 @@ svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
   .spin { animation-duration: 2s; }
   .round:active, .attach:active, .qb:active, .act:active, .opt:active, .btn:active, .jump:active { transform: none; }
 }
+
+/* ---------- every machine: which machines hold a project, and picking one ---------- */
+.mchips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
+.mchip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; color: var(--text-2); background: var(--panel-2); padding: 2px 8px 2px 7px; border-radius: 6px; }
+.mchip .dot { width: 6px; height: 6px; }
+.mchip.off { color: var(--text-3); background: none; box-shadow: inset 0 0 0 1px var(--seam-strong); }
+.row .chev.down { transform: rotate(90deg); }
+.row .chev { transition: transform 160ms var(--ease); }
+.pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px 12px; background: var(--panel); }
+.pick.top { padding: 0 0 12px; background: none; }
+.pick-l { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); margin-right: 2px; }
+a.chip { display: inline-flex; align-items: center; text-decoration: none; }

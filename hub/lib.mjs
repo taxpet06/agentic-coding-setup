@@ -252,3 +252,34 @@ export function ownerOf(status, saved, env) {
 }
 // a peer hub over the tailnet: one of the owner's own machines, or one the owner tagged tag:hub (only tag owners can)
 export const trustedPeer = (owner, who) => !!owner && (who?.login === owner || !!who?.tags?.includes(HUB_TAG));
+
+// ---------- one tailnet, many machines ----------
+// clones of the same remote are one project: git@github.com:A/b.git, https://github.com/a/b and ssh://… all → github.com/a/b
+export function repoKey(origin) {
+  if (!origin || origin === '-') return null;
+  const s = String(origin).trim().replace(/\/+$/, '').replace(/\.git$/i, '');
+  const m = /^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(s) ?? /^(?:[^@]+@)?([^:/]+):(?!\/)(.+)$/.exec(s);
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : s.toLowerCase();
+}
+// per machine [{ device, online, stale, data: [{ name, path, origin, graph }] }] → one row per project, its copies on each machine
+export function mergeProjects(perDevice) {
+  const byKey = new Map();
+  for (const { device, online, stale, data } of perDevice)
+    for (const p of data ?? []) {
+      const key = repoKey(p.origin) ?? `${device}:${p.path}`;
+      if (!byKey.has(key)) byKey.set(key, { key, name: p.name, origin: p.origin, copies: [] });
+      byKey.get(key).copies.push({ device, online: !!online && !stale, name: p.name, path: p.path, graph: p.graph });
+    }
+  for (const r of byKey.values()) { // named after a copy that's reachable, and reachable copies first
+    r.copies.sort((a, b) => b.online - a.online);
+    r.name = r.copies[0].name;
+  }
+  return [...byKey.values()].sort((a, b) => a.name.split('/').pop().localeCompare(b.name.split('/').pop(), undefined, { sensitivity: 'base', numeric: true }));
+}
+// phone push subscriptions shared between hubs: each keeps the VAPID keys it was made with, so any hub can send to it
+export function mergeSubs(mine, incoming, gone = []) {
+  const known = new Set(mine.map(s => s.endpoint)), dead = new Set(gone);
+  const add = (incoming ?? []).filter(s => s?.endpoint?.startsWith('https://') && s.keys?.p256dh && s.keys?.auth && s.vapid?.publicKey && s.vapid?.privateKey && !known.has(s.endpoint) && !dead.has(s.endpoint))
+    .map(({ endpoint, keys, vapid }) => ({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey } }));
+  return add.length ? [...mine, ...add] : mine;
+}

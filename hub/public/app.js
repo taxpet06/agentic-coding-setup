@@ -357,6 +357,83 @@ async function device(id, params) {
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
 }
+// ---------- every machine at once: the Threads and Projects tabs ----------
+// threads from every hub, newest first; a machine that's off still shows its last known threads
+async function allThreads() {
+  let list = null, closed = false;
+  onCleanup(() => { closed = true; });
+  const sub = h('p', { class: 'subtitle num' }, 'Every machine');
+  const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  const plus = navIcon('plus', 'New thread', async () => { location.hash = `#/d/${encodeURIComponent(navDev() ?? (await api('devices')).find(d => d.self).id)}?new`; });
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, content));
+  function paint() {
+    const machines = new Set(list.map(t => t.device)).size, running = list.filter(t => t.status === 'running').length;
+    sub.textContent = `${machines} ${machines === 1 ? 'machine' : 'machines'} · ${running ? `${running} running` : 'none running'}`;
+    content.replaceChildren(...(list.length ? [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(list, (t, f) => threadRow(t.device, t, f, machines > 1)))]
+      : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'No threads yet'),
+        h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
+        h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]));
+    refreshElapsed();
+  }
+  async function load() {
+    try { const l = await api('all/threads'); if (closed) return; list = l; paint(); }
+    catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+  }
+  load(); every(5000, load);
+}
+// projects from every hub; clones of the same remote are one project, started on whichever machine you pick
+async function allProjects() {
+  let list = null, closed = false;
+  onCleanup(() => { closed = true; });
+  const sub = h('p', { class: 'subtitle num' }, 'Every machine');
+  const q = h('input', { type: 'search', placeholder: 'Search projects', 'aria-label': 'Search projects', autocapitalize: 'off', autocorrect: 'off' });
+  const rows = h('div', { class: 'group' }, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  const folderPick = h('div');
+  const rescan = h('button', { class: 'btn quiet wide', style: { 'margin-top': '14px' }, onclick: async () => {
+    rescan.disabled = true;
+    const on = (await api('devices').catch(() => [])).filter(d => d.hub);
+    await Promise.all(on.map(d => api(`${dev(d.id)}scan`, { method: 'POST' }).catch(() => {})));
+    await load(); toast(`Rescanned ${on.length} ${on.length === 1 ? 'machine' : 'machines'}`); rescan.disabled = false;
+  } }, icon('refresh', 'sm'), 'Rescan every machine');
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, folderPick,
+    h('div', { style: { 'margin-bottom': '10px' } }, q), rows, rescan));
+  const start = c => { location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; };
+  let open = null; // the project showing its machine choices
+  function paint() {
+    const machines = new Set(list.flatMap(r => r.copies.map(c => c.device)));
+    sub.textContent = `${list.length} ${list.length === 1 ? 'project' : 'projects'} on ${machines.size} ${machines.size === 1 ? 'machine' : 'machines'}`;
+    const s = q.value.toLowerCase();
+    const hits = list.filter(r => r.name.toLowerCase().includes(s) || (r.origin ?? '').toLowerCase().includes(s));
+    rows.replaceChildren(...(hits.length ? hits.flatMap(r => {
+      const live = r.copies.filter(c => c.online), choosing = open === r.key && live.length > 1;
+      const row = h('button', { class: 'row', type: 'button', 'aria-expanded': live.length > 1 ? String(choosing) : null, onclick: () => {
+        if (live.length === 1) return start(live[0]);
+        if (!live.length) return toast(`${short(r.name)} is only on ${r.copies.map(c => c.device).join(' and ')}, which ${r.copies.length === 1 ? 'is' : 'are'} off right now.`);
+        open = choosing ? null : r.key; paint();
+      } },
+        h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
+          h('div', { class: 'meta' }, r.origin ? r.key : r.copies[0].path),
+          h('div', { class: 'mchips' }, r.copies.map(c => h('span', { class: `mchip${c.online ? '' : ' off'}` }, h('span', { class: `dot${c.online ? ' on' : ''}`, 'aria-hidden': 'true' }), c.device, c.online ? null : h('span', { class: 'vh' }, ' (off)'))))),
+        r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
+        icon(live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
+      return choosing ? [row, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : row;
+    }) : [h('div', { class: 'empty' }, h('p', {}, list.length ? `No project matches “${q.value}”.` : 'No projects yet. Run hub scan on a machine, or start one from a folder.'))]));
+  }
+  q.addEventListener('input', () => list && paint());
+  async function load() {
+    try {
+      const ds = api('devices');
+      const l = await api('all/projects');
+      if (closed) return;
+      list = l; paint();
+      const on = (await ds).filter(d => d.hub);
+      folderPick.replaceChildren(on.length === 1 ? h('a', { class: 'btn wide', href: `#/d/${encodeURIComponent(on[0].id)}/new-project`, style: { 'margin-bottom': '12px', 'text-decoration': 'none' } }, icon('folder', 'sm'), 'Start a project from a folder')
+        : h('div', { class: 'pick top' }, h('span', { class: 'pick-l' }, h('span', {}, icon('folder', 'sm')), 'New project from a folder on'), on.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d.id)}/new-project` }, d.id))));
+    } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+  }
+  load();
+}
+
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
 // running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
 const elapsedSince = new Map();
@@ -429,14 +506,14 @@ function folder(key, list, row, current) {
   d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
   return d;
 }
-function threadRow(id, t, inFolder = false) {
+function threadRow(id, t, inFolder = false, where = false) {
   const live = t.waiting || t.status === 'running';
   return h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
       live ? stateBadge(t, false, id) : null,
       h('div', { class: 'name' }, t.title),
-      h('div', { class: 'meta num' }, ...joinDots([inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
+      h('div', { class: 'meta num' }, ...joinDots([inFolder ? null : short(t.project?.name), where ? (t.offline ? `${id}, off` : id) : null, acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     icon('chev', 'chev'));
 }
 function accountsPanel(id, info, onChange) {
@@ -510,11 +587,19 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   }
   const opt = (p, text) => h('option', { value: p.name, selected: p.name === project }, text);
   const recents = recent.map(n => projects.find(p => p.name === n)).filter(Boolean);
-  const proj = h('select', { 'aria-label': 'Project', onchange: () => { if (proj.value === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`; } },
+  const proj = h('select', { 'aria-label': 'Project', onchange: () => {
+    if (proj.value === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`;
+    else if (proj.value.startsWith('\u0001')) { const [, d, name] = proj.value.split('\u0001'); saved.set(`${d}/new`, text.value); saved.set(dkey, ''); location.hash = `#/d/${encodeURIComponent(d)}?new=${encodeURIComponent(name)}`; }
+  } },
     h('option', { value: '' }, 'Auto: from your message'),
     recents.length ? h('optgroup', { label: 'Recent' }, recents.map(p => h('option', { value: p.name }, short(p.name)))) : null,
     [...folders].sort(([a], [b]) => (a === 'Home') - (b === 'Home') || a.localeCompare(b)).map(([dir, list]) => h('optgroup', { label: dir }, list.map(p => opt(p, short(p.name))))),
     h('optgroup', { label: 'More' }, h('option', { value: '\u0000new' }, 'New project from a folder…')));
+  // projects this machine doesn't have: picking one moves the draft to the machine that does
+  api('all/projects').then(all => {
+    const elsewhere = all.filter(r => !r.copies.some(c => c.device === id) && r.copies.some(c => c.online));
+    if (elsewhere.length) proj.insertBefore(h('optgroup', { label: 'On other machines' }, elsewhere.map(r => { const c = r.copies.find(x => x.online); return h('option', { value: `\u0001${c.device}\u0001${c.name}` }, `${short(r.name)} · ${c.device}`); })), proj.lastElementChild);
+  }).catch(() => {});
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
   const text = h('textarea', { placeholder: project ? `What should happen in ${short(project)}?` : 'e.g. fix the camera jitter in battlefield', rows: 4, 'aria-label': 'Message' });
@@ -801,7 +886,7 @@ function thread(id, tid) {
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
-  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=threads`, label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
+  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleEl, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
   let follow = true, autoScroll = false, stickFrame = 0;
   const onScroll = () => {
     const bottom = nearBottom();
@@ -1244,7 +1329,7 @@ async function paintSide(fetch = true) {
             h('span', { class: `dot${info?.running ? ' run' : d.hub ? ' on' : ''}` }), h('span', { class: 'n' }, d.id),
             h('span', { class: 'm num' }, d.hub ? (info?.running ? `${info.running} running` : '') : 'offline')),
           open && d.hub && info ? meters(info) : null,
-          open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
+          open && d.hub ? h('div', { class: 'side-nav' }, NAV.slice(1).map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: devHref(k, d.id), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))) : null,
           open ? h('div', { class: 'side-threads' }, (sideThreads[d.id] ?? []).length
             ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideThreads[d.id], (t, inFolder) => h('a', { class: `side-t${t.id === at.tid ? ' on' : ''}${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, 'aria-current': t.id === at.tid ? 'page' : null },
                 leadMark(t),
@@ -1267,7 +1352,9 @@ const tabsEl = document.getElementById('tabs');
 let navAt = 'machines';
 // the machine the sections point at: the one open, else the last one visited, else this one
 const navDev = () => at.dev ?? (() => { try { return localStorage.getItem('hub.dev'); } catch { return null; } })() ?? selfId();
-const navHref = (k, d) => k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
+// Threads and Projects cover every machine; Accounts and Files are one machine's
+const navHref = (k, d) => k === 'threads' || k === 'projects' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
+const devHref = (k, d) => k === 'threads' || k === 'projects' ? `#/d/${encodeURIComponent(d)}?tab=${k}` : navHref(k, d);
 function devTab(id, params) {
   const t = params.get('tab');
   if (['threads', 'projects', 'accounts'].includes(t)) { try { sessionStorage.setItem(`hub.tab.${id}`, t); } catch {} return t; }
@@ -1290,13 +1377,15 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : devTab(parts[1], params));
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideThreads[at.dev]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'files') return browse(parts[1], params, 'files');
   if (parts[0] === 'd' && parts[1] && parts[2] === 'file') return fileView(parts[1], params);
   if (parts[0] === 'd' && parts[1]) return device(parts[1], params);
+  if (parts[0] === 'threads') return allThreads();
+  if (parts[0] === 'projects') return allProjects();
   return home();
 }
 // screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps

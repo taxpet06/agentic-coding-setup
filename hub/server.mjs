@@ -24,7 +24,7 @@ const HUB_DIR = process.env.HUB_DIR || path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(import.meta.dirname, 'public');
 const PERMISSION_MODE = process.env.HUB_PERMISSION_MODE || 'auto';
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
-const VERSION = 1;
+const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
 const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals and /api/attach
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
@@ -110,6 +110,9 @@ async function whois(ip) {
   whoisCache.set(ip, { who, t: Date.now() });
   return who;
 }
+const loopback = req => /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(req.socket.remoteAddress || '');
+// browsers come in through tailscale serve or localhost (and reach other hubs only through proxy(), which marks them)
+const fromPeer = req => !loopback(req) && !req.headers['x-hub-via'];
 // Who may drive agents on this machine: the tailnet owner only.
 async function authorized(req) {
   const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
@@ -428,6 +431,12 @@ function seamReason(prev, next, prevLimited, forced) {
   return `${labelOf(next)} has more room`;
 }
 
+// the same repo can live on several machines: start every turn from what the others pushed
+async function catchUp(t, turn, cwd) {
+  try { await run('git', ['-C', cwd, 'rev-parse', '-q', '--verify', '@{u}'], { timeout: 5000 }); } catch { return; } // no upstream: local only
+  try { await run('git', ['-C', cwd, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); }
+  catch (e) { addItem(t, turn, { kind: 'note', text: `Couldn’t update from the remote first (${String(e.stderr || e.message).trim().split('\n')[0]}), so this works on ${me.id}’s copy. The push after the turn reconciles them.` }); }
+}
 async function runTurn(t, turn, force) {
   const job = running.get(t.id);
   const cwd = t.project?.path ?? HUB_DIR;
@@ -456,6 +465,7 @@ async function runTurn(t, turn, force) {
     turn.provider = p; t.provider = p; setTurn(t, turn);
 
     if (!baseUntracked.has(turn.id)) {
+      if (!turn.base) await catchUp(t, turn, cwd);
       turn.base ??= await gitHead(cwd);
       baseUntracked.set(turn.id, new Set(turn.base ? await untracked(cwd) : []));
     }
@@ -695,25 +705,36 @@ const PUSHF = path.join(STATE, 'push.json');
 let push = readJSON(PUSHF, null);
 if (!push) { const k = webpush.generateVAPIDKeys(); push = { publicKey: k.publicKey, privateKey: k.privateKey, subs: [] }; writeJSON(PUSHF, push, 0o600); }
 // returns what went wrong, one line per phone the push service refused ([] = all delivered to the push service)
-async function sendPush(payload) {
-  const failed = [];
-  if (!push.subs.length) return failed;
-  try { webpush.setVapidDetails(me.dns ? `https://${me.dns}` : 'mailto:hub@example.com', push.publicKey, push.privateKey); }
-  catch (e) { log('push setup failed', e.message); return [e.message]; }
+// every hub holds every phone (shared through /api/push/adopt and /api/push/subs), each with the VAPID keys it was made
+// with, so any machine that's on can notify you; ownOnly: a relay from an older hub that sends to the rest itself
+async function sendPush(payload, { ownOnly = false } = {}) {
+  const failed = [], subs = push.subs.filter(s => !ownOnly || !s.vapid);
+  if (!subs.length) return failed;
+  const subject = me.dns ? `https://${me.dns}` : 'mailto:hub@example.com';
   const dead = [];
-  await Promise.all(push.subs.map(s => webpush.sendNotification(s, JSON.stringify(payload), { TTL: 3600, urgency: 'normal' })
+  await Promise.all(subs.map(s => webpush.sendNotification(s, JSON.stringify(payload), { TTL: 3600, urgency: 'normal',
+    vapidDetails: { subject, publicKey: s.vapid?.publicKey ?? push.publicKey, privateKey: s.vapid?.privateKey ?? push.privateKey } })
     .catch(e => {
       const host = new URL(s.endpoint).host, why = `${host}: ${e.statusCode ?? e.code ?? e.message}${e.body ? ` ${String(e.body).slice(0, 120)}` : ''}`;
       if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint); else log('push failed', why);
       failed.push(why);
     })));
-  if (dead.length) { push.subs = push.subs.filter(s => !dead.includes(s.endpoint)); writeJSON(PUSHF, push, 0o600); }
+  if (dead.length) { push.subs = push.subs.filter(s => !dead.includes(s.endpoint)); push.gone = [...(push.gone ?? []), ...dead].slice(-200); writeJSON(PUSHF, push, 0o600); }
   return failed;
+}
+const sharedSubs = () => push.subs.map(s => ({ ...s, vapid: s.vapid ?? { publicKey: push.publicKey, privateKey: push.privateKey } }));
+function adoptSubs(list) {
+  const next = lib.mergeSubs(push.subs, list, push.gone);
+  if (next !== push.subs) { push.subs = next; writeJSON(PUSHF, push, 0o600); }
+}
+const peerHubs = async () => (await devices().catch(() => [])).filter(d => d.hub && !d.self);
+async function syncSubs() { // catch up on phones that signed up while this machine was off
+  for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
 async function notify(payload) {
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
-    if (d.hub && !d.self) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
+    if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
 }
 
 // ---------- devices on the tailnet ----------
@@ -751,6 +772,26 @@ async function devices(fresh = false) {
   return devCache.list;
 }
 
+// ---------- every machine at once (the shared address shows them all) ----------
+// last good answer per machine, so a machine that's off still shows what it has (marked stale)
+const PEERS = path.join(STATE, 'peers.json');
+const peerCache = readJSON(PEERS, {});
+let peerSave = 0;
+async function fanOut(what, mine) {
+  const out = await Promise.all((await devices()).filter(d => d.hub || d.lastInfo || peerCache[d.id]?.[what]).map(async d => {
+    if (d.self) return { device: d.id, online: true, data: mine() };
+    if (d.hub) try {
+      const data = await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000);
+      (peerCache[d.id] ??= {})[what] = { data, t: Date.now() };
+      clearTimeout(peerSave); peerSave = setTimeout(() => writeJSON(PEERS, peerCache), 2000);
+      return { device: d.id, online: true, data };
+    } catch {}
+    const c = peerCache[d.id]?.[what];
+    return { device: d.id, online: false, stale: true, data: c?.data ?? [], seen: c?.t ?? null };
+  }));
+  return out;
+}
+
 // ---------- HTTP ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
@@ -779,16 +820,22 @@ async function local(req, res, parts) {
     const s = (await body(req)).subscription;
     if (!str(s?.endpoint, 2000)?.startsWith('https://') || !s.keys?.p256dh || !s.keys?.auth) throw new HttpError(400, 'Not a push subscription');
     push.subs = [...push.subs.filter(x => x.endpoint !== s.endpoint), { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }];
+    push.gone = (push.gone ?? []).filter(e => e !== s.endpoint);
     writeJSON(PUSHF, push, 0o600);
+    const mine = sharedSubs().filter(x => x.endpoint === s.endpoint); // the other hubs can notify this phone too
+    for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) getJSON(`http://${d.ip}:${PORT}/api/push/adopt`, 4000, { method: 'POST', body: { subs: mine } }).catch(() => {});
     return json(res, 200, { ok: true });
   }
+  // hub to hub only (never a browser): these carry the VAPID private keys
+  if (a === 'push' && b === 'subs' && m === 'GET') { if (!fromPeer(req)) throw new HttpError(403, 'Hubs only'); return json(res, 200, sharedSubs()); }
+  if (a === 'push' && b === 'adopt' && m === 'POST') { if (!fromPeer(req)) throw new HttpError(403, 'Hubs only'); adoptSubs((await body(req)).subs); return json(res, 200, { ok: true }); }
   if (a === 'push' && b === 'test' && m === 'POST') { // the app shows what the push service said, so a refusal isn't silent
     const subs = push.subs.length, failed = await sendPush({ title: 'Hub', body: `Notifications from ${me.id} work.`, url: '/' });
     return json(res, 200, { ok: subs > 0 && !failed.length, subs, failed });
   }
   if (a === 'push' && b === 'relay' && m === 'POST') {
     const p = await body(req);
-    await sendPush({ title: str(p.title, 200) ?? 'Hub', body: str(p.body, 500) ?? '', url: str(p.url, 300) ?? '/', tag: str(p.tag, 100) ?? undefined, device: str(p.device, 100) });
+    await sendPush({ title: str(p.title, 200) ?? 'Hub', body: str(p.body, 500) ?? '', url: str(p.url, 300) ?? '/', tag: str(p.tag, 100) ?? undefined, device: str(p.device, 100) }, { ownOnly: true });
     return json(res, 200, { ok: true });
   }
   // ---- folder browser (the whole disk, folders only) and new projects ----
@@ -974,7 +1021,7 @@ async function local(req, res, parts) {
 
 function proxy(req, res, peer, rest) {
   const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000,
-    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*' } }, pres => {
+    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id } }, pres => { // via: a browser's request, not this hub's own
     up.setTimeout(0); // event streams stay open; the peer pings
     res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': 'no-store' });
     pres.pipe(res);
@@ -1011,6 +1058,11 @@ const server = http.createServer(async (req, res) => {
     if (!pathname.startsWith('/api/')) return await serveStatic(req, res, pathname);
     const parts = pathname.slice(5).split('/').filter(Boolean);
     if (parts[0] === 'devices' && req.method === 'GET') return json(res, 200, await devices(new URL(req.url, 'http://x').searchParams.has('fresh')));
+    if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projects)));
+    if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
+      const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device, offline: !r.online || undefined })));
+      return json(res, 200, all.sort((x, y) => y.updatedAt - x.updatedAt));
+    }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));
       const peer = (await devices()).find(d => d.id === parts[1]);
@@ -1053,6 +1105,14 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   flush();
   process.exit(0);
 });
+
+// ---------- staying in step with the other hubs ----------
+// every hub serving the shared address should run the same code: pull this repo while idle (self-update restarts onto it)
+setInterval(async () => {
+  if (running.size || pushing) return;
+  try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); } catch {} // offline, diverged or mid-commit: next time
+}, 5 * 60_000).unref();
+setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
 
 // ---------- self-update ----------
 // When the hub's own code changes on disk (an edit, or the hooks' git pull on any machine), restart onto it as soon

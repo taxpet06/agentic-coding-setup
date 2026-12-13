@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -247,4 +247,34 @@ test('owner: learned while untagged, kept once tagged; peers must be the owner o
   assert.equal(trustedPeer('me@x.com', { login: 'friend@y.com', tags: [] }), false);
   assert.equal(trustedPeer(null, { login: 'tagged-devices', tags: ['tag:hub'] }), false);
   assert.equal(trustedPeer('me@x.com', null), false); // whois failed
+});
+
+test('repoKey: every way of writing a GitHub remote is the same project', () => {
+  for (const o of ['git@github.com:Taxman/Battlefield.git', 'https://github.com/taxman/battlefield', 'https://github.com/taxman/battlefield.git/',
+    'ssh://git@github.com/Taxman/battlefield.git', 'https://x-token@github.com/taxman/battlefield', 'ssh://git@github.com:22/taxman/battlefield'])
+    assert.equal(repoKey(o), 'github.com/taxman/battlefield', o);
+  assert.equal(repoKey('-'), null); assert.equal(repoKey(null), null);
+  assert.equal(repoKey('/srv/git/thing.git'), '/srv/git/thing'); // a local remote stays itself
+});
+
+test('mergeProjects: same remote merges across machines, local-only repos stay per machine', () => {
+  const rows = mergeProjects([
+    { device: 'wsl', online: true, data: [{ name: 'Github/battlefield', path: '/home/p/Github/battlefield', origin: 'git@github.com:t/battlefield.git' }, { name: 'notes', path: '/home/p/notes', origin: null }] },
+    { device: 'hp', online: false, stale: true, data: [{ name: 'code/battlefield', path: '/home/q/code/battlefield', origin: 'https://github.com/T/battlefield' }, { name: 'notes', path: '/home/q/notes', origin: null }] },
+  ]);
+  assert.equal(rows.length, 3);
+  const bf = rows.find(r => r.key === 'github.com/t/battlefield');
+  assert.deepEqual(bf.copies.map(c => [c.device, c.online, c.name]), [['wsl', true, 'Github/battlefield'], ['hp', false, 'code/battlefield']]);
+  assert.equal(bf.name, 'Github/battlefield');
+  assert.deepEqual(rows.filter(r => r.name === 'notes').map(r => r.copies[0].device).sort(), ['hp', 'wsl']);
+});
+
+test('mergeSubs: adopts new phones with their keys, never resurrects gone ones or duplicates', () => {
+  const k = { p256dh: 'p', auth: 'a' }, v = { publicKey: 'P', privateKey: 'S' };
+  const mine = [{ endpoint: 'https://push/a', keys: k }];
+  assert.equal(mergeSubs(mine, [{ endpoint: 'https://push/a', keys: k, vapid: v }]), mine); // already known
+  assert.equal(mergeSubs(mine, [{ endpoint: 'https://push/b', keys: k }]), mine); // no keys to sign with
+  assert.equal(mergeSubs(mine, [{ endpoint: 'https://push/b', keys: k, vapid: v }], ['https://push/b']), mine); // the push service said it's gone
+  assert.equal(mergeSubs(mine, [{ endpoint: 'http://evil/b', keys: k, vapid: v }]), mine);
+  assert.deepEqual(mergeSubs(mine, [{ endpoint: 'https://push/b', keys: k, vapid: v, extra: 1 }]).at(-1), { endpoint: 'https://push/b', keys: k, vapid: v });
 });
