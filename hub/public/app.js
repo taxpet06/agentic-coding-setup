@@ -645,9 +645,28 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     [...folders].sort(([a], [b]) => (a === 'Home') - (b === 'Home') || a.localeCompare(b)).map(([dir, list]) => h('optgroup', { label: dir }, list.map(p => opt(p, short(p.name))))),
     h('optgroup', { label: 'More' }, h('option', { value: '\u0000new' }, 'New project from a folder…')));
   // projects this machine doesn't have: picking one moves the draft to the machine that does
+  let allProjects = null;
   api('all/projects').then(all => {
+    allProjects = all;
     const elsewhere = all.filter(r => !r.copies.some(c => c.device === id) && r.copies.some(c => c.online));
     if (elsewhere.length) proj.insertBefore(h('optgroup', { label: 'On other machines' }, elsewhere.map(r => { const c = r.copies.find(x => x.online); return h('option', { value: `\u0001${c.device}\u0001${c.name}` }, `${short(r.name)} · ${c.device}`); })), proj.lastElementChild);
+  }).catch(() => {});
+  // which machine runs it: switching moves the draft there, keeping the project when that machine has the same repo
+  const mach = h('select', { 'aria-label': 'Machine', onchange: () => {
+    const d = mach.value;
+    if (d === id) return;
+    const r = allProjects?.find(x => x.copies.some(c => c.device === id && c.name === proj.value));
+    const there = r?.copies.find(c => c.device === d)?.name ?? '';
+    saved.set(`${d}/new`, text.value); saved.set(dkey, '');
+    if (att.count()) toast('Attachments stay on the form you left; add them again here');
+    location.hash = `#/d/${encodeURIComponent(d)}?new=${encodeURIComponent(there)}`;
+  } }, h('option', { value: id }, id));
+  const machField = field('Machine', mach);
+  machField.hidden = true; // until another machine is on
+  api('devices').then(ds => {
+    const on = ds.filter(d => d.hub).sort((a, b) => b.self - a.self || a.id.localeCompare(b.id));
+    mach.replaceChildren(...on.map(d => h('option', { value: d.id, selected: d.id === id }, `${d.id}${d.info?.running ? ` · ${d.info.running} running` : ''}`)));
+    machField.hidden = on.length < 2;
   }).catch(() => {});
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
@@ -673,6 +692,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
   } },
+  machField,
   field('Project', proj),
   text, att.strip, att.input, opts,
   h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
