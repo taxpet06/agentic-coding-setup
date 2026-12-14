@@ -1385,11 +1385,16 @@ function allAccounts(hubs) {
   return { now: Math.max(...infos.map(i => i.now ?? 0)) || Date.now(), providers, accounts, live: [...live] };
 }
 let sideAll = null; // every machine's threads, for the sidebar
+// the sidebar repaints every few seconds; the search box stays put between repaints so typing and focus survive
+const sideTop = h('div', { class: 'side-top' }), sideList = h('div', { class: 'side-threads' });
+const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search threads', 'aria-label': 'Search threads', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+  oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
+const renaming = () => !!document.activeElement?.matches?.('#side .ren-field'); // mid-rename: don't repaint under it
 async function paintSide(fetch = true) {
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
   if (!wide.matches) return;
-  if (side.contains(document.activeElement) && document.activeElement.matches('input')) return; // mid-rename: don't repaint under it
+  if (renaming()) return;
   const revision = statusRevision;
   try {
     if (fetch || !devicesCache) {
@@ -1398,7 +1403,7 @@ async function paintSide(fetch = true) {
       devicesCache = ds; for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle();
     }
     if (fetch || !sideAll) sideAll = await api('all/threads').catch(() => sideAll ?? []);
-    if (side.contains(document.activeElement) && document.activeElement.matches('input')) return;
+    if (renaming()) return;
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
     const row = (t, inFolder) => {
       const title = h('span', { class: 't' }, t.title), on = t.id === at.tid;
@@ -1409,15 +1414,20 @@ async function paintSide(fetch = true) {
             h('span', { class: 'm num' }, ...joinDots([onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
         renameButton(t, t.device, title));
     };
-    side.replaceChildren(
+    if (!side.contains(sideQ)) side.replaceChildren(sideTop, sideQ, sideList);
+    sideTop.replaceChildren(
       h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Hub'),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
       board ? meters(board) : null,
-      h('nav', { class: 'side-nav', 'aria-label': 'Sections' }, NAV.map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, home), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))),
-      h('div', { class: 'side-threads' }, sideAll.length ? [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideAll, row, { current: at.tid })]
-        : h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')));
+      h('nav', { class: 'side-nav', 'aria-label': 'Sections' }, NAV.map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, home), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))));
+    // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
+    const q = sideQ.value.trim().toLowerCase();
+    const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
+    sideList.replaceChildren(...(!sideAll.length ? [h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')]
+      : hits ? (hits.length ? hits.map(t => row(t)) : [h('p', { class: 'side-empty' }, `No thread matches “${sideQ.value.trim()}”.`)])
+      : [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideAll, row, { current: at.tid })]));
     refreshElapsed();
-  } catch (e) { if (revision === statusRevision) side.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
+  } catch (e) { if (revision === statusRevision) sideList.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
 wide.addEventListener('change', () => paintSide());
 setInterval(() => document.visibilityState === 'visible' && wide.matches && paintSide(), 5000);

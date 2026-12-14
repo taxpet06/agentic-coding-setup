@@ -816,3 +816,6 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ren-field { width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }
 .ren-field:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .side-t .ren-field { font-size: 14px; }
+/* the sidebar's thread search: sits between the sections and the list, survives the sidebar's repaints */
+.side-top { display: grid; gap: 6px; }
+#side .side-q { min-height: 34px; margin: 6px 4px 4px; padding: 6px 10px; font-size: 14px; border-radius: 8px; background: var(--panel); }
