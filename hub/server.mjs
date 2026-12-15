@@ -10,7 +10,7 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import * as lib from './lib.mjs';
 import { WIN, command, widenPath, childOpts, killTree, alive, background } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';

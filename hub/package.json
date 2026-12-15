@@ -8,7 +8,7 @@
     "test": "node --test test.mjs status.test.mjs"
   },
   "dependencies": {
-    "web-push": "3.6.7"
+    "web-push": "4.0.0"
   },
   "engines": {
     "node": ">=20.11"
