@@ -280,7 +280,7 @@ test('mergeSubs: adopts new phones with their keys, never resurrects gone ones o
 });
 
 test('night shift: window, budget, spend, ideas', async () => {
-  const { nightWindow, nightRoom, usageSnap, usageSpent, parseIdeas } = await import('./lib.mjs');
+  const { nightWindow, nightRoom, nightNext, usageSnap, usageSpent, parseIdeas } = await import('./lib.mjs');
   const t = (d, hm) => new Date(`${d}T${hm}:00`).getTime();
   // across midnight: 23:30 → 07:30
   assert.deepEqual(nightWindow(t('2026-12-15', '22:00'), '23:30', '07:30'), { key: '2026-12-15', startAt: t('2026-12-15', '23:30'), wakeAt: t('2026-12-16', '07:30'), inside: false });
@@ -309,6 +309,19 @@ test('night shift: window, budget, spend, ideas', async () => {
   assert.equal(nightRoom({ utilization: 0.9, resetsAt: t('2026-12-16', '00:30') }, now, wake, 0.5).ok, true, 'a window that already rolled over is empty');
   assert.equal(nightRoom({ limitedUntil: t('2026-12-16', '02:00') }, now, wake, 0.5).until, t('2026-12-16', '02:00'));
   assert.equal(nightRoom({}, now, wake, 0.5).ok, true, 'no reading yet');
+
+  // a Start now run at 14:00 that ended at 15:00 (wakeAt is tomorrow 09:00) must not block tonight's 01:00 shift
+  const manual = { status: 'reported', manual: true, wakeAt: t('2026-12-17', '09:00') };
+  assert.deepEqual(nightNext(manual, t('2026-12-16', '15:00'), nightWindow(t('2026-12-16', '15:00'), '01:00', '09:00'), true, false), { notify: true, start: false }, 'reported while the owner is awake: sent now');
+  const at1 = t('2026-12-17', '01:01'), w1 = nightWindow(at1, '01:00', '09:00');
+  assert.deepEqual(nightNext(manual, at1, w1, true, false), { notify: true, start: true }, 'an unsent report goes out first, then tonight starts');
+  assert.deepEqual(nightNext({ ...manual, notified: true }, at1, w1, true, false), { notify: false, start: true });
+  assert.deepEqual(nightNext(null, at1, w1, true, false), { notify: false, start: true });
+  assert.deepEqual(nightNext(null, at1, w1, false, false), { notify: false, start: false }, 'switched off');
+  // a scheduled run that ended early at 04:00 still waits for morning to send its report, and tonight is taken
+  const sched = { status: 'reported', wakeAt: t('2026-12-17', '09:00') };
+  assert.deepEqual(nightNext(sched, t('2026-12-17', '04:00'), nightWindow(t('2026-12-17', '04:00'), '01:00', '09:00'), true, true), { notify: false, start: false });
+  assert.deepEqual(nightNext(sched, t('2026-12-17', '08:45'), nightWindow(t('2026-12-17', '08:45'), '01:00', '09:00'), true, true), { notify: true, start: false });
 
   const before = usageSnap({ a: { utilization: 0.4, resetsAt: 5, weekly: { utilization: 0.1, resetsAt: 9 } } });
   assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.55, resetsAt: 5, weekly: { utilization: 0.13, resetsAt: 9 } } })), { a: { five: 15, week: 3 } });

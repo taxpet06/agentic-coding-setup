@@ -321,6 +321,13 @@ export function nightRoom(a = {}, now, wakeAt, cap) {
   }
   return { ok: true };
 }
+// Once a run is reported (r: the last run, w: nightWindow now, taken: a run for w.key exists): send its report, start
+// tonight's scheduled night? A scheduled run's report waits for morning (no 3 a.m. buzz); a Start now run's goes out
+// at once (the owner is awake). An unsent report never holds up a scheduled start: it goes out first.
+export function nightNext(r, now, w, enabled, taken) {
+  const start = !!enabled && w.inside && !taken && w.wakeAt - now > 45 * 60_000;
+  return { notify: !!r && !r.notified && (start || !!r.manual || now >= r.wakeAt - 15 * 60_000), start };
+}
 // usage readings → { account: { five: { u, at }, week: { u, at } } }, and what was spent between two of them
 // (percentage points per window; a window that rolled over in between counts from zero)
 export const usageSnap = accts => Object.fromEntries(Object.entries(accts).map(([p, a]) => [p, { five: { u: a.utilization ?? null, at: a.resetsAt ?? null }, week: { u: a.weekly?.utilization ?? null, at: a.weekly?.resetsAt ?? null } }]));

@@ -912,9 +912,9 @@ function syncRecurring(x) {
   saveRun(tonight);
 }
 
-function startNight(key, wakeAt, now = Date.now()) {
+function startNight(key, wakeAt, now = Date.now(), manual = false) {
   const queued = night.tasks.filter(t => t.status === 'queued');
-  const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running',
+  const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
     steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit']),
       ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
   saveRun(r); tonight = r;
@@ -1013,15 +1013,13 @@ async function nightTick(now = Date.now()) {
       if (r.stop || now >= r.wakeAt - 15 * MIN) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');
       return await nextStep(r, now);
     }
-    if (r && !r.notified && now >= r.wakeAt - 15 * MIN) { // the report waits for morning rather than buzzing at 3 a.m.
+    const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone()), next = lib.nightNext(r, now, w, s.enabled, !!nightRun(w.key));
+    if (next.notify) {
       r.notified = true; saveRun(r); tonight = null;
       const done = r.steps.filter(s => s.status === 'done').length;
       notify({ title: 'Morning report', body: `${done} of ${r.steps.length} night steps done on ${me.id}. ${r.why}`, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {});
-      return;
     }
-    if (r && !r.notified) return;
-    const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone());
-    if (s.enabled && w.inside && !nightRun(w.key) && w.wakeAt - now > 45 * MIN) startNight(w.key, w.wakeAt, now);
+    if (next.start) startNight(w.key, w.wakeAt, now);
   } catch (e) { log('night', e); }
   finally { nightBusy = false; }
 }
@@ -1175,7 +1173,7 @@ async function nightApi(req, res, [b, c]) {
     const now = Date.now(), d = lib.zoneParts(now, nightZone()), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone());
     if (w.wakeAt - now < 45 * MIN) throw new HttpError(400, 'Too close to wake-up to start.');
     if (tonight) { tonight.notified = true; saveRun(tonight); }
-    startNight(`${lib.dayKey(now, nightZone())}-${String(d.hour).padStart(2, '0')}${String(d.minute).padStart(2, '0')}`, w.wakeAt, now);
+    startNight(`${lib.dayKey(now, nightZone())}-${String(d.hour).padStart(2, '0')}${String(d.minute).padStart(2, '0')}`, w.wakeAt, now, true);
     nightTick();
     return json(res, 202, { brief: nightBrief() });
   }
