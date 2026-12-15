@@ -808,8 +808,9 @@ async function fanOut(what, mine) {
 // Settings and the task backlog: STATE/night.json. Each night: STATE/night/<key>/ (run.json, work/, shots/, report.*).
 const NIGHT = path.join(STATE, 'night');
 const NIGHTF = path.join(STATE, 'night.json');
-const night = { tasks: [], ...readJSON(NIGHTF, {}) };
-night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, ...night.settings }; // tz null: this machine's own zone
+// tasks: one-off (done once, then gone from the list); recurring: run every night until removed or switched off
+const night = { tasks: [], recurring: [], ...readJSON(NIGHTF, {}) };
+night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off
 const nightZone = () => night.settings.tz || lib.localZone();
 const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
 const saveNight = () => writeJSON(NIGHTF, night);
@@ -822,28 +823,28 @@ const nightReady = () => tonight ? ready().filter(p => lib.nightRoom(effectiveAc
 
 const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
 const STEPS = {
-  upkeep: { title: 'Update dependencies and skills', prompt: () => `Keep the setup current.
+  upkeep: { title: 'Update dependencies and skills', desc: 'Newer packages and skills, on the night branch; nothing installed on the machine', prompt: () => `Keep the setup current.
 1. hub/: run \`npm outdated\`. Update dependencies to the newest versions that don't break anything (with npm, so package-lock.json follows), then \`npm ci\` and \`npm test\` in hub/. Undo any update that breaks a test.
 2. Skills and plugins: this repo holds the setup (claude/skills, agents-skills, codex/skills; README.md and mcp.md list the plugins and MCP servers). For each one with a known upstream (a git repo, a marketplace, npx skills), check for a newer version and update the copy in this repo where the source is clear. Install nothing new, and don't change ~/.claude, ~/.agents or ~/.codex directly: the owner applies these with ./bootstrap.sh after merging.
 3. Note newer versions of the claude, codex, graphify and agent-browser CLIs without upgrading them.
 Write .night/upkeep.md: every update (name, old → new, changelog link), and what you left alone and why.` },
-  bugs: { title: 'Hunt bugs and slow spots', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
+  bugs: { title: 'Hunt bugs and slow spots', desc: 'Every screen at phone and desktop size, compared with the night before; fixes what it’s sure of', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
 1. \`npm ci\` in hub/ if node_modules is missing, then \`npm test\`.
 2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
 3. Go through every screen at phone size (390x844) and desktop size (1280x800): machines, threads, a thread, projects, accounts, files, night shift. Save screenshots to .night/shots/<screen>-<phone|desktop>.png.${prev ? ` Last night's are in ${prev}: compare them and call out anything that changed or broke.` : ''} Look for layout breaks, overflow, unreadable text, broken states and console errors.
 4. Look for slow spots: work done on every request or poll in hub/server.mjs, big repaints in hub/public/app.js, anything that grows without bound. Measure before and after any fix.
 5. Fix what you are confident about, with a test in hub/test.mjs where the logic is testable, and re-run \`npm test\`.
 Attach the screenshots that show a bug or a fix (before and after). Put what you found but didn't fix in ${IDEAS}.` },
-  research: { title: 'Look for new tools', prompt: (prev, seen) => `Find new things that could improve this setup: Claude Code and Codex releases and features, agent skills, plugins, MCP servers and GitHub repos from about the last two weeks. Read README.md, mcp.md and the skill folders first, so you know what is already installed.${seen.length ? ` Earlier nights covered these (skip what they reviewed): ${seen.join(', ')}.` : ''}
+  research: { title: 'Look for new tools', desc: 'New Claude Code and Codex features, skills, plugins and repos, each with a verdict; installs nothing', prompt: (prev, seen) => `Find new things that could improve this setup: Claude Code and Codex releases and features, agent skills, plugins, MCP servers and GitHub repos from about the last two weeks. Read README.md, mcp.md and the skill folders first, so you know what is already installed.${seen.length ? ` Earlier nights covered these (skip what they reviewed): ${seen.join(', ')}.` : ''}
 Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
 Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
-  audit: { title: 'Check every project', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
+  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, and where you left off', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
 1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
 Write .night/audit.md and attach it.` },
-  ideas: { title: 'Find improvements', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.
+  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
 function stepPrompt(r, step, dir, repo) {
@@ -899,12 +900,23 @@ function importIdeas(r, dir) {
   saveNight();
 }
 const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, status: 'queued' });
+const recurStep = x => ({ id: crypto.randomUUID(), kind: 'recurring', recurringId: x.id, title: x.title, prompt: x.prompt, repo: x.repo, source: 'recurring', status: 'queued' });
+const builtinSteps = kinds => kinds.filter(k => !night.settings.skip.includes(k)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
+// keep tonight's queue in step with a recurring task that was added, changed, paused or removed while it runs
+function syncRecurring(x) {
+  if (tonight?.status !== 'running') return;
+  const queued = tonight.steps.find(s => s.recurringId === x.id && s.status === 'queued'), seen = tonight.steps.some(s => s.recurringId === x.id);
+  if (!x.on || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
+  else if (queued) Object.assign(queued, { title: x.title, prompt: x.prompt, repo: x.repo });
+  else if (!seen) { const i = tonight.steps.findIndex(s => s.status === 'queued'); tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, recurStep(x)); }
+  saveRun(tonight);
+}
 
 function startNight(key, wakeAt, now = Date.now()) {
   const queued = night.tasks.filter(t => t.status === 'queued');
   const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running',
-    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...['upkeep', 'bugs', 'research', 'audit'].map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' })),
-      ...queued.filter(t => t.source !== 'you').map(taskStep), { id: crypto.randomUUID(), kind: 'ideas', title: STEPS.ideas.title, status: 'queued' }] };
+    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit']),
+      ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
   saveRun(r); tonight = r;
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
@@ -963,7 +975,7 @@ async function finishStep(r, step) {
 async function nextStep(r, now) {
   if (now > r.wakeAt - 40 * MIN) return; // too close to wake-up to start something new
   let step = r.steps.find(s => s.status === 'queued');
-  if (!step && r.rounds < 3) { // the list is done and there is time: another round of ideas, which queue their own work
+  if (!step && r.rounds < 3 && !night.settings.skip.includes('ideas')) { // the list is done and there is time: another round of ideas, which queue their own work
     r.rounds++; step = { id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' }; r.steps.push(step);
   }
   if (!step) return finishNight(r, 'Every step is done.');
@@ -1070,6 +1082,13 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
 }
 
 const KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+// a project name from the app → where its work runs ({} for this setup and the hub)
+function projectOf(name) {
+  if (!name) return {};
+  const proj = projects().find(x => x.name === name);
+  if (!proj) throw new HttpError(404, `No project ${name} on ${me.id}`);
+  return { repo: proj.path, project: proj.name };
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
@@ -1078,7 +1097,8 @@ async function nightApi(req, res, [b, c]) {
     const key = want ?? tonight?.key ?? keys[0];
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
-    return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
+    return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
   }
   if (b === 'settings' && m === 'PUT') {
     const p = await body(req), s = { ...night.settings };
@@ -1088,6 +1108,7 @@ async function nightApi(req, res, [b, c]) {
     if (p.cap !== undefined) { const n = Number(p.cap); if (!Number.isInteger(n) || n < 10 || n > 100) throw new HttpError(400, 'The cap is a whole percent from 10 to 100.'); s.cap = n; }
     if (p.tz !== undefined) { if (p.tz !== null && !(str(p.tz, 80) && lib.validZone(p.tz))) throw new HttpError(400, `Unknown time zone ${p.tz}`); s.tz = p.tz; }
     if (p.tzAuto !== undefined) s.tzAuto = !!p.tzAuto;
+    if (p.skip !== undefined) { if (!Array.isArray(p.skip) || p.skip.some(k => !STEPS[k])) throw new HttpError(400, 'Unknown built-in step.'); s.skip = [...new Set(p.skip)]; }
     night.settings = s; saveNight(); nightTick();
     return json(res, 200, { settings: s, brief: nightBrief() });
   }
@@ -1120,6 +1141,26 @@ async function nightApi(req, res, [b, c]) {
     const step = tonight?.steps.find(s => s.taskId === c && s.status === 'queued');
     if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo }); saveRun(tonight); }
     return json(res, 200, task);
+  }
+  if (b === 'recurring' && !c && m === 'POST') {
+    const p = await body(req), text = str(p.text, 4000)?.trim();
+    if (!text) throw new HttpError(400, 'Say what to do every night.');
+    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project) };
+    night.recurring.push(x); saveNight(); syncRecurring(x);
+    return json(res, 201, x);
+  }
+  if (b === 'recurring' && c && (m === 'PATCH' || m === 'DELETE')) {
+    const x = night.recurring.find(r => r.id === c);
+    if (!x) throw new HttpError(404, 'That recurring task is already gone.');
+    if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
+    else {
+      const p = await body(req);
+      if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
+      if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
+      if (p.on !== undefined) x.on = !!p.on;
+    }
+    saveNight(); syncRecurring(x);
+    return json(res, 200, m === 'DELETE' ? { ok: true } : x);
   }
   if (b === 'tasks' && c && m === 'DELETE') {
     const task = night.tasks.find(t => t.id === c);

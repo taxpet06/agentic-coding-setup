@@ -31,7 +31,7 @@ Everything runs on your own machines over [Tailscale](https://tailscale.com). No
 
 **Night shift**
 - Pick a machine, your sleep and wake-up times (in your own time zone, detected automatically) and a usage cap.
-- Each night it works through a queue: your own tasks first (one list per project, editable from the app), then updating dependencies and skills, a bug hunt with phone- and desktop-size screenshots compared against the night before, a scan for new tools worth trying, a health check of every project, and a round of improvement ideas that it then builds.
+- Each night it works through a queue: your tasks for tonight first (one list per project, editable from the app), then your recurring every-night tasks, then built-in steps you can switch on or off: updating dependencies and skills, a bug hunt with phone- and desktop-size screenshots compared against the night before, a scan for new tools worth trying, a health check of every project, and a round of improvement ideas that it then builds.
 - It only spends usage it can afford: a usage window that refills before you wake up may be used fully, anything else stops at your cap.
 - Nothing lands on `main`. Each repo gets a separate worktree on a `night/<date>` branch, and nobody is asked anything overnight.
 - In the morning there is one notification and a report in the **Night** tab: what each step did, screenshots, code changes, usage spent, a PDF, and a **Review and merge** button that walks you through the branch. Reports are kept for 30 days.

@@ -30,12 +30,14 @@ Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs
 
 The **Night** tab. Pick the machine at the top (the one with a green dot works at night; switching it on for another machine moves it there), turn it on, and set when you sleep and wake up and your time zone (automatic from the device you're on, or pick one). Each night that machine works through a list on its own, one step at a time:
 
-1. Your tasks from **Up next**: one list per project. Add them any time, and tap one to change its words or move it to another project.
+1. Your tasks for tonight from **Up next** (one list per project; tap one to change it or move it to another project), then your **Every night** tasks: recurring ones that run each night until you remove them, each with a switch to pause it.
 2. Update dependencies and skills (the copies in this repo; nothing is installed on the machine).
 3. Hunt bugs and slow spots in the Hub app, with screenshots at phone and desktop size compared against the night before.
 4. Look for new tools: Claude Code and Codex releases, skills, plugins, MCP servers, repos. A shortlist with a verdict each; nothing installed.
 5. Check every project: sync problems, dependency audits, tests run in throwaway worktrees, and where you left off.
 6. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
+
+Steps 2 to 6 are listed under **Every night → Built in**, each with a switch: turn one off to skip it until you turn it back on.
 
 - **Nothing lands on main by itself.** Each repo it works in gets a git worktree under `~/.claude/hub/night/<date>/work/` on the branch `night/<date>`, with no upstream, so the hooks never push it. **Review and merge** on the morning report opens a thread that walks you through the branch and asks before merging.
 - **Usage:** steps run on whichever account still has night budget. A usage window that refills before you wake up may be used to the end; any other stops at the cap you set (50% by default), and that includes the weekly window. When every account is capped it waits for the next reset, or stops early if none comes before morning.

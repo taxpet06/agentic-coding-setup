@@ -435,24 +435,25 @@ function nightScreen(id, params) {
   const listOf = t => (t.repo && t.repo !== data.hub ? t.project : '');
   const projPicker = (value, onPick) => picker({ label: 'Project', placeholder: 'Search projects', value,
     options: [{ value: '', label: HUB_LIST }, ...projectOptions((projects ?? []).filter(p => p.path !== data.hub))], onPick });
-  function addForm() {
-    const text = h('textarea', { rows: 2, placeholder: 'Something to do tonight', 'aria-label': 'New task', oninput: () => saved.set(draft, text.value) });
-    text.value = saved.get(draft);
+  function addForm(every = false) {
+    const dkey = every ? `${draft}/every` : draft, list = every ? 'recurring' : 'tasks';
+    const text = h('textarea', { rows: 2, placeholder: every ? 'Something to do every night' : 'Something to do tonight', 'aria-label': every ? 'New recurring task' : 'New task', oninput: () => saved.set(dkey, text.value) });
+    text.value = saved.get(dkey);
     const proj = projPicker(store.get(`hub.night.proj.${id}`, ''), v => store.set(`hub.night.proj.${id}`, v));
     const form = h('form', { class: 'new', onsubmit: async e => {
       e.preventDefault();
       const words = text.value.trim();
       if (!words) return text.focus();
-      saved.set(draft, '');
-      data.tasks.push({ id: `new-${Date.now()}`, title: words.replace(/\s+/g, ' ').slice(0, 120), source: 'you', status: 'queued', project: proj.value || undefined, repo: proj.value ? 'pending' : undefined });
+      saved.set(dkey, '');
+      data[list].push({ id: `new-${Date.now()}`, title: words.replace(/\s+/g, ' ').slice(0, 120), source: 'you', status: 'queued', on: true, project: proj.value || undefined, repo: proj.value ? 'pending' : undefined });
       paint(); // there at once; the hub's copy replaces it a moment later
-      if (!(await call('/tasks', { method: 'POST', body: { text: words, project: proj.value || undefined } }))) saved.set(draft, words);
+      if (!(await call(`/${list}`, { method: 'POST', body: { text: words, project: proj.value || undefined } }))) saved.set(dkey, words);
     } }, text, h('div', { class: 'new-acts top' }, h('div', { class: 'grow' }, proj.el), h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Add')));
     text.addEventListener('keydown', e => sendKey(e, form));
     return form;
   }
-  function editor(t) {
-    const mine = t.source === 'you';
+  function editor(t, every = false) {
+    const list = every ? 'recurring' : 'tasks', mine = every || t.source === 'you';
     const name = mine ? null : h('input', { type: 'text', value: t.title, 'aria-label': 'Name' });
     const text = h('textarea', { rows: mine ? 3 : 6, 'aria-label': mine ? 'Task' : 'Instructions for the agent' });
     text.value = t.prompt ?? t.title;
@@ -464,9 +465,9 @@ function nightScreen(id, params) {
       save.disabled = true;
       Object.assign(t, { title: mine ? text.value.trim().replace(/\s+/g, ' ').slice(0, 120) : name.value.trim() || t.title, prompt: text.value, project: proj.value || undefined });
       editing = null; paint();
-      await call(`/tasks/${t.id}`, { method: 'PATCH', body: { text: text.value, project: proj.value, ...(mine ? {} : { title: name.value }) } });
+      await call(`/${list}/${t.id}`, { method: 'PATCH', body: { text: text.value, project: proj.value, ...(mine ? {} : { title: name.value }) } });
     } }, name ? field('Name', name) : null, field(mine ? 'Task' : 'Instructions for the agent', text), pickField('Project', proj),
-      h('div', { class: 'new-acts' }, h('button', { class: 'btn danger sm', type: 'button', onclick: () => { data.tasks = data.tasks.filter(x => x !== t); editing = null; paint(); call(`/tasks/${t.id}`, { method: 'DELETE' }); } }, 'Remove'),
+      h('div', { class: 'new-acts' }, h('button', { class: 'btn danger sm', type: 'button', onclick: () => { data[list] = data[list].filter(x => x !== t); editing = null; paint(); call(`/${list}/${t.id}`, { method: 'DELETE' }); } }, 'Remove'),
         h('span', { class: 'grow' }), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { editing = null; paint(); } }, 'Cancel'), save));
     text.addEventListener('keydown', e => sendKey(e, form));
     return form;
@@ -482,7 +483,22 @@ function nightScreen(id, params) {
       t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
     return [h('h2', { class: 'section' }, 'Up next'), addForm(),
       ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
-      h('p', { class: 'hint gap' }, 'Yours go first; tap one to change it or move it to another project. Every night also updates dependencies and skills, hunts bugs, looks for new tools, checks every project, and adds its own ideas here.')];
+      h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too.')];
+  }
+  // what runs every night: your recurring tasks, then the built-in steps; each can be paused without deleting it
+  function everyNight() {
+    const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': `${label}: every night`, onchange });
+    const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', { class: `row${t.on ? '' : ' dim'}` },
+      h('button', { class: 'row-main', type: 'button', disabled: t.id.startsWith('new-'), onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
+        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
+      sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })));
+    const built = data.builtins.map(b => h('div', { class: `row${b.on ? '' : ' dim'}` },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, b.title), h('div', { class: 'meta wrap' }, b.desc)),
+      sw(b.on, b.title, e => { b.on = e.target.checked; setting({ skip: data.builtins.filter(x => !x.on).map(x => x.kind) }); })));
+    return [h('h2', { class: 'section' }, 'Every night'), addForm(true),
+      mine.length ? h('div', { class: 'group' }, mine) : null,
+      h('h3', { class: 'sub' }, 'Built in'), h('div', { class: 'group' }, built),
+      h('p', { class: 'hint gap' }, 'These run every night after your tasks for tonight. Switch one off to skip it until you switch it back on.')];
   }
   function stepRow(s, tz) {
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
@@ -538,7 +554,7 @@ function nightScreen(id, params) {
         h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })),
           h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev')))),
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
-      ...backlog(data.tasks), ...schedule(data.settings, data.brief)].filter(Boolean));
+      ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
   async function load(now = false) {
     try {
