@@ -1,9 +1,9 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { syncClock, serverNow } from './public/clock.js';
+import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -348,4 +348,30 @@ test('night shift: window, budget, spend, ideas', async () => {
 
   assert.deepEqual(parseIdeas('[{"title":"  Retry  button ","why":"w","prompt":"p"},{"nope":1}]'), [{ title: 'Retry button', why: 'w', prompt: 'p' }]);
   assert.deepEqual(parseIdeas('not json'), []);
+});
+
+test('relative times: "ago" only follows a duration, never a weekday or date', t => {
+  t.mock.method(Date, 'now', () => now);
+  assert.equal(since(now - 10_000), 'just now');
+  assert.equal(since(now - 5 * 60_000), '5m ago');
+  assert.equal(since(now - 3 * 3_600_000), '3h ago');
+  assert.equal(since(now - 3 * 86_400_000), ago(now - 3 * 86_400_000));
+  assert.doesNotMatch(since(now - 30 * 86_400_000), /ago/);
+  assert.equal(since(0), '');
+});
+
+test('device list: a stale copy answers at once while one reload runs behind it', async () => {
+  let clock = 0, loads = 0, release;
+  const c = staleWhileRevalidate(() => { loads++; return new Promise(r => { release = r; }); }, 8000, () => clock);
+  const first = c.get(); release('v1');
+  assert.equal(await first, 'v1', 'nothing cached yet: wait for the load');
+  clock = 5000; assert.equal(await c.get(), 'v1'); assert.equal(loads, 1, 'fresh enough: no reload');
+  clock = 9000;
+  assert.equal(await c.get(), 'v1', 'stale: the old value, without waiting for the slow reload');
+  assert.equal(await c.get(), 'v1'); assert.equal(loads, 2, 'callers share one reload');
+  release('v2'); await new Promise(r => setImmediate(r));
+  assert.equal(await c.get(), 'v2');
+  const forced = c.get(true); assert.equal(loads, 3); release('v3');
+  assert.equal(await forced, 'v3', 'fresh: wait for a new load');
+  assert.equal(c.peek(), 'v3');
 });

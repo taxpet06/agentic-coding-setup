@@ -603,7 +603,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .cell .score small { font-size: 13px; font-weight: 500; color: var(--text-2); margin-left: 1px; }
 .cell .bar-t { height: 3px; border-radius: 2px; background: var(--panel-2); overflow: hidden; margin-top: 2px; }
 .cell .bar-t i { display: block; height: 100%; width: var(--w, 0%); background: var(--c); border-radius: inherit; }
-.cell .v { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell .v { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; } /* wraps rather than cutting off the reset time */
 .cell .poss { order: 2; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 .cell.live .k { color: var(--text); }
 .cell.next .v { color: var(--text-2); }

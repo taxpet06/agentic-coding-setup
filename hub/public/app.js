@@ -1,6 +1,6 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
-import { syncClock, serverNow } from './clock.js';
+import { syncClock, serverNow, ago, since } from './clock.js';
 import { stateOf, providerOf } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
@@ -80,15 +80,6 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 const dev = id => `d/${encodeURIComponent(id)}/`;
 const short = name => (name ?? 'hub').split('/').pop();
-function ago(ms) {
-  if (!ms) return '';
-  const s = (Date.now() - ms) / 1000;
-  if (s < 45) return 'now';
-  if (s < 3600) return `${Math.round(s / 60)}m`;
-  if (s < 86400) return `${Math.round(s / 3600)}h`;
-  if (s < 7 * 86400) return new Date(ms).toLocaleDateString([], { weekday: 'short' });
-  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
-}
 // reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 const countdown = ms => { const m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh >= 48 ? `${Math.round(hh / 24)}d` : hh ? `${hh}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
@@ -170,7 +161,7 @@ function meters(info) {
     const out = a.limitedUntil && a.limitedUntil > now, off = !a.installed || !a.loggedIn, live = !!info.live?.includes(p), next = !live && info.next === p;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const resets = a.resetsAt > now ? a.resetsAt : null;
-    const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets in ${countdown(resets - now)}` : pct != null ? 'used' : '';
+    const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets ${countdown(resets - now)}` : pct != null ? 'used' : '';
     return h('div', { class: `cell${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
       style: { '--w': `${pct ?? 0}%`, '--c': acctColor(p) }, 'aria-label': `${acctLabel(p)}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
       h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, acctShort(p))),
@@ -215,7 +206,7 @@ async function home() {
 }
 function deviceRow(d) {
   const info = d.info ?? d.lastInfo;
-  const meta = d.hub ? `${info.threads} ${info.threads === 1 ? 'thread' : 'threads'} · ${info.projects} ${info.projects === 1 ? 'project' : 'projects'}` : `offline${d.lastSeen ? ` · seen ${ago(Date.parse(d.lastSeen))} ago` : ''}`;
+  const meta = d.hub ? `${info.threads} ${info.threads === 1 ? 'thread' : 'threads'} · ${info.projects} ${info.projects === 1 ? 'project' : 'projects'}` : `offline${d.lastSeen ? ` · seen ${since(Date.parse(d.lastSeen))}` : ''}`;
   return h('a', { class: `row top machine${d.hub ? '' : ' dim'}`, href: `#/d/${encodeURIComponent(d.id)}` },
     h('span', { class: `dot${info?.running ? ' run' : d.hub ? ' on' : ''}`, 'aria-label': info?.running ? 'running' : d.hub ? 'online' : 'offline' }),
     h('div', { class: 'body' },
@@ -346,7 +337,7 @@ async function device(id, params) {
       if (revision !== statusRevision) return;
       const d = devicesCache?.find(x => x.id === id);
       content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline. Its threads come back when it does.` : e.message));
-      if (d?.lastSeen) sub.textContent = `offline · seen ${ago(Date.parse(d.lastSeen))} ago`;
+      if (d?.lastSeen) sub.textContent = `offline · seen ${since(Date.parse(d.lastSeen))}`;
       plus.disabled = true;
     }
   }
@@ -1309,7 +1300,7 @@ function thread(id, tid) {
     band.className = `band${kind === 'ask' ? ' ask' : running ? ' running' : kind === 'failed' ? ' failed' : kind === 'stopped' ? ' stopped' : ''}`;
     const word = STATE_WORD[kind];
     // while a turn runs the band shows its elapsed time; otherwise the final word and when
-    const time = running ? null : last?.endedAt ? (ago(last.endedAt) === 'now' ? 'just now' : `${ago(last.endedAt)} ago`) : '';
+    const time = running ? null : last?.endedAt ? since(last.endedAt) : '';
     band.classList.toggle('quiet', kind === 'done' || kind === 'stopped'); // finished: the only state drawn greyed out
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
       running ? elapsed(id, t.id, view.startedAt ?? last?.startedAt) : null,
@@ -1630,7 +1621,7 @@ function fileView(id, params) {
     let f;
     try { f = await api(`${dev(id)}fs/read?path=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
     catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }
-    document.getElementById('fmeta').textContent = [size(f.size), f.mtime ? `changed ${ago(f.mtime)}${ago(f.mtime) === 'now' ? '' : ' ago'}` : null].filter(Boolean).join(' · ');
+    document.getElementById('fmeta').textContent = [size(f.size), f.mtime ? `changed ${since(f.mtime)}` : null].filter(Boolean).join(' · ');
     if (f.kind === 'secret') return body.replaceChildren(h('div', { class: 'note-card' }, icon('shield', 'sm'),
       h('div', {}, h('b', {}, 'This looks like a secret'), h('p', {}, 'Keys, tokens and .env files stay hidden until you ask. Anyone looking at your screen will see it.')),
       h('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, 'Reveal')));

@@ -354,3 +354,18 @@ export function parseIdeas(text) {
   return (Array.isArray(j) ? j : []).filter(x => typeof x?.title === 'string' && x.title.trim()).slice(0, 6)
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
+
+// Answer with the last value at once; once it is maxAge old, reload it behind the answer, one load at a time.
+// get(true), or nothing loaded yet: wait for a new load.
+export function staleWhileRevalidate(load, maxAge, now = Date.now) {
+  let value, at = null, busy = null;
+  const reload = () => busy ??= (async () => { const v = await load(); value = v; at = now(); return v; })().finally(() => { busy = null; });
+  return {
+    get(fresh = false) {
+      if (fresh || at === null) return reload();
+      if (now() - at >= maxAge) reload().catch(() => {});
+      return Promise.resolve(value);
+    },
+    peek: () => value,
+  };
+}

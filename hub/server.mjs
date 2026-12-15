@@ -306,7 +306,7 @@ function statusSnapshot() {
     providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })) } };
 }
 function publishStatus() {
-  devCache.t = 0;
+  selfStale = true;
   if (statusWatchers.size) {
     const data = `data: ${JSON.stringify(statusSnapshot())}\n\n`;
     for (const res of statusWatchers) res.write(data);
@@ -759,7 +759,6 @@ async function notify(payload) {
 }
 
 // ---------- devices on the tailnet ----------
-let devCache = { t: 0, list: null };
 async function remoteControl() { // `hub serve`: a tmux session on Linux/macOS, a background process (serve.pid) otherwise
   if (alive(Number(readJSON(path.join(STATE, 'serve.pid'), 0)))) return true;
   if (WIN) return false;
@@ -775,8 +774,16 @@ async function info() {
     projects: projects().length, remoteControl: await remoteControl(),
     pushSubs: push.subs.length, night: nightBrief(), now: Date.now() };
 }
+// a peer that is online but runs no hub (a phone) only answers by timing out, 2.5 s: so requests get the last list
+// at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
+let selfStale = false;
+const devCache = lib.staleWhileRevalidate(scanDevices, 8000);
 async function devices(fresh = false) {
-  if (!fresh && devCache.list && Date.now() - devCache.t < 8000) return devCache.list;
+  const list = await devCache.get(fresh);
+  if (selfStale) { selfStale = false; list[0] = { ...list[0], info: await info() }; }
+  return list;
+}
+async function scanDevices() {
   const self = { id: me.id, dns: me.dns, ip: me.ips[0] ?? '127.0.0.1', os: me.os, online: true, hub: true, self: true, info: await info() };
   let peers = [];
   try {
@@ -787,10 +794,9 @@ async function devices(fresh = false) {
       return d;
     }));
   } catch {}
-  const prev = new Map((devCache.list ?? []).map(d => [d.id, d]));
+  const prev = new Map((devCache.peek() ?? []).map(d => [d.id, d]));
   for (const d of peers) if (!d.hub && prev.get(d.id)?.info) d.lastInfo = prev.get(d.id).info ?? prev.get(d.id).lastInfo; // remember a hub that went offline
-  devCache = { t: Date.now(), list: [self, ...peers] };
-  return devCache.list;
+  return [self, ...peers];
 }
 
 // ---------- every machine at once (the shared address shows them all) ----------
