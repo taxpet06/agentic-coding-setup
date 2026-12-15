@@ -834,8 +834,24 @@ function settingsLine(prov, set) {
   paint();
   return { opts, paint };
 }
-const field = (label, el, cls = '') => h('label', { class: `field ${cls}` }, h('span', {}, label), el);
-// ---------- picker: a field that opens a searchable list, for lists too long for a native menu (projects, time zones) ----------
+// a <select> gets the picker's look (a <div>, as pickField); the hidden select stays the source of truth for .value and change
+const field = (label, el, cls = '') => el.tagName === 'SELECT' ? h('div', { class: `field ${cls}` }, h('span', {}, label), selectPicker(el).el)
+  : h('label', { class: `field ${cls}` }, h('span', {}, label), el);
+function selectPicker(sel) {
+  const opts = () => [...sel.options].map(o => ({ value: o.value, label: o.textContent }));
+  const pk = picker({ label: sel.getAttribute('aria-label'), options: opts(), value: sel.value, onPick: v => {
+    if (v !== sel.value) { sel.value = v; sel.dispatchEvent(new Event('change')); }
+  } });
+  const sync = () => { pk.setOptions(opts()); pk.value = sel.value; };
+  new MutationObserver(sync).observe(sel, { childList: true, subtree: true }); // fillAccounts/fillCodexModels refill it later
+  // code sets sel.value directly (a thread's saved settings) without a change event: repaint on that too
+  const { get, set } = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(sel, 'value', { get() { return get.call(sel); }, set(v) { set.call(sel, v); pk.value = get.call(sel); } });
+  sel.hidden = true;
+  pk.el.append(sel);
+  return pk;
+}
+// ---------- picker: a field that opens a list, searchable when long; every dropdown in the app uses it (projects, time zones, settings) ----------
 // options: [{ value, label, group?, find? (extra text to match), recent? (left out of search results) }]. Enter takes the first match.
 function picker({ label, options = [], value = '', onPick = () => {}, placeholder = 'Search' }) {
   let cur = value, opts = options, onDoc = null;
@@ -860,10 +876,12 @@ function picker({ label, options = [], value = '', onPick = () => {}, placeholde
       const head = o.group && o.group !== group ? h('div', { class: 'pk-g' }, o.group) : null;
       group = o.group;
       return [head, h('button', { type: 'button', class: 'pk-o', role: 'option', 'aria-selected': String(o.value === cur), onclick: () => pick(o) }, o.label)];
-    }) : [h('p', { class: 'pk-none' }, `Nothing matches “${q.value.trim()}”.`)]));
+    }).filter(Boolean) : [h('p', { class: 'pk-none' }, `Nothing matches “${q.value.trim()}”.`)]));
   };
   const open = () => {
-    panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); q.value = ''; fill(); q.focus();
+    // short lists skip the search box: focusing it would raise the phone keyboard over three options
+    panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); q.value = ''; q.hidden = opts.length <= 8; fill();
+    (q.hidden ? list.querySelector('[aria-selected="true"]') ?? list.querySelector('.pk-o') : q)?.focus();
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     onDoc = e => { if (!el.contains(e.target)) close(false); };
     document.addEventListener('pointerdown', onDoc, true);
