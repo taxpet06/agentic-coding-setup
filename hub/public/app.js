@@ -360,7 +360,13 @@ async function device(id, params) {
 }
 // ---------- night shift: when it runs, what's next, and the morning report ----------
 const hhmm = v => { const [hr, mi] = String(v).split(':').map(Number), d = new Date(); d.setHours(hr, mi, 0, 0); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
-const timeOf = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const timeOf = (ms, tz) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
+const hereZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+let zoneOpts = null; // every time zone the browser knows, with its offset now ("GMT-5"), built once
+const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? [hereZone()]).map(z => {
+  const off = new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'shortOffset' }).formatToParts().find(p => p.type === 'timeZoneName')?.value ?? '';
+  return { value: z, label: `${z.split('/').slice(1).join(' / ').replace(/_/g, ' ') || z} · ${off}`, group: z.includes('/') ? z.split('/')[0] : 'Other', find: `${z} ${off}` };
+});
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
@@ -375,46 +381,111 @@ function nightScreen(id, params) {
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
-  let data = null, projects = null;
+  let data = null, projects = null, editing = null; // editing: the task open for editing
+  let zoneSynced = false;
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
-  async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(); return r; } catch (e) { toast(e.message); paint(); } }
+  // every change shows at once: repaint from what we know, then from what the hub says
+  async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
+  const machines = h('div', { class: 'mfilter night-m', role: 'group', 'aria-label': 'Machine', hidden: true });
+  if (!key) content.before(machines);
+  async function paintMachines() { // which machine's night shift this is; the one that works at night shows a dot
+    const hubs = (await api('devices').catch(() => devicesCache ?? [])).filter(d => d.hub).sort((a, b) => b.self - a.self || a.id.localeCompare(b.id));
+    machines.hidden = hubs.length < 2;
+    machines.replaceChildren(...hubs.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d.id)}/night`, 'aria-current': d.id === id ? 'page' : null },
+      h('span', { class: `dot${d.info?.night?.state === 'working' ? ' run' : d.info?.night?.enabled ? ' on' : ''}`, 'aria-hidden': 'true' }), d.id,
+      d.info?.night?.enabled ? h('span', { class: 'sr' }, ' (night shift on)') : null)));
+    return hubs;
+  }
 
+  const setting = body => { Object.assign(data.settings, body); paint(); return call('/settings', { method: 'PUT', body }); };
+  async function turnOn(on) {
+    if (!(await setting({ enabled: on })) || !on) return;
+    // one machine works at night: the others would spend the same accounts on the same work
+    for (const d of (await paintMachines()).filter(d => d.id !== id && d.info?.night?.enabled))
+      api(`${dev(d.id)}night/settings`, { method: 'PUT', body: { enabled: false } }).then(() => { toast(`Turned it off on ${d.id}`); paintMachines(); }).catch(e => toast(`Couldn’t turn it off on ${d.id}: ${e.message}`));
+  }
   function schedule(s, b) {
-    const time = k => h('input', { type: 'time', value: s[k], 'aria-label': k === 'sleep' ? 'Sleep' : 'Wake up', onchange: e => e.target.value && call('/settings', { method: 'PUT', body: { [k]: e.target.value } }) });
-    const cap = h('select', { 'aria-label': 'Usage cap', onchange: e => call('/settings', { method: 'PUT', body: { cap: Number(e.target.value) } }) },
-      Array.from({ length: 10 }, (_, i) => (i + 1) * 10).map(n => h('option', { value: n, selected: n === s.cap }, `${n}%`)));
+    const time = k => h('input', { type: 'time', value: s[k], 'aria-label': k === 'sleep' ? 'Sleep' : 'Wake up', onchange: e => e.target.value && setting({ [k]: e.target.value }) });
+    const capVal = h('span', { class: 'num' }, `${s.cap}%`);
+    const cap = h('input', { type: 'range', class: 'slider', min: 10, max: 100, step: 5, value: s.cap, 'aria-label': 'Usage cap', 'aria-valuetext': `${s.cap}%`, style: { '--p': `${(s.cap - 10) / 0.9}%` },
+      oninput: e => { capVal.textContent = `${e.target.value}%`; e.target.setAttribute('aria-valuetext', `${e.target.value}%`); e.target.style.setProperty('--p', `${(e.target.value - 10) / 0.9}%`); },
+      onchange: e => { // saved quietly: a repaint would pull the slider out from under a drag or the arrow keys
+        data.settings.cap = Number(e.target.value);
+        api(`${dev(id)}night/settings`, { method: 'PUT', body: { cap: data.settings.cap } }).catch(err => { toast(err.message); load(true); });
+      } });
+    const auto = '\u0000auto';
+    const zone = picker({ label: 'Time zone', placeholder: 'Search time zones', value: s.tzAuto !== false ? auto : s.tz,
+      options: [{ value: auto, label: `Automatic · ${(s.tzAuto !== false && s.tz) || hereZone()}`, find: hereZone() }, ...zoneOptions()],
+      onPick: v => setting(v === auto ? { tzAuto: true, tz: hereZone() } : { tzAuto: false, tz: v }) });
     const working = ['starting', 'working', 'waiting'].includes(b.state);
     return [h('h2', { class: 'section' }, 'Schedule'), h('div', { class: 'group' },
-      h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Work while I sleep'), h('div', { class: 'meta' }, s.enabled ? `Every night on ${id}` : `Off on ${id}`)),
-        h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: s.enabled, onchange: e => call('/settings', { method: 'PUT', body: { enabled: e.target.checked } }) })),
+      h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Work while I sleep'),
+        h('div', { class: 'meta wrap' }, s.enabled ? `${id} works every night. Switch it on for another machine to move it there.` : `Off on ${id}. Only one machine works at night.`)),
+        h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: s.enabled, onchange: e => turnOn(e.target.checked) })),
       h('div', { class: 'row pair' }, field('Sleep', time('sleep')), field('Wake up', time('wake'))),
-      h('div', { class: 'row col' }, field('Usage cap', cap),
+      h('div', { class: 'row col' }, pickField('Time zone', zone)),
+      h('div', { class: 'row col' }, h('div', { class: 'slider-h' }, h('span', {}, 'Usage cap'), capVal), cap,
         h('p', { class: 'hint' }, 'A usage window that refills before you wake up can be used to the end. Any other stops at this cap, so your day starts with room.'))),
       h('button', { class: `btn ${working ? 'danger' : 'quiet'} wide gap`, onclick: e => { e.target.disabled = true; call(working ? '/stop' : '/start', { method: 'POST' }); } },
         working ? 'Stop and write the report' : `Start now, until ${hhmm(s.wake)}`)];
   }
-  function backlog(tasks) {
+  // one task list per project; the hub repo and "no project" are the same list
+  const HUB_LIST = 'This setup and the hub';
+  const listOf = t => (t.repo && t.repo !== data.hub ? t.project : '');
+  const projPicker = (value, onPick) => picker({ label: 'Project', placeholder: 'Search projects', value,
+    options: [{ value: '', label: HUB_LIST }, ...projectOptions((projects ?? []).filter(p => p.path !== data.hub))], onPick });
+  function addForm() {
     const text = h('textarea', { rows: 2, placeholder: 'Something to do tonight', 'aria-label': 'New task', oninput: () => saved.set(draft, text.value) });
     text.value = saved.get(draft);
-    const proj = h('select', { 'aria-label': 'Project' }, h('option', { value: '' }, 'This setup and the hub'), (projects ?? []).map(p => h('option', { value: p.name }, p.name)));
+    const proj = projPicker(store.get(`hub.night.proj.${id}`, ''), v => store.set(`hub.night.proj.${id}`, v));
     const form = h('form', { class: 'new', onsubmit: async e => {
       e.preventDefault();
-      if (!text.value.trim()) return text.focus();
-      const ok = await call('/tasks', { method: 'POST', body: { text: text.value, project: proj.value || undefined } });
-      if (ok) { saved.set(draft, ''); text.value = ''; }
-    } }, text, h('div', { class: 'new-acts' }, h('div', { class: 'grow' }, proj), h('button', { class: 'btn sm', type: 'submit' }, icon('plus', 'sm'), 'Add')));
+      const words = text.value.trim();
+      if (!words) return text.focus();
+      saved.set(draft, '');
+      data.tasks.push({ id: `new-${Date.now()}`, title: words.replace(/\s+/g, ' ').slice(0, 120), source: 'you', status: 'queued', project: proj.value || undefined, repo: proj.value ? 'pending' : undefined });
+      paint(); // there at once; the hub's copy replaces it a moment later
+      if (!(await call('/tasks', { method: 'POST', body: { text: words, project: proj.value || undefined } }))) saved.set(draft, words);
+    } }, text, h('div', { class: 'new-acts top' }, h('div', { class: 'grow' }, proj.el), h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Add')));
     text.addEventListener('keydown', e => sendKey(e, form));
-    const rows = tasks.map(t => h('div', { class: 'row' },
-      h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
-        h('div', { class: 'meta' }, t.source === 'you' ? ['You', t.project && short(t.project)].filter(Boolean).join(' · ') : `Agent idea${t.why ? ` · ${t.why}` : ''}`)),
-      t.status === 'running' ? h('span', { class: 'dot run', 'aria-label': 'working on it now' })
-        : navIcon('x', `Remove “${t.title}”`, () => call(`/tasks/${t.id}`, { method: 'DELETE' }))));
-    return [h('h2', { class: 'section' }, 'Up next'), form, rows.length ? h('div', { class: 'group' }, rows) : null,
-      h('p', { class: 'hint gap' }, 'Yours go first. Every night also updates dependencies and skills, hunts bugs, looks for new tools, checks every project, and adds its own ideas here.')];
+    return form;
   }
-  function stepRow(s) {
-    const t0 = s.startedAt ? `${timeOf(s.startedAt)}${s.endedAt ? `–${timeOf(s.endedAt)}` : ''}` : null;
+  function editor(t) {
+    const mine = t.source === 'you';
+    const name = mine ? null : h('input', { type: 'text', value: t.title, 'aria-label': 'Name' });
+    const text = h('textarea', { rows: mine ? 3 : 6, 'aria-label': mine ? 'Task' : 'Instructions for the agent' });
+    text.value = t.prompt ?? t.title;
+    const proj = projPicker(listOf(t));
+    const save = h('button', { class: 'btn sm', type: 'submit' }, 'Save');
+    const form = h('form', { class: 'new edit', onsubmit: async e => {
+      e.preventDefault();
+      if (!text.value.trim()) return text.focus();
+      save.disabled = true;
+      Object.assign(t, { title: mine ? text.value.trim().replace(/\s+/g, ' ').slice(0, 120) : name.value.trim() || t.title, prompt: text.value, project: proj.value || undefined });
+      editing = null; paint();
+      await call(`/tasks/${t.id}`, { method: 'PATCH', body: { text: text.value, project: proj.value, ...(mine ? {} : { title: name.value }) } });
+    } }, name ? field('Name', name) : null, field(mine ? 'Task' : 'Instructions for the agent', text), pickField('Project', proj),
+      h('div', { class: 'new-acts' }, h('button', { class: 'btn danger sm', type: 'button', onclick: () => { data.tasks = data.tasks.filter(x => x !== t); editing = null; paint(); call(`/tasks/${t.id}`, { method: 'DELETE' }); } }, 'Remove'),
+        h('span', { class: 'grow' }), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { editing = null; paint(); } }, 'Cancel'), save));
+    text.addEventListener('keydown', e => sendKey(e, form));
+    return form;
+  }
+  function backlog(tasks) {
+    const lists = new Map();
+    for (const t of tasks) { const k = listOf(t); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); }
+    const order = [...lists.keys()].sort((a, b) => (a !== '') - (b !== '') || short(a).localeCompare(short(b)));
+    const row = t => t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', disabled: t.status === 'running' || t.id.startsWith('new-'),
+      onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
+        h('div', { class: 'meta' }, t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : `Agent idea${t.why ? ` · ${t.why}` : ''}`)),
+      t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
+    return [h('h2', { class: 'section' }, 'Up next'), addForm(),
+      ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
+      h('p', { class: 'hint gap' }, 'Yours go first; tap one to change it or move it to another project. Every night also updates dependencies and skills, hunts bugs, looks for new tools, checks every project, and adds its own ideas here.')];
+  }
+  function stepRow(s, tz) {
+    const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
     const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}` : s.status === 'done' ? 'no code changes' : null;
     const d = h('details', { class: 'nstep', open: open.has(s.id), ontoggle: () => (d.open ? open.add(s.id) : open.delete(s.id)) },
       h('summary', { class: 'row' }, h('span', { class: `dot ${stepDot(s.status)}` }),
@@ -449,12 +520,12 @@ function nightScreen(id, params) {
       reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
-      h('div', { class: 'group gap' }, r.steps.map(stepRow))];
+      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz)))];
   }
   function paint() {
     if (!data) return;
     if (key) { // one earlier night
-      if (data.run) { title.textContent = new Date(data.run.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }); sub.textContent = `${id} · ${timeOf(data.run.startAt)} to ${timeOf(data.run.endedAt ?? data.run.wakeAt)}`; }
+      if (data.run) { title.textContent = new Date(data.run.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }); sub.textContent = `${id} · ${timeOf(data.run.startAt, data.run.tz)} to ${timeOf(data.run.endedAt ?? data.run.wakeAt, data.run.tz)}`; }
       return content.replaceChildren(...(data.run ? report(data.run, true) : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'This report is gone'), h('p', {}, 'Reports are kept for 30 days.'))]).filter(Boolean));
     }
     sub.textContent = `${id} · ${nightLine(data.brief)}`;
@@ -469,13 +540,16 @@ function nightScreen(id, params) {
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
       ...backlog(data.tasks), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
-  async function load() {
+  async function load(now = false) {
     try {
       [data, projects] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => [])]);
-      if (!content.contains(document.activeElement) || document.activeElement === document.body) paint(); // never repaint under a field being typed in
+      const s = data.settings, here = hereZone();
+      if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
+      // the 5-second refresh never repaints under a field being typed in or a list left open; your own changes always do
+      if (now || ((!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])'))) paint();
     } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
   }
-  load(); every(5000, load);
+  load(); every(5000, load); if (!key) { paintMachines(); every(15000, paintMachines); }
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
 // One toolbar for both: search, and (with more than one machine on) which machine to show. The choice is shared.
@@ -745,30 +819,78 @@ function settingsLine(prov, set) {
   return { opts, paint };
 }
 const field = (label, el, cls = '') => h('label', { class: `field ${cls}` }, h('span', {}, label), el);
-function newThreadForm(id, projects, project, onClose, recent = []) {
-  // the system's own picker (the iOS wheel, the OS menu), organised the native way: short names under their folder
+// ---------- picker: a field that opens a searchable list, for lists too long for a native menu (projects, time zones) ----------
+// options: [{ value, label, group?, find? (extra text to match), recent? (left out of search results) }]. Enter takes the first match.
+function picker({ label, options = [], value = '', onPick = () => {}, placeholder = 'Search' }) {
+  let cur = value, opts = options, onDoc = null;
+  const shown = h('span', { class: 'pk-v' });
+  const btn = h('button', { type: 'button', class: 'pk-btn', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': label }, shown, icon('chev', 'pk-ch'));
+  const q = h('input', { type: 'search', placeholder, 'aria-label': placeholder, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  const list = h('div', { class: 'pk-list', role: 'listbox', 'aria-label': label });
+  const panel = h('div', { class: 'pk-panel', hidden: true }, q, list);
+  const el = h('div', { class: 'pk' }, btn, panel);
+  const paint = () => { shown.textContent = opts.find(o => o.value === cur)?.label ?? cur; };
+  const close = refocus => {
+    panel.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    if (onDoc) document.removeEventListener('pointerdown', onDoc, true);
+    onDoc = null; if (refocus) btn.focus();
+  };
+  const pick = o => { cur = o.value; paint(); close(true); onPick(o.value); };
+  const fill = () => {
+    const s = q.value.trim().toLowerCase();
+    const hits = s ? opts.filter(o => !o.recent && `${o.label}\n${o.group ?? ''}\n${o.find ?? ''}`.toLowerCase().includes(s)) : opts;
+    let group;
+    list.replaceChildren(...(hits.length ? hits.flatMap(o => {
+      const head = o.group && o.group !== group ? h('div', { class: 'pk-g' }, o.group) : null;
+      group = o.group;
+      return [head, h('button', { type: 'button', class: 'pk-o', role: 'option', 'aria-selected': String(o.value === cur), onclick: () => pick(o) }, o.label)];
+    }) : [h('p', { class: 'pk-none' }, `Nothing matches “${q.value.trim()}”.`)]));
+  };
+  const open = () => {
+    panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); q.value = ''; fill(); q.focus();
+    list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    onDoc = e => { if (!el.contains(e.target)) close(false); };
+    document.addEventListener('pointerdown', onDoc, true);
+  };
+  btn.addEventListener('click', () => (panel.hidden ? open() : close(true)));
+  q.addEventListener('input', fill);
+  q.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    else if (e.key === 'Enter') { e.preventDefault(); list.querySelector('.pk-o')?.click(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.pk-o')?.focus(); }
+  });
+  list.addEventListener('keydown', e => {
+    const all = [...list.querySelectorAll('.pk-o')], i = all.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); all[i + 1]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); (all[i - 1] ?? q).focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+  });
+  paint();
+  return { el, get value() { return cur; }, set value(v) { cur = v; paint(); }, setOptions(o) { opts = o; paint(); if (!panel.hidden) fill(); } };
+}
+// a picker in a form field (a <div>, not a <label>: a label would re-open the list on every tap inside it)
+const pickField = (label, pk) => h('div', { class: 'field' }, h('span', {}, label), pk.el);
+// a machine's projects as picker options: short names under their folder; search matches the whole path
+const projectOptions = projects => {
   const parent = n => n.includes('/') ? n.slice(0, n.lastIndexOf('/')) : 'Home';
-  const folders = new Map();
-  for (const p of [...projects].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))) {
-    if (!folders.has(parent(p.name))) folders.set(parent(p.name), []);
-    folders.get(parent(p.name)).push(p);
-  }
-  const opt = (p, text) => h('option', { value: p.name, selected: p.name === project }, text);
-  const recents = recent.map(n => projects.find(p => p.name === n)).filter(Boolean);
-  const proj = h('select', { 'aria-label': 'Project', onchange: () => {
-    if (proj.value === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`;
-    else if (proj.value.startsWith('\u0001')) { const [, d, name] = proj.value.split('\u0001'); saved.set(`${d}/new`, text.value); saved.set(dkey, ''); location.hash = `#/d/${encodeURIComponent(d)}?new=${encodeURIComponent(name)}`; }
-  } },
-    h('option', { value: '' }, 'Auto: from your message'),
-    recents.length ? h('optgroup', { label: 'Recent' }, recents.map(p => h('option', { value: p.name }, short(p.name)))) : null,
-    [...folders].sort(([a], [b]) => (a === 'Home') - (b === 'Home') || a.localeCompare(b)).map(([dir, list]) => h('optgroup', { label: dir }, list.map(p => opt(p, short(p.name))))),
-    h('optgroup', { label: 'More' }, h('option', { value: '\u0000new' }, 'New project from a folder…')));
+  return [...projects].sort((a, b) => (parent(a.name) === 'Home') - (parent(b.name) === 'Home') || parent(a.name).localeCompare(parent(b.name)) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+    .map(p => ({ value: p.name, label: short(p.name), group: parent(p.name), find: p.name }));
+};
+function newThreadForm(id, projects, project, onClose, recent = []) {
+  // short names under their folder, recent ones first; typing searches every path
+  const base = [{ value: '', label: 'Auto: from your message' },
+    ...recent.map(n => projects.find(p => p.name === n)).filter(Boolean).map(p => ({ value: p.name, label: short(p.name), group: 'Recent', recent: true })), ...projectOptions(projects)];
+  const more = [{ value: '\u0000new', label: 'New project from a folder…', group: 'More' }];
+  const proj = picker({ label: 'Project', placeholder: 'Search projects', value: project ?? '', options: [...base, ...more], onPick: v => {
+    if (v === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`;
+    else if (v.startsWith('\u0001')) { const [, d, name] = v.split('\u0001'); saved.set(`${d}/new`, text.value); saved.set(dkey, ''); location.hash = `#/d/${encodeURIComponent(d)}?new=${encodeURIComponent(name)}`; }
+  } });
   // projects this machine doesn't have: picking one moves the draft to the machine that does
   let allProjects = null;
   api('all/projects').then(all => {
     allProjects = all;
     const elsewhere = all.filter(r => !r.copies.some(c => c.device === id) && r.copies.some(c => c.online));
-    if (elsewhere.length) proj.insertBefore(h('optgroup', { label: 'On other machines' }, elsewhere.map(r => { const c = r.copies.find(x => x.online); return h('option', { value: `\u0001${c.device}\u0001${c.name}` }, `${short(r.name)} · ${c.device}`); })), proj.lastElementChild);
+    proj.setOptions([...base, ...elsewhere.map(r => { const c = r.copies.find(x => x.online); return { value: `\u0001${c.device}\u0001${c.name}`, label: `${short(r.name)} · ${c.device}`, group: 'On other machines', find: r.name }; }), ...more]);
   }).catch(() => {});
   // which machine runs it: switching moves the draft there, keeping the project when that machine has the same repo
   const mach = h('select', { 'aria-label': 'Machine', onchange: () => {
@@ -812,7 +934,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     } catch (err) { toast(err.message); send.disabled = false; }
   } },
   machField,
-  field('Project', proj),
+  pickField('Project', proj),
   text, att.strip, att.input, opts,
   h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
     h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send));

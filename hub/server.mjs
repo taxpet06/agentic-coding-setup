@@ -808,7 +808,10 @@ async function fanOut(what, mine) {
 // Settings and the task backlog: STATE/night.json. Each night: STATE/night/<key>/ (run.json, work/, shots/, report.*).
 const NIGHT = path.join(STATE, 'night');
 const NIGHTF = path.join(STATE, 'night.json');
-const night = { settings: { enabled: false, sleep: '00:30', wake: '08:00', cap: 50 }, tasks: [], ...readJSON(NIGHTF, {}) };
+const night = { tasks: [], ...readJSON(NIGHTF, {}) };
+night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, ...night.settings }; // tz null: this machine's own zone
+const nightZone = () => night.settings.tz || lib.localZone();
+const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
 const saveNight = () => writeJSON(NIGHTF, night);
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
@@ -847,7 +850,7 @@ function stepPrompt(r, step, dir, repo) {
   const prev = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'shots')).find(d => fs.existsSync(d));
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
   const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
-  return `[Night shift on ${me.id}. The owner is asleep until ${clock(r.wakeAt)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
+  return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy). The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.]
@@ -899,11 +902,11 @@ const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, ti
 
 function startNight(key, wakeAt, now = Date.now()) {
   const queued = night.tasks.filter(t => t.status === 'queued');
-  const r = { key, startAt: now, wakeAt, cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running',
+  const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running',
     steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...['upkeep', 'bugs', 'research', 'audit'].map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' })),
       ...queued.filter(t => t.source !== 'you').map(taskStep), { id: crypto.randomUUID(), kind: 'ideas', title: STEPS.ideas.title, status: 'queued' }] };
   saveRun(r); tonight = r;
-  log(`night shift ${key} started: ${r.steps.length} steps until ${clock(wakeAt)}`);
+  log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
 }
@@ -1005,14 +1008,14 @@ async function nightTick(now = Date.now()) {
       return;
     }
     if (r && !r.notified) return;
-    const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake);
+    const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone());
     if (s.enabled && w.inside && !nightRun(w.key) && w.wakeAt - now > 45 * MIN) startNight(w.key, w.wakeAt, now);
   } catch (e) { log('night', e); }
   finally { nightBusy = false; }
 }
 function nightBrief() {
   const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
-  return { ...s, state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
+  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
     step: step?.title ?? null, waiting: r?.waiting ?? null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
@@ -1026,7 +1029,7 @@ async function writeReport(r) {
     const src = path.join(d, '.night', 'shots');
     if (fs.existsSync(src)) for (const f of fs.readdirSync(src)) if (/\.(png|jpe?g|webp)$/i.test(f)) fs.copyFileSync(path.join(src, f), path.join(shots, f));
   }
-  const when = ms => ms ? new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+  const when = ms => ms ? zClock(ms, r.tz, false) : '';
   const mins = s => s.startedAt && s.endedAt ? `${Math.round((s.endedAt - s.startedAt) / MIN)} min` : '';
   const spentLine = sp => Object.entries(sp ?? {}).filter(([, x]) => x.five || x.week).map(([p, x]) => `${labelOf(p)}: ${x.five} pts of 5-hour, ${x.week} pts of weekly`).join(' · ');
   const img = (f, i) => { const name = `${i}-${f.name}`; fs.copyFileSync(f.stored, path.join(shots, name)); return `<figure><img src="shots/${esc(encodeURIComponent(name))}"><figcaption>${esc(f.caption ?? f.name)}</figcaption></figure>`; };
@@ -1050,7 +1053,7 @@ section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figur
 figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
 code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
 pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
-<h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</h1>
+<h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
 ${steps}
@@ -1075,7 +1078,7 @@ async function nightApi(req, res, [b, c]) {
     const key = want ?? tonight?.key ?? keys[0];
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
-    return json(res, 200, { settings: night.settings, brief: nightBrief(), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
+    return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
   }
   if (b === 'settings' && m === 'PUT') {
     const p = await body(req), s = { ...night.settings };
@@ -1083,6 +1086,8 @@ async function nightApi(req, res, [b, c]) {
     for (const k of ['sleep', 'wake']) if (p[k] !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p[k])) throw new HttpError(400, 'Times look like 23:30.'); s[k] = p[k]; }
     if (s.sleep === s.wake) throw new HttpError(400, 'Sleep and wake-up need different times.');
     if (p.cap !== undefined) { const n = Number(p.cap); if (!Number.isInteger(n) || n < 10 || n > 100) throw new HttpError(400, 'The cap is a whole percent from 10 to 100.'); s.cap = n; }
+    if (p.tz !== undefined) { if (p.tz !== null && !(str(p.tz, 80) && lib.validZone(p.tz))) throw new HttpError(400, `Unknown time zone ${p.tz}`); s.tz = p.tz; }
+    if (p.tzAuto !== undefined) s.tzAuto = !!p.tzAuto;
     night.settings = s; saveNight(); nightTick();
     return json(res, 200, { settings: s, brief: nightBrief() });
   }
@@ -1099,6 +1104,23 @@ async function nightApi(req, res, [b, c]) {
     }
     return json(res, 201, task);
   }
+  if (b === 'tasks' && c && m === 'PATCH') {
+    const task = night.tasks.find(t => t.id === c);
+    if (!task) throw new HttpError(404, 'That task is already gone.');
+    if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
+    const p = await body(req);
+    if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do.'); task.prompt = text; if (p.title === undefined && task.source === 'you') task.title = text.replace(/\s+/g, ' ').slice(0, 120); }
+    if (p.title !== undefined) { const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!title) throw new HttpError(400, 'A task needs a name.'); task.title = title; }
+    if (p.project !== undefined) {
+      const proj = p.project ? projects().find(x => x.name === p.project) : null;
+      if (p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
+      if (proj) Object.assign(task, { repo: proj.path, project: proj.name }); else { delete task.repo; delete task.project; }
+    }
+    saveNight();
+    const step = tonight?.steps.find(s => s.taskId === c && s.status === 'queued');
+    if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo }); saveRun(tonight); }
+    return json(res, 200, task);
+  }
   if (b === 'tasks' && c && m === 'DELETE') {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
@@ -1109,10 +1131,10 @@ async function nightApi(req, res, [b, c]) {
   }
   if (b === 'start' && m === 'POST') { // now, until the next wake-up
     if (tonight?.status === 'running') throw new HttpError(409, 'The night shift is already working.');
-    const now = Date.now(), d = new Date(now), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake);
+    const now = Date.now(), d = lib.zoneParts(now, nightZone()), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone());
     if (w.wakeAt - now < 45 * MIN) throw new HttpError(400, 'Too close to wake-up to start.');
     if (tonight) { tonight.notified = true; saveRun(tonight); }
-    startNight(`${lib.dayKey(now)}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`, w.wakeAt, now);
+    startNight(`${lib.dayKey(now, nightZone())}-${String(d.hour).padStart(2, '0')}${String(d.minute).padStart(2, '0')}`, w.wakeAt, now);
     nightTick();
     return json(res, 202, { brief: nightBrief() });
   }

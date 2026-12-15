@@ -290,6 +290,14 @@ test('night shift: window, budget, spend, ideas', async () => {
   // after midnight start: 01:00 → 09:00
   assert.deepEqual(nightWindow(t('2026-12-16', '02:00'), '01:00', '09:00'), { key: '2026-12-16', startAt: t('2026-12-16', '01:00'), wakeAt: t('2026-12-16', '09:00'), inside: true });
   assert.equal(nightWindow(t('2026-12-15', '23:00'), '01:00', '09:00').key, '2026-12-16');
+  // in the owner's zone, whatever the machine's: 23:30 New York is 04:30 UTC (EST, UTC-5)
+  const ny = nightWindow(Date.UTC(2026, 11, 16, 3, 0), '23:30', '07:30', 'America/New_York');
+  assert.deepEqual(ny, { key: '2026-12-15', startAt: Date.UTC(2026, 11, 16, 4, 30), wakeAt: Date.UTC(2026, 11, 16, 12, 30), inside: false });
+  assert.equal(nightWindow(Date.UTC(2026, 11, 16, 5, 0), '23:30', '07:30', 'America/New_York').inside, true);
+  assert.equal(nightWindow(Date.UTC(2026, 11, 15, 15, 0), '00:30', '08:00', 'Asia/Tokyo').startAt, Date.UTC(2026, 11, 15, 15, 30), '00:30 in Tokyo (UTC+9) is 15:30 UTC the day before');
+  // a DST night: New York springs forward at 2:00 on 2027-03-14, so 23:30 → 07:30 is 7 hours
+  const dst = nightWindow(Date.UTC(2027, 2, 14, 6, 0), '23:30', '07:30', 'America/New_York');
+  assert.equal(dst.wakeAt - dst.startAt, 7 * 3_600_000);
 
   const now = t('2026-12-16', '01:00'), wake = t('2026-12-16', '08:00');
   assert.equal(nightRoom({ utilization: 0.95, resetsAt: t('2026-12-16', '03:00') }, now, wake, 0.5).ok, true, 'refills before wake-up: may be used up');

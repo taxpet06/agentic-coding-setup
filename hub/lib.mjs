@@ -287,15 +287,28 @@ export function mergeSubs(mine, incoming, gone = []) {
 
 // ---------- night shift ----------
 const pad2 = n => String(n).padStart(2, '0');
-const atClock = (ms, hm, days = 0) => { const d = new Date(ms), [h, m] = hm.split(':').map(Number); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.getTime(); };
-export const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
-// sleep/wake as "HH:MM" on this machine's clock → the night under way now, or else the next one. key: the date it starts.
-export function nightWindow(now, sleep, wake) {
-  const from = start => { const w = atClock(start, wake); return w > start ? w : atClock(start, wake, 1); };
-  let start = atClock(now, sleep);
-  if (start > now) start = atClock(now, sleep, -1); // tonight hasn't started: last night may still be running
-  if (from(start) <= now) start = atClock(start, sleep, 1);
-  return { key: dayKey(start), startAt: start, wakeAt: from(start), inside: now >= start && now < from(start) };
+// time zones: the owner's (an IANA name like "America/New_York"), not the machine's; no zone means the machine's own
+export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const validZone = tz => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
+// a moment's wall-clock fields in a zone
+export const zoneParts = (ms, tz = localZone()) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+  .formatToParts(ms).filter(x => x.type !== 'literal').map(x => [x.type, Number(x.value)]));
+// the moment a zone's clock reads y-m-d h:mi (days overflow like Date.UTC); two corrections settle DST
+function zoned(y, mo, d, h, mi, tz) {
+  const want = Date.UTC(y, mo - 1, d, h, mi);
+  let t = want;
+  for (let i = 0; i < 2; i++) { const p = zoneParts(t, tz); t -= Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - want; }
+  return t;
+}
+const atClock = (ms, hm, days, tz) => { const p = zoneParts(ms, tz), [h, m] = hm.split(':').map(Number); return zoned(p.year, p.month, p.day + days, h, m, tz); };
+export const dayKey = (ms, tz) => { const p = zoneParts(ms, tz); return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`; };
+// sleep/wake as "HH:MM" in the owner's zone → the night under way now, or else the next one. key: the date it starts.
+export function nightWindow(now, sleep, wake, tz = localZone()) {
+  const from = start => { const w = atClock(start, wake, 0, tz); return w > start ? w : atClock(start, wake, 1, tz); };
+  let start = atClock(now, sleep, 0, tz);
+  if (start > now) start = atClock(now, sleep, -1, tz); // tonight hasn't started: last night may still be running
+  if (from(start) <= now) start = atClock(start, sleep, 1, tz);
+  return { key: dayKey(start, tz), startAt: start, wakeAt: from(start), inside: now >= start && now < from(start) };
 }
 // How far the night shift may take an account. A window that resets before wake-up may be used up (it is full again
 // by morning); one that doesn't stops at cap (0..1). until: when a blocked account frees up tonight, else null.

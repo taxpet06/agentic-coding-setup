@@ -146,7 +146,7 @@ a.row:active, button.row:active { background: var(--press); }
 
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; color: var(--text-2); padding-left: 2px; }
-select, input[type="search"], input[type="time"], textarea {
+select, input[type="search"], input[type="time"], input[type="text"], textarea {
   width: 100%; min-height: 44px; border-radius: var(--r-ctl); border: 1px solid var(--seam-strong); background: var(--panel); padding: 10px 12px;
   appearance: none; -webkit-appearance: none;
 }
@@ -849,3 +849,48 @@ details.nstep > summary:active { background: var(--press); }
 .shots img { width: 100%; border-radius: 8px; display: block; background: var(--panel-2); }
 .shots .fileln { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border-radius: 8px; background: var(--panel-2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .switch, .switch::after, details.nstep > summary .chev { transition: none; } }
+
+/* picker: a field that opens a searchable list in place */
+.pk { position: relative; min-width: 0; }
+.pk-btn { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r-ctl); border: 1px solid var(--seam-strong); background: var(--panel); color: var(--text); text-align: left; cursor: pointer; }
+.pk-btn:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.pk-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-btn .pk-ch { width: 14px; height: 14px; color: var(--text-2); transform: rotate(90deg); transition: transform 160ms var(--ease); }
+.pk-btn[aria-expanded="true"] .pk-ch { transform: rotate(-90deg); }
+.pk-panel { margin-top: 6px; border-radius: var(--r-row); background: var(--panel-2); padding: 8px; display: grid; gap: 6px; }
+.pk-panel input[type="search"] { background: var(--panel); }
+.pk-list { max-height: min(50vh, 340px); overflow-y: auto; overscroll-behavior: contain; display: grid; }
+.pk-g { font-size: 13px; color: var(--text-2); padding: 10px 8px 4px; overflow-wrap: anywhere; }
+.pk-o { min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-o:active, .pk-o:focus-visible { background: var(--press); outline: none; }
+.pk-o[aria-selected="true"] { font-weight: 600; background: var(--press); }
+@media (hover: hover) { .pk-o:hover { background: var(--press); } }
+.pk-none { margin: 0; padding: 12px 8px; color: var(--text-2); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .pk-btn .pk-ch { transition: none; } }
+
+/* usage cap slider */
+.slider-h { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-2); padding: 0 2px; }
+.slider-h .num { color: var(--text); font-weight: 600; font-size: 15px; }
+.slider { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 0; background: none; cursor: pointer; }
+.slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--p), var(--panel-2) var(--p)); }
+.slider::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text) var(--p), var(--panel-2) var(--p)); }
+.slider::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -12px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); }
+.slider::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--text); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); }
+.slider:focus-visible { outline: none; }
+.slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* night tab: machines, one list per project, editing in place */
+.night-m { margin-bottom: 16px; }
+.night-m .chip[aria-current="page"] { background: var(--text); color: var(--on-accent); }
+.night-m .chip { gap: 6px; }
+h3.sub { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 16px 4px 6px; }
+h3.sub .num { font-weight: 400; color: var(--text-3); }
+.row .meta.wrap { white-space: normal; }
+button.row { cursor: pointer; font: inherit; }
+button.row:disabled { cursor: default; }
+button.row > svg.i.sm { color: var(--text-3); flex: none; }
+form.edit { margin: 0; border-radius: 0; background: var(--panel-2); }
+form.edit textarea, form.edit input[type="text"], form.edit .pk-btn { background: var(--panel); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.new-acts.top { align-items: flex-start; }
+.new-acts .grow { min-width: 0; }
