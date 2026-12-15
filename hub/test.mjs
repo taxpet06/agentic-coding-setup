@@ -180,7 +180,7 @@ test('Codex usage comes from its session log', async () => {
   const { codexLimits } = await import('./lib.mjs');
   const line = (p, s) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: p, window_minutes: 300, resets_at: 1000 }, secondary: { used_percent: s, window_minutes: 10080, resets_at: 9000 } } } });
   const u = codexLimits([line(5, 0), line(37, 10), '{"type":"event_msg","payload":{"type":"agent_message"}}', ''].join('\n'));
-  assert.deepEqual(u, { utilization: 0.37, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined }, 'the newest snapshot wins');
+  assert.deepEqual(u, { utilization: 0.37, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined, weekly: { utilization: 0.1, resetsAt: 9_000_000 } }, 'the newest snapshot wins');
   assert.equal(codexLimits(line(40, 100)).limitedUntil, 9_000_000, 'a full weekly window means out until it resets');
   assert.equal(codexLimits('{"payload":{"rate_limits":null}}'), null);
 });
@@ -188,10 +188,10 @@ test('Codex usage comes from its session log', async () => {
 test('apiUsage: the providers own usage reports', async () => {
   const { apiUsage } = await import('./lib.mjs');
   const c = apiUsage('claude', { five_hour: { utilization: 26, resets_at: '2026-12-02T11:50:00+00:00' }, seven_day: { utilization: 100, resets_at: '2026-12-08T01:00:00+00:00' } });
-  assert.deepEqual(c, { utilization: 0.26, resetsAt: Date.parse('2026-12-02T11:50:00Z'), status: 'rejected', limitedUntil: Date.parse('2026-12-08T01:00:00Z') });
+  assert.deepEqual(c, { utilization: 0.26, resetsAt: Date.parse('2026-12-02T11:50:00Z'), status: 'rejected', limitedUntil: Date.parse('2026-12-08T01:00:00Z'), weekly: { utilization: 1, resetsAt: Date.parse('2026-12-08T01:00:00Z') } });
   assert.equal(apiUsage('claude', { five_hour: { utilization: 49, resets_at: null }, seven_day: null }).status, 'allowed', 'enterprise has no weekly window');
   assert.deepEqual(apiUsage('codex', { rate_limit: { primary_window: { used_percent: 1, reset_at: 1000 }, secondary_window: { used_percent: 0, reset_at: 9000 } } }),
-    { utilization: 0.01, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined });
+    { utilization: 0.01, resetsAt: 1_000_000, status: 'allowed', limitedUntil: undefined, weekly: { utilization: 0, resetsAt: 9_000_000 } });
   assert.equal(apiUsage('claude', { error: 'x' }), null);
 });
 
@@ -277,4 +277,35 @@ test('mergeSubs: adopts new phones with their keys, never resurrects gone ones o
   assert.equal(mergeSubs(mine, [{ endpoint: 'https://push/b', keys: k, vapid: v }], ['https://push/b']), mine); // the push service said it's gone
   assert.equal(mergeSubs(mine, [{ endpoint: 'http://evil/b', keys: k, vapid: v }]), mine);
   assert.deepEqual(mergeSubs(mine, [{ endpoint: 'https://push/b', keys: k, vapid: v, extra: 1 }]).at(-1), { endpoint: 'https://push/b', keys: k, vapid: v });
+});
+
+test('night shift: window, budget, spend, ideas', async () => {
+  const { nightWindow, nightRoom, usageSnap, usageSpent, parseIdeas } = await import('./lib.mjs');
+  const t = (d, hm) => new Date(`${d}T${hm}:00`).getTime();
+  // across midnight: 23:30 → 07:30
+  assert.deepEqual(nightWindow(t('2026-12-15', '22:00'), '23:30', '07:30'), { key: '2026-12-15', startAt: t('2026-12-15', '23:30'), wakeAt: t('2026-12-16', '07:30'), inside: false });
+  assert.equal(nightWindow(t('2026-12-16', '03:00'), '23:30', '07:30').key, '2026-12-15', 'after midnight it is still last night');
+  assert.equal(nightWindow(t('2026-12-16', '03:00'), '23:30', '07:30').inside, true);
+  assert.equal(nightWindow(t('2026-12-16', '08:00'), '23:30', '07:30').key, '2026-12-16', 'after wake-up the next night is tonight');
+  // after midnight start: 01:00 → 09:00
+  assert.deepEqual(nightWindow(t('2026-12-16', '02:00'), '01:00', '09:00'), { key: '2026-12-16', startAt: t('2026-12-16', '01:00'), wakeAt: t('2026-12-16', '09:00'), inside: true });
+  assert.equal(nightWindow(t('2026-12-15', '23:00'), '01:00', '09:00').key, '2026-12-16');
+
+  const now = t('2026-12-16', '01:00'), wake = t('2026-12-16', '08:00');
+  assert.equal(nightRoom({ utilization: 0.95, resetsAt: t('2026-12-16', '03:00') }, now, wake, 0.5).ok, true, 'refills before wake-up: may be used up');
+  const full = nightRoom({ utilization: 1, resetsAt: t('2026-12-16', '03:00') }, now, wake, 0.5);
+  assert.equal(full.ok, false); assert.equal(full.until, t('2026-12-16', '03:00'), 'and frees up at its reset');
+  const capped = nightRoom({ utilization: 0.2, resetsAt: t('2026-12-16', '03:00'), weekly: { utilization: 0.55, resetsAt: t('2026-12-20', '00:00') } }, now, wake, 0.5);
+  assert.equal(capped.ok, false, 'the weekly window does not refill tonight: capped'); assert.equal(capped.until, null);
+  assert.equal(nightRoom({ utilization: 0.6, resetsAt: t('2026-12-16', '09:00') }, now, wake, 0.7).ok, true, 'cap is configurable');
+  assert.equal(nightRoom({ utilization: 0.9, resetsAt: t('2026-12-16', '00:30') }, now, wake, 0.5).ok, true, 'a window that already rolled over is empty');
+  assert.equal(nightRoom({ limitedUntil: t('2026-12-16', '02:00') }, now, wake, 0.5).until, t('2026-12-16', '02:00'));
+  assert.equal(nightRoom({}, now, wake, 0.5).ok, true, 'no reading yet');
+
+  const before = usageSnap({ a: { utilization: 0.4, resetsAt: 5, weekly: { utilization: 0.1, resetsAt: 9 } } });
+  assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.55, resetsAt: 5, weekly: { utilization: 0.13, resetsAt: 9 } } })), { a: { five: 15, week: 3 } });
+  assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.2, resetsAt: 6, weekly: { utilization: 0.1, resetsAt: 9 } } })), { a: { five: 20, week: 0 } }, 'rolled over: counts from zero');
+
+  assert.deepEqual(parseIdeas('[{"title":"  Retry  button ","why":"w","prompt":"p"},{"nope":1}]'), [{ title: 'Retry button', why: 'w', prompt: 'p' }]);
+  assert.deepEqual(parseIdeas('not json'), []);
 });

@@ -327,6 +327,9 @@ async function device(id, params) {
         } }, icon('refresh', 'sm'), 'Rescan this machine'));
     } else {
       content.replaceChildren(accountsPanel(id, info, next => { info = next; paint(); }),
+        info.night ? h('div', { class: 'group gap' }, h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night` },
+          h('span', { class: `dot${info.night.state === 'working' ? ' run' : info.night.state === 'reported' ? ' on' : ''}` }),
+          h('div', { class: 'body' }, h('div', { class: 'name' }, 'Night shift'), h('div', { class: 'meta' }, nightLine(info.night))), icon('chev', 'chev'))) : h('span'),
         h('p', { class: 'hint', style: { 'margin-top': '14px' } },
           'Auto account follows this machine’s account order. An account near the end of its usage window hands over early, and the conversation carries across.'),
         ...(info.remoteControl ? [h('p', { class: 'hint', style: { 'margin-top': '10px' } }, 'Remote Control is running too: Claude app → Code → hub, for interactive approvals.')] : [])); // (replaceChildren would print a null)
@@ -356,6 +359,115 @@ async function device(id, params) {
   });
   if (params.get('new') != null) { [projects, threads] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), api(`${dev(id)}threads`).catch(() => null)]); openComposer(params.get('new') || undefined); } // threads: for the Recent group
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
+  load(); every(5000, load);
+}
+// ---------- night shift: when it runs, what's next, and the morning report ----------
+const hhmm = v => { const [hr, mi] = String(v).split(':').map(Number), d = new Date(); d.setHours(hr, mi, 0, 0); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const timeOf = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function nightLine(b) {
+  if (!b) return '';
+  return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
+    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
+}
+const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 'Up next', skipped: 'Not reached', stopped: 'Stopped' };
+const stepDot = s => ({ done: 'on', failed: 'bad', running: 'run' })[s] ?? '';
+const pts = x => [x.five ? `${x.five} pts of 5-hour` : null, x.week ? `${x.week} pts of weekly` : null].filter(Boolean).join(' · ');
+function nightScreen(id, params) {
+  const key = params.get('key');
+  const sub = h('p', { class: 'subtitle' }, '');
+  const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  mount(h('main', { class: 'screen' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=accounts`, label: 'Accounts' }, mid: 'Night shift' }), h('h1', { class: 'title' }, 'Night shift'), sub, content));
+  let data = null, projects = null;
+  const open = new Set(); // steps opened, kept across repaints
+  const draft = `${id}/night`;
+  async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(); return r; } catch (e) { toast(e.message); paint(); } }
+
+  function schedule(s, b) {
+    const time = k => h('input', { type: 'time', value: s[k], 'aria-label': k === 'sleep' ? 'Sleep' : 'Wake up', onchange: e => e.target.value && call('/settings', { method: 'PUT', body: { [k]: e.target.value } }) });
+    const cap = h('select', { 'aria-label': 'Usage cap', onchange: e => call('/settings', { method: 'PUT', body: { cap: Number(e.target.value) } }) },
+      Array.from({ length: 10 }, (_, i) => (i + 1) * 10).map(n => h('option', { value: n, selected: n === s.cap }, `${n}%`)));
+    const working = ['starting', 'working', 'waiting'].includes(b.state);
+    return [h('h2', { class: 'section' }, 'Schedule'), h('div', { class: 'group' },
+      h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Work while I sleep'), h('div', { class: 'meta' }, s.enabled ? `Every night on ${id}` : `Off on ${id}`)),
+        h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: s.enabled, onchange: e => call('/settings', { method: 'PUT', body: { enabled: e.target.checked } }) })),
+      h('div', { class: 'row pair' }, field('Sleep', time('sleep')), field('Wake up', time('wake'))),
+      h('div', { class: 'row col' }, field('Usage cap', cap),
+        h('p', { class: 'hint' }, 'A usage window that refills before you wake up can be used to the end. Any other stops at this cap, so your day starts with room.'))),
+      h('button', { class: `btn ${working ? 'danger' : 'quiet'} wide gap`, onclick: e => { e.target.disabled = true; call(working ? '/stop' : '/start', { method: 'POST' }); } },
+        working ? 'Stop and write the report' : `Start now, until ${hhmm(s.wake)}`)];
+  }
+  function backlog(tasks) {
+    const text = h('textarea', { rows: 2, placeholder: 'Something to do tonight', 'aria-label': 'New task', oninput: () => saved.set(draft, text.value) });
+    text.value = saved.get(draft);
+    const proj = h('select', { 'aria-label': 'Project' }, h('option', { value: '' }, 'This setup and the hub'), (projects ?? []).map(p => h('option', { value: p.name }, p.name)));
+    const form = h('form', { class: 'new', onsubmit: async e => {
+      e.preventDefault();
+      if (!text.value.trim()) return text.focus();
+      const ok = await call('/tasks', { method: 'POST', body: { text: text.value, project: proj.value || undefined } });
+      if (ok) { saved.set(draft, ''); text.value = ''; }
+    } }, text, h('div', { class: 'new-acts' }, h('div', { class: 'grow' }, proj), h('button', { class: 'btn sm', type: 'submit' }, icon('plus', 'sm'), 'Add')));
+    text.addEventListener('keydown', e => sendKey(e, form));
+    const rows = tasks.map(t => h('div', { class: 'row' },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
+        h('div', { class: 'meta' }, t.source === 'you' ? ['You', t.project && short(t.project)].filter(Boolean).join(' · ') : `Agent idea${t.why ? ` · ${t.why}` : ''}`)),
+      t.status === 'running' ? h('span', { class: 'dot run', 'aria-label': 'working on it now' })
+        : navIcon('x', `Remove “${t.title}”`, () => call(`/tasks/${t.id}`, { method: 'DELETE' }))));
+    return [h('h2', { class: 'section' }, 'Up next'), form, rows.length ? h('div', { class: 'group' }, rows) : null,
+      h('p', { class: 'hint gap' }, 'Yours go first. Every night also updates dependencies and skills, hunts bugs, looks for new tools, checks every project, and adds its own ideas here.')];
+  }
+  function stepRow(s) {
+    const t0 = s.startedAt ? `${timeOf(s.startedAt)}${s.endedAt ? `–${timeOf(s.endedAt)}` : ''}` : null;
+    const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}` : s.status === 'done' ? 'no code changes' : null;
+    const d = h('details', { class: 'nstep', open: open.has(s.id), ontoggle: () => (d.open ? open.add(s.id) : open.delete(s.id)) },
+      h('summary', { class: 'row' }, h('span', { class: `dot ${stepDot(s.status)}` }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, s.title),
+          h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.status}` }, STEP_WORD[s.status] ?? s.status), t0, ...(s.accounts ?? []).map(acctShort), ch]))),
+        icon('chev', 'chev')),
+      h('div', { class: 'nbody' },
+        s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
+        s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
+        (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
+        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}&back=${encodeURIComponent(location.hash)}` },
+          f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
+          f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
+        s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
+        s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
+    return d;
+  }
+  function report(r) {
+    if (!r) return [];
+    const live = r.status === 'running', done = r.steps.filter(s => s.status === 'done').length;
+    const spent = {};
+    for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
+    const used = Object.entries(spent).filter(([, x]) => x.five || x.week);
+    const day = new Date(r.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+    const reviewBtn = !live && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', onclick: async e => {
+      e.target.disabled = true;
+      try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
+    } }, 'Review and merge') : null;
+    return [h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
+      h('p', { class: 'hint' }, `${day} · ${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
+      Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', {}, r.branch), ' until you merge them.') : null,
+      reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
+        h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
+      h('div', { class: 'group gap' }, r.steps.map(stepRow))];
+  }
+  function paint() {
+    if (!data) return;
+    sub.textContent = nightLine(data.brief);
+    const earlier = data.runs.filter(x => x.key !== data.run?.key);
+    content.replaceChildren(...[...report(data.run), ...schedule(data.settings, data.brief), ...backlog(data.tasks),
+      ...(earlier.length ? [h('h2', { class: 'section' }, 'Earlier nights'), h('div', { class: 'group' }, earlier.map(x => h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night?key=${x.key}` },
+        h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })),
+          h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev'))))] : [])].filter(Boolean));
+  }
+  async function load() {
+    try {
+      [data, projects] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => [])]);
+      if (!content.contains(document.activeElement) || document.activeElement === document.body) paint(); // never repaint under a field being typed in
+    } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
+  }
   load(); every(5000, load);
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
@@ -1515,12 +1627,13 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : devTab(parts[1], params));
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'accounts' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'files') return browse(parts[1], params, 'files');
   if (parts[0] === 'd' && parts[1] && parts[2] === 'file') return fileView(parts[1], params);
+  if (parts[0] === 'd' && parts[1] && parts[2] === 'night') return nightScreen(parts[1], params);
   if (parts[0] === 'd' && parts[1]) return device(parts[1], params);
   if (parts[0] === 'threads') return allThreads();
   if (parts[0] === 'projects') return allProjects();

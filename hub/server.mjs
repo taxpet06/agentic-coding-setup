@@ -14,6 +14,8 @@ import webpush from 'web-push';
 import * as lib from './lib.mjs';
 import { WIN, command, widenPath, childOpts, killTree, alive, background } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
+import { pathToFileURL } from 'node:url';
+import { Marked } from './public/vendor/marked.js';
 
 const execFileP = promisify(execFile);
 // windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
@@ -171,6 +173,7 @@ function effectiveAccounts(now = Date.now()) {
     const a = { ...(accounts[p] ?? {}) };
     if (lib.familyOf(p) === 'codex') { const c = codexUsage(p); if (c && !(a.seenAt > c.seenAt)) Object.assign(a, c); }
     if (a.resetsAt && a.resetsAt < now) a.utilization = 0; // window rolled over since we last saw it
+    if (a.weekly?.resetsAt && a.weekly.resetsAt < now) a.weekly = { ...a.weekly, utilization: 0 };
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
     out[p] = { ...a, ...providerState[p] };
   }
@@ -252,8 +255,8 @@ async function pollUsage() {
       if (u) { accounts[a.id] = { ...u, seenAt: Date.now() }; return; } // the provider's word replaces any limit a turn guessed
     } catch {}
     for (const d of peers) {
-      const { utilization, resetsAt, status, limitedUntil, seenAt } = d.info.accounts?.[a.id] ?? {};
-      if (seenAt > (accounts[a.id]?.seenAt ?? 0)) accounts[a.id] = { utilization, resetsAt, status, limitedUntil, seenAt };
+      const { utilization, resetsAt, status, limitedUntil, seenAt, weekly } = d.info.accounts?.[a.id] ?? {};
+      if (seenAt > (accounts[a.id]?.seenAt ?? 0)) accounts[a.id] = { utilization, resetsAt, status, limitedUntil, seenAt, weekly };
     }
   }));
   saveAccounts();
@@ -334,6 +337,13 @@ function projects() {
   } catch { return []; }
 }
 
+
+const newThread = (title, project, extra = {}) => {
+  const t = { id: crypto.randomUUID(), title, auto: !project, project, createdAt: Date.now(), updatedAt: Date.now(),
+    status: 'idle', provider: null, providerChoice: null, model: null, effort: null, mode: null, queue: [], sessions: { claude: null, codex: null }, turns: [], ...extra };
+  threads.set(t.id, t);
+  return t;
+};
 
 // ---------- running a turn ----------
 const running = new Map(); // threadId -> { child, stopped }
@@ -457,7 +467,7 @@ async function runTurn(t, turn, force) {
   const tried = [];
   let prevLimited = false;
   for (;;) {
-    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready(), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
+    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: t.night ? nightReady() : ready(), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
     if (!p) {
       const backs = accountIds().map(x => effectiveAccounts()[x]?.limitedUntil).filter(Boolean);
       turn.status = 'failed';
@@ -615,7 +625,7 @@ function startTurn(t, text, force, images = [], files = []) {
       const proj = (t.project?.name ?? 'hub').split('/').pop();
       const verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length)) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      if (!t.night && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
       try { drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
     }
   })();
@@ -682,6 +692,11 @@ async function askApproval(req, res) {
   const tool = str(p.tool, 200) ?? 'tool', input = p.input && typeof p.input === 'object' ? p.input : {};
   // AskUserQuestion arrives here too (it needs a human): it becomes a question card, answered with updatedInput.answers
   const questions = tool === 'AskUserQuestion' && Array.isArray(input.questions) ? lib.cleanQuestions(input.questions) : null;
+  if (t.night) { // nobody is awake to answer: say no at once, and leave a line the morning report shows
+    addItem(t, turn, { kind: 'note', text: questions ? `Asked while you slept: ${questions[0].question}` : `Declined while you slept: ${tool} ${lib.toolDetail(input)}`.trim() });
+    return json(res, 200, { allow: false, message: questions ? 'Night shift: the owner is asleep. Decide yourself and say what you assumed in your summary.'
+      : 'Night shift: the owner is asleep and nobody can approve this. Find a way that needs no approval, or skip it and say so in your summary.' });
+  }
   const item = questions
     ? { kind: 'question', id: crypto.randomUUID(), questions, status: 'pending' }
     : { kind: 'approval', id: crypto.randomUUID(), name: tool, detail: lib.toolDetail(input), view: lib.toolView(tool, input) ?? undefined, status: 'pending' };
@@ -758,7 +773,7 @@ async function info() {
     running: running.size, threads: threads.size,
     runningThreads: [...running.keys()].map(id => threads.get(id)).filter(Boolean).map(summary), // for the machine card
     projects: projects().length, remoteControl: await remoteControl(),
-    pushSubs: push.subs.length, now: Date.now() };
+    pushSubs: push.subs.length, night: nightBrief(), now: Date.now() };
 }
 async function devices(fresh = false) {
   if (!fresh && devCache.list && Date.now() - devCache.t < 8000) return devCache.list;
@@ -785,6 +800,337 @@ async function fanOut(what, mine) {
     if (d.self) return { device: d.id, online: true, data: mine() };
     try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000) }; } catch { return null; }
   }))).filter(Boolean);
+}
+
+// ---------- night shift ----------
+// While the owner sleeps: one git worktree per repo it works in, on branch night/<key>, and one hub thread per step,
+// run one after another on whichever account still has night budget (lib.nightRoom). Before wake-up: a report and a PDF.
+// Settings and the task backlog: STATE/night.json. Each night: STATE/night/<key>/ (run.json, work/, shots/, report.*).
+const NIGHT = path.join(STATE, 'night');
+const NIGHTF = path.join(STATE, 'night.json');
+const night = { settings: { enabled: false, sleep: '00:30', wake: '08:00', cap: 50 }, tasks: [], ...readJSON(NIGHTF, {}) };
+const saveNight = () => writeJSON(NIGHTF, night);
+const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
+const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
+const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
+let tonight = nightKeys().map(nightRun).find(r => r && (r.status === 'running' || !r.notified)) ?? null; // survives a restart
+const MIN = 60_000;
+const nightReady = () => tonight ? ready().filter(p => lib.nightRoom(effectiveAccounts()[p], Date.now(), tonight.wakeAt, tonight.cap / 100).ok) : ready();
+
+const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
+const STEPS = {
+  upkeep: { title: 'Update dependencies and skills', prompt: () => `Keep the setup current.
+1. hub/: run \`npm outdated\`. Update dependencies to the newest versions that don't break anything (with npm, so package-lock.json follows), then \`npm ci\` and \`npm test\` in hub/. Undo any update that breaks a test.
+2. Skills and plugins: this repo holds the setup (claude/skills, agents-skills, codex/skills; README.md and mcp.md list the plugins and MCP servers). For each one with a known upstream (a git repo, a marketplace, npx skills), check for a newer version and update the copy in this repo where the source is clear. Install nothing new, and don't change ~/.claude, ~/.agents or ~/.codex directly: the owner applies these with ./bootstrap.sh after merging.
+3. Note newer versions of the claude, codex, graphify and agent-browser CLIs without upgrading them.
+Write .night/upkeep.md: every update (name, old → new, changelog link), and what you left alone and why.` },
+  bugs: { title: 'Hunt bugs and slow spots', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
+1. \`npm ci\` in hub/ if node_modules is missing, then \`npm test\`.
+2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
+3. Go through every screen at phone size (390x844) and desktop size (1280x800): machines, threads, a thread, projects, accounts, files, night shift. Save screenshots to .night/shots/<screen>-<phone|desktop>.png.${prev ? ` Last night's are in ${prev}: compare them and call out anything that changed or broke.` : ''} Look for layout breaks, overflow, unreadable text, broken states and console errors.
+4. Look for slow spots: work done on every request or poll in hub/server.mjs, big repaints in hub/public/app.js, anything that grows without bound. Measure before and after any fix.
+5. Fix what you are confident about, with a test in hub/test.mjs where the logic is testable, and re-run \`npm test\`.
+Attach the screenshots that show a bug or a fix (before and after). Put what you found but didn't fix in ${IDEAS}.` },
+  research: { title: 'Look for new tools', prompt: (prev, seen) => `Find new things that could improve this setup: Claude Code and Codex releases and features, agent skills, plugins, MCP servers and GitHub repos from about the last two weeks. Read README.md, mcp.md and the skill folders first, so you know what is already installed.${seen.length ? ` Earlier nights covered these (skip what they reviewed): ${seen.join(', ')}.` : ''}
+Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
+Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
+  audit: { title: 'Check every project', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
+1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed.
+2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
+3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
+4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
+Write .night/audit.md and attach it.` },
+  ideas: { title: 'Find improvements', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.
+Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
+};
+function stepPrompt(r, step, dir, repo) {
+  const prev = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'shots')).find(d => fs.existsSync(d));
+  const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
+  const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
+  return `[Night shift on ${me.id}. The owner is asleep until ${clock(r.wakeAt)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
+You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy). The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
+Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
+Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.]
+
+${body}`;
+}
+
+// a worktree of repo for this night, on its branch, with .night/ kept out of git
+async function treeFor(r, repo) {
+  if (r.trees[repo] && fs.existsSync(r.trees[repo])) return r.trees[repo];
+  const dir = path.join(NIGHT, r.key, 'work', `${path.basename(repo)}-${crypto.createHash('sha1').update(repo).digest('hex').slice(0, 6)}`);
+  if (!fs.existsSync(dir)) await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, 'HEAD'], { timeout: 120_000 });
+  const exclude = path.resolve(repo, (await git(repo, ['rev-parse', '--git-common-dir'])).trim(), 'info', 'exclude');
+  if (!fs.readFileSync(exclude, { encoding: 'utf8', flag: 'a+' }).split('\n').includes('.night/')) fs.appendFileSync(exclude, '\n.night/\n');
+  fs.mkdirSync(path.join(dir, '.night'), { recursive: true });
+  r.trees[repo] = dir; saveRun(r);
+  return dir;
+}
+// commit what a step left behind (the agent may have committed some itself), then what the step changed since base
+async function commitStep(dir, title, base) {
+  const out = {};
+  if ((await git(dir, ['status', '--porcelain'])).trim()) {
+    await git(dir, ['add', '-A']);
+    const secret = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(f => f && SECRET_FILE.test(`/${f}`));
+    if (secret.length) { await git(dir, ['reset', '-q']); out.error = `Left uncommitted: ${secret.join(', ')} looks like a secret.`; }
+    else {
+      const who = (await git(dir, ['config', 'user.email']).catch(() => '')).trim() ? [] : ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`];
+      await git(dir, [...who, 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
+    }
+  }
+  const ch = base ? await changesSince(dir, base).catch(() => null) : null;
+  return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };
+}
+// ideas any step left in .night/ideas.json join the backlog (and tonight's queue); the file is moved aside so they land once
+function importIdeas(r, dir) {
+  const f = path.join(dir, '.night', 'ideas.json');
+  if (!fs.existsSync(f)) return;
+  const have = new Set(night.tasks.map(t => t.title.toLowerCase()));
+  for (const i of lib.parseIdeas(fs.readFileSync(f, 'utf8'))) {
+    if (have.has(i.title.toLowerCase())) continue;
+    const task = { id: crypto.randomUUID(), title: i.title, why: i.why, prompt: i.prompt, source: 'agent', status: 'queued', at: Date.now(), from: r.key };
+    night.tasks.push(task); have.add(i.title.toLowerCase());
+    r.steps.push(taskStep(task));
+  }
+  fs.renameSync(f, path.join(dir, '.night', `ideas-${Date.now()}.json`));
+  saveNight();
+}
+const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, status: 'queued' });
+
+function startNight(key, wakeAt, now = Date.now()) {
+  const queued = night.tasks.filter(t => t.status === 'queued');
+  const r = { key, startAt: now, wakeAt, cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running',
+    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...['upkeep', 'bugs', 'research', 'audit'].map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' })),
+      ...queued.filter(t => t.source !== 'you').map(taskStep), { id: crypto.randomUUID(), kind: 'ideas', title: STEPS.ideas.title, status: 'queued' }] };
+  saveRun(r); tonight = r;
+  log(`night shift ${key} started: ${r.steps.length} steps until ${clock(wakeAt)}`);
+  background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
+  pruneNights(key).catch(e => log('night prune', e.message));
+}
+// worktrees of earlier nights whose branch is merged are done with
+async function pruneNights(current) {
+  for (const k of nightKeys().filter(k => k !== current)) {
+    const r = nightRun(k);
+    for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
+      if (!fs.existsSync(dir)) continue;
+      const merged = (await git(repo, ['branch', '--merged', 'HEAD', '--list', r.branch]).catch(() => '')).trim();
+      if (!merged) continue;
+      await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {});
+      await git(repo, ['branch', '-D', r.branch]).catch(() => {});
+    }
+  }
+}
+async function startStep(r, step, p) {
+  const repo = step.repo ?? HUB_DIR;
+  let dir;
+  try { dir = await treeFor(r, repo); } catch (e) { Object.assign(step, { status: 'failed', summary: `Couldn’t make a worktree of ${repo}: ${String(e.stderr || e.message).trim()}` }); return saveRun(r); }
+  const old = step.threadId && threads.get(step.threadId);
+  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base: step.base ?? await gitHead(dir) });
+  if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
+  if (old) { step.threadId = old.id; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
+  const t = newThread(`Night · ${step.title}`.slice(0, 80), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key });
+  step.threadId = t.id; saveRun(r);
+  enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
+}
+async function finishStep(r, step) {
+  const t = threads.get(step.threadId), turn = t?.turns.filter(x => x.role === 'assistant').at(-1);
+  const items = turn?.items ?? [];
+  // every account ran out mid-step: back in the queue, and the same thread carries on once one has room
+  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; return saveRun(r); }
+  const dir = r.trees[step.repo ?? HUB_DIR];
+  step.status = turn?.status === 'done' ? 'done' : turn?.status === 'stopped' ? 'stopped' : 'failed';
+  step.endedAt = Date.now();
+  step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
+  step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
+  step.summary = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text?.slice(0, 8000) ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
+  step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
+  if (dir) {
+    step.commit = await commitStep(dir, step.title, step.base).catch(e => ({ error: e.message }));
+    importIdeas(r, dir);
+    if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
+  }
+  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; saveNight(); }
+  saveRun(r);
+}
+async function nextStep(r, now) {
+  if (now > r.wakeAt - 40 * MIN) return; // too close to wake-up to start something new
+  let step = r.steps.find(s => s.status === 'queued');
+  if (!step && r.rounds < 3) { // the list is done and there is time: another round of ideas, which queue their own work
+    r.rounds++; step = { id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' }; r.steps.push(step);
+  }
+  if (!step) return finishNight(r, 'Every step is done.');
+  const accts = effectiveAccounts(), room = ready().map(p => [p, lib.nightRoom(accts[p], now, r.wakeAt, r.cap / 100)]);
+  const p = lib.pickProvider(accts, now, { installed: room.filter(([, x]) => x.ok).map(([q]) => q) });
+  if (!p) {
+    const back = room.map(([, x]) => x.until).filter(Boolean);
+    if (!back.length || Math.min(...back) > r.wakeAt - 40 * MIN) return finishNight(r, 'Every account reached its night budget.');
+    if (r.waiting !== Math.min(...back)) { r.waiting = Math.min(...back); saveRun(r); }
+    return;
+  }
+  r.waiting = null;
+  await startStep(r, step, p);
+}
+async function finishNight(r, why) {
+  for (const s of r.steps) if (s.status === 'queued') s.status = 'skipped';
+  Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
+  r.spent = {};
+  for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
+  await writeReport(r).catch(e => log('night report', e));
+  saveRun(r);
+  log(`night shift ${r.key} done: ${why}`);
+}
+let nightBusy = false;
+async function nightTick(now = Date.now()) {
+  if (nightBusy) return;
+  nightBusy = true;
+  try {
+    const r = tonight;
+    if (r?.status === 'running') {
+      const step = r.steps.find(s => s.status === 'running');
+      if (step && !running.has(step.threadId) && !threads.get(step.threadId)?.queue?.length) await finishStep(r, step);
+      else if (step && (r.stop || now >= r.wakeAt - 15 * MIN)) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } return; }
+      if (r.steps.some(s => s.status === 'running')) return;
+      if (r.stop || now >= r.wakeAt - 15 * MIN) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');
+      return await nextStep(r, now);
+    }
+    if (r && !r.notified && now >= r.wakeAt - 15 * MIN) { // the report waits for morning rather than buzzing at 3 a.m.
+      r.notified = true; saveRun(r); tonight = null;
+      const done = r.steps.filter(s => s.status === 'done').length;
+      notify({ title: 'Morning report', body: `${done} of ${r.steps.length} night steps done on ${me.id}. ${r.why}`, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {});
+      return;
+    }
+    if (r && !r.notified) return;
+    const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake);
+    if (s.enabled && w.inside && !nightRun(w.key) && w.wakeAt - now > 45 * MIN) startNight(w.key, w.wakeAt, now);
+  } catch (e) { log('night', e); }
+  finally { nightBusy = false; }
+}
+function nightBrief() {
+  const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
+  return { ...s, state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
+    step: step?.title ?? null, waiting: r?.waiting ?? null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
+}
+
+// the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
+const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML in the report
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+async function writeReport(r) {
+  const dir = path.join(NIGHT, r.key), shots = path.join(dir, 'shots');
+  fs.mkdirSync(shots, { recursive: true });
+  for (const d of Object.values(r.trees)) { // the bug hunt's screenshots: next night compares against these
+    const src = path.join(d, '.night', 'shots');
+    if (fs.existsSync(src)) for (const f of fs.readdirSync(src)) if (/\.(png|jpe?g|webp)$/i.test(f)) fs.copyFileSync(path.join(src, f), path.join(shots, f));
+  }
+  const when = ms => ms ? new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+  const mins = s => s.startedAt && s.endedAt ? `${Math.round((s.endedAt - s.startedAt) / MIN)} min` : '';
+  const spentLine = sp => Object.entries(sp ?? {}).filter(([, x]) => x.five || x.week).map(([p, x]) => `${labelOf(p)}: ${x.five} pts of 5-hour, ${x.week} pts of weekly`).join(' · ');
+  const img = (f, i) => { const name = `${i}-${f.name}`; fs.copyFileSync(f.stored, path.join(shots, name)); return `<figure><img src="shots/${esc(encodeURIComponent(name))}"><figcaption>${esc(f.caption ?? f.name)}</figcaption></figure>`; };
+  let n = 0;
+  const steps = r.steps.filter(s => s.status !== 'skipped').map(s => `<section class="step ${s.status}">
+<h2>${esc(s.title)} <span class="st">${esc(s.status)}</span></h2>
+<p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
+${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
+${s.commit?.error ? `<p class="warn">${esc(s.commit.error)}</p>` : ''}
+<div class="md">${md.parse(s.summary || '_No summary._')}</div>
+${(s.notes ?? []).length ? `<ul class="notes">${s.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f, n++)).join('')}
+${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
+</section>`).join('\n');
+  const skipped = r.steps.filter(s => s.status === 'skipped');
+  const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
+<style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
+.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
+section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
+figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
+<h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }))}</h1>
+<p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
+<p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
+${steps}
+${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title)).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
+  const out = path.join(dir, 'report.html');
+  fs.writeFileSync(out, html);
+  r.report = out;
+  const ab = command('agent-browser');
+  if (!ab) return;
+  const abRun = args => run(ab.cmd, [...ab.pre, '--session', `night-${r.key}`, ...args], { timeout: 90_000, shell: ab.shell });
+  try { await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', path.join(dir, 'report.pdf')]); r.pdf = path.join(dir, 'report.pdf'); }
+  catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
+  finally { await abRun(['close']).catch(() => {}); }
+}
+
+const KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+async function nightApi(req, res, [b, c]) {
+  const m = req.method;
+  if (!b && m === 'GET') {
+    const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
+    if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
+    const key = want ?? tonight?.key ?? keys[0];
+    const r = key && (tonight?.key === key ? tonight : nightRun(key));
+    const runs = keys.slice(0, 30).map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
+    return json(res, 200, { settings: night.settings, brief: nightBrief(), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
+  }
+  if (b === 'settings' && m === 'PUT') {
+    const p = await body(req), s = { ...night.settings };
+    if (p.enabled !== undefined) s.enabled = !!p.enabled;
+    for (const k of ['sleep', 'wake']) if (p[k] !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p[k])) throw new HttpError(400, 'Times look like 23:30.'); s[k] = p[k]; }
+    if (s.sleep === s.wake) throw new HttpError(400, 'Sleep and wake-up need different times.');
+    if (p.cap !== undefined) { const n = Number(p.cap); if (!Number.isInteger(n) || n < 10 || n > 100) throw new HttpError(400, 'The cap is a whole percent from 10 to 100.'); s.cap = n; }
+    night.settings = s; saveNight(); nightTick();
+    return json(res, 200, { settings: s, brief: nightBrief() });
+  }
+  if (b === 'tasks' && !c && m === 'POST') {
+    const p = await body(req), text = str(p.text, 4000)?.trim();
+    if (!text) throw new HttpError(400, 'Say what to do.');
+    const proj = p.project ? projects().find(x => x.name === p.project) : null;
+    if (p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
+    const task = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}) };
+    night.tasks.push(task); saveNight();
+    if (tonight?.status === 'running') { // tonight's shift picks it up next
+      const i = tonight.steps.findIndex(s => s.status === 'queued');
+      tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
+    }
+    return json(res, 201, task);
+  }
+  if (b === 'tasks' && c && m === 'DELETE') {
+    const task = night.tasks.find(t => t.id === c);
+    if (!task) throw new HttpError(404, 'That task is already gone.');
+    if (task.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
+    night.tasks = night.tasks.filter(t => t !== task); saveNight();
+    if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === c && s.status === 'queued')); saveRun(tonight); }
+    return json(res, 200, { ok: true });
+  }
+  if (b === 'start' && m === 'POST') { // now, until the next wake-up
+    if (tonight?.status === 'running') throw new HttpError(409, 'The night shift is already working.');
+    const now = Date.now(), d = new Date(now), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake);
+    if (w.wakeAt - now < 45 * MIN) throw new HttpError(400, 'Too close to wake-up to start.');
+    if (tonight) { tonight.notified = true; saveRun(tonight); }
+    startNight(`${lib.dayKey(now)}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`, w.wakeAt, now);
+    nightTick();
+    return json(res, 202, { brief: nightBrief() });
+  }
+  if (b === 'stop' && m === 'POST') {
+    if (tonight?.status !== 'running') throw new HttpError(409, 'The night shift isn’t working.');
+    tonight.stop = true; saveRun(tonight); nightTick();
+    return json(res, 202, { brief: nightBrief() });
+  }
+  if (b === 'review' && m === 'POST') { // a daytime thread that walks the owner through the branch and merges it
+    const key = str((await body(req)).key, 40);
+    const r = key && KEY.test(key) && nightRun(key);
+    if (!r) throw new HttpError(404, 'No such night');
+    const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
+    if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
+    const text = `Review the night shift's work from ${key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
+    const proj = projects().find(x => x.path === HUB_DIR);
+    const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
+    try { enqueue(t, { text }); } catch (e) { threads.delete(t.id); throw e; }
+    return json(res, 201, summary(t));
+  }
+  throw new HttpError(404, 'Not found');
 }
 
 // ---------- HTTP ----------
@@ -919,6 +1265,7 @@ async function local(req, res, parts) {
     } catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
   if (a === 'commands' && m === 'GET') return json(res, 200, commands());
+  if (a === 'night') return nightApi(req, res, parts.slice(1));
   if (a === 'threads' && !b && m === 'GET') return json(res, 200, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
   if (a === 'threads' && !b && m === 'POST') {
     const p = await body(req, 60_000_000);
@@ -928,10 +1275,8 @@ async function local(req, res, parts) {
       project = projects().find(x => x.name === p.project);
       if (!project) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
     }
-    const t = { id: crypto.randomUUID(), title: (text ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'), auto: !project,
-      project: project ? { name: project.name, path: project.path } : null, createdAt: Date.now(), updatedAt: Date.now(),
-      status: 'idle', provider: null, providerChoice: null, model: null, effort: null, mode: null, queue: [], sessions: { claude: null, codex: null }, turns: [] };
-    threads.set(t.id, t);
+    const t = newThread((text ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
+      project ? { name: project.name, path: project.path } : null);
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
   }
@@ -1114,6 +1459,7 @@ const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(cl
 let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
+setInterval(nightTick, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) writeJSON(path.join(THREADS, `${t.id}.json`), t); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {

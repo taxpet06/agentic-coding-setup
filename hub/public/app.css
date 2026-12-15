@@ -146,7 +146,7 @@ a.row:active, button.row:active { background: var(--press); }
 
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; color: var(--text-2); padding-left: 2px; }
-select, input[type="search"], textarea {
+select, input[type="search"], input[type="time"], textarea {
   width: 100%; min-height: 44px; border-radius: var(--r-ctl); border: 1px solid var(--seam-strong); background: var(--panel); padding: 10px 12px;
   appearance: none; -webkit-appearance: none;
 }
@@ -819,3 +819,32 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 /* the sidebar's thread search: sits between the sections and the list, survives the sidebar's repaints */
 .side-top { display: grid; gap: 6px; }
 #side .side-q { min-height: 34px; margin: 6px 4px 4px; padding: 6px 10px; font-size: 14px; border-radius: 8px; background: var(--panel); }
+
+/* night shift */
+.switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 51px; height: 31px; margin: 0; border-radius: 999px; background: var(--panel-2); cursor: pointer; transition: background-color 200ms var(--ease); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform 200ms var(--ease); }
+.switch:checked { background: var(--ok); }
+.switch:checked::after { transform: translateX(20px); }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row.pair { display: grid; grid-template-columns: 1fr 1fr; }
+.row.col { display: grid; gap: 8px; }
+input[type="time"] { min-width: 0; color-scheme: dark; }
+.gap { margin-top: 12px; }
+.acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
+.hint.bad { color: var(--bad); }
+details.nstep > summary { min-height: 56px; }
+details.nstep > summary .chev { transition: transform 160ms var(--ease); }
+details.nstep[open] > summary .chev { transform: rotate(90deg); }
+details.nstep > summary:active { background: var(--press); }
+.nbody { padding: 0 14px 14px 35px; display: grid; gap: 10px; }
+.nbody .prose { font-size: 15px; }
+.nbody ul.hint { margin: 0; padding-left: 18px; }
+.nbody .act { justify-self: start; margin-left: -8px; text-decoration: none; }
+.sw.done { color: var(--ok); }
+.sw.failed { color: var(--bad); }
+.sw.running { color: var(--live); }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.shots a { display: grid; gap: 4px; color: var(--text-2); font-size: 13px; text-decoration: none; }
+.shots img { width: 100%; border-radius: 8px; display: block; background: var(--panel-2); }
+.shots .fileln { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border-radius: 8px; background: var(--panel-2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .switch, .switch::after, details.nstep > summary .chev { transition: none; } }

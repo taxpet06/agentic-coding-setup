@@ -136,11 +136,12 @@ export function parseClaude(line) {
 // One line of `codex exec --json` -> events
 // A plan's usage windows (the 5-hour one first, then weekly) -> what the app shows; any full window means out until it resets.
 function planUsage(wins) {
+  const weekly = wins[1]?.pct != null ? { utilization: wins[1].pct / 100, resetsAt: wins[1].at } : undefined; // the night shift budgets it too
   wins = wins.filter(w => w?.pct != null);
   if (!wins.length) return null;
   const full = wins.filter(w => w.pct >= 100);
   return { utilization: wins[0].pct / 100, resetsAt: wins[0].at, status: full.length ? 'rejected' : 'allowed',
-    limitedUntil: full.length ? Math.max(...full.map(w => w.at ?? 0)) : undefined };
+    limitedUntil: full.length ? Math.max(...full.map(w => w.at ?? 0)) : undefined, weekly };
 }
 // Codex's plan usage, from the newest token_count line in a session log (`codex exec --json` never reports it).
 export function codexLimits(text) {
@@ -282,4 +283,41 @@ export function mergeSubs(mine, incoming, gone = []) {
   const add = (incoming ?? []).filter(s => s?.endpoint?.startsWith('https://') && s.keys?.p256dh && s.keys?.auth && s.vapid?.publicKey && s.vapid?.privateKey && !known.has(s.endpoint) && !dead.has(s.endpoint))
     .map(({ endpoint, keys, vapid }) => ({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, vapid: { publicKey: vapid.publicKey, privateKey: vapid.privateKey } }));
   return add.length ? [...mine, ...add] : mine;
+}
+
+// ---------- night shift ----------
+const pad2 = n => String(n).padStart(2, '0');
+const atClock = (ms, hm, days = 0) => { const d = new Date(ms), [h, m] = hm.split(':').map(Number); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.getTime(); };
+export const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+// sleep/wake as "HH:MM" on this machine's clock → the night under way now, or else the next one. key: the date it starts.
+export function nightWindow(now, sleep, wake) {
+  const from = start => { const w = atClock(start, wake); return w > start ? w : atClock(start, wake, 1); };
+  let start = atClock(now, sleep);
+  if (start > now) start = atClock(now, sleep, -1); // tonight hasn't started: last night may still be running
+  if (from(start) <= now) start = atClock(start, sleep, 1);
+  return { key: dayKey(start), startAt: start, wakeAt: from(start), inside: now >= start && now < from(start) };
+}
+// How far the night shift may take an account. A window that resets before wake-up may be used up (it is full again
+// by morning); one that doesn't stops at cap (0..1). until: when a blocked account frees up tonight, else null.
+export function nightRoom(a = {}, now, wakeAt, cap) {
+  if ((a.limitedUntil ?? 0) > now) return { ok: false, until: a.limitedUntil <= wakeAt ? a.limitedUntil : null, why: 'out of usage' };
+  for (const [name, u, at] of [['5-hour', a.utilization, a.resetsAt], ['weekly', a.weekly?.utilization, a.weekly?.resetsAt]]) {
+    if (u == null || (at && at <= now)) continue; // no reading, or the window has rolled over since
+    const refills = !!at && at <= wakeAt, limit = refills ? 1 : cap;
+    if (u >= limit) return { ok: false, until: refills ? at : null, why: `${name} window at ${Math.round(u * 100)}%${refills ? '' : `, cap ${Math.round(cap * 100)}%`}` };
+  }
+  return { ok: true };
+}
+// usage readings → { account: { five: { u, at }, week: { u, at } } }, and what was spent between two of them
+// (percentage points per window; a window that rolled over in between counts from zero)
+export const usageSnap = accts => Object.fromEntries(Object.entries(accts).map(([p, a]) => [p, { five: { u: a.utilization ?? null, at: a.resetsAt ?? null }, week: { u: a.weekly?.utilization ?? null, at: a.weekly?.resetsAt ?? null } }]));
+export function usageSpent(before = {}, after = {}) {
+  const pts = (b, a) => a?.u == null ? 0 : Math.max(0, Math.round(((b?.at === a.at ? a.u - (b?.u ?? 0) : a.u)) * 100));
+  return Object.fromEntries(Object.keys(after).map(p => [p, { five: pts(before[p]?.five, after[p].five), week: pts(before[p]?.week, after[p].week) }]));
+}
+// the ideas step's .night/ideas.json: [{ title, why, prompt }], trimmed and capped
+export function parseIdeas(text) {
+  let j; try { j = JSON.parse(text); } catch { return []; }
+  return (Array.isArray(j) ? j : []).filter(x => typeof x?.title === 'string' && x.title.trim()).slice(0, 6)
+    .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
