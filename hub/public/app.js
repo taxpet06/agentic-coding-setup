@@ -327,9 +327,6 @@ async function device(id, params) {
         } }, icon('refresh', 'sm'), 'Rescan this machine'));
     } else {
       content.replaceChildren(accountsPanel(id, info, next => { info = next; paint(); }),
-        info.night ? h('div', { class: 'group gap' }, h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night` },
-          h('span', { class: `dot${info.night.state === 'working' ? ' run' : info.night.state === 'reported' ? ' on' : ''}` }),
-          h('div', { class: 'body' }, h('div', { class: 'name' }, 'Night shift'), h('div', { class: 'meta' }, nightLine(info.night))), icon('chev', 'chev'))) : h('span'),
         h('p', { class: 'hint', style: { 'margin-top': '14px' } },
           'Auto account follows this machine’s account order. An account near the end of its usage window hands over early, and the conversation carries across.'),
         ...(info.remoteControl ? [h('p', { class: 'hint', style: { 'margin-top': '10px' } }, 'Remote Control is running too: Claude app → Code → hub, for interactive approvals.')] : [])); // (replaceChildren would print a null)
@@ -373,10 +370,11 @@ const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 
 const stepDot = s => ({ done: 'on', failed: 'bad', running: 'run' })[s] ?? '';
 const pts = x => [x.five ? `${x.five} pts of 5-hour` : null, x.week ? `${x.week} pts of weekly` : null].filter(Boolean).join(' · ');
 function nightScreen(id, params) {
-  const key = params.get('key');
+  const key = params.get('key'); // an earlier night: pushed on top of the tab, its report alone
   const sub = h('p', { class: 'subtitle' }, '');
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  mount(h('main', { class: 'screen' }, bar({ back: { href: `#/d/${encodeURIComponent(id)}?tab=accounts`, label: 'Accounts' }, mid: 'Night shift' }), h('h1', { class: 'title' }, 'Night shift'), sub, content));
+  const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
+  mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null;
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
@@ -434,7 +432,7 @@ function nightScreen(id, params) {
         s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
     return d;
   }
-  function report(r) {
+  function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
     const live = r.status === 'running', done = r.steps.filter(s => s.status === 'done').length;
     const spent = {};
@@ -445,8 +443,8 @@ function nightScreen(id, params) {
       e.target.disabled = true;
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, 'Review and merge') : null;
-    return [h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
-      h('p', { class: 'hint' }, `${day} · ${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
+    return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
+      h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', {}, r.branch), ' until you merge them.') : null,
       reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
@@ -455,12 +453,21 @@ function nightScreen(id, params) {
   }
   function paint() {
     if (!data) return;
-    sub.textContent = nightLine(data.brief);
+    if (key) { // one earlier night
+      if (data.run) { title.textContent = new Date(data.run.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }); sub.textContent = `${id} · ${timeOf(data.run.startAt)} to ${timeOf(data.run.endedAt ?? data.run.wakeAt)}`; }
+      return content.replaceChildren(...(data.run ? report(data.run, true) : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'This report is gone'), h('p', {}, 'Reports are kept for 30 days.'))]).filter(Boolean));
+    }
+    sub.textContent = `${id} · ${nightLine(data.brief)}`;
     const earlier = data.runs.filter(x => x.key !== data.run?.key);
-    content.replaceChildren(...[...report(data.run), ...schedule(data.settings, data.brief), ...backlog(data.tasks),
-      ...(earlier.length ? [h('h2', { class: 'section' }, 'Earlier nights'), h('div', { class: 'group' }, earlier.map(x => h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night?key=${x.key}` },
-        h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })),
-          h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev'))))] : [])].filter(Boolean));
+    content.replaceChildren(...[
+      ...(data.run ? report(data.run) : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'No night shifts yet'),
+        h('p', {}, 'Turn it on below. The first report shows up here the morning after.'))]),
+      ...(earlier.length ? [h('h2', { class: 'section' }, 'Last 30 days'), h('div', { class: 'group' }, earlier.map(x => h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night?key=${x.key}` },
+        h('span', { class: `dot ${x.status === 'running' ? 'run' : x.done === x.steps ? 'on' : ''}` }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })),
+          h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev')))),
+        h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
+      ...backlog(data.tasks), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
   async function load() {
     try {
@@ -1568,13 +1575,13 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- navigation: every section one tap away (tab bar on a phone, the sidebar on desktop) ----------
-const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['files', 'Files', 'folder']];
+const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder']];
 const tabsEl = document.getElementById('tabs');
 let navAt = 'machines';
 // the machine the sections point at: the one open, else the last one visited, else this one
 const navDev = () => at.dev ?? (() => { try { return localStorage.getItem('hub.dev'); } catch { return null; } })() ?? selfId();
 // Threads and Projects cover every machine; Accounts and Files are one machine's
-const navHref = (k, d) => k === 'threads' || k === 'projects' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
+const navHref = (k, d) => k === 'threads' || k === 'projects' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : k === 'night' ? `#/d/${encodeURIComponent(d)}/night` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
 const devHref = (k, d) => k === 'threads' || k === 'projects' ? `#/d/${encodeURIComponent(d)}?tab=${k}` : navHref(k, d);
 function devTab(id, params) {
   const t = params.get('tab');
@@ -1627,7 +1634,7 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'accounts' : devTab(parts[1], params));
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);

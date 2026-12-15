@@ -907,17 +907,20 @@ function startNight(key, wakeAt, now = Date.now()) {
   background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
 }
-// worktrees of earlier nights whose branch is merged are done with
+// worktrees of earlier nights whose branch is merged are done with; nights older than KEEP_DAYS go entirely
+// (report, screenshots, worktree). An unmerged branch outlives its night: the commits stay in the repo.
+const KEEP_DAYS = 30;
 async function pruneNights(current) {
-  for (const k of nightKeys().filter(k => k !== current)) {
-    const r = nightRun(k);
+  for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
+    const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
     for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
       if (!fs.existsSync(dir)) continue;
       const merged = (await git(repo, ['branch', '--merged', 'HEAD', '--list', r.branch]).catch(() => '')).trim();
-      if (!merged) continue;
+      if (!merged && !old) continue;
       await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {});
-      await git(repo, ['branch', '-D', r.branch]).catch(() => {});
+      if (merged) await git(repo, ['branch', '-D', r.branch]).catch(() => {});
     }
+    if (old) { await fsp.rm(path.join(NIGHT, k), { recursive: true, force: true }); log(`night shift ${k}: older than ${KEEP_DAYS} days, deleted`); }
   }
 }
 async function startStep(r, step, p) {
@@ -1071,7 +1074,7 @@ async function nightApi(req, res, [b, c]) {
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
-    const runs = keys.slice(0, 30).map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
+    const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
     return json(res, 200, { settings: night.settings, brief: nightBrief(), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
   }
   if (b === 'settings' && m === 'PUT') {
@@ -1460,6 +1463,8 @@ let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 setInterval(nightTick, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+const prune = () => pruneNights().catch(e => log('night prune', e.message));
+setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) writeJSON(path.join(THREADS, `${t.id}.json`), t); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {

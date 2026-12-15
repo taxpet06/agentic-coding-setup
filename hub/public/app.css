@@ -831,6 +831,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 input[type="time"] { min-width: 0; color-scheme: dark; }
 .gap { margin-top: 12px; }
 .acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
+.acts-row a.btn { text-decoration: none; }
 .hint.bad { color: var(--bad); }
 details.nstep > summary { min-height: 56px; }
 details.nstep > summary .chev { transition: transform 160ms var(--ease); }

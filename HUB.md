@@ -23,12 +23,12 @@ Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs
 - **On the machine running the hub**: `hub app`, then open http://localhost:7787 in any browser. A browser on the machine itself gets in without Tailscale (`HUB_LOCAL=0` in the service turns that off on a shared computer).
 - **From any other computer**: sign it in to your tailnet (install Tailscale), then open `https://<machine>.<tailnet>.ts.net`. Every hub on the tailnet shows up in the sidebar, whichever one you open.
 - **Not on the public internet, on purpose**: the hub runs agents that can edit and push your code, so it only answers your Tailscale identity or the local machine. Tailscale Funnel traffic is refused.
-- **Navigation**: a tab bar on every screen of the phone (Machines, Threads, Projects, Accounts, Files) reaches every section from anywhere, including from inside a thread. **Threads** and **Projects** cover every machine at once (see below); Accounts and Files point at the open machine, or else the last one you opened. The tab bar steps aside while the keyboard is up. On desktop the sidebar lists each machine with its own threads and sections.
+- **Navigation**: a tab bar on every screen of the phone (Machines, Threads, Projects, Accounts, Night, Files) reaches every section from anywhere, including from inside a thread. **Threads** and **Projects** cover every machine at once (see below); Accounts, Night and Files point at the open machine, or else the last one you opened. The tab bar steps aside while the keyboard is up. On desktop the sidebar lists each machine with its own threads and sections.
 - **Desktop layout** (1000px and wider): machines, account meters and threads in a sidebar, the open screen beside it. Enter sends, Shift+Enter is a new line. Chrome, Edge and Firefox can install it as an app (address bar → Install) and show its notifications.
 
 ## Night shift (work while you sleep)
 
-Accounts → **Night shift** on a machine. Turn it on and set when you sleep and wake up. Each night that machine works through a list on its own, one step at a time:
+The **Night** tab (one machine at a time, like Accounts). Turn it on and set when you sleep and wake up. Each night that machine works through a list on its own, one step at a time:
 
 1. Your tasks from **Up next** (add them any time; pick a project or leave it on this setup).
 2. Update dependencies and skills (the copies in this repo; nothing is installed on the machine).
@@ -40,7 +40,7 @@ Accounts → **Night shift** on a machine. Turn it on and set when you sleep and
 - **Nothing lands on main by itself.** Each repo it works in gets a git worktree under `~/.claude/hub/night/<date>/work/` on the branch `night/<date>`, with no upstream, so the hooks never push it. **Review and merge** on the morning report opens a thread that walks you through the branch and asks before merging.
 - **Usage:** steps run on whichever account still has night budget. A usage window that refills before you wake up may be used to the end; any other stops at the cap you set (50% by default), and that includes the weekly window. When every account is capped it waits for the next reset, or stops early if none comes before morning.
 - **Quiet:** night threads never ask you anything (questions and permission prompts are declined and listed in the report) and send one notification, the morning report, 15 minutes before wake-up.
-- **Morning report:** on the Night shift screen, with each step's summary, screenshots, changes and usage, plus a PDF (`~/.claude/hub/night/<date>/report.pdf`). The PDF and the bug hunt's screenshots need agent-browser's Chrome to run on that machine: `agent-browser install --with-deps` once.
+- **Morning report:** at the top of the Night tab, with the last 30 days of nights under it (older ones are deleted; an unmerged branch stays in its repo), with each step's summary, screenshots, changes and usage, plus a PDF (`~/.claude/hub/night/<date>/report.pdf`). The PDF and the bug hunt's screenshots need agent-browser's Chrome to run on that machine: `agent-browser install --with-deps` once.
 - Every step is a normal thread too (project `<repo> · night`), so you can watch one live. **Start now** runs a night shift until the next wake-up; **Stop** ends it and writes the report.
 
 ## One address (one Home Screen icon for every machine)
