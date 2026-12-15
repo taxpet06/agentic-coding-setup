@@ -1745,6 +1745,20 @@ if (/iPhone/.test(navigator.userAgent) && standalone) {
   heal();
 }
 
+// ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing) ----------
+let codeSeen = null;
+const typingNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]');
+async function checkCode() {
+  try {
+    const { code } = await api('version');
+    if (codeSeen && code !== codeSeen && !typingNow()) return location.reload(); // drafts are already saved
+    codeSeen ??= code;
+  } catch { /* an older hub, or offline: try again later */ }
+}
+checkCode();
+setInterval(() => document.visibilityState === 'visible' && checkCode(), 20_000);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkCode());
+
 // ---------- router ----------
 function route() {
   for (const f of cleanups) f();

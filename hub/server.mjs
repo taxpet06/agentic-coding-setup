@@ -1158,6 +1158,11 @@ async function nightApi(req, res, [b, c]) {
   throw new HttpError(404, 'Not found');
 }
 
+// what the app is running: when this changes (an update was pulled), an open app reloads onto it
+const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
+const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => `${f}:${fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
+let pullWanted = false;
+
 // ---------- HTTP ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
@@ -1290,6 +1295,12 @@ async function local(req, res, parts) {
     } catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
   if (a === 'commands' && m === 'GET') return json(res, 200, commands());
+  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion() });
+  if (a === 'update' && m === 'POST') { // pull the hub repo now; asked on this machine (hub push), pass the word to the other hubs
+    pullWanted = true;
+    if (!fromPeer(req)) for (const d of await peerHubs()) getJSON(`http://${d.ip}:${PORT}/api/update`, 4000, { method: 'POST' }).catch(() => {});
+    return json(res, 202, { ok: true });
+  }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
   if (a === 'threads' && !b && m === 'GET') return json(res, 200, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
   if (a === 'threads' && !b && m === 'POST') {
@@ -1496,11 +1507,14 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
 });
 
 // ---------- staying in step with the other hubs ----------
-// every hub serving the shared address should run the same code: pull this repo while idle (self-update restarts onto it)
+// every hub serving the shared address should run the same code: pull this repo while idle (self-update restarts onto it),
+// every 5 minutes, and at once when a hub that just pushed it says so (/api/update)
+let lastPull = Date.now();
 setInterval(async () => {
-  if (running.size || pushing) return;
-  try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); } catch {} // offline, diverged or mid-commit: next time
-}, 5 * 60_000).unref();
+  if (running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return;
+  pullWanted = false; lastPull = Date.now();
+  try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
+}, 10_000).unref();
 setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
 
 // ---------- self-update ----------

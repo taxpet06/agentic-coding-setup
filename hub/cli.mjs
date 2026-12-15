@@ -115,7 +115,10 @@ async function pushOne(r) {
     if (!git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
   if (!git(r, ['pull', '-q', '--rebase', '--autostash'], 120_000).ok) { git(r, ['rebase', '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
-  if (Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0 && !git(r, ['push', '-q'], 120_000).ok) return fail(`${r}: push rejected`);
+  const ahead = Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0;
+  if (ahead && !git(r, ['push', '-q'], 120_000).ok) return fail(`${r}: push rejected`);
+  // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
+  if (ahead && !path.relative(path.resolve(r), path.resolve(HUB_DIR))) await fetch(`http://127.0.0.1:${PORT}/api/update`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => {});
 }
 const push = repos => locked(async () => { for (const r of repos) await pushOne(r); });
 
