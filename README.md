@@ -1,138 +1,137 @@
 # Agentic coding setup
 
-This repository is the portable setup for Claude Code and Codex on a development machine. It is also the source for the Hub: a Tailscale-only phone interface that finds local projects, runs coding agents, keeps conversations alive across Claude accounts and Codex, and synchronizes eligible Git repositories.
+One repository that turns any machine into a coding-agent workstation you can drive from your phone.
 
-In practice, this gives you one coding entry point:
+It holds two things:
 
-- shared Claude/Codex rules, skills, hooks, MCP configuration, and project context;
-- project discovery by name, without typing a local path;
-- Graphify code graphs that agents can query before searching source files;
-- multiple configured Claude accounts → Codex fallback with transcript handoff;
-- a phone PWA for starting, following, approving, and steering work;
-- guarded pull/commit/push automation after agent turns.
+- **The setup**: Claude Code and Codex configuration, skills, hooks, MCP servers and project context, installed on a new machine with one script.
+- **The Hub**: a private web app (installable on an iPhone Home Screen or a desktop) that runs Claude Code and Codex on every machine you own. You name a project in plain words, the right machine runs the agent in the right repo, and the result comes back as a notification with the changes already pushed. At night it keeps working through a task list while you sleep and leaves a report for the morning.
 
-This is a public setup repository, so it contains only configuration and skills, never credentials. Login state, tokens, conversation history, account data, and machine-specific Hub state stay under your home directory.
+Everything runs on your own machines over [Tailscale](https://tailscale.com). Nothing is exposed to the public internet, and this repository holds no credentials.
+
+## What the Hub does
+
+**Run agents from anywhere**
+- Start a thread with a sentence like "fix the camera jitter in my-game". The Hub finds the repository by name across every Git repo on the machine, so you never type a path.
+- Watch the work stream in live: each tool call opens to its command and output, each edit to its diff, and the agent's to-do list sits at the top of the turn.
+- Answer from the phone: permission prompts become Allow/Deny cards and the agent's questions become tappable choices, each with a push notification.
+- Queue follow-ups, stop a turn, edit or retry a message, fork a thread, and run slash commands and skills from a searchable `/` menu.
+- Attach images and files (picker, paste, drag and drop, or dictation for the text). The agent can send files back too: reports, charts, CSVs, logs and PDFs open in a built-in viewer.
+- Browse each machine's disk read-only, with viewers for code, Markdown, CSV, images and PDFs. Secret-looking files need a deliberate reveal.
+
+**Several machines, one app**
+- Every machine running the Hub appears in one app. Threads and projects from all of them are listed together, and a repo cloned on several machines shows as one project.
+- With a Tailscale Service, one address serves the app from whichever machine is on.
+- Pushing an update to this repo makes every Hub pull it at once, restart onto it when idle, and reload any open app.
+
+**Several accounts, one conversation**
+- Any number of Claude accounts and Codex logins per machine. Each shows a live usage meter (5-hour and weekly windows).
+- When an account nears its limit, the thread moves to the next one mid-conversation. Between Claude accounts the session itself is carried over; to and from Codex the new agent gets a transcript of what it missed. The thread shows each handoff and why.
+- Model, reasoning effort, permission mode and skill routing are set per thread.
+
+**Night shift**
+- Pick a machine, your sleep and wake-up times (in your own time zone, detected automatically) and a usage cap.
+- Each night it works through a queue: your own tasks first (one list per project, editable from the app), then updating dependencies and skills, a bug hunt with phone- and desktop-size screenshots compared against the night before, a scan for new tools worth trying, a health check of every project, and a round of improvement ideas that it then builds.
+- It only spends usage it can afford: a usage window that refills before you wake up may be used fully, anything else stops at your cap.
+- Nothing lands on `main`. Each repo gets a separate worktree on a `night/<date>` branch, and nobody is asked anything overnight.
+- In the morning there is one notification and a report in the **Night** tab: what each step did, screenshots, code changes, usage spent, a PDF, and a **Review and merge** button that walks you through the branch. Reports are kept for 30 days.
+
+**Projects that stay in sync**
+- `hub scan` indexes every Git repo under your home folder; projects outside it can be added from the app's folder browser, which can also turn any folder into a new private GitHub repo.
+- Graphify code graphs let agents ask "where does X live" before they search files.
+- After every agent turn, the repos it touched are committed and pushed, under strict guards (see Safety).
+
+## How it fits together
+
+```
+phone / laptop browser
+   │  HTTPS from Tailscale; only your tailnet login gets in
+   ▼
+Hub agent on machine A (hub/server.mjs) ──── tailnet ────  Hub agent on machine B
+   ├─ runs `claude -p` / `codex exec` in the project's folder
+   ├─ relays approvals, questions and files through a small MCP server (hub/mcp.mjs)
+   ├─ picks the account (Claude accounts first, Codex last) and hands over on limits
+   └─ after each turn: `hub push` (commit, rebase, push) and a Web Push notification
+```
+
+The app is plain HTML, CSS and JavaScript with no build step. The agent is Node with one dependency (`web-push`). Claude Code hooks keep every session on the machine in sync, including terminal ones.
 
 ## Install
 
-On a new machine:
-
 ```bash
-git clone <repository-url> ~/coding-setup
-cd ~/coding-setup
+git clone <repository-url> ~/agentic-coding-setup
+cd ~/agentic-coding-setup
 ./bootstrap.sh
 ```
 
-`bootstrap.sh` is idempotent and can be run again after `git pull`. It installs or configures Node.js, Claude Code, `uv`, Codex, Graphify, Defuddle, Vercel, shared Claude/Codex config, skills, skill packs, Ponytail, GSD, MCP servers, Hub, and Tailscale where possible. It also creates a gitignored local Claude permission file allowing Hub sessions to work in projects under `$HOME`.
+`bootstrap.sh` is safe to run again at any time. It installs or configures Node.js, Claude Code, Codex, `uv`, Graphify, Defuddle, Vercel, the shared Claude and Codex configuration, skills and skill packs, MCP servers, the Hub and Tailscale. On Windows, run it in Git Bash. It prints anything missing; fix that and run it again.
 
-It does not perform interactive logins. After it finishes, log in as needed:
+It never logs in for you. Afterwards, log in once per account:
 
 ```bash
-<claude-launcher-a>
-<claude-launcher-b>
+<claude-profile-launcher>     # one per Claude account (see HUB.md, "Any number of accounts")
 codex login
-gh auth login                 # needed for private GitHub project creation/push
-tailscale_up                  # Unix; Windows uses the Tailscale tray app
+gh auth login                 # for creating and pushing private GitHub repos
+tailscale_up                  # Unix; on Windows use the Tailscale tray app
 ```
 
-Read `mcp.md` for extra MCP and OAuth setup. The script prints missing prerequisites and logins; fix those messages and run it again.
+Then start the app with `hub app`, open the HTTPS address it prints, and add it to your Home Screen. Turn on notifications from the Machines tab. `HUB.md` covers the one-time Tailscale settings (HTTPS certificates, and the optional shared address).
 
-## Use the Hub
+The bug hunt's screenshots and the night report's PDF use agent-browser's Chrome. On Linux, install its system libraries once with `agent-browser install --with-deps`.
 
-From a terminal:
+## Command line
 
 ```bash
-hub scan                 # index Git repositories under $HOME
-hub find my-project      # search the index by any path fragment
-hub scan --graph         # build or refresh Graphify graphs too
-hub app                  # start the phone-facing Hub app
-hub serve                # start Claude Code Remote Control
-hub selftest             # test app logic and guarded Git syncing
+hub scan [--graph]          # index Git repos (and build or refresh their graphs)
+hub find <word>             # find a project by any part of its path
+hub project <folder>        # git init + private GitHub repo + index + graph (--local to skip GitHub)
+hub app [stop|logs]         # run the Hub app as a background service
+hub serve                   # Claude Code Remote Control, for the Claude iOS app
+hub pull | hub push <repo>  # manual sync, if you ever need it
+hub selftest                # sync guard tests and the app's logic tests
 ```
 
-For phone use, enable HTTPS certificates in Tailscale DNS once, run `tailscale_up` and `hub app`, then open the HTTPS address it prints in Safari and choose **Add to Home Screen**. In Hub, start a thread and write something like:
+## Safety
 
-```text
-fix the camera jitter in my-project
-```
+- **Only you get in.** The app accepts browsers carrying your tailnet login and peer hubs that are yours or tagged by a tailnet admin. Tailscale Funnel (public) traffic is refused.
+- **Pushes are limited to your own repos.** Auto-commit only applies to origins matching `HUB_PUSH_ONLY` (set it to your GitHub account or organization). Everything else is pull-only.
+- **Secrets never get committed.** A repo is skipped and reported if a commit would include `.env*`, keys, certificates, credential files or SQLite databases.
+- **No history rewriting.** Pulls are fast-forward only, pushes rebase with autostash, conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
+- **Files from disk never run in the app.** The viewer serves them sandboxed, with no scripts.
+- **Night work waits for you.** It lives on branches without an upstream, so the sync never pushes it, and overnight permission prompts are declined rather than left waiting.
 
-Hub matches the project name against `~/.claude/hub/projects.tsv`, runs on the selected machine, streams the work, and notifies you when the turn finishes. A thread can be pinned to a project or machine, or left in Auto mode. Account fallback keeps the same conversation moving when a Claude account reaches its limit.
-
-`HUB.md` is the detailed operator guide. It covers remote machines, permissions and approvals, queues, account handoff, slash commands, file attachments, notifications, project creation, and the full safety model.
-
-## Project discovery and graphs
-
-`hub scan` writes `~/.claude/hub/projects.tsv`. Names are paths relative to `$HOME`, so `hub find` can locate nested repositories by a word in their path. Projects created outside `$HOME` through Hub are remembered in `~/.claude/hub/roots.txt`.
-
-`hub scan --graph` refreshes an existing repository graph or creates a code-only graph under `~/.claude/hub/graphs/`, keeping generated graph files out of project diffs. A session started in this repository is instructed to find the project, load its own `CLAUDE.md`, query its graph, and then work with absolute paths.
-
-Create or update a project explicitly:
-
-```bash
-hub project /path/to/folder              # Git + private GitHub repo + index + graph
-hub project /path/to/folder --local      # local only; no GitHub repo
-hub graph /path/to/folder                # build or refresh one graph
-```
-
-## What agent threads support
-
-The Hub agent runs Claude Code and Codex locally through their CLIs. Threads support Claude usage meters and fallback, transcript handoff, per-thread model/reasoning/permission settings, queued messages, stop/edit/retry/fork/compact/context/usage/review, approval and question cards, skills and slash commands, uploads, agent-created reports/images/CSVs/logs/PDFs/source files, and Web Push notifications.
-
-The app is a PWA served by each machine's Hub agent. Tailscale supplies identity and HTTPS; the service is not exposed to the public Internet.
-
-## Git synchronization and safety
-
-Global hooks pull repositories at session start, remember repositories touched by edits, and attempt a guarded sync after each turn. The sync only pushes origins allowed by `HUB_PUSH_ONLY` (set this to your own GitHub organization or account; the private default is intentionally omitted here), refuses `.env*`, keys, certificates, credentials, and SQLite databases, uses fast-forward-only pulls and `pull --rebase --autostash`, never force-pushes, serializes concurrent syncs, and records failures in `~/.claude/hub/failed` with optional ntfy notifications.
-
-Use `hub pull` or `hub push <repo>...` for explicit recovery. Do not manually pull, commit, or push a project from a Hub agent session; the hooks are responsible for that lifecycle.
+Failures land in `~/.claude/hub/failed` and are shown at the start of the next session (and on your phone through ntfy, if you set `HUB_NTFY_TOPIC`).
 
 ## Repository layout
 
-| Path | Purpose |
+| Path | What it is |
 |---|---|
-| `bootstrap.sh` | Idempotent installation and machine setup. |
-| `capture.sh` | Copies the live Claude/Codex setup back here for review and commit. |
-| `bin/hub` | Shell shim for `hub/cli.mjs`. |
-| `bin/tailscale_up`, `bin/tailscale_install` | Tailscale and Hub startup helpers. |
-| `hub/` | Hub PWA, agent service, CLI, routing, MCP relay, attachments, and tests. |
-| `claude/` | Shared Claude config, hooks, and non-GSD skills. |
-| `agents-skills/` | Skills installed for Claude and Codex. |
-| `codex/` | Codex rules, hooks, skills, and portable config. |
-| `HUB.md` | Detailed Hub documentation and architecture. |
-| `mcp.md` | MCP connection and login notes. |
-| `CLAUDE.md` | Instructions for agents working in this setup repository. |
+| `bootstrap.sh` | Machine setup; safe to re-run. |
+| `capture.sh` | Copies this machine's live Claude and Codex setup back into the repo. |
+| `hub/` | The Hub: `server.mjs` (agent and API), `lib.mjs` (pure logic), `cli.mjs` (`hub` command), `mcp.mjs` (approvals and file relay), `public/` (the app), tests. |
+| `bin/` | `hub` shim and Tailscale helpers. |
+| `claude/`, `codex/`, `agents-skills/` | Shared configuration, hooks, rules and skills. |
+| `HUB.md` | Full operator guide: multi-machine setup, accounts, threads, night shift, safety model. |
+| `DESIGN.md`, `PRODUCT.md` | The app's design system and product brief. |
+| `mcp.md` | MCP server and OAuth notes. |
+| `CLAUDE.md` | Instructions for agents working in this repo (including "hub mode": work on any project by name). |
 
-## Update and capture
-
-Update a machine with:
+## Updating
 
 ```bash
-git pull
-./bootstrap.sh
-tailscale_up       # if the Hub service needs to be started again
+git pull && ./bootstrap.sh
 ```
 
-When you change a skill, setting, hook, or Codex rule on the machine:
-
-```bash
-./capture.sh
-git diff --stat
-git diff
-git add -A
-git commit -m "Update coding setup"
-git push
-```
-
-`capture.sh` excludes generated GSD and synced skill directories. Always review the diff and never copy credentials or login state into this repository.
+Running Hubs update themselves: a push to this repo reaches every machine within seconds. After changing a skill, hook or setting on a machine, bring it back here with `./capture.sh`, review `git diff`, then commit.
 
 ## Troubleshooting
 
-- `hub find` returns nothing: run `hub scan`; use `hub scan --graph` when the graph column is missing.
-- The phone cannot connect: confirm Tailscale is signed in, HTTPS certificates are enabled, and `hub app` is running. Use `hub app logs` and `hub app stop` as needed.
-- A push did not happen: inspect the failure shown at the next session start; check the origin allowlist and guarded files.
-- A command is missing: read the end of `bootstrap.sh`, install the named prerequisite, and rerun it.
-- Verify the installation with `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, and `ls ~/.codex`.
+- **A project isn't found**: run `hub scan` (add `--graph` if its graph is missing).
+- **The phone can't connect**: check Tailscale is signed in, HTTPS certificates are on, and `hub app` is running (`hub app logs` shows why not).
+- **A push didn't happen**: the reason is shown at the next session start; check `HUB_PUSH_ONLY` and the secret guard.
+- **No PDF or screenshots in the night report**: run `agent-browser install --with-deps` on that machine.
+- **Check an install**: `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
 
-## Privacy and licensing
+## Privacy and licenses
 
-Treat this as a private personal configuration repository unless you intentionally make it public. Third-party skill packs, MCP servers, CLIs, and services retain their own licenses and terms.
+Login state, tokens, conversations, usage data and per-machine Hub state stay in your home folder and are never captured here. Third-party skill packs, MCP servers, CLIs and services keep their own licenses and terms.
