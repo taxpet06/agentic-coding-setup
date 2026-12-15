@@ -613,7 +613,7 @@ async function allThreads() {
       list = l; tb.paintChips(on = o); paint();
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
-  load(); every(5000, load);
+  load(); every(5000, () => renaming() || load());
 }
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
@@ -1666,7 +1666,8 @@ let sideAll = null; // every machine's threads, for the sidebar
 const sideTop = h('div', { class: 'side-top' }), sideList = h('div', { class: 'side-threads' });
 const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search threads', 'aria-label': 'Search threads', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
   oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
-const renaming = () => !!document.activeElement?.matches?.('#side .ren-field'); // mid-rename: don't repaint under it
+// mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
+const renaming = () => !!document.activeElement?.matches?.('.ren-field');
 async function paintSide(fetch = true) {
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
