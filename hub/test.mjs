@@ -280,7 +280,7 @@ test('mergeSubs: adopts new phones with their keys, never resurrects gone ones o
 });
 
 test('night shift: window, budget, spend, ideas', async () => {
-  const { nightWindow, nightRoom, nightNext, usageSnap, usageSpent, parseIdeas } = await import('./lib.mjs');
+  const { nightWindow, nightRoom, nightNext, nightPick, usageSnap, usageSpent, parseIdeas } = await import('./lib.mjs');
   const t = (d, hm) => new Date(`${d}T${hm}:00`).getTime();
   // across midnight: 23:30 → 07:30
   assert.deepEqual(nightWindow(t('2026-12-15', '22:00'), '23:30', '07:30'), { key: '2026-12-15', startAt: t('2026-12-15', '23:30'), wakeAt: t('2026-12-16', '07:30'), inside: false });
@@ -326,6 +326,25 @@ test('night shift: window, budget, spend, ideas', async () => {
   const before = usageSnap({ a: { utilization: 0.4, resetsAt: 5, weekly: { utilization: 0.1, resetsAt: 9 } } });
   assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.55, resetsAt: 5, weekly: { utilization: 0.13, resetsAt: 9 } } })), { a: { five: 15, week: 3 } });
   assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.2, resetsAt: 6, weekly: { utilization: 0.1, resetsAt: 9 } } })), { a: { five: 20, week: 0 } }, 'rolled over: counts from zero');
+
+  // a step pinned to an account (the Gmail task needs personal) waits for it, and never runs anywhere else
+  const cut = t('2026-12-16', '07:20'), wakeT = t('2026-12-16', '08:00'), at2 = t('2026-12-16', '02:00'), resetP = t('2026-12-16', '04:00');
+  const accts = { personal: { utilization: 1, resetsAt: resetP } };
+  const rooms = (x, at) => Object.fromEntries(['personal', 'school', 'codex'].map(p => [p, nightRoom(x[p], at, wakeT, 0.5)]));
+  const steps = [{ id: 'mail', status: 'queued', account: 'personal' }, { id: 'bugs', status: 'queued' }];
+  const first = nightPick(steps, accts, at2, rooms(accts, at2), cut);
+  assert.equal(first.step.id, 'bugs', 'personal is full: the next step runs instead');
+  assert.notEqual(first.p, 'personal');
+  steps[1].status = 'running';
+  assert.deepEqual(nightPick(steps, accts, at2, rooms(accts, at2), cut), { step: null, wait: resetP }, 'the pinned step waits for its account, not another');
+  const at4 = t('2026-12-16', '04:01');
+  steps[1].status = 'done';
+  assert.deepEqual(nightPick(steps, accts, at4, rooms(accts, at4), cut), { step: steps[0], p: 'personal' }, 'runs once its account resets');
+  const late = { personal: { utilization: 1, resetsAt: t('2026-12-16', '07:50') } };
+  assert.deepEqual(nightPick(steps, late, at2, rooms(late, at2), cut), { step: null, wait: null }, 'back only after the cutoff: nothing can run tonight');
+  assert.deepEqual(nightPick(steps, {}, at2, rooms({}, at2), cut), { step: steps[0], p: 'personal' });
+  assert.deepEqual(nightPick([{ status: 'queued', account: 'work' }], {}, at2, rooms({}, at2), cut), { step: null, wait: null }, 'an account not on this machine never runs it');
+  assert.equal(nightPick([{ status: 'queued' }], {}, at2, rooms({}, at2), cut).p, 'personal', 'unpinned steps pick as before');
 
   assert.deepEqual(parseIdeas('[{"title":"  Retry  button ","why":"w","prompt":"p"},{"nope":1}]'), [{ title: 'Retry button', why: 'w', prompt: 'p' }]);
   assert.deepEqual(parseIdeas('not json'), []);

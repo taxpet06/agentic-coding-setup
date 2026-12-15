@@ -435,20 +435,23 @@ function nightScreen(id, params) {
   const listOf = t => (t.repo && t.repo !== data.hub ? t.project : '');
   const projPicker = (value, onPick) => picker({ label: 'Project', placeholder: 'Search projects', value,
     options: [{ value: '', label: HUB_LIST }, ...projectOptions((projects ?? []).filter(p => p.path !== data.hub))], onPick });
+  // a task that needs one account (say the one with Gmail connected) waits for it and never runs on another
+  const acctPicker = value => picker({ label: 'Account', value: value ?? '', options: [{ value: '', label: 'Any account' }, ...(data.accounts ?? []).map(a => ({ value: a.id, label: a.label }))] });
+  const runsOn = t => t.account ? `Runs on ${acctShort(t.account)}` : null;
   function addForm(every = false) {
     const dkey = every ? `${draft}/every` : draft, list = every ? 'recurring' : 'tasks';
     const text = h('textarea', { rows: 2, placeholder: every ? 'Something to do every night' : 'Something to do tonight', 'aria-label': every ? 'New recurring task' : 'New task', oninput: () => saved.set(dkey, text.value) });
     text.value = saved.get(dkey);
-    const proj = projPicker(store.get(`hub.night.proj.${id}`, ''), v => store.set(`hub.night.proj.${id}`, v));
+    const proj = projPicker(store.get(`hub.night.proj.${id}`, ''), v => store.set(`hub.night.proj.${id}`, v)), acct = acctPicker();
     const form = h('form', { class: 'new', onsubmit: async e => {
       e.preventDefault();
       const words = text.value.trim();
       if (!words) return text.focus();
       saved.set(dkey, '');
-      data[list].push({ id: `new-${Date.now()}`, title: words.replace(/\s+/g, ' ').slice(0, 120), source: 'you', status: 'queued', on: true, project: proj.value || undefined, repo: proj.value ? 'pending' : undefined });
+      data[list].push({ id: `new-${Date.now()}`, title: words.replace(/\s+/g, ' ').slice(0, 120), source: 'you', status: 'queued', on: true, project: proj.value || undefined, repo: proj.value ? 'pending' : undefined, account: acct.value || undefined });
       paint(); // there at once; the hub's copy replaces it a moment later
-      if (!(await call(`/${list}`, { method: 'POST', body: { text: words, project: proj.value || undefined } }))) saved.set(dkey, words);
-    } }, text, h('div', { class: 'new-acts top' }, h('div', { class: 'grow' }, proj.el), h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Add')));
+      if (!(await call(`/${list}`, { method: 'POST', body: { text: words, project: proj.value || undefined, account: acct.value || undefined } }))) saved.set(dkey, words);
+    } }, text, h('div', { class: 'new-acts top' }, h('div', { class: 'grow picks' }, proj.el, acct.el), h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Add')));
     text.addEventListener('keydown', e => sendKey(e, form));
     return form;
   }
@@ -457,16 +460,16 @@ function nightScreen(id, params) {
     const name = mine ? null : h('input', { type: 'text', value: t.title, 'aria-label': 'Name' });
     const text = h('textarea', { rows: mine ? 3 : 6, 'aria-label': mine ? 'Task' : 'Instructions for the agent' });
     text.value = t.prompt ?? t.title;
-    const proj = projPicker(listOf(t));
+    const proj = projPicker(listOf(t)), acct = acctPicker(t.account);
     const save = h('button', { class: 'btn sm', type: 'submit' }, 'Save');
     const form = h('form', { class: 'new edit', onsubmit: async e => {
       e.preventDefault();
       if (!text.value.trim()) return text.focus();
       save.disabled = true;
-      Object.assign(t, { title: mine ? text.value.trim().replace(/\s+/g, ' ').slice(0, 120) : name.value.trim() || t.title, prompt: text.value, project: proj.value || undefined });
+      Object.assign(t, { title: mine ? text.value.trim().replace(/\s+/g, ' ').slice(0, 120) : name.value.trim() || t.title, prompt: text.value, project: proj.value || undefined, account: acct.value || undefined });
       editing = null; paint();
-      await call(`/${list}/${t.id}`, { method: 'PATCH', body: { text: text.value, project: proj.value, ...(mine ? {} : { title: name.value }) } });
-    } }, name ? field('Name', name) : null, field(mine ? 'Task' : 'Instructions for the agent', text), pickField('Project', proj),
+      await call(`/${list}/${t.id}`, { method: 'PATCH', body: { text: text.value, project: proj.value, account: acct.value, ...(mine ? {} : { title: name.value }) } });
+    } }, name ? field('Name', name) : null, field(mine ? 'Task' : 'Instructions for the agent', text), pickField('Project', proj), pickField('Account', acct),
       h('div', { class: 'new-acts' }, h('button', { class: 'btn danger sm', type: 'button', onclick: () => { data[list] = data[list].filter(x => x !== t); editing = null; paint(); call(`/${list}/${t.id}`, { method: 'DELETE' }); } }, 'Remove'),
         h('span', { class: 'grow' }), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { editing = null; paint(); } }, 'Cancel'), save));
     text.addEventListener('keydown', e => sendKey(e, form));
@@ -479,7 +482,7 @@ function nightScreen(id, params) {
     const row = t => t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', disabled: t.status === 'running' || t.id.startsWith('new-'),
       onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
       h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
-        h('div', { class: 'meta' }, t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : `Agent idea${t.why ? ` · ${t.why}` : ''}`)),
+        h('div', { class: 'meta' }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
       t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
     return [h('h2', { class: 'section' }, 'Up next'), addForm(),
       ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
@@ -490,7 +493,7 @@ function nightScreen(id, params) {
     const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': `${label}: every night`, onchange });
     const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', { class: `row${t.on ? '' : ' dim'}` },
       h('button', { class: 'row-main', type: 'button', disabled: t.id.startsWith('new-'), onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
-        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
       sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })));
     const built = data.builtins.map(b => h('div', { class: `row${b.on ? '' : ' dim'}` },
       h('div', { class: 'body' }, h('div', { class: 'name' }, b.title), h('div', { class: 'meta wrap' }, b.desc)),
@@ -506,7 +509,7 @@ function nightScreen(id, params) {
     const d = h('details', { class: 'nstep', open: open.has(s.id), ontoggle: () => (d.open ? open.add(s.id) : open.delete(s.id)) },
       h('summary', { class: 'row' }, h('span', { class: `dot ${stepDot(s.status)}` }),
         h('div', { class: 'body' }, h('div', { class: 'name' }, s.title),
-          h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.status}` }, STEP_WORD[s.status] ?? s.status), t0, ...(s.accounts ?? []).map(acctShort), ch]))),
+          h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.status}` }, STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctShort(s.waitingFor)}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
         icon('chev', 'chev')),
       h('div', { class: 'nbody' },
         s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),

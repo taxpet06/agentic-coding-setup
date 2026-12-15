@@ -321,6 +321,19 @@ export function nightRoom(a = {}, now, wakeAt, cap) {
   }
   return { ok: true };
 }
+// The next night step and its account. room: { account: nightRoom(...) } for this machine's accounts. A step with
+// .account runs only there; while that account has no room, later steps go first and it stays queued.
+// → { step, p } to start one, else { wait }: when the first blocked step's account is back (null: none before cutoff).
+export function nightPick(steps, accounts, now, room, cutoff) {
+  const free = Object.keys(room).filter(p => room[p].ok);
+  let wait = null;
+  for (const s of steps.filter(x => x.status === 'queued')) {
+    const p = s.account ? (free.includes(s.account) ? s.account : null) : pickProvider(accounts, now, { installed: free });
+    if (p) return { step: s, p };
+    for (const u of (s.account ? [room[s.account]] : Object.values(room)).map(x => x?.until)) if (u && u <= cutoff && (wait == null || u < wait)) wait = u;
+  }
+  return { step: null, wait };
+}
 // Once a run is reported (r: the last run, w: nightWindow now, taken: a run for w.key exists): send its report, start
 // tonight's scheduled night? A scheduled run's report waits for morning (no 3 a.m. buzz); a Start now run's goes out
 // at once (the owner is awake). An unsent report never holds up a scheduled start: it goes out first.

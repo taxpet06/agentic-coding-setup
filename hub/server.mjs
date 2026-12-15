@@ -467,7 +467,7 @@ async function runTurn(t, turn, force) {
   const tried = [];
   let prevLimited = false;
   for (;;) {
-    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: t.night ? nightReady() : ready(), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
+    const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: (t.night ? nightReady() : ready()).filter(q => !t.account || q === t.account), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
     if (!p) {
       const backs = accountIds().map(x => effectiveAccounts()[x]?.limitedUntil).filter(Boolean);
       turn.status = 'failed';
@@ -819,7 +819,8 @@ const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
 let tonight = nightKeys().map(nightRun).find(r => r && (r.status === 'running' || !r.notified)) ?? null; // survives a restart
 const MIN = 60_000;
-const nightReady = () => tonight ? ready().filter(p => lib.nightRoom(effectiveAccounts()[p], Date.now(), tonight.wakeAt, tonight.cap / 100).ok) : ready();
+const nightRooms = (r, now = Date.now()) => Object.fromEntries(ready().map(p => [p, lib.nightRoom(effectiveAccounts()[p], now, r.wakeAt, r.cap / 100)]));
+const nightReady = () => tonight ? Object.entries(nightRooms(tonight)).filter(([, x]) => x.ok).map(([p]) => p) : ready();
 
 const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
 const STEPS = {
@@ -899,15 +900,15 @@ function importIdeas(r, dir) {
   fs.renameSync(f, path.join(dir, '.night', `ideas-${Date.now()}.json`));
   saveNight();
 }
-const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, status: 'queued' });
-const recurStep = x => ({ id: crypto.randomUUID(), kind: 'recurring', recurringId: x.id, title: x.title, prompt: x.prompt, repo: x.repo, source: 'recurring', status: 'queued' });
+const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, account: t.account, status: 'queued' });
+const recurStep = x => ({ id: crypto.randomUUID(), kind: 'recurring', recurringId: x.id, title: x.title, prompt: x.prompt, repo: x.repo, account: x.account, source: 'recurring', status: 'queued' });
 const builtinSteps = kinds => kinds.filter(k => !night.settings.skip.includes(k)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
 // keep tonight's queue in step with a recurring task that was added, changed, paused or removed while it runs
 function syncRecurring(x) {
   if (tonight?.status !== 'running') return;
   const queued = tonight.steps.find(s => s.recurringId === x.id && s.status === 'queued'), seen = tonight.steps.some(s => s.recurringId === x.id);
   if (!x.on || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
-  else if (queued) Object.assign(queued, { title: x.title, prompt: x.prompt, repo: x.repo });
+  else if (queued) Object.assign(queued, { title: x.title, prompt: x.prompt, repo: x.repo, account: x.account });
   else if (!seen) { const i = tonight.steps.findIndex(s => s.status === 'queued'); tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, recurStep(x)); }
   saveRun(tonight);
 }
@@ -945,8 +946,8 @@ async function startStep(r, step, p) {
   const old = step.threadId && threads.get(step.threadId);
   Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base: step.base ?? await gitHead(dir) });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
-  if (old) { step.threadId = old.id; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
-  const t = newThread(`Night · ${step.title}`.slice(0, 80), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key });
+  if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
+  const t = newThread(`Night · ${step.title}`.slice(0, 80), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
   step.threadId = t.id; saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
@@ -973,25 +974,24 @@ async function finishStep(r, step) {
   saveRun(r);
 }
 async function nextStep(r, now) {
-  if (now > r.wakeAt - 40 * MIN) return; // too close to wake-up to start something new
-  let step = r.steps.find(s => s.status === 'queued');
-  if (!step && r.rounds < 3 && !night.settings.skip.includes('ideas')) { // the list is done and there is time: another round of ideas, which queue their own work
-    r.rounds++; step = { id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' }; r.steps.push(step);
+  const cutoff = r.wakeAt - 40 * MIN; // too close to wake-up to start something new
+  if (now > cutoff) return;
+  const accts = effectiveAccounts(), room = nightRooms(r, now);
+  let pick = lib.nightPick(r.steps, accts, now, room, cutoff);
+  const queued = () => r.steps.some(s => s.status === 'queued');
+  // the list is done, or what's left waits for one account while another has room: another round of ideas, which queue their own work
+  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && !night.settings.skip.includes('ideas')) {
+    r.rounds++; r.steps.push({ id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' });
+    pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   }
-  if (!step) return finishNight(r, 'Every step is done.');
-  const accts = effectiveAccounts(), room = ready().map(p => [p, lib.nightRoom(accts[p], now, r.wakeAt, r.cap / 100)]);
-  const p = lib.pickProvider(accts, now, { installed: room.filter(([, x]) => x.ok).map(([q]) => q) });
-  if (!p) {
-    const back = room.map(([, x]) => x.until).filter(Boolean);
-    if (!back.length || Math.min(...back) > r.wakeAt - 40 * MIN) return finishNight(r, 'Every account reached its night budget.');
-    if (r.waiting !== Math.min(...back)) { r.waiting = Math.min(...back); saveRun(r); }
-    return;
-  }
-  r.waiting = null;
-  await startStep(r, step, p);
+  if (pick.step) { r.waiting = null; return startStep(r, pick.step, pick.p); }
+  if (!queued()) return finishNight(r, 'Every step is done.');
+  if (!pick.wait) return finishNight(r, Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
+  if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
 }
 async function finishNight(r, why) {
-  for (const s of r.steps) if (s.status === 'queued') s.status = 'skipped';
+  const room = nightRooms(r);
+  for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
   Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
@@ -1067,7 +1067,7 @@ pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
 ${steps}
-${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title)).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
+${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
   fs.writeFileSync(out, html);
   r.report = out;
@@ -1080,6 +1080,12 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
 }
 
 const KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+// the account a night task must run on ('' or null: any account)
+function accountOf(a) {
+  if (!a) return {};
+  if (!accountIds().includes(a)) throw new HttpError(400, `Unknown account ${a}`);
+  return { account: a };
+}
 // a project name from the app → where its work runs ({} for this setup and the hub)
 function projectOf(name) {
   if (!name) return {};
@@ -1096,7 +1102,7 @@ async function nightApi(req, res, [b, c]) {
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
     return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), runs, run: r || null, now: Date.now() });
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, now: Date.now() });
   }
   if (b === 'settings' && m === 'PUT') {
     const p = await body(req), s = { ...night.settings };
@@ -1115,7 +1121,7 @@ async function nightApi(req, res, [b, c]) {
     if (!text) throw new HttpError(400, 'Say what to do.');
     const proj = p.project ? projects().find(x => x.name === p.project) : null;
     if (p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
-    const task = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}) };
+    const task = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}), ...accountOf(p.account) };
     night.tasks.push(task); saveNight();
     if (tonight?.status === 'running') { // tonight's shift picks it up next
       const i = tonight.steps.findIndex(s => s.status === 'queued');
@@ -1127,7 +1133,8 @@ async function nightApi(req, res, [b, c]) {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
-    const p = await body(req);
+    const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
+    if (acct) { delete task.account; Object.assign(task, acct); }
     if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do.'); task.prompt = text; if (p.title === undefined && task.source === 'you') task.title = text.replace(/\s+/g, ' ').slice(0, 120); }
     if (p.title !== undefined) { const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!title) throw new HttpError(400, 'A task needs a name.'); task.title = title; }
     if (p.project !== undefined) {
@@ -1137,13 +1144,13 @@ async function nightApi(req, res, [b, c]) {
     }
     saveNight();
     const step = tonight?.steps.find(s => s.taskId === c && s.status === 'queued');
-    if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo }); saveRun(tonight); }
+    if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo, account: task.account }); saveRun(tonight); }
     return json(res, 200, task);
   }
   if (b === 'recurring' && !c && m === 'POST') {
     const p = await body(req), text = str(p.text, 4000)?.trim();
     if (!text) throw new HttpError(400, 'Say what to do every night.');
-    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project) };
+    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account) };
     night.recurring.push(x); saveNight(); syncRecurring(x);
     return json(res, 201, x);
   }
@@ -1152,7 +1159,8 @@ async function nightApi(req, res, [b, c]) {
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
     if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
     else {
-      const p = await body(req);
+      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
+      if (acct) { delete x.account; Object.assign(x, acct); }
       if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
       if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
       if (p.on !== undefined) x.on = !!p.on;
