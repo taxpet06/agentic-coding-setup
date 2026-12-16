@@ -129,6 +129,31 @@ test('parseCodex normalizes exec --json', () => {
   assert.equal(ev({ type: 'error', message: 'stream disconnected' })[0].limited, false);
 });
 
+test('parseCodex reads the items codex exec --json added in 0.164-0.178 (rust-v0.178.0 exec_events.rs)', () => {
+  const spawn = '{"id":"item_3","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"t1","receiver_thread_ids":["t2"],"prompt":"Audit the tests","agents_states":{},"status":"in_progress"}';
+  assert.deepEqual(parseCodex(`{"type":"item.started","item":${spawn}}`), [{ kind: 'tool', id: 'item_3', name: 'Agent', detail: 'Audit the tests' }]);
+  const done = parseCodex(`{"type":"item.completed","item":${spawn.replace('in_progress', 'completed')}}`)[0];
+  assert.deepEqual([done.kind, done.id, done.output, done.failed, done.tool.name], ['toolResult', 'item_3', '', false, 'Agent']);
+  assert.equal(parseCodex('{"type":"item.completed","item":{"id":"item_4","type":"collab_tool_call","tool":"wait","sender_thread_id":"t1","receiver_thread_ids":["t2"],"prompt":null,"agents_states":{},"status":"failed"}}')[0].failed, true);
+  assert.equal(parseCodex('{"type":"item.completed","item":{"id":"item_4","type":"collab_tool_call","tool":"wait","sender_thread_id":"t1","receiver_thread_ids":["t2"],"prompt":null,"agents_states":{},"status":"completed"}}')[0].tool.detail, 'wait');
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_5","type":"sub_agent_activity","kind":"completed"}}')[0].tool, { kind: 'tool', id: 'item_5', name: 'Agent', detail: 'completed' });
+  assert.deepEqual(parseCodex('{"type":"item.started","item":{"id":"item_6","type":"tool_call","tool":"image_generation"}}'), [{ kind: 'tool', id: 'item_6', name: 'image_generation', detail: '' }]);
+  assert.equal(parseCodex('{"type":"item.completed","item":{"id":"item_6","type":"tool_call","tool":"image_generation"}}')[0].kind, 'toolResult');
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_7","type":"error","message":"model is slow today","severity":"warning"}}'), [{ kind: 'text', text: 'Warning: model is slow today' }]);
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_8","type":"error","message":"rerouted"}}'), [], 'unlabelled error items stay hidden');
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_9","type":"agent_message","text":"Looking around","phase":"commentary"}}'), [{ kind: 'text', text: 'Looking around' }]);
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_10","type":"web_search","call_id":"ws_1","query":"codex","action":{"type":"search"}}}'), [{ kind: 'tool', name: 'Search', detail: 'codex' }]);
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_11","type":"function_call_output","name":"exec"}}'), [], 'a result, not a new call');
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_12","type":"hook_prompt"}}'), [], 'nothing to show');
+  assert.equal(parseCodex(`{"type":"item.started","item":${spawn.replace('Audit the tests', 'x'.repeat(500))}}`)[0].detail.length, 200);
+});
+
+test('parseCodex ignores event and item types it does not know', () => {
+  assert.deepEqual(parseCodex('{"type":"thread.renamed","name":"x"}'), []);
+  assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_1","type":"hologram","tool":"x"}}'), []);
+  assert.deepEqual(parseCodex('{"type":"item.started","item":{"id":"item_1","type":"todo_list","items":[]}}'), []);
+});
+
 test('contextFor hands over only what the agent has not seen', () => {
   const turns = [
     { role: 'user', text: 'make a button' }, { role: 'assistant', provider: 'personal', text: 'Added Button.tsx' },

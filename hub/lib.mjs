@@ -162,9 +162,15 @@ export function apiUsage(family, j) {
 export function parseCodex(line) {
   let o; try { o = JSON.parse(line); } catch { return []; }
   const it = o.item;
+  // Codex 0.176+: subagent calls and generic tool attempts, as started/completed pairs sharing an id
+  const step = it?.type === 'collab_tool_call' ? { name: 'Agent', detail: it.prompt || String(it.tool ?? '').replaceAll('_', ' ') }
+    : it?.type === 'sub_agent_activity' ? { name: 'Agent', detail: String(it.kind ?? '') }
+    : it?.type === 'tool_call' ? { name: String(it.tool ?? 'tool'), detail: '' } : null;
+  const tool = step && { kind: 'tool', id: it.id, name: step.name, detail: cut(step.detail, 200) };
   switch (o.type) {
     case 'thread.started': return [{ kind: 'session', id: o.thread_id }];
     case 'item.started': // a command shows as running until it completes
+      if (tool) return [tool];
       return it?.type === 'command_execution' ? [{ kind: 'tool', id: it.id, name: 'Shell', detail: cut(it.command ?? '', 200), view: { cmd: cut(it.command ?? '', BODY) } }] : [];
     case 'item.completed':
       switch (it?.type) {
@@ -174,7 +180,10 @@ export function parseCodex(line) {
         case 'file_change': return [{ kind: 'tool', name: 'Edit', detail: cut((it.changes ?? []).map(c => c.path).join(', '), 200) }];
         case 'mcp_tool_call': return [{ kind: 'tool', name: `${it.server}.${it.tool}`, detail: '' }];
         case 'web_search': return [{ kind: 'tool', name: 'Search', detail: cut(it.query ?? '', 200) }];
-        default: return [];
+        // only warnings: an unlabelled error item stays hidden as before, and never fails the turn
+        case 'error': return it.severity === 'warning' ? [{ kind: 'text', text: `Warning: ${it.message ?? ''}` }] : [];
+        // no output upstream; the empty result just closes the step its start opened (or adds it)
+        default: return tool ? [{ kind: 'toolResult', id: it.id, output: '', failed: it.status === 'failed', tool }] : [];
       }
     case 'turn.completed': return [{ kind: 'result', ok: true, text: null, limited: false }];
     case 'turn.failed': {
