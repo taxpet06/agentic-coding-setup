@@ -1907,7 +1907,8 @@ function logoButton() {
   return h('button', { class: 'logo-btn', type: 'button', title: 'Sections', 'aria-label': 'Sections', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
     onclick: e => orbit(e.currentTarget),
     onmouseenter: e => { const b = e.currentTarget; if (enterSends) wait = setTimeout(() => orbit(b), 220); },
-    onmouseleave: () => clearTimeout(wait) }, hubLogo());
+    onmouseleave: () => clearTimeout(wait) },
+    hubLogo(), store.get('hub.menuSeen') ? null : h('span', { class: 'lbl' }, 'Menu'), icon('chev', 'sm down')); // the word shows until it's been opened once
 }
 
 // The logo flies to the middle, the sections spring out around it on swaying tendrils with light running along them, and drift.
@@ -1918,8 +1919,10 @@ let orbiting = false;
 function orbit(trigger) {
   if (orbiting) return;
   orbiting = true;
+  store.set('hub.menuSeen', '1'); document.querySelectorAll('.logo-btn .lbl').forEach(l => l.remove()); // learned: back to the compact button
   const still = calm(), d = navDev(), opened = performance.now();
-  let from = trigger.getBoundingClientRect(), go = null; // go: the section picked, opened once the bubbles are back
+  const mark = trigger.querySelector('.hub-logo'); // it flies from the logo itself, not the middle of the wider button
+  let from = mark.getBoundingClientRect(), go = null; // go: the section picked, opened once the bubbles are back
   const links = h('svg', { class: 'orbit-links', 'aria-hidden': 'true' });
   const core = h('button', { class: 'orbit-core', type: 'button', 'aria-label': 'Close sections', onclick: () => close() }, hubLogo());
   const ring = h('div', { class: 'orbit-ring', 'aria-hidden': 'true' });
@@ -1973,7 +1976,7 @@ function orbit(trigger) {
     const fx = from.left + from.width / 2, fy = from.top + from.height / 2;
     spring(q, target, dt);
     const k = Math.max(0, q.p), x0 = fx + (cx - fx) * k, y0 = fy + (cy - fy) * k;
-    const scale = (from.width * 0.68 + (88 - from.width * 0.68) * k) / 88 * (1 + (still ? 0 : 0.035 * Math.sin(now / 650)) * k);
+    const scale = (from.width + (88 - from.width) * k) / 88 * (1 + (still ? 0 : 0.035 * Math.sin(now / 650)) * k);
     core.style.transform = ring.style.transform = `translate(${x0}px, ${y0}px) translate(-50%, -50%) scale(${scale})`;
     ring.style.opacity = k;
     const sway = still ? 0 : 0.07 * Math.sin(now / 2600), wob = still ? 0 : 6;
@@ -2014,7 +2017,7 @@ function orbit(trigger) {
     if (!target) return;
     target = 0; changed = performance.now(); refocus = back;
     box.classList.remove('on');
-    from = trigger.isConnected ? trigger.getBoundingClientRect() : from; // once, not per frame
+    from = mark.isConnected ? mark.getBoundingClientRect() : from; // once, not per frame
   }
   function finish() {
     box.remove();

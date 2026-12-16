@@ -968,15 +968,19 @@ button.row-main:disabled { cursor: default; }
 
 /* reduced-motion rules all sit behind :root:not([data-motion="full"]): Settings → Motion → Full motion overrides the system on this device */
 /* ---------- sections: the Hub logo opens them as bubbles around it (app.js orbit) ---------- */
-.logo-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; flex: none; }
-.logo-btn .hub-logo { width: 30px; height: 30px; transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-@media (hover: hover) { .logo-btn:hover .hub-logo { transform: scale(1.1) rotate(-6deg); } }
+/* a pill with a down chevron so it reads as a button that opens something, not a decorative logo; 44px tall touch target, 34px visible pill */
+.logo-btn { position: relative; isolation: isolate; display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 8px 0 5px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 15px; font-weight: 600; flex: none; cursor: pointer; }
+.logo-btn::before { content: ""; position: absolute; inset: 5px 0; z-index: -1; border-radius: 12px; background: var(--panel-2); transition: background-color 160ms var(--ease); }
+.logo-btn .lbl { color: var(--text); }
+.logo-btn svg.down { rotate: 90deg; margin-left: -2px; }
+.logo-btn .hub-logo { width: 26px; height: 26px; transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+@media (hover: hover) { .logo-btn:hover .hub-logo { transform: scale(1.1) rotate(-6deg); } .logo-btn:hover::before { background-image: linear-gradient(var(--press), var(--press)); } }
 .logo-btn:active .hub-logo { transform: scale(0.9); }
-body.orbiting .logo-btn .hub-logo { visibility: hidden; } /* it's the one flying to the middle */
+body.orbiting .logo-btn { visibility: hidden; } /* its logo is the one flying to the middle */
 .bar > :first-child { display: flex; align-items: center; }
 body.wide .bar .logo-btn { display: none; } /* desktop: it lives in the sidebar */
 body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevron leave the title its room */
-.brand .logo-btn { margin: -8px -6px -8px -8px; }
+.brand .logo-btn { margin: -8px 0 -8px -4px; }
 
 .orbit { position: fixed; inset: 0; z-index: 60; } /* over the window-controls strip too */
 .orbit-veil { position: absolute; inset: 0; background: rgba(3, 6, 14, 0.72); opacity: 0; transition: opacity 300ms var(--ease); } /* no blur: a blurred layer fading over glass drops frames */
