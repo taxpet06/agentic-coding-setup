@@ -500,7 +500,7 @@ body.wide .composer .wrap { max-width: 760px; }
 body.wide .msg-user { max-width: 72%; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); text-decoration: none; }
-.brand img { width: 28px; height: 28px; border-radius: 7px; }
+.brand > a { color: inherit; text-decoration: none; }
 .side-t .m { font-size: 12px; color: var(--text-2); }
 .side-threads { display: grid; gap: 1px; }
 .side-t { display: flex; align-items: center; border-radius: 8px; }
@@ -667,21 +667,8 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 @keyframes breathe-run { 50% { opacity: 0.55; } }
 .crumbs button { color: var(--text-2); }
 
-/* ---------- tab bar: every section one tap away, on every screen (phone) ---------- */
-:root { --tabs-h: 50px; --tabs-top: calc(var(--tabs-h) + var(--bottom)); --composer-pb: 8px; } /* --tabs-top: the bar's full height (it covers the home-indicator strip), where anything above it sits */
-body.wide, body:has(textarea:focus, input:not([type="checkbox"]):focus, select:focus) { --tabs-h: 0px; --tabs-top: 0px; --composer-pb: calc(var(--bottom) + 8px); } /* keyboard up: the tab bar steps aside */
-#tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
-  height: calc(var(--tabs-h) + var(--bottom)); padding-bottom: var(--bottom); border-top: 1px solid var(--seam);
-  background: color-mix(in srgb, var(--housing) 94%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px); }
-body.wide #tabs, body:has(textarea:focus, input:not([type="checkbox"]):focus, select:focus) #tabs { display: none; }
-#tabs .tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; color: var(--text-3);
-  font-size: 11px; font-weight: 500; text-decoration: none; transition: color 160ms var(--ease); }
-#tabs .tab svg.i { width: 24px; height: 24px; }
-#tabs .tab[aria-current="page"] { color: var(--text); }
-#tabs .tab:active { color: var(--text-2); }
-/* desktop: the same sections under the open machine in the sidebar */
-.side-nav { display: grid; gap: 1px; margin: 0 0 6px; }
-.side-nav .side-link { margin: 0; }
+/* no tab bar any more (the hub logo opens the sections); --tabs-* stay 0 so the bottom-anchored pieces keep their maths */
+:root { --tabs-h: 0px; --tabs-top: 0px; --composer-pb: calc(var(--bottom) + 8px); }
 
 /* ---------- commands panel above the composer ---------- */
 .cmds { max-height: min(46dvh, 420px); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 8px; border-radius: 14px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
@@ -844,7 +831,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 /* renaming takes the whole bar (below the status-bar inset), not the narrow title slot */
 .bar .tt-edit { position: absolute; left: 12px; right: 12px; bottom: 9px; width: auto; max-width: 720px; margin: 0 auto; z-index: 3; }
 /* iOS Home Screen viewport bug: app.js sets --ios-gap when iOS reports the screen shorter than it is */
-#tabs, .composer, .jump { translate: 0 var(--ios-gap, 0px); }
+.composer, .jump { translate: 0 var(--ios-gap, 0px); }
 
 /* rename in place: a pencil on every thread in the all-machines lists (sidebar and Threads tab) */
 .ren { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); transition: color 140ms var(--ease), background-color 140ms var(--ease); }
@@ -1047,13 +1034,6 @@ button.row-main:disabled { cursor: default; }
 :root[data-theme="aero"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.42)); }
 :root[data-theme="aero"] .bar.scrolled { border-bottom-color: rgba(255, 255, 255, 0.8); box-shadow: 0 6px 18px -12px rgba(8, 70, 140, 0.45); }
 :root[data-theme="aero"] .composer { border-top: 1px solid rgba(255, 255, 255, 0.85); }
-:root[data-theme="aero"] #tabs {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(214, 238, 255, 0.66)); border-top: 1px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 -8px 24px -14px rgba(8, 70, 140, 0.5); -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8);
-}
-:root[data-theme="aero"] #tabs .tab { color: var(--text-2); }
-:root[data-theme="aero"] #tabs .tab[aria-current="page"] { color: var(--accent); }
-:root[data-theme="aero"] #tabs .tab[aria-current="page"] svg.i { filter: drop-shadow(0 2px 3px rgba(11, 99, 201, 0.35)); }
 :root[data-theme="aero"] body.wide #side {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(225, 243, 255, 0.42)); border-right: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow: 8px 0 28px -18px rgba(8, 70, 140, 0.5); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
@@ -1098,3 +1078,10 @@ button.row-main:disabled { cursor: default; }
 :root[data-theme="aero"] :is(.cell .bar-t i, .acct .fill) { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 55%); background-color: var(--c); }
 :root[data-theme="aero"] .cell.out .bar-t i, :root[data-theme="aero"] .acct.out .fill { background-color: var(--bad); }
 :root[data-theme="aero"] .toast { background: linear-gradient(180deg, #1b5fa8, #0a3d75); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 20px -6px rgba(8, 50, 110, 0.6); }
+
+/* desktop PWA with "Hide title bar" on: no browser strip, the OS buttons float over the top-right corner */
+@media (display-mode: window-controls-overlay) {
+  :root { --top: env(titlebar-area-height, 33px); }
+  body.wide #side { padding-top: calc(var(--top) + 8px); }
+  html::after { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); z-index: 50; app-region: drag; -webkit-app-region: drag; }
+}

@@ -60,11 +60,20 @@ try { hubTheme(localStorage.getItem('hub.theme')); } catch {}</script>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.5H3z"/><path d="M12 10v4.3M12 17v.1"/></symbol>
+    <!-- the Hub mark; each theme paints it through --logo-* in app.css (same shape everywhere) -->
+    <symbol id="i-hub" viewBox="0 0 256 256">
+      <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>
+      <rect x="2" y="2" width="252" height="252" rx="54" style="fill: none; stroke: var(--logo-ring); stroke-width: 4"/>
+      <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/></g>
+      <path style="fill: var(--logo-gloss, none)" d="M0 56A56 56 0 0 1 56 0H200A56 56 0 0 1 256 56V118C186 142 70 142 0 118Z"/>
+    </symbol>
+    <linearGradient id="hub-gel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fd6ff"/><stop offset=".5" stop-color="#2c9df0"/><stop offset=".52" stop-color="#0c78d6"/><stop offset="1" stop-color="#36b0ff"/></linearGradient>
+    <linearGradient id="hub-gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+    <radialGradient id="hub-orb" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#e6ffc4"/><stop offset=".45" stop-color="#6fd84a"/><stop offset="1" stop-color="#2a9a1c"/></radialGradient>
   </defs>
 </svg>
 <nav id="side" aria-label="Machines and threads" hidden></nav>
 <div id="app"></div>
-<nav id="tabs" aria-label="Sections"></nav>
 <noscript>Hub needs JavaScript.</noscript>
 </body>
 </html>
