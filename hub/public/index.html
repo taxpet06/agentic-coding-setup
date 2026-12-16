@@ -21,7 +21,7 @@ function hubTheme(k) {
   document.querySelector('meta[name="theme-color"]').content = t?.[0] ?? '#0b0b0c';
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = t?.[1] ?? 'black-translucent';
 }
-try { hubTheme(localStorage.getItem('hub.theme')); } catch {}</script>
+try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>

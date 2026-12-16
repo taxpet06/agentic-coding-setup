@@ -1862,18 +1862,24 @@ const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.met
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
 // a new theme: a row here, its colours in index.html hubTheme, its tokens and surfaces in app.css under :root[data-theme="…"]
 const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'] };
+// Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
+const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 function setTheme(k) { store.set('hub.theme', k); hubTheme(k); }
+function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
 function settings() {
-  const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': 'Theme' });
-  const paint = () => {
-    const cur = store.get('hub.theme', 'dark');
-    group.replaceChildren(...Object.entries(THEMES).map(([k, [name, meta]]) => h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
-      onclick: () => { setTheme(k); paint(); paintSide(false); } }, // the sidebar stays up: repaint its account colours
-      h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta' }, meta)), icon('check', 'tick'))));
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const MOTION = { system: ['Match this device', reduced ? 'This device asks for less motion, so animations are kept quiet' : 'Full animations; quieter if the device asks for less motion'],
+    full: ['Full motion', 'Every animation, whatever the device setting says'] };
+  const choice = (label, key, def, options, set, after) => {
+    const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': label });
+    const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
+      onclick: () => { set(k); paint(); after?.(); } }, h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick')))); };
+    paint();
+    return [h('h2', { class: 'section' }, label), group];
   };
-  paint();
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'),
-    h('p', { class: 'subtitle' }, 'Saved on this device only.'), h('h2', { class: 'section' }, 'Theme'), group));
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
+    ...choice('Theme', 'hub.theme', 'dark', THEMES, setTheme, () => paintSide(false)), // the sidebar stays up: repaint its account colours
+    ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion)));
 }
 
 // ---------- navigation: the Hub logo (top bar on a phone, sidebar on desktop) opens every section as bubbles around it ----------
@@ -1900,43 +1906,45 @@ function logoButton() {
     onmouseleave: () => clearTimeout(wait) }, hubLogo());
 }
 
-// The logo flies to the middle, the sections spring out around it on swaying tendrils with light running along them,
-// drift, and lean toward the pointer. Springs (not keyframes) so opening, closing and reversing mid-way all stay smooth.
+// The logo flies to the middle, the sections spring out around it on swaying tendrils with light running along them, and drift.
+// Springs (not keyframes): a bouncy one out, a quick critically damped one back. Smoothness rules: nothing that moves is blurred
+// (no backdrop-filter or filter on the moving parts or the veil), no layout reads per frame, and a picked section opens only
+// after the bubbles are back in, so building the new screen never lands mid-animation.
 let orbiting = false;
 function orbit(trigger) {
   if (orbiting) return;
   orbiting = true;
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, d = navDev(), opened = performance.now();
-  // where the logo lives now: the screen under it can change while it's open (a node was picked)
-  const anchor = () => ([...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent && !b.closest('.orbit')) ?? trigger).getBoundingClientRect();
+  const still = calm(), d = navDev(), opened = performance.now();
+  let from = trigger.getBoundingClientRect(), go = null; // go: the section picked, opened once the bubbles are back
   const links = h('svg', { class: 'orbit-links', 'aria-hidden': 'true' });
   const core = h('button', { class: 'orbit-core', type: 'button', 'aria-label': 'Close sections', onclick: () => close() }, hubLogo());
   const ring = h('div', { class: 'orbit-ring', 'aria-hidden': 'true' });
   const veil = h('div', { class: 'orbit-veil', onclick: () => performance.now() - opened > 400 && close() }); // the click that hover-opened it isn't a close
   const nodes = NAV.map(([k, label, ic], i) => {
-    const a = h('a', { class: 'orbit-node', href: navHref(k, d), 'aria-current': k === navAt ? 'page' : null, onclick: () => { a.classList.add('pop'); close(false); } },
+    const a = h('a', { class: 'orbit-node', href: navHref(k, d), 'aria-current': k === navAt ? 'page' : null, onclick: e => { e.preventDefault(); a.classList.add('pop'); go = a.getAttribute('href'); close(false); } },
       h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
     const link = h('path'), flow = h('path', { class: 'flow' });
     links.append(link, flow);
     return { a, link, flow, i, p: 0, v: 0, ph: i * 2.1 + Math.random() };
   });
-  const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key,
-    onpointermove: e => { mouse = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null; } }, veil, links, ring, ...nodes.map(n => n.a), core);
-  let target = 1, changed = opened, last = opened, mouse = null, refocus = true;
+  const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key }, veil, links, ring, ...nodes.map(n => n.a), core);
+  let target = 1, changed = opened, last = opened, refocus = true;
   const q = { p: 0, v: 0 }; // the logo: 0 at its button, 1 in the middle
+  // the page under it stays put without touching its overflow (that relayouts the whole page mid-animation)
+  for (const ev of ['wheel', 'touchmove']) box.addEventListener(ev, e => e.preventDefault(), { passive: false });
   document.body.append(box);
   document.body.classList.add('orbiting');
-  document.documentElement.style.overflow = 'hidden';
   trigger.setAttribute('aria-expanded', 'true');
   requestAnimationFrame(() => box.classList.add('on'));
   (nodes.find(n => n.a.hasAttribute('aria-current')) ?? nodes[0]).a.focus({ preventScroll: true });
 
-  const spring = (s, to, dt) => { if (still) { s.p = to; s.v = 0; return; } s.v += (240 * (to - s.p) - 19 * s.v) * dt; s.p += s.v * dt; }; // underdamped: a little overshoot
-  const rest = (s, to) => Math.abs(s.p - to) < 0.003 && Math.abs(s.v) < 0.01;
+  // out: underdamped, a little overshoot; back: critically damped and quick, so a picked section opens without a wait
+  const spring = (s, to, dt) => { if (still) { s.p = to; s.v = 0; return; } const [k, c] = to ? [240, 19] : [520, 46]; s.v += (k * (to - s.p) - c * s.v) * dt; s.p += s.v * dt; };
+  const rest = (s, to) => to ? Math.abs(s.p - to) < 0.003 && Math.abs(s.v) < 0.01 : s.p < 0.02;
   function frame(now) {
     const dt = Math.min(0.032, (now - last) / 1000); last = now;
     const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2, R = Math.max(118, Math.min(210, Math.min(W, H) * 0.34));
-    const from = anchor(), fx = from.left + from.width / 2, fy = from.top + from.height / 2;
+    const fx = from.left + from.width / 2, fy = from.top + from.height / 2;
     spring(q, target, dt);
     const k = Math.max(0, q.p), x0 = fx + (cx - fx) * k, y0 = fy + (cy - fy) * k;
     const scale = (from.width * 0.68 + (88 - from.width * 0.68) * k) / 88 * (1 + (still ? 0 : 0.035 * Math.sin(now / 650)) * k);
@@ -1945,13 +1953,9 @@ function orbit(trigger) {
     const sway = still ? 0 : 0.07 * Math.sin(now / 2600), wob = still ? 0 : 6;
     let settled = rest(q, target);
     for (const n of nodes) {
-      if (now - changed > (target ? n.i * 45 : (nodes.length - 1 - n.i) * 22)) spring(n, target, dt); // staggered out, reversed back in
+      if (now - changed > (target ? n.i * 40 : (nodes.length - 1 - n.i) * 10)) spring(n, target, dt); // staggered out, reversed back in
       const ang = -Math.PI / 2 + n.i * 2 * Math.PI / nodes.length + sway;
-      let nx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), ny = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
-      if (mouse && !still) { // lean toward the pointer
-        const dx = mouse[0] - nx, dy = mouse[1] - ny, dist = Math.hypot(dx, dy);
-        if (dist > 1 && dist < 150) { const pull = (1 - dist / 150) * 14 / dist; nx += dx * pull; ny += dy * pull; }
-      }
+      const nx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), ny = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
       const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
       n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) scale(${Math.max(0, 0.25 + 0.75 * n.p)})`;
       n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
@@ -1970,14 +1974,15 @@ function orbit(trigger) {
     if (!target) return;
     target = 0; changed = performance.now(); refocus = back;
     box.classList.remove('on');
+    from = trigger.isConnected ? trigger.getBoundingClientRect() : from; // once, not per frame
   }
   function finish() {
     box.remove();
     document.body.classList.remove('orbiting');
-    document.documentElement.style.overflow = '';
     trigger.setAttribute('aria-expanded', 'false');
     orbiting = false;
-    if (refocus) [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent)?.focus({ preventScroll: true });
+    if (go) location.hash = go;
+    else if (refocus) [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent)?.focus({ preventScroll: true });
   }
   function key(e) {
     if (e.key === 'Escape') { e.preventDefault(); close(); }
@@ -2063,8 +2068,7 @@ function route() {
   if (parts[0] === 'settings') return settings();
   return home();
 }
-// screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps;
-// not from the section bubbles: they animate the change themselves, and a snapshot would freeze a ghost of them
-addEventListener('hashchange', () => document.startViewTransition && !orbiting && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(route) : route());
+// screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps
+addEventListener('hashchange', () => document.startViewTransition && !calm() ? document.startViewTransition(route) : route());
 if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();

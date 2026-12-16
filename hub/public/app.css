@@ -394,7 +394,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .attach.mic { transition: transform 140ms var(--ease), color 160ms var(--ease), background-color 160ms var(--ease); }
 .attach.mic.on { color: var(--live); background: color-mix(in srgb, var(--live) 16%, transparent); animation: listen 1.8s var(--ease) infinite; }
 @keyframes listen { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
-@media (prefers-reduced-motion: reduce) { .attach.mic.on { animation: none; box-shadow: inset 0 0 0 1.5px var(--live); } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .attach.mic.on { animation: none; box-shadow: inset 0 0 0 1.5px var(--live); } }
 .thumbs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 2px; scrollbar-width: none; }
 .thumb { position: relative; flex: none; }
 .thumb img { display: block; width: 60px; height: 60px; object-fit: cover; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--seam); }
@@ -432,7 +432,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none !important; }
+  :root:not([data-motion="full"]) *, :root:not([data-motion="full"]) *::before, :root:not([data-motion="full"]) *::after { transition: none !important; }
 }
 @media (hover: hover) {
   a.row:hover, button.row:hover, .step > summary:hover, .attach:hover, details.changes > summary:hover, .act:hover, .qb:hover, .composer .opts > summary:hover { background: var(--press); }
@@ -799,10 +799,10 @@ body:not(.wide) .band .band-meta:has(+ .band-quiet) { display: none; } /* phone:
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .enter, .msg-user-wrap.enter, .toast { animation: none; }
-  .dot.run, .dot.ask, .skel, .prose.live::after, .note.live::after { animation: none; opacity: 1; }
-  .spin { animation-duration: 2s; }
-  .round:active, .attach:active, .qb:active, .act:active, .opt:active, .btn:active, .jump:active { transform: none; }
+  :root:not([data-motion="full"]) .enter, :root:not([data-motion="full"]) .msg-user-wrap.enter, :root:not([data-motion="full"]) .toast { animation: none; }
+  :root:not([data-motion="full"]) .dot.run, :root:not([data-motion="full"]) .dot.ask, :root:not([data-motion="full"]) .skel, :root:not([data-motion="full"]) .prose.live::after, :root:not([data-motion="full"]) .note.live::after { animation: none; opacity: 1; }
+  :root:not([data-motion="full"]) .spin { animation-duration: 2s; }
+  :root:not([data-motion="full"]) .round:active, :root:not([data-motion="full"]) .attach:active, :root:not([data-motion="full"]) .qb:active, :root:not([data-motion="full"]) .act:active, :root:not([data-motion="full"]) .opt:active, :root:not([data-motion="full"]) .btn:active, :root:not([data-motion="full"]) .jump:active { transform: none; }
 }
 
 /* ---------- every machine: which machines hold a project, and picking one ---------- */
@@ -894,7 +894,7 @@ details.nstep > summary:active { background: var(--press); }
 .shots a { display: grid; gap: 4px; color: var(--text-2); font-size: 13px; text-decoration: none; }
 .shots img { width: 100%; border-radius: 8px; display: block; background: var(--panel-2); }
 .shots .fileln { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 10px; border-radius: 8px; background: var(--panel-2); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { .switch, .switch::after, details.nstep > summary .chev { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .switch, :root:not([data-motion="full"]) .switch::after, :root:not([data-motion="full"]) details.nstep > summary .chev { transition: none; } }
 
 /* picker: a field that opens a searchable list in place */
 .pk { position: relative; min-width: 0; }
@@ -912,7 +912,7 @@ details.nstep > summary:active { background: var(--press); }
 .pk-o[aria-selected="true"] { font-weight: 600; background: var(--press); }
 @media (hover: hover) { .pk-o:hover { background: var(--press); } }
 .pk-none { margin: 0; padding: 12px 8px; color: var(--text-2); font-size: 14px; }
-@media (prefers-reduced-motion: reduce) { .pk-btn .pk-ch { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .pk-btn .pk-ch { transition: none; } }
 
 /* usage cap slider */
 .slider-h { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-2); padding: 0 2px; }
@@ -950,7 +950,7 @@ button.row-main:disabled { cursor: default; }
 /* the message a search result opened: a brief wash that eases away */
 .found { animation: found 1.6s var(--ease) 0.15s both; border-radius: var(--r-row); }
 @keyframes found { from { background-color: var(--seam-strong); box-shadow: 0 0 0 6px var(--seam-strong); } }
-@media (prefers-reduced-motion: reduce) { .found { animation-timing-function: steps(1, end); } } /* no fade: on, then off */
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .found { animation-timing-function: steps(1, end); } } /* no fade: on, then off */
 
 /* ---------- notes used before, under the notes box ---------- */
 .notes-f { grid-column: 1 / -1; }
@@ -965,6 +965,7 @@ button.row-main:disabled { cursor: default; }
 .row[role="radio"] .tick { color: var(--text); }
 .row[aria-checked="false"] .tick { visibility: hidden; }
 
+/* reduced-motion rules all sit behind :root:not([data-motion="full"]): Settings → Motion → Full motion overrides the system on this device */
 /* ---------- sections: the Hub logo opens them as bubbles around it (app.js orbit) ---------- */
 .logo-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; flex: none; }
 .logo-btn .hub-logo { width: 30px; height: 30px; transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
@@ -977,20 +978,18 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 .brand .logo-btn { margin: -8px -6px -8px -8px; }
 
 .orbit { position: fixed; inset: 0; z-index: 20; }
-.orbit-veil { position: absolute; inset: 0; background: rgba(3, 6, 14, 0.64); -webkit-backdrop-filter: blur(6px) saturate(0.8); backdrop-filter: blur(6px) saturate(0.8);
-  opacity: 0; transition: opacity 340ms var(--ease); }
+.orbit-veil { position: absolute; inset: 0; background: rgba(3, 6, 14, 0.72); opacity: 0; transition: opacity 300ms var(--ease); } /* no blur: a blurred layer fading over glass drops frames */
 .orbit.on .orbit-veil { opacity: 1; }
 .orbit-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .orbit-links path { fill: none; stroke: var(--orbit-link, rgba(255, 255, 255, 0.26)); stroke-width: 1.5; stroke-linecap: round; }
 .orbit-links path.flow { stroke: var(--orbit-flow, var(--live)); stroke-width: 3; stroke-dasharray: 0.1 24; animation: orbit-flow 1.3s linear infinite; } /* light running outward */
 @keyframes orbit-flow { to { stroke-dashoffset: -24.1; } }
 .orbit-core, .orbit-ring { position: fixed; left: 0; top: 0; width: 88px; height: 88px; will-change: transform; }
-.orbit-core { padding: 0; border: 0; border-radius: 24px; background: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.45)); }
+.orbit-core { padding: 0; border: 0; border-radius: 19px; background: none; box-shadow: 0 12px 26px -6px rgba(0, 0, 0, 0.5); } /* box-shadow, not filter: it scales with the layer instead of repainting */
 .orbit-core .hub-logo { display: block; width: 100%; height: 100%; }
 .orbit-ring { pointer-events: none; }
-.orbit-ring::before, .orbit-ring::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--orbit-ring, color-mix(in srgb, var(--live) 70%, #fff));
+.orbit-ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--orbit-ring, color-mix(in srgb, var(--live) 70%, #fff));
   opacity: 0; animation: orbit-ripple 2.8s var(--ease) infinite; }
-.orbit-ring::after { animation-delay: 1.4s; }
 @keyframes orbit-ripple { from { transform: scale(0.9); opacity: 0.6; } to { transform: scale(3.3); opacity: 0; } }
 .orbit-node { --node: 64px; position: fixed; left: 0; top: 0; width: var(--node); height: var(--node); color: var(--text); text-decoration: none; opacity: 0; will-change: transform, opacity; }
 .orbit-node .bub { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--panel);
@@ -1005,7 +1004,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 .orbit-node.pop .bub { animation: orbit-pop 340ms var(--ease) forwards; } /* the picked one bursts */
 @keyframes orbit-pop { 45% { transform: scale(1.35); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
 @media (min-width: 1000px) { .orbit-node { --node: 76px; } .orbit-node .bub svg.i { width: 30px; height: 30px; } .orbit-node .lbl { font-size: 14px; } }
-@media (prefers-reduced-motion: reduce) { .orbit-links path.flow, .orbit-ring { display: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .orbit-links path.flow, :root:not([data-motion="full"]) .orbit-ring { display: none; } }
 
 /* ================= Aero theme (Settings, per device) =================
    Frutiger Aero: a bright sky with a green hill and soap bubbles behind everything, frosted glass for every surface,
@@ -1149,7 +1148,6 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="aero"] .orbit-node .bub { color: #fff;
   background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.95) 0 7%, rgba(255, 255, 255, 0.2) 24%, rgba(150, 220, 255, 0.12) 60%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 100%),
     conic-gradient(from 200deg, rgba(255, 130, 210, 0.22), rgba(120, 200, 255, 0.22), rgba(140, 255, 170, 0.22), rgba(255, 230, 120, 0.22), rgba(255, 130, 210, 0.22));
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75), inset 0 -8px 16px rgba(120, 230, 255, 0.35), 0 12px 26px -8px rgba(0, 20, 60, 0.7);
-  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75), inset 0 -8px 16px rgba(120, 230, 255, 0.35), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }
 :root[data-theme="aero"] .orbit-node .bub svg.i { filter: drop-shadow(0 1px 2px rgba(0, 40, 100, 0.7)); }
 :root[data-theme="aero"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px #fff, 0 0 0 6px rgba(190, 240, 255, 0.3), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }
