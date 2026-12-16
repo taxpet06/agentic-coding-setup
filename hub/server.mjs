@@ -566,7 +566,7 @@ function enqueue(t, p, { front = false, images, files, check = false } = {}) {
   const sent = images ? [] : Array.isArray(p.images) ? p.images : [];
   const attach = sent.map(x => crypto.createHash('sha1').update(String(x?.data)).digest('hex'));
   const onlyImages = images ? !files?.length : sent.every(x => IMG[x?.type]);
-  const text = str(p.text)?.trim() || (onlyImages ? 'Look at the attached image.' : 'Look at the attached files.');
+  const text = lib.unwrapLinks(str(p.text)?.trim()) || (onlyImages ? 'Look at the attached image.' : 'Look at the attached files.'); // the thread and the agent get the real link
   if (check) { // the newest queued or running message, else the last one sent
     const live = t.queue.at(-1) ?? (running.has(t.id) ? t.turns.findLast(x => x.role === 'user') : null);
     if (lib.isDuplicate(live ? { ...live, live: true } : t.turns.findLast(x => x.role === 'user'), { text, attach, again: p.again })) throw new HttpError(409, 'You just sent this. Send it again?');
@@ -1416,7 +1416,7 @@ async function local(req, res, parts) {
   if (a === 'threads' && !b && m === 'GET') return json(res, 200, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
   if (a === 'threads' && !b && m === 'POST') {
     const p = await body(req, 60_000_000);
-    const text = str(p.text);
+    const text = lib.unwrapLinks(str(p.text)); // so the title shows the real link too
     let project = null;
     if (p.project) {
       project = projects().find(x => x.name === p.project);

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -522,4 +522,34 @@ test('WSL note: Windows folders and unmounted drives on WSL, nothing elsewhere',
   assert.match(short, /Get-Volume/);
   const noPath = await wslNoteFrom({ ...io(true, async () => '/mnt/c/Users/Ann'), powershell: () => '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' });
   assert.match(noPath, /`\/mnt\/c\/Windows\/System32\/WindowsPowerShell\/v1\.0\/powershell\.exe -NoProfile -Command "Get-Volume"`/, 'full path when not on PATH');
+});
+
+test('LinkedIn safety links become the real link; everything else is left exactly as it was', () => {
+  // real links the owner pasted into Recruiting threads
+  const stripe = 'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fstripe.com%2Fcareers%2Flisting%2Fsoftware-engineer-intern-summer%2F8128745%3Fgh_src%3D73vnei&urlhash=MdTu&mt=L96wTvF79UntZunRfgWF8frp4Fp9rOXSbWPGYUPpE3r8nEtxa2X8oa_EPOpEjTmxOEGgOgufwqFvF_vQtBHUTtZGExZSdx0jm_jqKj9MHiqiaQIlPt1YHrkYLlE5X_ntNJRRmQFoXTjQVmHDDMZSBZRnjPdpO1xhXMCwASsQcIM&isSdui=true&lipi=urn%3Ali%3Apage%3Ad_flagship3_nlsearch_srp_jobs%3BZhVTmI4SS6SKiD1vgzdXUA%3D%3D';
+  const paypal = 'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fpaypal.eightfold.ai%2Fcareers%2Fjob%2F274922982814%3Fhl%3Den-US%26domain%3Dpaypal.com%26Codes%3DW-LINKEDIN&urlhash=yYDf&mt=jxFg9MKCKFDrrrLg05Cco72PaI6a8jhhp6VN6ldoAn3RIqT0_PQA7RXrpubqEmH0pmitkMooz2EsX5eqw9k26ujtiuIp74z2IAOtHuemdCQCR5kTARN_3-_0-oavk6f_xQtvseobs9DMSpXH94IjoaAgXEK-54RNYky-BTjvznQ&isSdui=true&lipi=urn%3Ali%3Apage%3Ad_flagship3_nlsearch_srp_jobs%3BU3LjkujSTJC3y5jqWYS%2F8w%3D%3D';
+  const microsoft = 'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fapply.careers.microsoft.com%2Fcareers%2Fjob%2F1970393556922922%3Futm_source%3Dlinkedin%26domain%3Dmicrosoft.com%26source%3Dlinkedin&urlhash=R4Zp&mt=Om9xgHOb8z19JaYWI01hd9AilfDY1UULTc604UAnZRhz9Ny7IBqInY70WY4zzfNz-UtGdx-CPOu66qdaWodiRtpdpeWtnrkwBPqq-to5SqCfRi4o3XCgVNrnqaK3Px6oCmFuYRu_tK8dCcfmtNRTfN7DKRNDox2ZV3HlmoC7vyc&isSdui=true&lipi=urn%3Ali%3Apage%3Ad_flagship3_nlsearch_srp_jobs%3BAglZy0uGSjSOdWRa3kWVWA%3D%3D';
+  const meta = 'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fjsv3.recruitics.com%2Fredirect%3Frx_cid%3D3239%26rx_jobId%3Da1KiE0000001EgrUAE_1002%26rx_url%3Dhttps%253A%252F%252Fwww.metacareers.com%252Fjobs%252F1952991802037374%252F&urlhash=6iGj&mt=PnT3&isSdui=true';
+  const stripeJob = 'https://stripe.com/careers/listing/software-engineer-intern-summer/8128745?gh_src=73vnei';
+  assert.equal(unwrapLinks(`Add this to the tracker: ${stripe}.`), `Add this to the tracker: ${stripeJob}.`, 'end of a sentence: the full stop stays');
+  assert.equal(unwrapLinks(`${paypal}\n\nand ${microsoft}`),
+    'https://paypal.eightfold.ai/careers/job/274922982814?hl=en-US&domain=paypal.com&Codes=W-LINKEDIN\n\nand https://apply.careers.microsoft.com/careers/job/1970393556922922?utm_source=linkedin&domain=microsoft.com&source=linkedin');
+  assert.equal(unwrapLinks(meta), 'https://jsv3.recruitics.com/redirect?rx_cid=3239&rx_jobId=a1KiE0000001EgrUAE_1002&rx_url=https%3A%2F%2Fwww.metacareers.com%2Fjobs%2F1952991802037374%2F', "the inner link's own encoding is kept");
+  const twice = stripe.replace(/url=([^&]+)/, (_, v) => `url=${encodeURIComponent(v)}`);
+  assert.match(twice, /url=https%253A%252F%252Fstripe/);
+  assert.equal(unwrapLinks(`(${twice})`), `(${stripeJob})`, 'encoded twice, in brackets');
+  assert.equal(unwrapLinks(stripe.replace('www.', '')), stripeJob, 'linkedin.com without www');
+  // left alone: no links, other links, wrappers that don't hold an http(s) link, look-alike hosts
+  const keep = [
+    'Have I applied to this job already?  Two spaces,\ttabs and\nnew lines stay.',
+    '',
+    'https://www.linkedin.com/jobs/view/4012345678/ and https://stripe.com/jobs.',
+    'https://www.linkedin.com/safety/go/?url=javascript%3Aalert(1)&urlhash=x',
+    'https://www.linkedin.com/safety/go/?urlhash=x',
+    'https://www.linkedin.com/safety/go/?url=%E0%A4%A',
+    'https://linkedin.com.evil.example/safety/go/?url=https%3A%2F%2Fstripe.com',
+    'https://evil.example/www.linkedin.com/safety/go/?url=https%3A%2F%2Fstripe.com',
+  ];
+  for (const s of keep) assert.equal(unwrapLinks(s), s);
+  assert.equal(unwrapLinks(undefined), '');
 });

@@ -464,3 +464,19 @@ export function isDuplicate(prev, msg, now = Date.now()) {
   if (!prev.live && !(now - prev.at < DUP_MS)) return false;
   return String(prev.text ?? '').trim() === String(msg.text ?? '').trim() && (prev.attach ?? []).join() === (msg.attach ?? []).join();
 }
+
+// LinkedIn's "leaving LinkedIn" wrapper (linkedin.com/safety/go/?url=<real link>&urlhash=…&mt=…) swapped for the real
+// link, so the thread and the agent see the job page itself. Anything that doesn't decode to an http(s) URL stays as it was.
+const SENTENCE_END = /[.,;:!?)\]]+$/; // punctuation after a pasted link belongs to the sentence
+export function unwrapLinks(text) {
+  return String(text ?? '').replace(/https?:\/\/[^\s<>"']+/gi, m => {
+    const tail = m.match(SENTENCE_END)?.[0] ?? '';
+    const link = m.slice(0, m.length - tail.length);
+    let u;
+    try { u = new URL(link); } catch { return m; }
+    if (!['linkedin.com', 'www.linkedin.com'].includes(u.hostname) || !u.pathname.startsWith('/safety/go')) return m;
+    let real = u.searchParams.get('url') ?? '';
+    if (!/^https?:\/\//i.test(real)) try { real = decodeURIComponent(real); } catch {} // some arrive encoded twice: decode at most twice in all
+    return /^https?:\/\/\S+$/i.test(real) ? real + tail : m;
+  });
+}
