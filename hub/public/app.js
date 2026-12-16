@@ -156,7 +156,8 @@ function bar({ back, mid, end = [], always = false }) {
     h('div', {}, logoButton(), back ? h('a', { class: 'navbtn', href: back.href, 'aria-label': `Back to ${back.label}` }, icon('back'), h('span', { class: 'lbl' }, back.label)) : null),
     h('div', { class: 'mid' }, mid ?? ''),
     h('div', { class: 'end' }, end));
-  const onScroll = () => b.classList.toggle('scrolled', scrollY > 24);
+  const onScroll = () => { b.classList.toggle('scrolled', scrollY > 24); stripColor(scrollY > 24); };
+  stripColor(false);
   addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
   const ro = new ResizeObserver(() => {
     b.parentElement?.style.setProperty('--bar-h', `${b.offsetHeight}px`);
@@ -164,6 +165,12 @@ function bar({ back, mid, end = [], always = false }) {
   });
   ro.observe(b); onCleanup(() => ro.disconnect());
   return b;
+}
+// desktop app with the title bar hidden: the OS buttons sit on a strip Chrome paints in theme-color (it can't be removed).
+// Aero's top bar goes from clear sky to pale glass on scroll, so the strip follows it; the other themes' bar never changes colour.
+const wco = matchMedia('(display-mode: window-controls-overlay)');
+function stripColor(scrolled) {
+  if (wco.matches && document.documentElement.dataset.theme === 'aero') document.querySelector('meta[name="theme-color"]').content = scrolled ? '#cbebfd' : '#4aaef5';
 }
 const navIcon = (name, label, onclick, attrs = {}) => h('button', { class: 'navbtn', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
 
