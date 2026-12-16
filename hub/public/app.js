@@ -91,7 +91,17 @@ const commandsCache = {}; // device -> promise of its command menu
 const selfId = () => devicesCache?.find(d => d.self)?.id;
 const machineStatus = new EventTarget();
 let statusRevision = 0;
-function watchMachine(id) {
+// one status stream per machine, shared by the open screen and the desktop sidebar; it closes when neither uses it
+const streams = new Map(); // machine -> { users, revive, close }
+function watchMachine(id, keep = false) {
+  let s = streams.get(id);
+  if (!s) streams.set(id, s = openStream(id));
+  s.users++;
+  const release = () => { if (--s.users === 0) { s.close(); streams.delete(id); } };
+  if (!keep) onCleanup(release);
+  return release;
+}
+function openStream(id) {
   let stream, closed = false;
   const connect = () => {
     stream?.close();
@@ -117,8 +127,9 @@ function watchMachine(id) {
   const resume = () => { if (document.visibilityState === 'visible') connect(); };
   addEventListener('visibilitychange', resume);
   addEventListener('online', resume);
-  onCleanup(() => { closed = true; stream?.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); });
   connect();
+  return { users: 0, revive: () => { if (stream.readyState === EventSource.CLOSED) connect(); },
+    close: () => { closed = true; stream.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
 }
 function onMachineStatus(id, refresh) {
   const listener = e => { if (!id || e.detail.id === id) refresh(); };
@@ -1676,7 +1687,7 @@ function allAccounts(hubs) {
   return { now: Math.max(...infos.map(i => i.now ?? 0)) || Date.now(), providers, accounts, live: [...live] };
 }
 let sideAll = null; // every machine's threads, for the sidebar
-// the sidebar repaints every few seconds; the search box stays put between repaints so typing and focus survive
+// the sidebar repaints on every status change; the search box stays put between repaints so typing and focus survive
 const sideTop = h('div', { class: 'side-top' }), sideList = h('div', { class: 'side-threads' });
 const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search threads', 'aria-label': 'Search threads', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
   oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
@@ -1687,7 +1698,7 @@ const renaming = () => !!document.activeElement?.matches?.('.ren-field');
 async function paintSide(fetch = true) {
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
-  if (!wide.matches) return;
+  if (!wide.matches) return syncSideStreams();
   if (renaming()) return;
   const revision = statusRevision;
   try {
@@ -1695,8 +1706,13 @@ async function paintSide(fetch = true) {
       const ds = await api('devices');
       if (revision !== statusRevision) return;
       devicesCache = ds; for (const d of devicesCache) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle();
+      syncSideStreams();
     }
-    if (fetch || !sideAll) sideAll = await api('all/threads').catch(() => sideAll ?? []);
+    if (fetch || !sideAll) {
+      const all = await api('all/threads').catch(() => null);
+      if (all && (revision === statusRevision || !sideAll)) sideAll = all; // a stream that spoke meanwhile is newer
+      sideAll ??= [];
+    }
     if (renaming()) return;
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
     const row = (t, inFolder) => {
@@ -1722,8 +1738,17 @@ async function paintSide(fetch = true) {
     refreshElapsed();
   } catch (e) { if (revision === statusRevision) sideList.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
+// on desktop the sidebar keeps every online machine's status stream open and repaints from it the moment a thread changes;
+// a slow poll still catches machines coming and going, and reopens a stream that dropped
+const sideStreams = new Map(); // machine -> release
+function syncSideStreams() {
+  const on = new Set(wide.matches ? (devicesCache ?? []).filter(d => d.hub).map(d => d.id) : []);
+  for (const [id, release] of sideStreams) if (!on.has(id)) { release(); sideStreams.delete(id); }
+  for (const id of on) if (sideStreams.has(id)) streams.get(id).revive(); else sideStreams.set(id, watchMachine(id, true));
+}
+addEventListener('focusout', e => e.target.matches?.('.ren-field') && setTimeout(() => paintSide(false))); // catch up on what a rename held back
 wide.addEventListener('change', () => paintSide());
-setInterval(() => document.visibilityState === 'visible' && wide.matches && paintSide(), 5000);
+setInterval(() => document.visibilityState === 'visible' && wide.matches && paintSide(), 45_000);
 // desktop keyboards: Enter sends, Shift+Enter is a new line (on a phone, Return stays a new line)
 const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
