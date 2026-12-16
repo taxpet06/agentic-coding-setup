@@ -29,6 +29,10 @@
   --accent: #f2f2f3;        /* primary actions, focus, selection */
   --on-accent: #0b0b0c;
   --link: #79b5ff;
+  --logo-tile: #111113;     /* the Hub mark (index.html #i-hub), painted per theme */
+  --logo-ring: rgba(255, 255, 255, 0.12);
+  --logo-arms: #f2f2f3;
+  --logo-core: #4c9dff;
 
   --r-row: 12px;
   --r-ctl: 9px;
@@ -65,6 +69,10 @@
   --accent: #121214;
   --on-accent: #ffffff;
   --link: #0066dd;
+  --logo-tile: #ffffff;
+  --logo-ring: rgba(0, 0, 0, 0.1);
+  --logo-arms: #121214;
+  --logo-core: #0a6cff;
 }
 
 * { box-sizing: border-box; }
@@ -957,6 +965,48 @@ button.row-main:disabled { cursor: default; }
 .row[role="radio"] .tick { color: var(--text); }
 .row[aria-checked="false"] .tick { visibility: hidden; }
 
+/* ---------- sections: the Hub logo opens them as bubbles around it (app.js orbit) ---------- */
+.logo-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; flex: none; }
+.logo-btn .hub-logo { width: 30px; height: 30px; transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+@media (hover: hover) { .logo-btn:hover .hub-logo { transform: scale(1.1) rotate(-6deg); } }
+.logo-btn:active .hub-logo { transform: scale(0.9); }
+body.orbiting .logo-btn .hub-logo { visibility: hidden; } /* it's the one flying to the middle */
+.bar > :first-child { display: flex; align-items: center; }
+body.wide .bar .logo-btn { display: none; } /* desktop: it lives in the sidebar */
+body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevron leave the title its room */
+.brand .logo-btn { margin: -8px -6px -8px -8px; }
+
+.orbit { position: fixed; inset: 0; z-index: 20; }
+.orbit-veil { position: absolute; inset: 0; background: rgba(3, 6, 14, 0.64); -webkit-backdrop-filter: blur(6px) saturate(0.8); backdrop-filter: blur(6px) saturate(0.8);
+  opacity: 0; transition: opacity 340ms var(--ease); }
+.orbit.on .orbit-veil { opacity: 1; }
+.orbit-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.orbit-links path { fill: none; stroke: var(--orbit-link, rgba(255, 255, 255, 0.26)); stroke-width: 1.5; stroke-linecap: round; }
+.orbit-links path.flow { stroke: var(--orbit-flow, var(--live)); stroke-width: 3; stroke-dasharray: 0.1 24; animation: orbit-flow 1.3s linear infinite; } /* light running outward */
+@keyframes orbit-flow { to { stroke-dashoffset: -24.1; } }
+.orbit-core, .orbit-ring { position: fixed; left: 0; top: 0; width: 88px; height: 88px; will-change: transform; }
+.orbit-core { padding: 0; border: 0; border-radius: 24px; background: none; filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.45)); }
+.orbit-core .hub-logo { display: block; width: 100%; height: 100%; }
+.orbit-ring { pointer-events: none; }
+.orbit-ring::before, .orbit-ring::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--orbit-ring, color-mix(in srgb, var(--live) 70%, #fff));
+  opacity: 0; animation: orbit-ripple 2.8s var(--ease) infinite; }
+.orbit-ring::after { animation-delay: 1.4s; }
+@keyframes orbit-ripple { from { transform: scale(0.9); opacity: 0.6; } to { transform: scale(3.3); opacity: 0; } }
+.orbit-node { --node: 64px; position: fixed; left: 0; top: 0; width: var(--node); height: var(--node); color: var(--text); text-decoration: none; opacity: 0; will-change: transform, opacity; }
+.orbit-node .bub { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--seam-strong), 0 10px 24px -6px rgba(0, 0, 0, 0.6); transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 200ms var(--ease); }
+.orbit-node .bub svg.i { width: 26px; height: 26px; }
+.orbit-node .lbl { position: absolute; top: calc(100% + 7px); left: 50%; translate: -50% 0; white-space: nowrap; font-size: 13px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75); }
+@media (hover: hover) { .orbit-node:hover .bub { transform: scale(1.15); } }
+.orbit-node:active .bub { transform: scale(0.92); }
+.orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent), 0 10px 24px -6px rgba(0, 0, 0, 0.6); }
+.orbit-node:focus-visible { outline: none; }
+.orbit-node:focus-visible .bub { outline: 2px solid #fff; outline-offset: 4px; }
+.orbit-node.pop .bub { animation: orbit-pop 340ms var(--ease) forwards; } /* the picked one bursts */
+@keyframes orbit-pop { 45% { transform: scale(1.35); opacity: 1; } to { transform: scale(1.8); opacity: 0; } }
+@media (min-width: 1000px) { .orbit-node { --node: 76px; } .orbit-node .bub svg.i { width: 30px; height: 30px; } .orbit-node .lbl { font-size: 14px; } }
+@media (prefers-reduced-motion: reduce) { .orbit-links path.flow, .orbit-ring { display: none; } }
+
 /* ================= Aero theme (Settings, per device) =================
    Frutiger Aero: a bright sky with a green hill and soap bubbles behind everything, frosted glass for every surface,
    glossy gel buttons whose highlight breaks at the middle, navy text. Same layout and tokens; the surfaces change. */
@@ -986,6 +1036,14 @@ button.row-main:disabled { cursor: default; }
   --accent: #0b63c9;
   --on-accent: #ffffff;
   --link: #0b5fc4;
+  --logo-tile: url(#hub-gel);
+  --logo-ring: rgba(255, 255, 255, 0.85);
+  --logo-arms: #ffffff;
+  --logo-core: url(#hub-orb);
+  --logo-gloss: url(#hub-gloss);
+  --orbit-link: rgba(255, 255, 255, 0.55);
+  --orbit-flow: #c4f4ff;
+  --orbit-ring: rgba(255, 255, 255, 0.85);
   --r-row: 18px;
   --r-ctl: 12px;
   --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, system-ui, sans-serif;
@@ -1085,3 +1143,13 @@ button.row-main:disabled { cursor: default; }
   body.wide #side { padding-top: calc(var(--top) + 8px); }
   html::after { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); z-index: 50; app-region: drag; -webkit-app-region: drag; }
 }
+
+/* Aero sections: soap bubbles with an oil-film shimmer over a deep-blue veil */
+:root[data-theme="aero"] .orbit-veil { background: radial-gradient(circle at 50% 50%, rgba(14, 70, 140, 0.4), rgba(3, 22, 52, 0.76)); }
+:root[data-theme="aero"] .orbit-node .bub { color: #fff;
+  background: radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.95) 0 7%, rgba(255, 255, 255, 0.2) 24%, rgba(150, 220, 255, 0.12) 60%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 100%),
+    conic-gradient(from 200deg, rgba(255, 130, 210, 0.22), rgba(120, 200, 255, 0.22), rgba(140, 255, 170, 0.22), rgba(255, 230, 120, 0.22), rgba(255, 130, 210, 0.22));
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75), inset 0 -8px 16px rgba(120, 230, 255, 0.35), 0 12px 26px -8px rgba(0, 20, 60, 0.7);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+:root[data-theme="aero"] .orbit-node .bub svg.i { filter: drop-shadow(0 1px 2px rgba(0, 40, 100, 0.7)); }
+:root[data-theme="aero"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px #fff, 0 0 0 6px rgba(190, 240, 255, 0.3), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }

@@ -38,7 +38,7 @@ const MODES = { auto: 'Auto mode', manual: 'Ask me', acceptEdits: 'Accept edits'
 
 // ---------- tiny DOM kit (text always goes in as text nodes; only prose() output is HTML, and it's sanitized) ----------
 function h(tag, attrs, ...kids) {
-  const el = document.createElementNS(tag === 'svg' || tag === 'use' ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml', tag);
+  const el = document.createElementNS(tag === 'svg' || tag === 'use' || tag === 'path' ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml', tag);
   for (const [k, v] of Object.entries(attrs ?? {})) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
@@ -153,7 +153,7 @@ function toast(text) {
 }
 function bar({ back, mid, end = [], always = false }) {
   const b = h('header', { class: `bar${always ? ' always' : ''}` },
-    h('div', {}, back ? h('a', { class: 'navbtn', href: back.href, 'aria-label': `Back to ${back.label}` }, icon('back'), h('span', { class: 'lbl' }, back.label)) : null),
+    h('div', {}, logoButton(), back ? h('a', { class: 'navbtn', href: back.href, 'aria-label': `Back to ${back.label}` }, icon('back'), h('span', { class: 'lbl' }, back.label)) : null),
     h('div', { class: 'mid' }, mid ?? ''),
     h('div', { class: 'end' }, end));
   const onScroll = () => b.classList.toggle('scrolled', scrollY > 24);
@@ -1832,10 +1832,9 @@ async function paintSide(fetch = true) {
         renameButton(t, t.device, title));
     };
     sideTop.replaceChildren(
-      h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Hub'),
+      h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
-      board ? meters(board) : null,
-      h('nav', { class: 'side-nav', 'aria-label': 'Sections' }, NAV.map(([k, label, ic]) => h('a', { class: `side-link${navAt === k ? ' on' : ''}`, href: navHref(k, home), 'aria-current': navAt === k ? 'page' : null }, icon(ic, 'sm'), label))));
+      board ? meters(board) : null);
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
@@ -1877,9 +1876,8 @@ function settings() {
     h('p', { class: 'subtitle' }, 'Saved on this device only.'), h('h2', { class: 'section' }, 'Theme'), group));
 }
 
-// ---------- navigation: every section one tap away (tab bar on a phone, the sidebar on desktop) ----------
+// ---------- navigation: the Hub logo (top bar on a phone, sidebar on desktop) opens every section as bubbles around it ----------
 const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder'], ['settings', 'Settings', 'tune']];
-const tabsEl = document.getElementById('tabs');
 let navAt = 'machines';
 // the machine the sections point at: the one open, else the last one visited, else this one
 const navDev = () => at.dev ?? (() => { try { return localStorage.getItem('hub.dev'); } catch { return null; } })() ?? selfId();
@@ -1891,10 +1889,102 @@ function devTab(id, params) {
   if (['threads', 'projects', 'accounts'].includes(t)) { try { sessionStorage.setItem(`hub.tab.${id}`, t); } catch {} return t; }
   try { return sessionStorage.getItem(`hub.tab.${id}`) ?? 'threads'; } catch { return 'threads'; }
 }
-function paintNav(active = navAt) {
-  navAt = active;
-  const d = navDev();
-  tabsEl.replaceChildren(...NAV.map(([k, label, ic]) => h('a', { class: 'tab', href: navHref(k, d), 'aria-current': k === active ? 'page' : null }, icon(ic), h('span', {}, label))));
+function paintNav(active = navAt) { navAt = active; } // the bubbles read it when they open
+
+const hubLogo = () => { const s = h('svg', { class: 'hub-logo', viewBox: '0 0 256 256', 'aria-hidden': 'true' }); s.append(h('use', { href: '#i-hub' })); return s; };
+function logoButton() {
+  let wait = 0; // hover opens it on a mouse, after a beat so passing over the logo doesn't
+  return h('button', { class: 'logo-btn', type: 'button', title: 'Sections', 'aria-label': 'Sections', 'aria-haspopup': 'dialog', 'aria-expanded': 'false',
+    onclick: e => orbit(e.currentTarget),
+    onmouseenter: e => { const b = e.currentTarget; if (enterSends) wait = setTimeout(() => orbit(b), 220); },
+    onmouseleave: () => clearTimeout(wait) }, hubLogo());
+}
+
+// The logo flies to the middle, the sections spring out around it on swaying tendrils with light running along them,
+// drift, and lean toward the pointer. Springs (not keyframes) so opening, closing and reversing mid-way all stay smooth.
+let orbiting = false;
+function orbit(trigger) {
+  if (orbiting) return;
+  orbiting = true;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, d = navDev(), opened = performance.now();
+  // where the logo lives now: the screen under it can change while it's open (a node was picked)
+  const anchor = () => ([...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent && !b.closest('.orbit')) ?? trigger).getBoundingClientRect();
+  const links = h('svg', { class: 'orbit-links', 'aria-hidden': 'true' });
+  const core = h('button', { class: 'orbit-core', type: 'button', 'aria-label': 'Close sections', onclick: () => close() }, hubLogo());
+  const ring = h('div', { class: 'orbit-ring', 'aria-hidden': 'true' });
+  const veil = h('div', { class: 'orbit-veil', onclick: () => performance.now() - opened > 400 && close() }); // the click that hover-opened it isn't a close
+  const nodes = NAV.map(([k, label, ic], i) => {
+    const a = h('a', { class: 'orbit-node', href: navHref(k, d), 'aria-current': k === navAt ? 'page' : null, onclick: () => { a.classList.add('pop'); close(false); } },
+      h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
+    const link = h('path'), flow = h('path', { class: 'flow' });
+    links.append(link, flow);
+    return { a, link, flow, i, p: 0, v: 0, ph: i * 2.1 + Math.random() };
+  });
+  const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key,
+    onpointermove: e => { mouse = e.pointerType === 'mouse' ? [e.clientX, e.clientY] : null; } }, veil, links, ring, ...nodes.map(n => n.a), core);
+  let target = 1, changed = opened, last = opened, mouse = null, refocus = true;
+  const q = { p: 0, v: 0 }; // the logo: 0 at its button, 1 in the middle
+  document.body.append(box);
+  document.body.classList.add('orbiting');
+  document.documentElement.style.overflow = 'hidden';
+  trigger.setAttribute('aria-expanded', 'true');
+  requestAnimationFrame(() => box.classList.add('on'));
+  (nodes.find(n => n.a.hasAttribute('aria-current')) ?? nodes[0]).a.focus({ preventScroll: true });
+
+  const spring = (s, to, dt) => { if (still) { s.p = to; s.v = 0; return; } s.v += (240 * (to - s.p) - 19 * s.v) * dt; s.p += s.v * dt; }; // underdamped: a little overshoot
+  const rest = (s, to) => Math.abs(s.p - to) < 0.003 && Math.abs(s.v) < 0.01;
+  function frame(now) {
+    const dt = Math.min(0.032, (now - last) / 1000); last = now;
+    const W = innerWidth, H = innerHeight, cx = W / 2, cy = H / 2, R = Math.max(118, Math.min(210, Math.min(W, H) * 0.34));
+    const from = anchor(), fx = from.left + from.width / 2, fy = from.top + from.height / 2;
+    spring(q, target, dt);
+    const k = Math.max(0, q.p), x0 = fx + (cx - fx) * k, y0 = fy + (cy - fy) * k;
+    const scale = (from.width * 0.68 + (88 - from.width * 0.68) * k) / 88 * (1 + (still ? 0 : 0.035 * Math.sin(now / 650)) * k);
+    core.style.transform = ring.style.transform = `translate(${x0}px, ${y0}px) translate(-50%, -50%) scale(${scale})`;
+    ring.style.opacity = k;
+    const sway = still ? 0 : 0.07 * Math.sin(now / 2600), wob = still ? 0 : 6;
+    let settled = rest(q, target);
+    for (const n of nodes) {
+      if (now - changed > (target ? n.i * 45 : (nodes.length - 1 - n.i) * 22)) spring(n, target, dt); // staggered out, reversed back in
+      const ang = -Math.PI / 2 + n.i * 2 * Math.PI / nodes.length + sway;
+      let nx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), ny = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
+      if (mouse && !still) { // lean toward the pointer
+        const dx = mouse[0] - nx, dy = mouse[1] - ny, dist = Math.hypot(dx, dy);
+        if (dist > 1 && dist < 150) { const pull = (1 - dist / 150) * 14 / dist; nx += dx * pull; ny += dy * pull; }
+      }
+      const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
+      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) scale(${Math.max(0, 0.25 + 0.75 * n.p)})`;
+      n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
+      const bend = (still ? 0 : 16 * Math.sin(now / 1300 + n.ph)) * Math.min(1, Math.max(0, n.p));
+      const path = `M${x0} ${y0}Q${(x0 + px) / 2 - (py - y0) / len * bend} ${(y0 + py) / 2 + (px - x0) / len * bend} ${px} ${py}`;
+      n.link.setAttribute('d', path); n.flow.setAttribute('d', path);
+      n.link.style.opacity = n.flow.style.opacity = Math.min(1, Math.max(0, n.p));
+      settled &&= rest(n, target);
+    }
+    if (!target && settled) return finish();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function close(back = true) {
+    if (!target) return;
+    target = 0; changed = performance.now(); refocus = back;
+    box.classList.remove('on');
+  }
+  function finish() {
+    box.remove();
+    document.body.classList.remove('orbiting');
+    document.documentElement.style.overflow = '';
+    trigger.setAttribute('aria-expanded', 'false');
+    orbiting = false;
+    if (refocus) [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent)?.focus({ preventScroll: true });
+  }
+  function key(e) {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    if (e.key !== 'Tab') return;
+    const f = [...nodes.map(n => n.a), core], i = f.indexOf(document.activeElement); // keep focus inside
+    if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+  }
 }
 
 // ---------- iOS Home Screen: the viewport that stays short after the keyboard closes ----------
@@ -1973,7 +2063,8 @@ function route() {
   if (parts[0] === 'settings') return settings();
   return home();
 }
-// screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps
-addEventListener('hashchange', () => document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(route) : route());
+// screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps;
+// not from the section bubbles: they animate the change themselves, and a snapshot would freeze a ghost of them
+addEventListener('hashchange', () => document.startViewTransition && !orbiting && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(route) : route());
 if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
