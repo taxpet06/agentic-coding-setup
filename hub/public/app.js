@@ -1821,17 +1821,26 @@ if (/iPhone/.test(navigator.userAgent) && standalone) {
 }
 
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing) ----------
-let codeSeen = null;
+let codeSeen = null, updateWait = false, updateHidden = false;
 const typingNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]');
+// new hub code on disk restarts the hub only once no turn runs there; say so, or it looks like the update never came
+const updateNote = h('div', { class: 'note-card update-note', role: 'status', hidden: true }, icon('refresh', 'sm'), h('span', { class: 'hint' }),
+  h('button', { type: 'button', class: 'qb', 'aria-label': 'Dismiss', onclick: () => { updateHidden = updateNote.hidden = true; } }, icon('x', 'sm')));
+document.body.append(updateNote);
 async function checkCode() {
   try {
-    const { code } = await api('version');
-    if (codeSeen && code !== codeSeen && !typingNow()) return location.reload(); // drafts are already saved
+    const { code, pending, waitingOn } = await api('version');
+    const restarted = updateWait && !pending;
+    if (((codeSeen && code !== codeSeen) || restarted) && !typingNow()) return location.reload(); // drafts are already saved
     codeSeen ??= code;
+    updateWait = !!pending || restarted; // typing through the restart: reload on a later check
+    updateNote.hidden = updateHidden || !pending || !(waitingOn > 0);
+    updateNote.children[1].textContent = `Hub update ready. It starts when the running turn finishes (${waitingOn} running).`;
   } catch { /* an older hub, or offline: try again later */ }
 }
 checkCode();
 setInterval(() => document.visibilityState === 'visible' && checkCode(), 20_000);
+setInterval(() => updateWait && document.visibilityState === 'visible' && checkCode(), 5_000); // follow the restart quickly
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkCode());
 
 // ---------- router ----------

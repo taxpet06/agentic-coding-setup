@@ -1388,7 +1388,7 @@ async function local(req, res, parts) {
     } catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
   if (a === 'commands' && m === 'GET') return json(res, 200, commands());
-  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion() });
+  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing }); // pending: self-update (end of file) is waiting to restart
   if (a === 'update' && m === 'POST') { // pull the hub repo now; asked on this machine (hub push), pass the word to the other hubs
     pullWanted = true;
     if (!fromPeer(req)) for (const d of await peerHubs()) getJSON(`http://${d.ip}:${PORT}/api/update`, 4000, { method: 'POST' }).catch(() => {});
