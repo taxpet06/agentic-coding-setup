@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -441,4 +441,16 @@ test('night readiness: disk, accounts and the hub repo turn into ok, warn or fai
   assert.deepEqual(dirty, { ok: 'warn', detail: '2 uncommitted changes, which can block the update pull' });
   assert.match(repoCheck('## night/x\n').detail, /^The branch night\/x doesn’t track a remote branch/);
   assert.match(repoCheck('## main...origin/main [gone]\n').detail, /remote branch that is gone/);
+});
+
+test('standing notes ride along with every turn, for both families', () => {
+  const line = 'Standing instructions from the user for this conversation: hints only';
+  for (const empty of [null, undefined, '', '   ']) {
+    assert.equal(withNotes('BASE', empty, 'claude'), 'BASE', 'empty notes add nothing');
+    assert.equal(withNotes('BASE', empty, 'codex'), 'BASE');
+  }
+  assert.equal(withNotes('BASE', ' hints only ', 'claude'), `BASE\n\n${line}`, 'Claude: appended to the system prompt');
+  assert.equal(withNotes('BASE', 'hints only', 'codex'), `[${line}]\nBASE`, 'Codex: prepended to the prompt');
+  const long = withNotes('', 'x'.repeat(NOTES_MAX + 500), 'claude');
+  assert.equal(long.split(': ')[1].length, NOTES_MAX, 'length is capped');
 });

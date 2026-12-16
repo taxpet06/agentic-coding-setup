@@ -830,7 +830,10 @@ function settingSelects(t, id) {
   // Codex accounts get Codex's own models (from that machine's ~/.codex); fillCodexModels refreshes them once /info arrives
   const codexModel = h('select', { 'aria-label': 'Codex model' });
   fillCodexModels(codexModel, id, t?.codexModel ?? '');
-  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing };
+  // standing instructions that ride along with every turn of the thread (server caps them at 2000)
+  const notes = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'e.g. hints only, no full solutions; talk like a person', 'aria-label': 'Notes for the agent' });
+  notes.value = t?.notes ?? '';
+  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes };
 }
 function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
   if (value) sel.dataset.want = value;
@@ -841,15 +844,16 @@ function settingsLine(prov, set) {
   const sum = h('span', { class: 'sum' });
   const claudeModel = field('Model', set.model), codexModel = field('Model', set.codexModel);
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2')));
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), field('Notes for the agent', set.notes, 'span2')));
   const paint = () => {
     const cx = isCodex(prov.value); // a Codex account runs Codex's models; Auto and Claude accounts run Claude's
     claudeModel.hidden = cx; codexModel.hidden = !cx;
     const model = cx ? (set.codexModel.selectedOptions[0]?.value ? set.codexModel.selectedOptions[0].textContent : 'Default model') : MODELS[set.model.value] ?? 'Default model';
-    sum.textContent = [prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
+    sum.textContent = [set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
       MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · ');
   };
   for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
+  set.notes.addEventListener('input', paint);
   paint();
   return { opts, paint };
 }
@@ -981,7 +985,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     send.disabled = true;
     try {
       const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
+        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -1206,7 +1210,7 @@ function thread(id, tid) {
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } });
+  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
@@ -1242,7 +1246,7 @@ function thread(id, tid) {
   }
   function endEdit() { mic.cancel(); editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
@@ -1255,7 +1259,7 @@ function thread(id, tid) {
     busy = true; send.disabled = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, codexModel: set.codexModel.value, images: att.take() } });
+      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, images: att.take() } });
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
     } catch (err) { toast(err.message); }
     busy = false; send.disabled = false; paintSend();
@@ -1469,7 +1473,7 @@ function thread(id, tid) {
     where.textContent = whereText();
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
     primed = true;
-    if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
   }
 

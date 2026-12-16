@@ -13,7 +13,15 @@ export const MODES = ['auto', 'manual', 'acceptEdits', 'plan', 'bypassPermission
 // skill routing: 'auto' runs every request through stack-router; 'manual' uses a skill only when the user invokes it (/name)
 export const ROUTING = ['auto', 'manual'];
 // Codex has no permission modes; the sandbox is the nearest thing
-export const codexSandbox = mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
+// a thread's standing notes: Claude gets them in the system prompt (text = its --append-system-prompt), Codex at the top of the prompt
+export const NOTES_MAX = 2000;
+export function withNotes(text, notes, family) {
+  const n = String(notes ?? '').trim().slice(0, NOTES_MAX);
+  if (!n) return text;
+  const line = `Standing instructions from the user for this conversation: ${n}`;
+  return family === 'codex' ? `[${line}]\n${text}` : `${text}\n\n${line}`;
+}
+export const codexSandbox =mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
 const NEAR = 0.9; // 5-hour window utilization where an account starts yielding to one with more room
 
 // accounts: { personal: { limitedUntil, utilization }, ... }  (ms epoch, 0..1). `installed` is the machine's accounts
