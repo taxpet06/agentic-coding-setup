@@ -412,6 +412,16 @@ export function repoCheck(text) {
   return { ok, detail: parts.map(([, d]) => d).join('; ') };
 }
 
+// `hub doctor`: [{ label, ok: true | 'warn' | false, detail, fix }] → one line per check (the fix only when it isn't OK)
+// and exit code 1 when anything FAILs
+export function doctorReport(results) {
+  const tag = ok => (ok === true ? 'OK' : ok === 'warn' ? 'WARN' : 'FAIL');
+  const lines = results.map(r => `${tag(r.ok).padEnd(4)}  ${r.label}: ${r.detail}${r.ok !== true && r.fix ? `  Fix: ${r.fix}` : ''}`);
+  const n = t => results.filter(r => tag(r.ok) === t).length;
+  lines.push(`\n${n('OK')} OK, ${n('WARN')} WARN, ${n('FAIL')} FAIL`);
+  return { text: lines.join('\n'), code: n('FAIL') ? 1 : 0 };
+}
+
 // How long a device scan waits for a peer's /api/info. A phone that has never answered as a hub drops the probe
 // silently, so it would hold every fresh scan for the full wait: give it a short one. Phones are not skipped
 // outright, in case one runs a hub; desktops keep the full wait so a hub on a slow relayed link is still found.

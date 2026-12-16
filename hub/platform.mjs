@@ -17,9 +17,9 @@ export function widenPath() {
 }
 
 // first match on PATH; on Windows only real executables (PATHEXT), never a bash script called `hub` or `claude`
-export function which(name) {
+export function which(name, PATH = process.env.PATH) {
   const exts = WIN ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean) : [''];
-  for (const d of (process.env.PATH ?? '').split(path.delimiter)) {
+  for (const d of (PATH ?? '').split(path.delimiter)) {
     if (!d) continue;
     for (const e of exts) {
       const f = path.join(d, name + e);

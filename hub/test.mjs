@@ -443,6 +443,18 @@ test('night readiness: disk, accounts and the hub repo turn into ok, warn or fai
   assert.match(repoCheck('## main...origin/main [gone]\n').detail, /remote branch that is gone/);
 });
 
+test('hub doctor: one line per check, the fix only when it is not OK, exit 1 only on a FAIL', async () => {
+  const { doctorReport } = await import('./lib.mjs');
+  const ok = { label: 'Node', ok: true, detail: 'v22.1.0', fix: 'install Node' };
+  const warn = { label: 'Hub owner', ok: 'warn', detail: 'no owner.json', fix: 'write it' };
+  const bad = { label: 'Hub app', ok: false, detail: 'nothing answers', fix: 'hub app' };
+  const r = doctorReport([ok, warn, bad]);
+  assert.deepEqual(r.text.split('\n'), ['OK    Node: v22.1.0', 'WARN  Hub owner: no owner.json  Fix: write it', 'FAIL  Hub app: nothing answers  Fix: hub app', '', '1 OK, 1 WARN, 1 FAIL']);
+  assert.equal(r.code, 1);
+  assert.equal(doctorReport([ok, warn]).code, 0, 'warnings alone still exit 0');
+  assert.equal(doctorReport([]).code, 0);
+});
+
 test('standing notes ride along with every turn, for both families', () => {
   const line = 'Standing instructions from the user for this conversation: hints only';
   for (const empty of [null, undefined, '', '   ']) {

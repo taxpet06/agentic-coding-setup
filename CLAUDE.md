@@ -3,7 +3,7 @@
 Public repo holding this user's Claude Code + Codex setup. If the user says "set everything up" (or similar):
 
 1. Read `README.md` and `mcp.md`.
-2. Run `./bootstrap.sh`, read its output, and fix anything it flagged (missing node/pipx, etc.), then re-run until clean.
+2. Run `./bootstrap.sh`, read its output, and fix anything it flagged (missing node/pipx, etc.), then re-run until clean. Then run `hub doctor` and fix each WARN/FAIL with the fix it prints.
 3. Walk the user through the manual logins it lists. Never ask them to paste tokens into files in this repo.
 4. Verify: `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills | head`, `ls ~/.codex`.
 

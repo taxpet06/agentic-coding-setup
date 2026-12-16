@@ -89,6 +89,7 @@ hub app [stop|logs]         # run the Hub app as a background service
 hub serve                   # Claude Code Remote Control, for the Claude iOS app
 hub pull | hub push <repo>  # manual sync, if you ever need it
 hub selftest                # sync guard tests and the app's logic tests
+hub doctor                  # read-only setup check: OK / WARN / FAIL per item, with the fix
 ```
 
 ## Safety
@@ -130,7 +131,8 @@ Running Hubs update themselves: a push to this repo reaches every machine within
 - **The phone can't connect**: check Tailscale is signed in, HTTPS certificates are on, and `hub app` is running (`hub app logs` shows why not).
 - **A push didn't happen**: the reason is shown at the next session start; check `HUB_PUSH_ONLY` and the secret guard.
 - **No PDF or screenshots in the night report**: run `agent-browser install --with-deps` on that machine.
-- **Check an install**: `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
+- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task), each with the command that fixes it. Paste its output when asking for help.
+- **Check an install**: `hub doctor`, `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
 
 ## Privacy and licenses
 

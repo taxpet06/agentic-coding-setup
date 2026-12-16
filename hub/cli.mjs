@@ -9,6 +9,7 @@
 //   hub push <repo>...   commit (auto-sync msg) + pull --rebase + push those repos
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
+//   hub doctor           check this machine's setup (read-only): one line per check, with its fix
 //   hub selftest         sanity-check push/secret guard against a throwaway repo, then the app's logic tests
 //   hub hook-start|hook-touch|hook-stop   Claude Code hooks (claude/settings.json)
 import fs from 'node:fs';
@@ -16,10 +17,12 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn } from 'node:child_process';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
+import { repoCheck, doctorReport } from './lib.mjs';
 
+const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
 const H = path.join(HOME, '.claude', 'hub');
-for (const d of ['graphs', 'touched']) fs.mkdirSync(path.join(H, d), { recursive: true });
+if (process.argv[2] !== 'doctor') for (const d of ['graphs', 'touched']) fs.mkdirSync(path.join(H, d), { recursive: true });
 const INDEX = path.join(H, 'projects.tsv');
 const HUB_DIR = process.env.HUB_DIR || path.resolve(import.meta.dirname, '..');
 const SELF = path.join(import.meta.dirname, 'cli.mjs');
@@ -304,6 +307,86 @@ async function selftest() {
   console.log('hub app logic tests ok\nselftest ok');
 }
 
+// ---------- hub doctor ----------
+// Read-only: each check returns { ok: true | 'warn' | false, detail, fix } (or a list of them); nothing is written.
+const res = (ok, detail, fix) => ({ ok, detail, fix });
+const bootstrap = `run ./bootstrap.sh in ${HUB_DIR}${WIN ? ' (Git Bash)' : ''}`;
+const DOCTOR = [
+  ['Node', () => { const [a, b] = process.versions.node.split('.').map(Number);
+    return res(a > 20 || (a === 20 && b >= 11), `v${process.versions.node}`, `install Node.js 22 LTS${WIN ? ' (winget install OpenJS.NodeJS.LTS)' : ''}, then ${bootstrap}`); }],
+  ['hub command', () => {
+    const f = which('hub', PATH0);
+    if (!f) return res(false, 'not found on PATH', `${bootstrap}, then open a new terminal (it installs ${path.join(HOME, '.local', 'bin', 'hub')})`);
+    // bootstrap's launcher has the repo path baked in; the repo's own bin/hub shim (maybe symlinked) finds it from where it is
+    const text = fs.readFileSync(f, 'utf8');
+    const repo = text.includes('HUB_DIR:-') ? path.dirname(path.dirname(fs.realpathSync(f))) : text.match(/"([^"]+?)[\\/]hub[\\/]cli\.mjs"/)?.[1];
+    if (!repo) return res(false, `${f} doesn't run a hub/cli.mjs`, bootstrap);
+    if (!fs.existsSync(path.join(repo, 'hub', 'cli.mjs'))) return res(false, `${f} runs ${path.join(repo, 'hub', 'cli.mjs')}, which doesn't exist`, bootstrap);
+    return path.relative(path.resolve(repo), HUB_DIR) ? res(false, `${f} runs the copy in ${repo}, not ${HUB_DIR}`, `${bootstrap} (or delete the old launcher ${f})`)
+      : res(true, `${f} → ${HUB_DIR}`);
+  }],
+  ['Claude hooks', () => {
+    const s = path.join(HOME, '.claude', 'settings.json');
+    let hooks; try { hooks = JSON.parse(fs.readFileSync(s, 'utf8')).hooks ?? {}; } catch (e) { return res(false, `can't read ${s} (${e.code ?? e.message})`, bootstrap); }
+    const cmds = Object.values(hooks).flat().flatMap(g => g.hooks ?? []).map(h => h.command).filter(c => c && !/^\s*\[ ! -f /.test(c)); // `[ ! -f x ] || x` is optional by design
+    // shortcut: absolute-path tokens only (quoted or bare); a hook that finds its file through PATH isn't checked
+    const files = cmds.flatMap(c => [...c.matchAll(/"([^"]*)"|'([^']*)'|([^\s"']+)/g)].map(m => m[1] ?? m[2] ?? m[3]))
+      .filter(t => /^(\/|~[\\/]|\$HOME[\\/]|[A-Za-z]:[\\/])/.test(t))
+      .map(t => t.replace(/^(~|\$HOME)(?=[\\/])/, HOME).replace(WIN ? /^\/([a-z])\//i : /^$/, '$1:/')); // Git Bash /c/Users → C:/Users
+    const missing = [...new Set(files.filter(f => !fs.existsSync(f)))];
+    return missing.length ? res(false, `${missing.length} hook file${missing.length > 1 ? 's' : ''} missing: ${missing.join(', ')}`, `${bootstrap} (it rewrites the hook paths for this machine)`)
+      : res(true, `${cmds.length} hook commands, every file they name exists`);
+  }],
+  ['Hub owner', () => fs.existsSync(path.join(H, 'owner.json')) || process.env.HUB_OWNER ? res(true, process.env.HUB_OWNER ? 'HUB_OWNER is set' : 'owner.json saved')
+    : res('warn', `no ${path.join(H, 'owner.json')}, so nobody can sign in to this hub from another device`, WIN
+      ? `'{ "login": "<your tailnet login>" }' | Set-Content -Encoding ascii "${path.join(H, 'owner.json')}"`
+      : `echo '{ "login": "<your tailnet login>" }' > ~/.claude/hub/owner.json  (or run hub app before tagging this machine tag:hub)`)],
+  ['Project index', () => { const n = fs.existsSync(INDEX) ? fs.readFileSync(INDEX, 'utf8').split('\n').filter(Boolean).length : 0;
+    return res(n > 0, n ? `${n} projects in ${INDEX}` : `${INDEX} is missing or empty`, 'hub scan'); }],
+  ['Accounts', () => {
+    const homes = fs.readdirSync(HOME, { withFileTypes: true }).filter(e => e.isDirectory() && /^\.(claude-[\w.-]+|codex(-[\w.-]+)?)$/.test(e.name)).map(e => e.name).sort();
+    if (!homes.length) return res(false, 'no ~/.claude-<name> or ~/.codex account folders', `${bootstrap}, then run claude-personal and /login`);
+    // existence only: the credential files are never opened
+    const logged = homes.map(d => [d, fs.existsSync(path.join(HOME, d, d.startsWith('.codex') ? 'auth.json' : '.credentials.json'))]);
+    const any = logged.some(([, x]) => x);
+    return logged.map(([d, x]) => ({ label: `Account ${d.slice(1)}`, ...res(x || (any ? 'warn' : false), x ? 'logged in' : 'logged out',
+      d.startsWith('.claude-') ? `run ${d.slice(1)}, then /login` : d === '.codex' ? 'codex login'
+        : WIN ? `$env:CODEX_HOME="${path.join(HOME, d)}"; codex login` : `CODEX_HOME=~/${d} codex login`) }));
+  }],
+  ['Tailscale', () => {
+    if (!which('tailscale')) return res(false, 'not installed', WIN ? 'winget install -e --id Tailscale.Tailscale' : `run ${path.join(HUB_DIR, 'bin', 'tailscale_up')}`);
+    let state; try { state = JSON.parse(run('tailscale', ['status', '--json'], { timeout: 10_000 }).out).BackendState; } catch {}
+    return res(state === 'Running', state ? `state ${state}` : "isn't answering", WIN ? 'sign in from the Tailscale tray icon' : `run ${path.join(HUB_DIR, 'bin', 'tailscale_up')}`);
+  }],
+  ['Hub app', async () => {
+    const url = `http://127.0.0.1:${PORT}/api/info`;
+    const ok = await fetch(url, { signal: AbortSignal.timeout(3000) }).then(r => r.ok, () => false);
+    return res(ok, ok ? `answers on ${url}` : `nothing answers on ${url}`, 'hub app   (hub app logs shows why it stopped)');
+  }],
+  ['Hub repo', () => {
+    const s = git(HUB_DIR, ['status', '--porcelain', '-b']); // no fetch: compares with what was last fetched
+    if (!s.ok) return res(false, s.err.split('\n')[0] || 'git status failed', `check that ${HUB_DIR} is a git clone`);
+    const r = repoCheck(s.out), g = `git -C "${HUB_DIR}"`;
+    if (r.ok === true && /behind/.test(r.detail)) r.ok = 'warn'; // the running hub pulls it, but this copy is old until then
+    return res(r.ok, r.detail, r.ok === false ? `${g} pull --rebase` : /uncommitted/.test(r.detail) ? `${g} status, then commit the changes or put them aside with ${g} stash -u`
+      : /behind/.test(r.detail) ? `${g} pull --ff-only` : /not pushed/.test(r.detail) ? `${g} push` : `${g} branch -u origin/main`);
+  }],
+  ['agent-browser', () => { const f = which('agent-browser');
+    return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
+  ...(WIN ? [['Logon task', () => run('schtasks', ['/Query', '/TN', TASK]).ok ? res(true, `${TASK} starts the hub at sign-in`)
+    : res('warn', `no ${TASK} task, so the hub stops when you sign out`, 'open PowerShell with "Run as administrator" and run hub app there once')]] : []),
+];
+async function doctor() {
+  const results = [];
+  for (const [label, check] of DOCTOR) {
+    let r; try { r = await check(); } catch (e) { r = res(false, `the check itself failed: ${e.message}`, 'report this'); }
+    for (const x of [r].flat()) results.push({ label, ...x });
+  }
+  const { text, code } = doctorReport(results);
+  console.log(text);
+  process.exit(code);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 switch (cmd) {
   case 'scan': scan(rest[0]); break;
@@ -355,7 +438,8 @@ switch (cmd) {
     break;
   }
   case 'selftest': await selftest(); break;
+  case 'doctor': await doctor(); break;
   default:
-    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 13).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 14).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(cmd ? 1 : 0);
 }
