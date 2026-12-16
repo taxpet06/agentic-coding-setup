@@ -1921,11 +1921,33 @@ function orbit(trigger) {
   const ring = h('div', { class: 'orbit-ring', 'aria-hidden': 'true' });
   const veil = h('div', { class: 'orbit-veil', onclick: () => performance.now() - opened > 400 && close() }); // the click that hover-opened it isn't a close
   const nodes = NAV.map(([k, label, ic], i) => {
-    const a = h('a', { class: 'orbit-node', href: navHref(k, d), 'aria-current': k === navAt ? 'page' : null, onclick: e => { e.preventDefault(); a.classList.add('pop'); go = a.getAttribute('href'); close(false); } },
-      h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
+    const a = h('a', { class: 'orbit-node', href: navHref(k, d), draggable: 'false', 'aria-current': k === navAt ? 'page' : null }, h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
     const link = h('path'), flow = h('path', { class: 'flow' });
     links.append(link, flow);
-    return { a, link, flow, i, p: 0, v: 0, ph: i * 2.1 + Math.random() };
+    // ox/oy: how far it's been dragged from its place, vx/vy: its speed; held: the pointer while it's being dragged
+    const n = { a, link, flow, i, p: 0, v: 0, ph: i * 2.1 + Math.random(), ox: 0, oy: 0, vx: 0, vy: 0, cx: 0, cy: 0, held: null, moved: false };
+    a.addEventListener('click', e => { e.preventDefault(); if (n.moved) return; a.classList.add('pop'); go = a.getAttribute('href'); close(false); }); // a drag isn't a tap
+    a.addEventListener('pointerdown', e => {
+      if (!target || e.button > 0) return;
+      a.setPointerCapture(e.pointerId);
+      n.held = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, gx: e.clientX - n.cx, gy: e.clientY - n.cy, t: e.timeStamp };
+      n.moved = false; n.vx = n.vy = 0; a.classList.add('held');
+    });
+    a.addEventListener('pointermove', e => {
+      const g = n.held; if (!g) return;
+      const dt = (e.timeStamp - g.t) / 1000;
+      if (dt > 0) { n.vx = n.vx * 0.5 + (e.clientX - g.x) / dt * 0.5; n.vy = n.vy * 0.5 + (e.clientY - g.y) / dt * 0.5; } // smoothed, for the fling
+      Object.assign(g, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+      n.moved ||= Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 6;
+    });
+    const drop = e => {
+      if (!n.held) return;
+      if (e.timeStamp - n.held.t > 80) n.vx = n.vy = 0; // held still before letting go: no fling
+      const sp = Math.hypot(n.vx, n.vy); if (sp > 3000) { n.vx *= 3000 / sp; n.vy *= 3000 / sp; }
+      n.held = null; a.classList.remove('held');
+    };
+    a.addEventListener('pointerup', drop); a.addEventListener('pointercancel', drop);
+    return n;
   });
   const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key }, veil, links, ring, ...nodes.map(n => n.a), core);
   let target = 1, changed = opened, last = opened, refocus = true;
@@ -1955,9 +1977,23 @@ function orbit(trigger) {
     for (const n of nodes) {
       if (now - changed > (target ? n.i * 40 : (nodes.length - 1 - n.i) * 10)) spring(n, target, dt); // staggered out, reversed back in
       const ang = -Math.PI / 2 + n.i * 2 * Math.PI / nodes.length + sway;
-      const nx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), ny = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
+      const bx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), by = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
+      if (n.held) { // under the finger, exactly; the stretch fades once the finger stops
+        n.ox = n.held.x - n.held.gx - bx; n.oy = n.held.y - n.held.gy - by;
+        if (now - n.held.t > 50) { n.vx *= 0.8; n.vy *= 0.8; }
+      }
+      else if (still) n.ox = n.oy = n.vx = n.vy = 0;
+      else { // home on a loose spring: the pull grows with the distance, so the further it went the faster it flies back, then wobbles
+        n.vx += (-170 * n.ox - 8 * n.vx) * dt; n.vy += (-170 * n.oy - 8 * n.vy) * dt;
+        n.ox += n.vx * dt; n.oy += n.vy * dt;
+      }
+      const nx = bx + n.ox, ny = by + n.oy;
       const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
-      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) scale(${Math.max(0, 0.25 + 0.75 * n.p)})`;
+      n.cx = px; n.cy = py;
+      // jelly: stretched along the way it's moving, squashed across it
+      const sp = still ? 0 : Math.hypot(n.vx, n.vy), st = Math.min(0.2, sp / 5000), dir = Math.atan2(n.vy, n.vx);
+      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) scale(${Math.max(0, 0.25 + 0.75 * n.p)})` +
+        (st > 0.005 ? ` rotate(${dir}rad) scale(${1 + st}, ${1 - st * 0.6}) rotate(${-dir}rad)` : '');
       n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
       const bend = (still ? 0 : 16 * Math.sin(now / 1300 + n.ph)) * Math.min(1, Math.max(0, n.p));
       const path = `M${x0} ${y0}Q${(x0 + px) / 2 - (py - y0) / len * bend} ${(y0 + py) / 2 + (px - x0) / len * bend} ${px} ${py}`;
