@@ -10,7 +10,8 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
-import * as webpush from 'web-push';
+import * as webpushNs from 'web-push';
+const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
 import { WIN, command, widenPath, childOpts, killTree, alive, background, wslNote } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
@@ -1699,9 +1700,21 @@ const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profil
 const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
 const bornStamp = codeStamp();
 let lastStamp = bornStamp;
-setInterval(() => {
+const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mtimeMs ?? 0, bornLock = lockStamp();
+let installing = false, failedLock = null, installedLock = bornLock;
+setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (now === bornStamp || !steady || running.size || pushing) return;
+  if (installing || now === bornStamp || !steady || running.size || pushing) return;
+  const lock = lockStamp();
+  if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
+    if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
+    installing = true;
+    try { await run('npm', ['ci', '--omit=dev', '--no-fund', '--no-audit'], { cwd: import.meta.dirname, shell: WIN, timeout: 300_000 }); }
+    catch (e) { failedLock = lock; log('self-update npm ci failed; staying on the running code', String(e.stderr || e.message).trim().split('\n')[0]); return; }
+    finally { installing = false; }
+    installedLock = lock;
+    if (running.size || pushing) return; // a turn started during the install: restart on a later tick
+  }
   log('hub code changed on disk; restarting onto it');
   flush();
   // systemd restarts us on a non-zero exit (Restart=on-failure); anywhere else, start the new hub ourselves first
