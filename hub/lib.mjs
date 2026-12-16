@@ -540,3 +540,13 @@ export function searchThreads(threads, q, limit = 30) {
   }
   return hits;
 }
+// notes the owner gave earlier threads, offered under the notes box: distinct (trimmed), newest thread first, with how many threads used each
+export function recentNotes(threads, n = 5) {
+  const seen = new Map();
+  for (const t of [...threads].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    const text = String(t.notes ?? '').trim();
+    if (!text) continue;
+    if (seen.has(text)) seen.get(text).threads++; else seen.set(text, { text, threads: 1 });
+  }
+  return [...seen.values()].slice(0, n);
+}

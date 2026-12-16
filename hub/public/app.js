@@ -885,22 +885,37 @@ function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') {
   sel.replaceChildren(h('option', { value: '' }, 'Default (config.toml)'), ...(infoOf(id)?.codexModels ?? []).map(m => h('option', { value: m.id, selected: m.id === value }, m.label)));
 }
 // account/model/effort/permissions folded into one tappable line
-function settingsLine(prov, set) {
+function settingsLine(prov, set, id) {
   const sum = h('span', { class: 'sum' });
   const claudeModel = field('Model', set.model), codexModel = field('Model', set.codexModel);
+  const recent = recentNotes(set.notes, id);
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), field('Notes for the agent', set.notes, 'span2')));
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), h('div', { class: 'notes-f' }, field('Notes for the agent', set.notes), recent.el)));
   const paint = () => {
     const cx = isCodex(prov.value); // a Codex account runs Codex's models; Auto and Claude accounts run Claude's
     claudeModel.hidden = cx; codexModel.hidden = !cx;
     const model = cx ? (set.codexModel.selectedOptions[0]?.value ? set.codexModel.selectedOptions[0].textContent : 'Default model') : MODELS[set.model.value] ?? 'Default model';
     sum.textContent = [set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
       MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · ');
+    recent.paint(); // rows matching the box hide, however the box changed
   };
   for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
   set.notes.addEventListener('input', paint);
+  opts.addEventListener('toggle', () => { if (opts.open) recent.load(); });
   paint();
   return { opts, paint };
+}
+// notes used in this machine's other threads, as rows under the box; a tap only fills the box (saving is unchanged)
+function recentNotes(box, id) {
+  let list = [];
+  const el = h('div', { class: 'note-picks', role: 'group', 'aria-label': 'Notes used before' });
+  const paint = () => {
+    const rows = list.filter(n => n.text !== box.value.trim()).map(n => h('button', { type: 'button', class: 'note-pick', 'aria-label': n.text,
+      onclick: () => { box.value = n.text; box.dispatchEvent(new Event('input')); box.focus(); } }, n.text.split('\n')[0]));
+    el.replaceChildren(...(rows.length ? [h('span', {}, 'Used before'), ...rows] : []));
+  };
+  const load = () => api(`${dev(id)}notes/recent`).then(r => { list = r; paint(); }).catch(() => {}); // an older hub without the route: no rows
+  return { el, paint, load };
 }
 // a <select> gets the picker's look (a <div>, as pickField); the hidden select stays the source of truth for .value and change
 const field = (label, el, cls = '') => el.tagName === 'SELECT' ? h('div', { class: `field ${cls}` }, h('span', {}, label), selectPicker(el).el)
@@ -1021,7 +1036,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
   const mic = dictation(text);
-  const { opts, paint: paintOpts } = settingsLine(prov, set);
+  const { opts, paint: paintOpts } = settingsLine(prov, set, id);
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); }).catch(() => {});
   const f = h('form', { class: 'new', onsubmit: async e => {
     e.preventDefault();
@@ -1238,7 +1253,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   // composer: settings, queue, input, send (which turns into Stop while a turn runs and nothing is typed)
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
-  const { opts, paint: paintOpts } = settingsLine(prov, set);
+  const { opts, paint: paintOpts } = settingsLine(prov, set, id);
   // opened straight from a link or notification: get this machine's accounts and Codex models for the pickers
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); if (t) paintAll(); }).catch(() => {}); // redraw: names and colours
   const queueEl = h('div', { class: 'queue', hidden: true });

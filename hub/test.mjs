@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -634,4 +634,19 @@ test('message search: every word in one message, newest thread first, 3 hits a t
   assert.deepEqual(searchThreads(threads, '   '), []);
   assert.deepEqual(searchThreads(threads, 'loan'), []);
   assert.equal(searchThreads([{ id: 'x', updatedAt: 0, turns: [{ id: 't', text: 'cost is $5 (a+b)' }] }], '$5 (a+b)').length, 1, 'regex characters are plain text');
+});
+
+test('recent notes: distinct ignoring surrounding whitespace, newest thread first, empty skipped, capped', () => {
+  const threads = [
+    { id: 'a', updatedAt: 1, notes: 'Hints only, no full solutions' },
+    { id: 'b', updatedAt: 3, notes: '  Hints only, no full solutions\n' },
+    { id: 'c', updatedAt: 2, notes: 'Explain simply, step by step' },
+    { id: 'd', updatedAt: 4, notes: '   ' },
+    { id: 'e', updatedAt: 5, notes: null },
+    { id: 'f', updatedAt: 0 },
+  ];
+  assert.deepEqual(recentNotes(threads), [{ text: 'Hints only, no full solutions', threads: 2 }, { text: 'Explain simply, step by step', threads: 1 }]);
+  assert.deepEqual(recentNotes(threads, 1).map(x => x.text), ['Hints only, no full solutions']);
+  assert.deepEqual(recentNotes(Array.from({ length: 9 }, (_, i) => ({ updatedAt: i, notes: `n${i}` }))).map(x => x.text), ['n8', 'n7', 'n6', 'n5', 'n4']);
+  assert.deepEqual(recentNotes([]), []);
 });

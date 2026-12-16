@@ -928,3 +928,12 @@ button.row-main:disabled { cursor: default; }
 .found { animation: found 1.6s var(--ease) 0.15s both; border-radius: var(--r-row); }
 @keyframes found { from { background-color: var(--seam-strong); box-shadow: 0 0 0 6px var(--seam-strong); } }
 @media (prefers-reduced-motion: reduce) { .found { animation-timing-function: steps(1, end); } } /* no fade: on, then off */
+
+/* ---------- notes used before, under the notes box ---------- */
+.notes-f { grid-column: 1 / -1; }
+.notes-f, .note-picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.note-picks > span { font-size: 13px; color: var(--text-2); padding: 2px 0 0 2px; }
+.note-pick { min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: var(--panel-2); color: var(--text); font-size: 15px; text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-pick:active { background-image: linear-gradient(var(--press), var(--press)); }
+@media (hover: hover) { .note-pick:hover { background-image: linear-gradient(var(--press), var(--press)); } }
