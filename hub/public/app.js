@@ -86,7 +86,8 @@ const dev = id => `d/${encodeURIComponent(id)}/`;
 const short = name => (name ?? 'hub').split('/').pop();
 // reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-const countdown = ms => { const m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh >= 48 ? `${Math.round(hh / 24)}d` : hh ? `${hh}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
+// \u00a0: a narrow meter wraps before "3h 29m", never inside it
+const countdown = ms => { const m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh >= 48 ? `${Math.round(hh / 24)}d` : hh ? `${hh}h\u00a0${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
 const resetIn = (at, now = Date.now()) => `${countdown(at - now)} (${clock(at)})`;
 const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; };
 
@@ -555,7 +556,7 @@ function nightScreen(id, params) {
     } }, 'Review and merge') : null;
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
-      Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', {}, r.branch), ' until you merge them.') : null,
+      Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
@@ -693,7 +694,7 @@ async function allProjects() {
           if (error) pushErr[k] = error; else { delete pushErr[k]; toast(`Pushed ${short(r.name)}${multi ? ` on ${c.device}` : ''}`); }
         } catch (err) { pushErr[k] = err.message; }
         busy.delete(k); if (!closed) paint();
-      }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : multi ? `Push ${c.device}` : 'Push now'));
+      }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']));
       const line = pushes.length ? h('div', {}, row, h('div', { class: 'row-acts' }, pushes)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));

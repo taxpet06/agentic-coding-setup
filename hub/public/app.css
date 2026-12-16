@@ -83,6 +83,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font: 17px/1.4 var(--font);
+  text-wrap: pretty; /* no one-word last lines */
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
@@ -124,7 +125,7 @@ svg.i.sm { width: 16px; height: 16px; stroke-width: 2; }
 .navbtn .lbl { max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 h1.title.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-h1.title { font-size: 34px; line-height: 1.12; font-weight: 700; letter-spacing: -0.022em; margin: 6px 0 4px; overflow-wrap: anywhere; }
+h1.title { font-size: 34px; line-height: 1.12; font-weight: 700; letter-spacing: -0.022em; margin: 6px 0 4px; overflow-wrap: anywhere; text-wrap: balance; }
 .subtitle { color: var(--text-2); font-size: 15px; margin: 0 0 20px; }
 h2.section { font-size: 15px; font-weight: 600; color: var(--text); margin: 28px 4px 8px; }
 
@@ -256,8 +257,9 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 .prose pre, pre.out { font-family: var(--mono); font-size: 13px; line-height: 1.55; background: var(--code-bg); padding: 10px 12px; border-radius: 10px;
   overflow-x: auto; margin: 0; white-space: pre; -webkit-overflow-scrolling: touch; }
 .prose pre code { background: none; padding: 0; font-size: inherit; }
-.copy-code { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px;
-  background: var(--panel); color: var(--text-2); box-shadow: 0 0 0 1px var(--seam); transition: opacity 160ms var(--ease), transform 140ms var(--ease); }
+/* a tab flush in the corner: long lines scroll under it instead of peeking out beside it */
+.copy-code { position: absolute; top: 0; right: 0; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 0 10px 0 10px;
+  background: var(--panel); color: var(--text-2); box-shadow: inset 1px -1px 0 var(--seam); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); transition: opacity 160ms var(--ease), transform 140ms var(--ease); }
 .copy-code:active { transform: scale(0.92); }
 @media (hover: hover) and (pointer: fine) { .copy-code { opacity: 0; } .code:hover .copy-code, .copy-code:focus-visible { opacity: 1; } }
 .prose.live::after, .note.live::after { content: ""; display: inline-block; width: 7px; height: 1.05em; vertical-align: -2px; margin-left: 2px; background: var(--run); border-radius: 1px; animation: breathe 1s steps(2) infinite; }
@@ -666,8 +668,8 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .prose > p, .prose > ul, .prose > ol, .prose > blockquote, .prose > h1, .prose > h2, .prose > h3, .prose > h4 { max-width: 68ch; }
 
 .machine .name { display: flex; align-items: center; gap: 8px; }
-.machine .name .tag { margin-left: 0; }
-.machine .count { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--text-3); }
+.machine .name .tag { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* on a narrow phone the tag gives way, not the count */
+.machine .count { margin-left: auto; flex: none; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--text-3); }
 .machine .count.on { color: var(--text); }
 .machine .meta { color: var(--text-2); }
 /* a running dot never fades out of sight */
