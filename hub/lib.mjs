@@ -441,3 +441,13 @@ export function staleWhileRevalidate(load, maxAge, now = Date.now) {
     peek: () => value,
   };
 }
+
+// A message the owner just sent again by mistake (a slow app invites a second tap): same trimmed text and same
+// attachments as the newest queued or running message (live), or as a user turn that started under DUP_MS ago.
+// `again: true` is the owner saying "yes, send it twice".
+export const DUP_MS = 60_000;
+export function isDuplicate(prev, msg, now = Date.now()) {
+  if (!prev || msg.again === true) return false;
+  if (!prev.live && !(now - prev.at < DUP_MS)) return false;
+  return String(prev.text ?? '').trim() === String(msg.text ?? '').trim() && (prev.attach ?? []).join() === (msg.attach ?? []).join();
+}

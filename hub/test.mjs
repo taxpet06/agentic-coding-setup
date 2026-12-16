@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -465,4 +465,17 @@ test('standing notes ride along with every turn, for both families', () => {
   assert.equal(withNotes('BASE', 'hints only', 'codex'), `[${line}]\nBASE`, 'Codex: prepended to the prompt');
   const long = withNotes('', 'x'.repeat(NOTES_MAX + 500), 'claude');
   assert.equal(long.split(': ')[1].length, NOTES_MAX, 'length is capped');
+});
+
+test('a message sent twice in a row is caught unless the owner asks for it again', () => {
+  const prev = { text: 'how do we fix it', attach: [], at: now - 15_000 };
+  assert.equal(isDuplicate(prev, { text: '  how do we fix it ' }, now), true, 'same trimmed text within 60 s');
+  assert.equal(isDuplicate(prev, { text: 'how is aws used?' }, now), false, 'different text');
+  assert.equal(isDuplicate({ ...prev, at: now - 61_000 }, { text: 'how do we fix it' }, now), false, 'older than 60 s');
+  assert.equal(isDuplicate({ ...prev, at: now - 61_000, live: true }, { text: 'how do we fix it' }, now), true, 'still queued or running: no time limit');
+  assert.equal(isDuplicate({ ...prev, attach: ['a'] }, { text: 'how do we fix it', attach: ['b'] }, now), false, 'different images');
+  assert.equal(isDuplicate({ ...prev, attach: ['a'] }, { text: 'how do we fix it', attach: ['a'] }, now), true, 'same images');
+  assert.equal(isDuplicate(prev, { text: 'how do we fix it', attach: ['a'] }, now), false, 'an image added');
+  assert.equal(isDuplicate(prev, { text: 'how do we fix it', again: true }, now), false, 'again: true sends it anyway');
+  assert.equal(isDuplicate(null, { text: 'how do we fix it' }, now), false, 'nothing sent before');
 });

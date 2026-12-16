@@ -1210,7 +1210,7 @@ function thread(id, tid) {
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = text => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value } });
+  const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
@@ -1250,23 +1250,28 @@ function thread(id, tid) {
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
-  const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: async e => {
-    e.preventDefault();
+  // the hub refused an exact repeat of the last message (409): say so here, keep the text, and let the owner send it anyway
+  const dupText = h('span', {}, '');
+  const dupBar = h('div', { class: 'editing', role: 'status', hidden: true }, dupText,
+    h('button', { type: 'button', class: 'btn sm quiet', onclick: () => submit(true) }, 'Send again'));
+  async function submit(again) {
     if (busy) return;
     mic.cancel(); // what's in the box is what gets sent
     const text = input.value.trim();
     if (!text && !att.count()) return input.focus();
-    busy = true; send.disabled = true;
+    busy = true; send.disabled = true; dupBar.hidden = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, images: att.take() } });
+      await sendText(text, { images: att.take(), ...(again ? { again: true } : {}) });
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
-    } catch (err) { toast(err.message); }
+    } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
     busy = false; send.disabled = false; paintSend();
-  } }, h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send)));
+  }
+  const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
-  input.addEventListener('input', () => { if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
+  input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));

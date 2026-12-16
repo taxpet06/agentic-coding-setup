@@ -546,16 +546,24 @@ function parseSettings(p) {
 
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
-function enqueue(t, p, { front = false, images, files } = {}) {
+function enqueue(t, p, { front = false, images, files, check = false } = {}) {
   if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
   const settings = parseSettings(p);
   if (!str(p.text)?.trim() && !p.images?.length && !images?.length && !files?.length) throw new HttpError(400, 'Message is empty.');
+  // fingerprints of what the app sent: saved copies get new names, so this is how the same image sent twice is recognised
+  const sent = images ? [] : Array.isArray(p.images) ? p.images : [];
+  const attach = sent.map(x => crypto.createHash('sha1').update(String(x?.data)).digest('hex'));
+  const onlyImages = images ? !files?.length : sent.every(x => IMG[x?.type]);
+  const text = str(p.text)?.trim() || (onlyImages ? 'Look at the attached image.' : 'Look at the attached files.');
+  if (check) { // the newest queued or running message, else the last one sent
+    const live = t.queue.at(-1) ?? (running.has(t.id) ? t.turns.findLast(x => x.role === 'user') : null);
+    if (lib.isDuplicate(live ? { ...live, live: true } : t.turns.findLast(x => x.role === 'user'), { text, attach, again: p.again })) throw new HttpError(409, 'You just sent this. Send it again?');
+  }
   if (!images) ({ images, files } = saveAttachments(t, p.images));
   files ??= [];
-  const text = str(p.text)?.trim() || (images.length && !files.length ? 'Look at the attached image.' : 'Look at the attached files.');
-  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now() };
+  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}) };
   if (front) t.queue.unshift(q); else t.queue.push(q);
   drain(t);
 }
@@ -590,15 +598,15 @@ function drain(t) {
   Object.assign(t, q.settings);
   queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
-  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files);
+  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach);
 }
 
-function startTurn(t, text, force, images = [], files = []) {
+function startTurn(t, text, force, images = [], files = [], attach) {
   if (running.has(t.id)) throw new HttpError(409, 'This thread is still working. Stop it first, or wait.');
   if (!text?.trim()) throw new HttpError(400, 'Message is empty.');
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
-  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}) });
+  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
   if (t.auto && !t.project) {
     const m = lib.matchProject(text, projects());
     if (m) t.project = { name: m.name, path: m.path };
@@ -1426,7 +1434,7 @@ async function local(req, res, parts) {
     await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
     return json(res, 200, { ok: true });
   }
-  if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000)); return json(res, 202, summary(t)); }
+  if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);
     queueChanged(t);
