@@ -759,10 +759,16 @@ async function notify(payload) {
 }
 
 // ---------- devices on the tailnet ----------
-async function remoteControl() { // `hub serve`: a tmux session on Linux/macOS, a background process (serve.pid) otherwise
+async function serving() { // `hub serve`: a tmux session on Linux/macOS, a background process (serve.pid) otherwise
   if (alive(Number(readJSON(path.join(STATE, 'serve.pid'), 0)))) return true;
   if (WIN) return false;
   try { await run('tmux', ['has-session', '-t', 'hub'], { timeout: 2000 }); return true; } catch { return false; }
+}
+// re-checked at most every 15s (a tmux process each time, and /info is polled often): turning `hub serve` on or off shows within that
+let rc = { at: 0, val: false, p: null };
+function remoteControl() {
+  if (Date.now() - rc.at < 15_000) return rc.val;
+  return rc.p ??= serving().then(val => { rc = { at: Date.now(), val, p: null }; return val; });
 }
 async function info() {
   return { id: me.id, dns: me.dns, os: me.os, version: VERSION, hubDir: HUB_DIR, accounts: effectiveAccounts(), ready: ready(),
