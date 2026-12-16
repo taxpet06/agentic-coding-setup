@@ -510,3 +510,11 @@ export function unwrapLinks(text) {
 // the hub repo is public and pushed after every turn: a new file outside the setup's own folders (a stray note, a PDF) stays local
 export const PUBLIC_OK = /^((hub|claude|codex|agents-skills|bin|graphify-out|\.impeccable|\.claude)\/|[A-Z][A-Z0-9_-]*\.md$|[\w-]+\.sh$|\.git(ignore|attributes)$)/;
 export const strayInPublicRepo = files => files.filter(f => !PUBLIC_OK.test(f));
+
+// minutes a running turn has gone without any agent output, once that reaches the threshold (else 0); waiting on the owner isn't stuck
+export const QUIET_MIN = Number(process.env.HUB_QUIET_MIN) || 10;
+export function quietFor(turn, now, waitingOnOwner, min = QUIET_MIN) {
+  if (turn?.status !== 'running' || waitingOnOwner) return 0;
+  const m = Math.floor((now - turn.lastOutputAt) / 60_000);
+  return m >= min ? m : 0; // no lastOutputAt yet: NaN, so 0
+}

@@ -781,7 +781,7 @@ function threadRow(id, t, inFolder = false, where = false) {
     h('div', { class: 'body' },
       live ? stateBadge(t, false, id) : null,
       name,
-      h('div', { class: 'meta num' }, ...joinDots([where ? onMachine(id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
+      h('div', { class: 'meta num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, where ? onMachine(id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     where ? null : icon('chev', 'chev'));
   // the all-machines list: a pencil renames the thread right here
   return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name)) : link;
@@ -1360,6 +1360,7 @@ function thread(id, tid) {
     bandWhat.replaceChildren(...[stateIcon(kind), h('b', {}, word),
       running ? elapsed(id, t.id, view.startedAt ?? last?.startedAt) : null,
       provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
+      view.quiet ? h('span', { class: 'band-quiet num' }, `No output for ${view.quiet} min`) : null,
       t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
@@ -1775,7 +1776,7 @@ async function paintSide(fetch = true) {
         h('a', { class: 'side-tl', href: `#/d/${encodeURIComponent(t.device)}/t/${t.id}`, 'aria-current': on ? 'page' : null },
           leadMark(t),
           h('span', { class: 'b' }, stateBadge(t, false, t.device), title,
-            h('span', { class: 'm num' }, ...joinDots([onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
+            h('span', { class: 'm num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
         renameButton(t, t.device, title));
     };
     sideTop.replaceChildren(

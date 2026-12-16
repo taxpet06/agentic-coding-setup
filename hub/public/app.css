@@ -757,6 +757,9 @@ svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
 .band .clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); }
 .band .band-meta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); } /* a block, not flex: flex drops the spaces around ' · ' */
 .band .band-meta::before { content: "·"; margin-right: 8px; color: var(--text-3); }
+.band .band-quiet { flex: none; color: var(--warn); }
+.band .band-quiet::before { content: "·"; margin-right: 8px; color: var(--text-3); }
+body:not(.wide) .band .band-meta:has(+ .band-quiet) { display: none; } /* phone: no room for both; the account is in the turn header */
 .band .deck { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); color: var(--text-2); font-size: 12.5px; }
 .band.running .what b { color: var(--c, var(--live)); }
 .band.quiet .what, .band.quiet .band-meta, .band.quiet .clock { color: var(--text-3); }
@@ -824,6 +827,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .row-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -10px; padding: 0 6px 4px; }
 .row-acts > .act { color: var(--text-2); font-size: 14px; }
 .row .meta.warn { color: var(--warn); }
+.row .meta .warn, .side-t .m .warn { color: var(--warn); } /* No output for N min */
 .row .meta.bad { color: var(--bad); }
 .trow > .ren { width: 44px; height: 44px; margin-right: 6px; }
 .trow.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }

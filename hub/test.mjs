@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -598,4 +598,16 @@ test('new files outside the setup folders are held back from the public hub repo
   const pass = ['hub/new.mjs', 'agents-skills/x/SKILL.md', 'README.md', 'graphify-out/graph.json', 'bootstrap.sh', '.gitattributes', '.claude/settings.json'];
   const hold = ['finances.md', 'notes/loan.pdf', 'loan-notes.md', 'statement.jpg', 'hubby/x.md', 'Brush.abr'];
   assert.deepEqual(strayInPublicRepo([...pass, ...hold]), hold);
+});
+
+test('a running turn with no output for 10 minutes is quiet; waiting on the owner or finished is not', () => {
+  const turn = { status: 'running', lastOutputAt: now };
+  assert.equal(quietFor(turn, now + 9 * 60_000 + 59_000, false), 0, 'under 10 minutes');
+  assert.equal(quietFor(turn, now + 10 * 60_000, false), 10);
+  assert.equal(quietFor(turn, now + 12.5 * 60_000, false), 12);
+  assert.equal(quietFor(turn, now + 30 * 60_000, true), 0, 'an Allow/Deny or question card is waiting on the owner');
+  assert.equal(quietFor({ ...turn, status: 'done' }, now + 30 * 60_000, false), 0);
+  assert.equal(quietFor({ status: 'running' }, now, false), 0, 'no output time yet');
+  assert.equal(quietFor(undefined, now, false), 0);
+  assert.equal(quietFor(turn, now + 60_000, false, 1), 1, 'threshold is adjustable (HUB_QUIET_MIN)');
 });

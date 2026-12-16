@@ -287,15 +287,17 @@ function saveThread(t, now = false) {
   const w = () => writeJSON(path.join(THREADS, `${t.id}.json`), t);
   if (now) w(); else saveTimers.set(t.id, setTimeout(w, 300));
 }
+const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
+const quietOf = t => lib.quietFor(t.turns.at(-1), Date.now(), waitingOnOwner(t.turns.at(-1)));
 const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
   return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, serverNow: Date.now(),
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const threadSnapshot = t => ({ ...t, serverNow: Date.now() });
+const threadSnapshot = t => ({ ...t, quiet: quietOf(t), serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -447,6 +449,8 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     let final = null, limited = false, errText = '', stderr = '', sessionId = null;
     const timer = setTimeout(() => { errText = `Stopped after ${TURN_TIMEOUT / 60_000} minutes`; killTree(child); }, TURN_TIMEOUT);
     readline.createInterface({ input: child.stdout }).on('line', line => {
+      turn.lastOutputAt = Date.now(); // in memory; the summary reads it (quietOf)
+      if (turn.quietFlagged) { turn.quietFlagged = false; publishStatus(); } // the quiet spell is over: clear the warning now
       for (const ev of (isClaude ? lib.parseClaude : lib.parseCodex)(line)) {
         if (ev.kind === 'session') {
           sessionId = ev.id;
@@ -656,7 +660,7 @@ function startTurn(t, text, force, images = [], files = [], attach) {
     const m = lib.matchProject(text, projects());
     if (m) t.project = { name: m.name, path: m.path };
   }
-  const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now,
+  const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now, lastOutputAt: now,
     model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null };
   t.turns.push(turn);
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
@@ -772,6 +776,7 @@ async function askApproval(req, res) {
     const done = (allow, status, answers) => {
       if (item.status !== 'pending') return;
       approvals.delete(item.id); item.status = status;
+      turn.lastOutputAt = Date.now(); // time spent waiting on the owner doesn't count as quiet
       if (answers) item.answers = answers;
       patchItem(t, turn, item);
       emit(t.id, { type: 'turn', turn: { ...turn, items: undefined }, thread: summary(t) });
@@ -1664,6 +1669,22 @@ setInterval(async () => {
   try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
 }, 10_000).unref();
 setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
+
+// a running turn with no agent output for HUB_QUIET_MIN minutes: the band and row say so (summary.quiet), and one buzz per quiet spell
+setInterval(() => {
+  let any = false;
+  for (const t of threads.values()) {
+    const q = t.status === 'running' && quietOf(t);
+    if (!q) continue;
+    any = true;
+    const turn = t.turns.at(-1);
+    if (turn.quietFlagged) continue;
+    turn.quietFlagged = true; // output resets it (runProvider)
+    if (t.night) addItem(t, turn, { kind: 'note', text: `Quiet for ${q} min at ${clock(Date.now())}: no output from the agent.` });
+    else notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · quiet for ${q} min`, body: `No output from the agent for ${q} min. Open it to stop it or ask what is going on.`, tag: `${t.id}-quiet`, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
+  }
+  if (any) publishStatus(); // the minute count moves
+}, 60_000).unref();
 
 // ---------- self-update ----------
 // When the hub's own code changes on disk (an edit, or the hooks' git pull on any machine), restart onto it as soon
