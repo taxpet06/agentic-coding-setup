@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn } from 'node:child_process';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -30,6 +30,7 @@ const PORT = Number(process.env.HUB_PORT || 7787);
 process.env.GIT_TERMINAL_PROMPT = '0'; // a missing credential fails fast instead of hanging a background job
 // never auto-commit these; the repo is skipped and reported instead
 const SECRETS = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519).*|credentials\.json|\.credentials\.json|auth\.json|.*\.sqlite)$/;
+// new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK (strayInPublicRepo), tested in test.mjs
 const pushOnly = () => new RegExp(process.env.HUB_PUSH_ONLY || 'github\\.com[:/]taxpet06/');
 
 const run = (cmd, args, opts = {}) => {
@@ -111,17 +112,27 @@ async function pushOne(r) {
   if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
   const midRebase = ['rebase-merge', 'rebase-apply'].some(d => fs.existsSync(path.resolve(r, git(r, ['rev-parse', '--git-path', d]).out)));
   if (midRebase) return fail(`${r}: mid-rebase, left alone`);
+  const isHub = !path.relative(path.resolve(r), path.resolve(HUB_DIR));
   if (git(r, ['status', '--porcelain']).out) {
     git(r, ['add', '-A']);
+    if (isHub) { // public repo: new files outside the setup's folders stay unstaged, the rest still syncs
+      const stray = () => strayInPublicRepo(git(r, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z']).out.split('\0').filter(Boolean));
+      const held = stray();
+      if (held.length) {
+        git(r, ['--literal-pathspecs', 'reset', '-q', '--', ...held]);
+        if (stray().length) { git(r, ['reset', '-q']); return fail(`${r}: couldn't hold back ${held.slice(0, 3).join(' ')} from the public repo, so nothing was committed`); }
+        await fail(`${r}: left out of the public repo: ${held.slice(0, 3).join(' ')} (move them, or add the folder to the allow-list)`);
+      }
+    }
     const secret = git(r, ['diff', '--cached', '--name-only']).out.split('\n').filter(f => SECRETS.test(f));
     if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
-    if (!git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
+    if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
   if (!git(r, ['pull', '-q', '--rebase', '--autostash'], 120_000).ok) { git(r, ['rebase', '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
   const ahead = Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0;
   if (ahead && !git(r, ['push', '-q'], 120_000).ok) return fail(`${r}: push rejected`);
   // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
-  if (ahead && !path.relative(path.resolve(r), path.resolve(HUB_DIR))) await fetch(`http://127.0.0.1:${PORT}/api/update`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => {});
+  if (ahead && isHub) await fetch(`http://127.0.0.1:${PORT}/api/update`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => {});
 }
 const push = repos => locked(async () => { for (const r of repos) await pushOne(r); });
 

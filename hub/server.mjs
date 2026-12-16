@@ -69,6 +69,8 @@ const HUB_CLI = path.join(import.meta.dirname, 'cli.mjs');
 widenPath(); // systemd and Windows logon tasks start us with a bare PATH
 // on WSL: where the owner's Windows files and drives are (runTurn waits for it, at most ~10 s once)
 const hubNoteReady = wslNote().then(n => { if (n) HUB_NOTE += `\n\n${n}`; });
+// threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
+const hubNote = (t, cwd) => cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup.` : HUB_NOTE;
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
 const LOGF = path.join(STATE, 'agent.log');
@@ -387,7 +389,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', lib.withNotes(t.routing === 'manual' ? `${HUB_NOTE}\n\n${MANUAL_SKILLS}` : HUB_NOTE, t.notes, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', lib.withNotes(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t.notes, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -508,7 +510,7 @@ async function runTurn(t, turn, force) {
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
     const hint = family !== 'codex' ? '' : lib.withNotes((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
-      + `[${HUB_NOTE}]\n\n`, t.notes, 'codex');
+      + `[${hubNote(t, cwd)}]\n\n`, t.notes, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
     const slash = family !== 'codex' && userTurn.text.startsWith('/'); // a command only runs as the first thing in the prompt
     const imgs = family === 'codex' ? images : [];

@@ -498,3 +498,7 @@ export function unwrapLinks(text) {
     return /^https?:\/\/\S+$/i.test(real) ? real + tail : m;
   });
 }
+
+// the hub repo is public and pushed after every turn: a new file outside the setup's own folders (a stray note, a PDF) stays local
+export const PUBLIC_OK = /^((hub|claude|codex|agents-skills|bin|graphify-out|\.impeccable|\.claude)\/|[A-Z][A-Z0-9_-]*\.md$|[\w-]+\.sh$|\.git(ignore|attributes)$)/;
+export const strayInPublicRepo = files => files.filter(f => !PUBLIC_OK.test(f));

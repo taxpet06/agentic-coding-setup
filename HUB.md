@@ -151,6 +151,8 @@ Not verified yet: proxying to a second hub (no other machine was online), and pu
 - Auto-commit/push applies **only to repos whose origin matches `HUB_PUSH_ONLY`** (default `github.com/taxpet06/`). Lab/org/third-party clones are pull-only.
 - A repo is skipped and reported, never committed, if staging would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json`, `*.sqlite`.
 - Pull at session start is `--ff-only`. Push does `pull --rebase --autostash`. On conflict it aborts the rebase and reports. It never force-pushes.
+- In the hub repo itself (public, and where threads with no project run), the auto-commit leaves out any **new** file outside `hub/ claude/ codex/ agents-skills/ bin/ graphify-out/ .impeccable/ .claude/`, top-level `UPPERCASE.md`, `*.sh`, `.gitignore`/`.gitattributes` (`PUBLIC_OK` in `hub/lib.mjs`). The rest still syncs; the held-back names go to `~/.claude/hub/failed`. Edits to tracked files are unaffected.
+- Agents in no-project threads (not night threads) are told the folder is a public repo pushed after every turn, and to save the owner's own files under `~/hub-files/<topic>` instead.
 - One global `flock`, so two sessions finishing at once just queue.
 - Graphs for repos that don't already have `graphify-out/` go in `~/.claude/hub/graphs/` so they never appear in a repo's diff.
 

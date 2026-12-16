@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -568,4 +568,10 @@ test('LinkedIn safety links become the real link; everything else is left exactl
   ];
   for (const s of keep) assert.equal(unwrapLinks(s), s);
   assert.equal(unwrapLinks(undefined), '');
+});
+
+test('new files outside the setup folders are held back from the public hub repo', () => {
+  const pass = ['hub/new.mjs', 'agents-skills/x/SKILL.md', 'README.md', 'graphify-out/graph.json', 'bootstrap.sh', '.gitattributes', '.claude/settings.json'];
+  const hold = ['finances.md', 'notes/loan.pdf', 'loan-notes.md', 'statement.jpg', 'hubby/x.md', 'Brush.abr'];
+  assert.deepEqual(strayInPublicRepo([...pass, ...hold]), hold);
 });
