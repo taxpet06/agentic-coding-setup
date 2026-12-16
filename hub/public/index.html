@@ -13,13 +13,21 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<script>/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls it on a change.
-   [browser bar colour, iOS status bar]; iOS reads the status bar style only at launch */
+<script>/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls these on a change.
+   TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
+   source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
+   own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'] };
+function hubStrip(scrolled) {
+  const t = TOPS[document.documentElement.dataset.theme] ?? ['#0b0b0c'], c = (scrolled && t[2]) || t[0];
+  document.querySelector('meta[name="theme-color"]').content = c;
+  document.documentElement.style.setProperty('--strip', c);
+}
 function hubTheme(k) {
-  const t = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent'], dorfic: ['#f6f6f4', 'default'] }[k], root = document.documentElement;
-  t ? root.dataset.theme = k : delete root.dataset.theme;
-  document.querySelector('meta[name="theme-color"]').content = t?.[0] ?? '#0b0b0c';
-  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = t?.[1] ?? 'black-translucent';
+  const root = document.documentElement;
+  TOPS[k] ? root.dataset.theme = k : delete root.dataset.theme;
+  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = TOPS[k]?.[1] ?? 'black-translucent';
+  hubStrip(false);
 }
 try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
 <link rel="stylesheet" href="app.css">
@@ -69,6 +77,10 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
     </symbol>
     <linearGradient id="hub-gel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fd6ff"/><stop offset=".5" stop-color="#2c9df0"/><stop offset=".52" stop-color="#0c78d6"/><stop offset="1" stop-color="#36b0ff"/></linearGradient>
     <linearGradient id="hub-gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+    <linearGradient id="hub-gloss-soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset="1" stop-color="#fff" stop-opacity=".03"/></linearGradient>
+    <linearGradient id="hub-dorf-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c515e"/><stop offset=".5" stop-color="#2a2e38"/><stop offset=".52" stop-color="#1a1e28"/><stop offset="1" stop-color="#303542"/></linearGradient>
+    <linearGradient id="hub-dorf-chrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#d7dae0"/><stop offset=".52" stop-color="#b6bac4"/><stop offset="1" stop-color="#f3f4f6"/></linearGradient>
+    <radialGradient id="hub-dorf-core" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fffbe8"/><stop offset=".3" stop-color="#ffc266"/><stop offset=".62" stop-color="#ff7a1a"/><stop offset=".86" stop-color="#e04a00"/><stop offset="1" stop-color="#a83200"/></radialGradient>
     <radialGradient id="hub-orb" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#e6ffc4"/><stop offset=".45" stop-color="#6fd84a"/><stop offset="1" stop-color="#2a9a1c"/></radialGradient>
   </defs>
 </svg>

@@ -156,8 +156,8 @@ function bar({ back, mid, end = [], always = false }) {
     h('div', {}, logoButton(), back ? h('a', { class: 'navbtn', href: back.href, 'aria-label': `Back to ${back.label}` }, icon('back'), h('span', { class: 'lbl' }, back.label)) : null),
     h('div', { class: 'mid' }, mid ?? ''),
     h('div', { class: 'end' }, end));
-  const onScroll = () => { b.classList.toggle('scrolled', scrollY > 24); stripColor(scrollY > 24); };
-  stripColor(false);
+  const onScroll = () => { b.classList.toggle('scrolled', scrollY > 24); hubStrip(scrollY > 24); }; // index.html: the top strip follows the bar
+  hubStrip(false);
   addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
   const ro = new ResizeObserver(() => {
     b.parentElement?.style.setProperty('--bar-h', `${b.offsetHeight}px`);
@@ -165,12 +165,6 @@ function bar({ back, mid, end = [], always = false }) {
   });
   ro.observe(b); onCleanup(() => ro.disconnect());
   return b;
-}
-// desktop app with the title bar hidden: the OS buttons sit on a strip Chrome paints in theme-color (it can't be removed).
-// Aero's top bar goes from clear sky to pale glass on scroll, so the strip follows it; the other themes' bar never changes colour.
-const wco = matchMedia('(display-mode: window-controls-overlay)');
-function stripColor(scrolled) {
-  if (wco.matches && document.documentElement.dataset.theme === 'aero') document.querySelector('meta[name="theme-color"]').content = scrolled ? '#cbebfd' : '#4aaef5';
 }
 const navIcon = (name, label, onclick, attrs = {}) => h('button', { class: 'navbtn', 'aria-label': label, title: label, onclick, ...attrs }, icon(name));
 
@@ -1867,9 +1861,9 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-// a new theme: a row here, its colours in index.html hubTheme, its tokens and surfaces in app.css under :root[data-theme="…"]
+// a new theme: a row here, its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"]
 const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'],
-  dorfic: ['DORFic', 'Daylight white, orange and red, hard edges'] };
+  dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 function setTheme(k) { store.set('hub.theme', k); hubTheme(k); }

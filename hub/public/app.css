@@ -977,7 +977,7 @@ body.wide .bar .logo-btn { display: none; } /* desktop: it lives in the sidebar 
 body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevron leave the title its room */
 .brand .logo-btn { margin: -8px -6px -8px -8px; }
 
-.orbit { position: fixed; inset: 0; z-index: 20; }
+.orbit { position: fixed; inset: 0; z-index: 60; } /* over the window-controls strip too */
 .orbit-veil { position: absolute; inset: 0; background: rgba(3, 6, 14, 0.72); opacity: 0; transition: opacity 300ms var(--ease); } /* no blur: a blurred layer fading over glass drops frames */
 .orbit.on .orbit-veil { opacity: 1; }
 .orbit-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -1143,7 +1143,8 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 @media (display-mode: window-controls-overlay) {
   :root { --top: env(titlebar-area-height, 33px); }
   body.wide #side { padding-top: calc(var(--top) + 8px); }
-  html::after { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); z-index: 50; app-region: drag; -webkit-app-region: drag; }
+  /* the strip under the window controls, in exactly the colour Chrome paints behind them (index.html TOPS), so they read as part of the app */
+  html::after { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); z-index: 50; app-region: drag; -webkit-app-region: drag; background: var(--strip, transparent); transition: background-color 160ms var(--ease); }
 }
 
 /* Aero sections: soap bubbles with an oil-film shimmer over a deep-blue veil */
@@ -1156,122 +1157,143 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="aero"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px #fff, 0 0 0 6px rgba(190, 240, 255, 0.3), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }
 
 /* ================= DORFic theme (Settings, per device) =================
-   Daylight, Orange, Red, Futurism, graphIC: the industrial side of Frutiger Aero (Mirror's Edge, the Xbox 360 blades,
-   Portal's white panels). Stark white under even showroom light, one vivid orange doing the work, red and grey behind it,
-   hard edges, cut corners, parallel lines and hexagons. No nature, no gloss, no glow. */
+   Daylight, Orange, Red, Futurism, graphIC: Frutiger Aero's glass and gloss turned future-industrial. Warm white daylight
+   over a fine technical grid, sweeping orange light ribbons, frosted warm-glass panels, orange gel for whatever acts,
+   chrome and charcoal visor glass, uppercase industrial labels. Palette: #FF6600 signature, #FF7A1A / #FF8C00 / #FFA033,
+   warm whites, charcoal #3A3E48, near-black #1A1E28, tech blue #0074D9 for "running", signal red #E03020. */
 :root[data-theme="dorfic"] {
   color-scheme: light;
-  --bg: #f4f4f2;
-  --housing: #ffffff;
-  --housing-2: #ececea;
-  --led: #ffffff;
-  --panel: #ffffff;
-  --panel-2: #ececea;
-  --seam: rgba(20, 20, 24, 0.09);
-  --seam-strong: rgba(20, 20, 24, 0.18);
-  --text: #19191b;
-  --text-2: #55555a;
-  --text-3: #6c6c71;
-  --press: rgba(242, 92, 5, 0.08);
-  --user: #ececea;
-  --code-bg: #f1f1ef;
+  --bg: #f8f8f6;
+  --housing: rgba(255, 255, 255, 0.55);
+  --housing-2: rgba(255, 255, 255, 0.85);
+  --led: rgba(255, 255, 255, 0.7);
+  --panel: rgba(255, 255, 255, 0.72);
+  --panel-2: rgba(58, 62, 72, 0.07);
+  --seam: rgba(58, 62, 72, 0.11);
+  --seam-strong: rgba(58, 62, 72, 0.2);
+  --text: #1a1e28;
+  --text-2: #4c525e;
+  --text-3: #666c78;
+  --press: rgba(255, 102, 0, 0.08);
+  --user: #fff3e8;
+  --code-bg: rgba(255, 255, 255, 0.78);
   --personal: #e2680a;
   --school: #7357ff;
   --codex: #00977f;
-  --live: #0a6cff;          /* blue, picked out sparingly */
+  --live: #0074d9;
   --ok: #16a05a;
-  --bad: #e0302b;
+  --bad: #e03020;
   --warn: #c98500;
-  --accent: #f25c05;        /* the orange */
+  --accent: #ff6600;
   --on-accent: #ffffff;
-  --link: #c44a00;
-  --r-row: 3px;
-  --r-ctl: 2px;
-  --cut: 12px;              /* the chamfered corner */
-  --logo-tile: #f25c05;
-  --logo-ring: rgba(0, 0, 0, 0.08);
-  --logo-arms: #ffffff;
-  --logo-core: #19191b;
-  --orbit-link: rgba(242, 92, 5, 0.75);
-  --orbit-flow: #ffffff;
-  --orbit-ring: rgba(242, 92, 5, 0.9);
+  --link: #c24c00;
+  --r-row: 12px;
+  --r-ctl: 8px;
+  --label: "Bahnschrift", "DIN Alternate", var(--font); /* the industrial face where the system has one (Windows, macOS) */
+  --logo-tile: url(#hub-dorf-tile);
+  --logo-ring: rgba(255, 122, 26, 0.8);
+  --logo-arms: url(#hub-dorf-chrome);
+  --logo-core: url(#hub-dorf-core);
+  --logo-gloss: url(#hub-gloss-soft);
+  --orbit-link: rgba(255, 122, 26, 0.8);
+  --orbit-flow: #fff3d6;
+  --orbit-ring: rgba(255, 122, 26, 0.9);
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.64));
+  --glass-edge: inset 0 1px 0 #fff, inset 0 0 0 1px rgba(58, 62, 72, 0.1);
+  --glass-lift: 0 14px 30px -16px rgba(110, 50, 0, 0.3);
+  --gel-o: linear-gradient(180deg, #ffb35c 0%, #ff8a1f 48%, #ff6600 52%, #ff8f26 100%);
+  --gel-o-edge: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -3px 6px rgba(255, 205, 130, 0.55), 0 0 0 1px rgba(190, 70, 0, 0.55), 0 4px 12px -3px rgba(255, 102, 0, 0.55);
+  --gloss-w: linear-gradient(180deg, #ffffff 0%, #f3f4f6 48%, #e8eaee 52%, #f8f9fa 100%);
+  --gloss-w-edge: inset 0 1px 0 #fff, 0 0 0 1px rgba(58, 62, 72, 0.18), 0 2px 6px -2px rgba(58, 62, 72, 0.25);
 }
-:root[data-theme="dorfic"] body { background: #f4f4f2; }
-/* the set: white daylight, a pale low-poly facet field, and Mirror's Edge orange and red bands with pinstripes along them */
+:root[data-theme="dorfic"] body { background: #f8f8f6; }
+/* the set: warm daylight, a sun-glow, orange light ribbons sweeping up from the corner, and a fine technical grid that fades out toward the middle */
 :root[data-theme="dorfic"] body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    linear-gradient(118deg, transparent 0 80%, #f25c05 80% 84.5%, transparent 84.5% 85.3%, #f25c05 85.3% 85.8%, transparent 85.8% 86.6%, #d9261c 86.6% 87.6%, transparent 87.6%),
-    linear-gradient(118deg, transparent 0 12%, rgba(242, 92, 5, 0.9) 12% 12.4%, transparent 12.4% 13.2%, rgba(242, 92, 5, 0.9) 13.2% 13.6%, transparent 13.6%),
-    linear-gradient(62deg, transparent 0 58%, rgba(20, 20, 24, 0.035) 58% 70%, transparent 70%),
-    linear-gradient(152deg, transparent 0 30%, rgba(20, 20, 24, 0.03) 30% 46%, transparent 46%),
-    linear-gradient(28deg, transparent 0 66%, rgba(20, 20, 24, 0.04) 66% 76%, transparent 76%),
-    linear-gradient(180deg, #fbfbf9 0%, #efefec 100%);
+    /* the main ribbon: a glossy tube of orange light with a white specular line along it */
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 55.4%, rgba(255, 102, 0, 0.85) 55.8%, rgba(255, 160, 51, 0.8) 56.8%, rgba(255, 255, 255, 0.85) 57.2%, rgba(255, 122, 26, 0.85) 57.8%, rgba(255, 102, 0, 0.6) 58.6%, rgba(255, 102, 0, 0) 59.6%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 61%, rgba(255, 102, 0, 0.5) 61.4%, rgba(255, 102, 0, 0) 62.6%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 64.5%, rgba(255, 160, 51, 0.35) 65%, rgba(255, 160, 51, 0) 68%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, rgba(255, 140, 0, 0.16) 0 50%, rgba(255, 140, 0, 0) 58%),
+    radial-gradient(ellipse 120% 60% at -20% -30%, transparent 0 60%, rgba(255, 122, 26, 0.4) 60.6%, rgba(255, 122, 26, 0) 62%),
+    radial-gradient(circle at 104% 26%, rgba(255, 170, 70, 0.3), rgba(255, 170, 70, 0) 36%), /* kept off the top edge: that is where the window controls sit */
+    radial-gradient(ellipse 70% 60% at 50% 45%, #f8f8f6 0 40%, rgba(248, 248, 246, 0) 100%),
+    linear-gradient(180deg, #f8f8f6 0 44px, rgba(248, 248, 246, 0) 130px), /* the top edge is exactly the window-controls colour (index.html TOPS) */
+    linear-gradient(90deg, rgba(255, 102, 0, 0.16) 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(0deg, rgba(255, 102, 0, 0.16) 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(90deg, rgba(58, 62, 72, 0.06) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(0deg, rgba(58, 62, 72, 0.06) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(180deg, #fafaf8 0%, #eef0f3 100%);
 }
-:root[data-theme="dorfic"] ::selection { background: rgba(242, 92, 5, 0.28); }
+:root[data-theme="dorfic"] ::selection { background: rgba(255, 102, 0, 0.26); }
+@media (prefers-reduced-transparency: reduce) { :root[data-theme="dorfic"] { --panel: #fbfbfa; --glass: linear-gradient(180deg, #ffffff, #f6f6f5); } }
 
-/* panels: flat white under showroom light, one corner cut off */
-:root[data-theme="dorfic"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .skel) {
-  background: #fff; box-shadow: inset 0 0 0 1px var(--seam-strong);
-  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+/* frosted warm glass for every surface */
+:root[data-theme="dorfic"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .skel, .composer .box, .cmds, .update-note) {
+  background: var(--glass); box-shadow: var(--glass-edge), var(--glass-lift);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
 }
-:root[data-theme="dorfic"] .composer .box { background: #fff; border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--seam-strong); }
-:root[data-theme="dorfic"] .composer .box:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
-:root[data-theme="dorfic"] .cmds { border-radius: var(--r-row); box-shadow: inset 0 0 0 1px var(--seam-strong), 0 12px 28px -12px rgba(0, 0, 0, 0.3); }
-:root[data-theme="dorfic"] .bar, :root[data-theme="dorfic"] .composer { background: #fafaf8; -webkit-backdrop-filter: none; backdrop-filter: none; } /* solid: no blur in this world */
-/* reading: the bands step back behind a conversation */
-:root[data-theme="dorfic"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: rgba(248, 248, 246, 0.86); }
-:root[data-theme="dorfic"] .bar.scrolled { border-bottom: 2px solid var(--accent); }
-:root[data-theme="dorfic"] .composer { border-top: 2px solid var(--accent); }
-:root[data-theme="dorfic"] body.wide #side { background: #fff; border-right: 1px solid var(--seam-strong); }
-:root[data-theme="dorfic"] .side-t.on { background: var(--press); box-shadow: inset 0 0 0 1.5px var(--accent); }
-:root[data-theme="dorfic"] .side-sort button[aria-selected="true"] { background: var(--text); color: #fff; }
+:root[data-theme="dorfic"] .cmds .chips { background: rgba(255, 255, 255, 0.9); }
+:root[data-theme="dorfic"] .composer .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 4px rgba(255, 102, 0, 0.16), var(--glass-lift); }
+:root[data-theme="dorfic"] .bar, :root[data-theme="dorfic"] .composer {
+  background: linear-gradient(180deg, rgba(248, 248, 246, 0.95), rgba(248, 248, 246, 0.8)); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+}
+:root[data-theme="dorfic"] .bar:not(.scrolled) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+:root[data-theme="dorfic"] .bar.scrolled { border-bottom-color: transparent; box-shadow: 0 1px 0 rgba(255, 102, 0, 0.55), 0 8px 18px -14px rgba(110, 50, 0, 0.4); }
+:root[data-theme="dorfic"] .composer { border-top: 1px solid rgba(255, 102, 0, 0.45); }
+:root[data-theme="dorfic"] body.wide #side { background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(248, 248, 246, 0.55)); border-right: 1px solid rgba(58, 62, 72, 0.12);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4); }
+:root[data-theme="dorfic"] .side-link.on, :root[data-theme="dorfic"] .side-sort button[aria-selected="true"] { background: var(--gloss-w); box-shadow: var(--gloss-w-edge); color: var(--text); }
+:root[data-theme="dorfic"] .side-t.on { background: rgba(255, 102, 0, 0.07); box-shadow: inset 0 0 0 1.5px rgba(255, 102, 0, 0.7); }
 
-/* type: tight heavy titles, tracked caps for section labels behind a slanted orange block */
-:root[data-theme="dorfic"] h1.title { font-weight: 800; letter-spacing: -0.03em; }
-:root[data-theme="dorfic"] h2.section { text-transform: uppercase; letter-spacing: 0.12em; font-size: 12.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 9px; }
-:root[data-theme="dorfic"] h2.section::before { content: ""; flex: none; width: 16px; height: 9px; background: var(--accent); transform: skewX(-24deg); }
+/* type: industrial, uppercase labels with wide tracking; the signature orange bar under each page title */
+:root[data-theme="dorfic"] h1.title { font-family: var(--label); font-weight: 700; letter-spacing: -0.01em; }
+:root[data-theme="dorfic"] h1.title:not(.file-title)::after { content: ""; display: block; width: 56px; height: 4px; margin-top: 8px; border-radius: 2px; background: var(--gel-o); box-shadow: 0 2px 8px -2px rgba(255, 102, 0, 0.6); }
+:root[data-theme="dorfic"] h2.section { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.14em; font-size: 12.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 9px; }
+:root[data-theme="dorfic"] h2.section::before { content: ""; flex: none; width: 16px; height: 8px; border-radius: 1px; background: var(--gel-o); transform: skewX(-24deg); }
 
-/* actions: orange parallelograms; quiet ones are grey plates */
-:root[data-theme="dorfic"] .btn { border-radius: 0; text-transform: uppercase; letter-spacing: 0.06em; font-size: 14px; font-weight: 700;
-  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); padding: 0 22px; }
-:root[data-theme="dorfic"] .btn.quiet { background: var(--panel-2); color: var(--text); }
-:root[data-theme="dorfic"] .btn[aria-pressed="true"] { background: var(--text); color: #fff; }
-:root[data-theme="dorfic"] .btn.danger { background: var(--bad); color: #fff; box-shadow: none; }
-:root[data-theme="dorfic"] .round { border-radius: 3px; }
-:root[data-theme="dorfic"] .round.send { background: var(--accent); }
-:root[data-theme="dorfic"] .round.stop { background: var(--bad); color: #fff; }
-:root[data-theme="dorfic"] :where(.chip) { border-radius: 2px; background: var(--panel-2); }
-:root[data-theme="dorfic"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: #fff; }
+/* orange gel for what acts; glossy white plates for the rest */
+:root[data-theme="dorfic"] .btn:not(.quiet):not(.danger):not([aria-pressed]), :root[data-theme="dorfic"] .round.send, :root[data-theme="dorfic"] .chip:is([aria-pressed="true"], [aria-current="page"]) {
+  background: var(--gel-o); color: #fff; text-shadow: 0 -1px 0 rgba(140, 50, 0, 0.45); box-shadow: var(--gel-o-edge);
+}
+:root[data-theme="dorfic"] .btn { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.07em; font-size: 14px; font-weight: 700; }
+@media (hover: hover) { :root[data-theme="dorfic"] .btn:not(.quiet):not(.danger):not([aria-pressed]):hover { animation: dorf-glow 1.6s ease-in-out infinite; } }
+@keyframes dorf-glow { 50% { box-shadow: var(--gel-o-edge), 0 0 0 5px rgba(255, 102, 0, 0.18), 0 0 18px rgba(255, 122, 26, 0.45); } } /* the active-state pulse */
 :root[data-theme="dorfic"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: #fff; }
-:root[data-theme="dorfic"] .seg.sort { border-radius: 2px; background: var(--panel-2); }
-:root[data-theme="dorfic"] .seg.sort button { border-radius: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12.5px; }
-:root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { background: #fff; box-shadow: inset 0 -3px 0 var(--accent); }
-:root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { border-radius: var(--r-ctl); background-color: #fff; border-color: var(--seam-strong); }
-:root[data-theme="dorfic"] :is(select, input, textarea):focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-:root[data-theme="dorfic"] .msg-user { border-radius: 3px; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
-:root[data-theme="dorfic"] .toast { background: var(--text); color: #fff; border-radius: 2px; }
-:root[data-theme="dorfic"] .tag, :root[data-theme="dorfic"] .row .tag { border-radius: 2px; }
+:root[data-theme="dorfic"] :where(.btn.quiet, .btn[aria-pressed], .chip, .note-pick, .jump), :root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { background: var(--gloss-w); color: var(--text); box-shadow: var(--gloss-w-edge); }
+:root[data-theme="dorfic"] .btn[aria-pressed="true"] { background: linear-gradient(180deg, #fff1e4, #ffd9b8); box-shadow: inset 0 1px 2px rgba(150, 60, 0, 0.25), 0 0 0 1px rgba(255, 102, 0, 0.55); }
+:root[data-theme="dorfic"] .btn.danger { background: linear-gradient(180deg, #ff8e7d 0%, #f04a32 48%, #d8331d 52%, #f2614b 100%); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 0 0 1px rgba(150, 20, 10, 0.5); }
+:root[data-theme="dorfic"] .round.stop { background: linear-gradient(180deg, #5a5f6c 0%, #2e3340 48%, #1a1e28 52%, #353a47 100%); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.5); }
+:root[data-theme="dorfic"] .seg.sort { background: rgba(58, 62, 72, 0.08); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.18); }
+:root[data-theme="dorfic"] .seg.sort button { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12.5px; }
+:root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { color: #c24c00; }
+:root[data-theme="dorfic"] :is(.btn, .round, .chip):focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+:root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.88); border-color: rgba(58, 62, 72, 0.22); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14); }
+:root[data-theme="dorfic"] :is(select, input, textarea):focus { border-color: var(--accent); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14), 0 0 0 3px rgba(255, 102, 0, 0.18); }
+:root[data-theme="dorfic"] .composer .box textarea { background: none; box-shadow: none; }
+:root[data-theme="dorfic"] .msg-user { background: linear-gradient(180deg, #ffffff 0%, #fff0e2 100%); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(255, 102, 0, 0.22), 0 4px 12px -6px rgba(110, 50, 0, 0.35); }
+:root[data-theme="dorfic"] .toast { background: linear-gradient(180deg, #3a3e48, #1a1e28); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 8px 20px -6px rgba(0, 0, 0, 0.45); }
 
-/* switch: a square slider, orange when on */
-:root[data-theme="dorfic"] .switch { border-radius: 3px; background: #d6d6d3; }
-:root[data-theme="dorfic"] .switch::after { border-radius: 2px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
-:root[data-theme="dorfic"] .switch:checked { background: var(--accent); }
+/* switch: orange gel when on, a chrome knob */
+:root[data-theme="dorfic"] .switch { background: rgba(58, 62, 72, 0.16); box-shadow: inset 0 1px 3px rgba(58, 62, 72, 0.3); }
+:root[data-theme="dorfic"] .switch:checked { background: var(--gel-o); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 0 1px rgba(190, 70, 0, 0.5); }
+:root[data-theme="dorfic"] .switch::after { background: linear-gradient(180deg, #ffffff, #dfe2e7); box-shadow: 0 0 0 1px rgba(58, 62, 72, 0.2), 0 2px 4px rgba(58, 62, 72, 0.35); }
 
-/* usage meters: segmented, like a hardware level readout */
-:root[data-theme="dorfic"] :is(.cell .bar-t, .acct .track) { height: 6px; border-radius: 0; background: #e2e2df; }
-:root[data-theme="dorfic"] :is(.cell .bar-t i, .acct .fill) { border-radius: 0; background-image: repeating-linear-gradient(90deg, transparent 0 5px, #fff 5px 7px); background-color: var(--c); }
+/* usage meters: glossy segmented readouts */
+:root[data-theme="dorfic"] :is(.cell .bar-t, .acct .track) { height: 6px; border-radius: 2px; background: rgba(58, 62, 72, 0.1); box-shadow: inset 0 1px 1px rgba(58, 62, 72, 0.2); }
+:root[data-theme="dorfic"] :is(.cell .bar-t i, .acct .fill) { border-radius: 2px; background-color: var(--c);
+  background-image: repeating-linear-gradient(90deg, transparent 0 5px, rgba(255, 255, 255, 0.85) 5px 6.5px), linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 55%); }
 :root[data-theme="dorfic"] .cell.out .bar-t i, :root[data-theme="dorfic"] .acct.out .fill { background-color: var(--bad); }
 
-/* sections menu: white hexagons on orange struts over a dark veil; the current one is solid orange */
-:root[data-theme="dorfic"] .orbit-veil { background: rgba(18, 18, 20, 0.8); }
+/* sections menu: glossy hexagonal gems on orange light-struts over a charcoal veil; the current one is orange gel */
+:root[data-theme="dorfic"] .orbit-veil { background: radial-gradient(circle at 50% 50%, rgba(26, 30, 40, 0.6), rgba(13, 15, 20, 0.86)); }
 :root[data-theme="dorfic"] .orbit-links path { stroke-width: 2; }
-:root[data-theme="dorfic"] .orbit-node .bub { border-radius: 0; background: #fff; color: var(--text); box-shadow: none;
+:root[data-theme="dorfic"] .orbit-node .bub { border-radius: 0; background: var(--gloss-w); color: var(--accent); box-shadow: none;
   clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
-:root[data-theme="dorfic"] .orbit-node .bub svg.i { color: var(--accent); }
-:root[data-theme="dorfic"] .orbit-node[aria-current="page"] .bub { background: var(--accent); box-shadow: none; }
-:root[data-theme="dorfic"] .orbit-node[aria-current="page"] .bub svg.i { color: #fff; }
-:root[data-theme="dorfic"] .orbit-node .lbl { text-transform: uppercase; letter-spacing: 0.1em; font-size: 11.5px; font-weight: 700; }
-:root[data-theme="dorfic"] .orbit-core { box-shadow: none; }
-:root[data-theme="dorfic"] .orbit-ring::before { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); border-width: 0; background: rgba(242, 92, 5, 0.35); }
-:root[data-theme="dorfic"] .btn:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--text); } /* the cut corners would clip an outline */
+:root[data-theme="dorfic"] .orbit-node[aria-current="page"] .bub { background: var(--gel-o); color: #fff; box-shadow: none; }
+:root[data-theme="dorfic"] .orbit-node .lbl { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.12em; font-size: 11.5px; font-weight: 700; }
+:root[data-theme="dorfic"] .orbit-core { box-shadow: 0 10px 26px -6px rgba(255, 102, 0, 0.5); }
+:root[data-theme="dorfic"] .orbit-ring::before { border-radius: 0; border: 0; background: rgba(255, 122, 26, 0.32); clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+/* reading: the ribbons and grid step back behind a conversation */
+:root[data-theme="dorfic"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: rgba(248, 248, 246, 0.72); }
