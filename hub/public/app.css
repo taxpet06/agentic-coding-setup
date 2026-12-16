@@ -103,8 +103,7 @@ svg.i.sm { width: 16px; height: 16px; stroke-width: 2; }
 .bar {
   position: sticky; top: 0; z-index: 5; margin: calc(-1 * var(--top) - 8px) -16px 0; padding: calc(var(--top) + 6px) 8px 6px;
   display: grid; grid-template-columns: var(--bar-side, 44px) minmax(0, 1fr) var(--bar-side, 44px); align-items: center; min-height: calc(var(--top) + 50px);
-  background: color-mix(in srgb, var(--bg) 94%, transparent);
-  -webkit-backdrop-filter: saturate(1.6) blur(18px); backdrop-filter: saturate(1.6) blur(18px);
+  background: var(--bg); /* solid, not glass: iOS 26 Safari blurs the screen's top edge (logo included) under a see-through header */
   border-bottom: 1px solid transparent; transition: border-color 160ms var(--ease);
 }
 .bar > :first-child { min-width: 0; justify-self: start; }
