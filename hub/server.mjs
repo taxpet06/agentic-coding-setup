@@ -525,6 +525,13 @@ async function runTurn(t, turn, force) {
     turn.status = res.ok ? 'done' : 'failed';
     if (!res.ok) addItem(t, turn, { kind: 'note', tone: 'error', text: res.text });
     else if (res.text && !turn.items.some(i => i.kind === 'text')) addItem(t, turn, { kind: 'text', text: res.text });
+    // Codex's sandbox refused the work: say so in one line, with a one-tap retry in Bypass (never at night: nobody to approve it)
+    if (family === 'codex' && (t.mode || PERMISSION_MODE) !== 'bypassPermissions') {
+      const said = turn.items.findLast(i => i.kind === 'text')?.text ?? '';
+      // only failed commands: a passing one that grumbles about a read-only cache (graphify's self-update) didn't stop anything
+      const hit = lib.sandboxBlock([...turn.items.filter(i => i.kind === 'tool' && i.failed).map(i => i.output ?? ''), said].join('\n'), said);
+      if (hit) addItem(t, turn, { kind: 'note', sandbox: true, retry: !t.night || undefined, text: `Codex’s sandbox stopped this: ${hit.replace(/[.:]$/, '')}.` });
+    }
     return;
   }
 }

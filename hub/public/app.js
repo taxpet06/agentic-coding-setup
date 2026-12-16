@@ -1344,6 +1344,15 @@ function thread(id, tid) {
     paintSend();
   }
   onMachineStatus(id, paintBand);
+  // Codex's sandbox refused the work; the button flips this thread to Bypass (as the settings panel would) and asks again
+  function sandboxCard(it) {
+    const retry = it.retry && t.mode !== 'bypassPermissions' ? h('button', { class: 'btn sm', type: 'button', onclick: async e => {
+      const b = e.currentTarget; b.disabled = true;
+      set.mode.value = 'bypassPermissions'; set.mode.dispatchEvent(new Event('change'));
+      try { await sendText('Try that again: you now have full access.'); } catch (err) { b.disabled = false; toast(err.message); }
+    } }, 'Run again with full access') : null;
+    return h('div', { class: 'note-card sandbox', role: 'note' }, icon('shield', 'sm'), h('div', {}, h('p', {}, it.text), retry));
+  }
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
     const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
@@ -1370,6 +1379,7 @@ function thread(id, tid) {
       else if (it.kind === 'question') el.append(questionCard(it));
       else if (it.kind === 'changes') el.append(changesCard(it));
       else if (it.kind === 'file') el.append(fileCard(it));
+      else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));
       // streamed text was already on screen, so only cards and notes ease in
       if (it.kind !== 'text') el.children[at]?.setAttribute('data-k', `${turn.id}:${idx}`);

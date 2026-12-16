@@ -22,6 +22,19 @@ export function withNotes(text, notes, family) {
   return family === 'codex' ? `[${line}]\n${text}` : `${text}\n\n${line}`;
 }
 export const codexSandbox =mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
+// Codex's sandbox refusing the work: the first matching line of `text`, or null. `context` (the agent's own words)
+// lets a bare "Operation not permitted" count when the agent blames the sandbox for it.
+const SANDBOX_RE = [
+  /cannot enforce sandbox/i, // bubblewrap can't build the sandbox at all (e.g. ~/.aws behind a writable symlink): no command runs
+  /read-only file system/i, // EROFS from a write outside the writable roots
+  /sandbox denied/i,
+];
+export function sandboxBlock(text, context = text) {
+  const lines = String(text ?? '').split('\n');
+  const blamed = /sandbox|read-only/i.test(context ?? '');
+  const hit = lines.find(l => SANDBOX_RE.some(re => re.test(l))) ?? lines.find(l => /operation not permitted/i.test(l) && (blamed || /sandbox|read-only/i.test(l)));
+  return hit ? hit.trim().replace(/^[`>\s-]+|[`\s]+$/g, '').slice(0, 300) : null;
+}
 const NEAR = 0.9; // 5-hour window utilization where an account starts yielding to one with more room
 
 // accounts: { personal: { limitedUntil, utilization }, ... }  (ms epoch, 0..1). `installed` is the machine's accounts

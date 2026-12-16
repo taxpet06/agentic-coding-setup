@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -478,4 +478,23 @@ test('a message sent twice in a row is caught unless the owner asks for it again
   assert.equal(isDuplicate(prev, { text: 'how do we fix it', attach: ['a'] }, now), false, 'an image added');
   assert.equal(isDuplicate(prev, { text: 'how do we fix it', again: true }, now), false, 'again: true sends it anyway');
   assert.equal(isDuplicate(null, { text: 'how do we fix it' }, now), false, 'nothing sent before');
+});
+
+test('sandboxBlock finds the line where Codex’s sandbox refused the work', () => {
+  // real lines from ~/.claude/hub/threads ('accounts show 0%' and the Sonic clean-up) and the matching Codex session log
+  const aws = 'error building bubblewrap command: Fatal error: cannot enforce sandbox read-only path /home/petros_taxiarchis/.aws because it crosses writable symlink /home/petros_taxiarchis/.aws';
+  assert.equal(sandboxBlock(`Script completed\nWall time 0.1 seconds\nOutput:\n${aws}`), aws, 'tool output');
+  const said = 'I can’t make either change yet because the command sandbox still fails before launching any command:\n\n```text\ncannot enforce sandbox read-only path /home/petros_taxiarchis/.aws because it crosses writable symlink\n```';
+  assert.equal(sandboxBlock(said), 'cannot enforce sandbox read-only path /home/petros_taxiarchis/.aws because it crosses writable symlink', 'agent text, code fence dropped');
+  assert.equal(sandboxBlock('find: cannot delete ‘/mnt/c/Users/Petros Taxiarchis/Desktop/SA Mod Manager.lnk’: Read-only file system'), 'find: cannot delete ‘/mnt/c/Users/Petros Taxiarchis/Desktop/SA Mod Manager.lnk’: Read-only file system');
+  assert.equal(sandboxBlock("fatal: Unable to create '/home/petros_taxiarchis/Recruiting/.git/index.lock': Read-only file system"), "fatal: Unable to create '/home/petros_taxiarchis/Recruiting/.git/index.lock': Read-only file system");
+  assert.equal(sandboxBlock('exec: SANDBOX DENIED write to /etc'), 'exec: SANDBOX DENIED write to /etc', 'case-insensitive');
+  // "Operation not permitted" only counts when the sandbox is named on that line or by the agent
+  const eperm = "rm: cannot remove '/mnt/c/x': Operation not permitted";
+  assert.equal(sandboxBlock(eperm, 'Deleted what I could.'), null, 'plain EPERM, agent blames nothing');
+  assert.equal(sandboxBlock(eperm, 'The workspace is mounted read-only in this sandbox.'), eperm, 'agent blames the sandbox');
+  assert.equal(sandboxBlock('sandbox: Operation not permitted', ''), 'sandbox: Operation not permitted', 'named on the line');
+  assert.equal(sandboxBlock('All 42 tests pass. I added a read-only flag to the config.\nDone.'), null, 'normal turn');
+  assert.equal(sandboxBlock(''), null);
+  assert.equal(sandboxBlock(undefined), null);
 });

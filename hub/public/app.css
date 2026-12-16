@@ -560,6 +560,9 @@ body.wide .code-view { margin: 0; border-radius: 12px; }
 .note-card { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 14px; background: var(--panel); border-radius: var(--r-row); }
 .note-card p { margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
 .note-card svg.i { color: var(--warn); margin-top: 2px; }
+.note-card.sandbox { margin: 4px 0 12px; }
+.note-card.sandbox p { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.note-card.sandbox .btn { margin-top: 12px; }
 .update-note { position: fixed; left: 12px; right: 12px; bottom: calc(var(--tabs-top) + 12px); z-index: 7; max-width: 560px; margin: 0 auto;
   padding: 2px 2px 2px 14px; align-items: center; background: var(--panel-2); }
 .update-note svg.i { color: var(--text-2); margin: 0; }
