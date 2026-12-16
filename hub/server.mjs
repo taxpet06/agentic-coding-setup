@@ -371,7 +371,13 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (!c) return Promise.resolve({ ok: false, limited: false, text: 'claude is not installed on this machine.' });
     cmd = c.cmd; shell = c.shell;
     // HUB_ROUTING=manual silences the stack-router UserPromptSubmit hook (claude/settings.json)
-    env = { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p), HUB_ROUTING: t.routing === 'manual' ? 'manual' : 'auto' };
+    env = {
+      ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p), HUB_ROUTING: t.routing === 'manual' ? 'manual' : 'auto',
+      // 2.1.341+ -p refuses to resume another account's session; claudeResume() hands sessions over on purpose (env, not --allow-account-switch: older claude exits on the unknown flag)
+      CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
+      // 2.1.348+ -p restores a damaged .claude.json from its newest backup instead of exiting; older versions ignore it
+      CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1',
+    };
     args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE];
     if (resumeId) args.push('--resume', resumeId);
     const model = t.model || process.env.HUB_CLAUDE_MODEL;
