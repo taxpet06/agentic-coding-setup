@@ -920,3 +920,11 @@ form.edit textarea, form.edit input[type="text"], form.edit .pk-btn { background
 .new-acts .picks { display: grid; gap: 8px; }
 button.row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button.row-main:disabled { cursor: default; }
+
+/* ---------- Threads search, inside the messages ---------- */
+.row .meta.snip { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 3px; } /* two lines on a phone keep the centred match in view */
+.snip mark { background: none; color: var(--text); }
+/* the message a search result opened: a brief wash that eases away */
+.found { animation: found 1.6s var(--ease) 0.15s both; border-radius: var(--r-row); }
+@keyframes found { from { background-color: var(--seam-strong); box-shadow: 0 0 0 6px var(--seam-strong); } }
+@media (prefers-reduced-motion: reduce) { .found { animation-timing-function: steps(1, end); } } /* no fade: on, then off */

@@ -592,6 +592,7 @@ const machinePick = on => { const m = store.get('hub.on', ''); return on.include
 function toolbar(placeholder, on, onChange) {
   const q = h('input', { type: 'search', placeholder, 'aria-label': placeholder, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' });
   q.addEventListener('input', onChange);
+  q.addEventListener('keydown', e => { if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; onChange(); } });
   const chips = h('div', { class: 'mfilter', role: 'group', 'aria-label': 'Machine' });
   const paintChips = list => {
     on = list; chips.hidden = on.length < 2;
@@ -605,23 +606,39 @@ const onlineHubs = async () => (await api('devices')).filter(d => d.hub).map(d =
 
 // threads from every machine that's on, each marked with its machine
 async function allThreads() {
-  let list = null, on = [], closed = false;
-  onCleanup(() => { closed = true; });
+  let list = null, on = [], closed = false, found = null, timer = 0; // found: { key, hits } from searching inside messages
+  onCleanup(() => { closed = true; clearTimeout(timer); });
   const sub = h('p', { class: 'subtitle num' }, '');
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const tb = toolbar('Search threads', on, () => list && paint());
+  // 3+ characters also search what was said, on every machine shown (250 ms after the last key)
+  const searchKey = () => { const s = tb.q.value.trim(); return s.length >= 3 ? `${tb.machine()}\n${s}` : null; };
+  const tb = toolbar('Search threads', on, () => {
+    clearTimeout(timer);
+    const k = searchKey();
+    if (!k) found = null;
+    else if (k !== found?.key) timer = setTimeout(async () => {
+      const [m, s] = k.split('\n');
+      const per = await Promise.all((m ? [m] : on).map(d => api(`${dev(d)}threads/search?q=${encodeURIComponent(s)}`).then(r => r.map(x => ({ ...x, device: d })), () => [])));
+      if (closed || searchKey() !== k) return; // typed on meanwhile
+      found = { key: k, hits: per.flat().sort((x, y) => y.thread.updatedAt - x.thread.updatedAt).slice(0, 30) };
+      list && paint();
+    }, 250);
+    list && paint();
+  });
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
   mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, tb.el, content));
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const mine = list.filter(t => !m || t.device === m);
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
+    const inMsgs = found?.key === searchKey() ? found.hits : null;
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
         h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
-      : s ? [hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)]
+      : s ? [hits.length || !inMsgs?.length ? (hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
+        ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), h('div', { class: 'group' }, inMsgs.map(x => msgRow(x, s)))] : [])].filter(Boolean)
       : [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(mine, (t, f) => threadRow(t.device, t, f, true)))]));
     refreshElapsed();
   }
@@ -785,6 +802,19 @@ function threadRow(id, t, inFolder = false, where = false) {
     where ? null : icon('chev', 'chev'));
   // the all-machines list: a pencil renames the thread right here
   return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name)) : link;
+}
+// a hit inside a thread's messages: title, machine, and the words around it (the matched words in full text colour)
+function msgRow(x, q) {
+  const words = q.split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`(${words.join('|')})`, 'gi'), at = x.snippet.search(re);
+  const text = at > 40 ? `…${x.snippet.slice(at - 30).replace(/^\S{0,29}\s/, '')}` : x.snippet; // a phone shows ~2 lines: keep the match in them
+  const parts = text.split(re); // split with a capture group: odd parts are the matches
+  return h('a', { class: 'row', href: `#/d/${encodeURIComponent(x.device)}/t/${x.thread.id}?turn=${encodeURIComponent(x.turnId)}` },
+    leadMark(x.thread),
+    h('div', { class: 'body' }, h('div', { class: 'name' }, x.thread.title),
+      h('div', { class: 'meta num' }, ...joinDots([onMachine(x.device), short(x.thread.project?.name), ago(x.thread.updatedAt)])),
+      h('div', { class: 'meta snip' }, parts.map((p, i) => i % 2 ? h('mark', {}, p) : p))),
+    icon('chev', 'chev'));
 }
 const onMachine = id => h('span', { class: 'on-m', title: `On ${id}` }, icon('machine', 'xs'), id);
 // rename in place: the title turns into a field; Enter saves, Escape or leaving it cancels when unchanged
@@ -1165,7 +1195,7 @@ function changesCard(it) {
 const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']); // drawn as labels, the plan card, question cards and file cards // drawn as the skill labels and the plan card instead
 
 // ---------- thread ----------
-function thread(id, tid) {
+function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
   let t = null, live = '', liveTurn = null, settingsShown = false;
   // new things ease in once; everything on screen at first paint just appears
   const seen = new Set(); let primed = false;
@@ -1508,7 +1538,10 @@ function thread(id, tid) {
   function paintAll() {
     titleEl.textContent = t.title;
     where.textContent = whereText();
+    const hit = jumpTo && t.turns.some(x => x.id === jumpTo);
+    if (hit) follow = false; // once: land on the message, not the bottom
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
+    if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
@@ -1893,7 +1926,7 @@ function route() {
   if (at.dev) watchMachine(at.dev);
   paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
-  if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3]);
+  if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3], params.get('turn'));
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'files') return browse(parts[1], params, 'files');
   if (parts[0] === 'd' && parts[1] && parts[2] === 'file') return fileView(parts[1], params);

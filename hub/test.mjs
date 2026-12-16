@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -610,4 +610,28 @@ test('a running turn with no output for 10 minutes is quiet; waiting on the owne
   assert.equal(quietFor({ status: 'running' }, now, false), 0, 'no output time yet');
   assert.equal(quietFor(undefined, now, false), 0);
   assert.equal(quietFor(turn, now + 60_000, false, 1), 1, 'threshold is adjustable (HUB_QUIET_MIN)');
+});
+
+test('message search: every word in one message, newest thread first, 3 hits a thread, snippet centred on the match', () => {
+  const long = `${'a'.repeat(200)} the Visa answer is here ${'b'.repeat(200)}`;
+  const threads = [
+    { id: 'old', updatedAt: 1, turns: [{ id: 'u1', role: 'user', text: 'what should I answer for my visa?' }] },
+    { id: 'new', updatedAt: 2, turns: [
+      { id: 'u1', role: 'user', text: 'visa' }, // only one word: no hit
+      { id: 'a1', role: 'assistant', items: [{ kind: 'tool', text: 'visa answer' }, { kind: 'text', text: long }] },
+      { id: 'a2', role: 'assistant', items: [{ kind: 'text', text: 'Answer: visa' }] },
+      { id: 'a3', role: 'assistant', items: [{ kind: 'text', text: 'visa ANSWER one' }] },
+      { id: 'a4', role: 'assistant', items: [{ kind: 'text', text: 'visa answer two' }] }] },
+  ];
+  const hits = searchThreads(threads, '  Visa   answer ');
+  assert.deepEqual(hits.map(x => `${x.id}/${x.turnId}`), ['new/a4', 'new/a3', 'new/a2', 'old/u1'], 'newest first, 3 a thread, tool output ignored');
+  assert.equal(searchThreads(threads, 'visa answer', 2).length, 2, 'overall limit');
+  const [mid] = searchThreads([threads[1]], 'here');
+  assert.equal(mid.turnId, 'a1');
+  assert.ok(mid.snippet.startsWith('…') && mid.snippet.endsWith('…') && mid.snippet.includes('the Visa answer is here'), mid.snippet);
+  assert.ok(mid.snippet.length <= 122);
+  assert.equal(searchThreads(threads, 'what')[0].snippet, 'what should I answer for my visa?', 'short message: no cut marks');
+  assert.deepEqual(searchThreads(threads, '   '), []);
+  assert.deepEqual(searchThreads(threads, 'loan'), []);
+  assert.equal(searchThreads([{ id: 'x', updatedAt: 0, turns: [{ id: 't', text: 'cost is $5 (a+b)' }] }], '$5 (a+b)').length, 1, 'regex characters are plain text');
 });

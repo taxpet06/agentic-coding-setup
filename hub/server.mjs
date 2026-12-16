@@ -1456,6 +1456,10 @@ async function local(req, res, parts) {
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
   if (a === 'threads' && !b && m === 'GET') return json(res, 200, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
+  if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
+    const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
+    return json(res, 200, q.length < 3 ? [] : lib.searchThreads(threads.values(), q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) })));
+  }
   if (a === 'threads' && !b && m === 'POST') {
     const p = await body(req, 60_000_000);
     const text = lib.unwrapLinks(str(p.text)); // so the title shows the real link too

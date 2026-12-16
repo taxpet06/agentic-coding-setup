@@ -518,3 +518,25 @@ export function quietFor(turn, now, waitingOnOwner, min = QUIET_MIN) {
   const m = Math.floor((now - turn.lastOutputAt) / 60_000);
   return m >= min ? m : 0; // no lastOutputAt yet: NaN, so 0
 }
+
+// Threads search, inside the messages: every word of q in one message (the user's text or an assistant text), newest thread first,
+// at most 3 hits a thread; the snippet is ~120 characters centred on the first word
+const SNIP = 120;
+export function searchThreads(threads, q, limit = 30) {
+  const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const first = new RegExp(words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), hits = [];
+  for (const t of [...threads].sort((a, b) => b.updatedAt - a.updatedAt)) {
+    let n = 0;
+    for (const turn of [...(t.turns ?? [])].reverse()) { // newest message first
+      const text = [turn.text, ...(turn.items ?? []).filter(i => i.kind === 'text').map(i => i.text)]
+        .find(s => typeof s === 'string' && words.every(w => s.toLowerCase().includes(w)));
+      if (!text) continue;
+      const at = first.exec(text).index, start = Math.max(0, Math.min(at - Math.floor((SNIP - words[0].length) / 2), text.length - SNIP)), end = start + SNIP;
+      hits.push({ id: t.id, turnId: turn.id, snippet: `${start > 0 ? '…' : ''}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${end < text.length ? '…' : ''}` });
+      if (hits.length >= limit) return hits;
+      if (++n >= 3) break;
+    }
+  }
+  return hits;
+}
