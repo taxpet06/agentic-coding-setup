@@ -504,3 +504,22 @@ test('sandboxBlock finds the line where Codex’s sandbox refused the work', () 
   assert.equal(sandboxBlock(''), null);
   assert.equal(sandboxBlock(undefined), null);
 });
+
+test('WSL note: Windows folders and unmounted drives on WSL, nothing elsewhere', async () => {
+  const { wslNoteFrom } = await import('./platform.mjs');
+  const io = (wsl, winHome) => ({ isWsl: () => wsl, powershell: () => 'powershell.exe', winHome });
+  let asked = false;
+  assert.equal(await wslNoteFrom(io(false, async () => { asked = true; return '/mnt/c/Users/Ann'; })), '', 'not WSL');
+  assert.ok(!asked, 'no PowerShell call off WSL');
+  const full = await wslNoteFrom(io(true, async ps => { assert.equal(ps, 'powershell.exe'); return '/mnt/c/Users/Ann Lee'; }));
+  assert.match(full, /WSL \(Linux\) on the owner's Windows PC; their Windows folders \(Desktop, Downloads, Documents\) are in \/mnt\/c\/Users\/Ann Lee\./);
+  assert.match(full, /\/mnt\/<drive letter>/);
+  assert.match(full, /`powershell.exe -NoProfile -Command "Get-Volume"`/);
+  assert.match(full, /Copy-Item "E:\\file\.pdf" "\$env:USERPROFILE\\Downloads"/);
+  assert.match(full, /without sudo/);
+  const short = await wslNoteFrom(io(true, async () => { throw new Error('timed out'); }));
+  assert.ok(short.startsWith("This machine is WSL (Linux) on the owner's Windows PC. Fixed drives"), 'PowerShell failed: no path');
+  assert.match(short, /Get-Volume/);
+  const noPath = await wslNoteFrom({ ...io(true, async () => '/mnt/c/Users/Ann'), powershell: () => '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe' });
+  assert.match(noPath, /`\/mnt\/c\/Windows\/System32\/WindowsPowerShell\/v1\.0\/powershell\.exe -NoProfile -Command "Get-Volume"`/, 'full path when not on PATH');
+});

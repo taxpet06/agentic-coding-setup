@@ -171,7 +171,7 @@ After=network-online.target
 [Service]
 ExecStart=${process.execPath} ${server}
 WorkingDirectory=${HUB_DIR}
-Environment=HUB_DIR=${HUB_DIR} HUB_PORT=${PORT} PATH=${process.env.PATH}
+Environment="HUB_DIR=${HUB_DIR}" "HUB_PORT=${PORT}" "PATH=${process.env.PATH}"
 Restart=on-failure
 RestartSec=5
 # turns run as child processes; let them finish their own cleanup on stop

@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 export const WIN = process.platform === 'win32';
 export const HOME = os.homedir();
@@ -70,4 +71,31 @@ export function background(args, log, opts = {}) {
   const c = spawn(process.execPath, args, { detached: true, windowsHide: true, stdio: ['ignore', out, out], ...opts });
   c.unref();
   return c;
+}
+
+// WSL: tell agents where the owner's Windows files are and how to reach drives that aren't under /mnt (a USB stick).
+// '' elsewhere. Checks /proc/version too: the hub runs as a systemd user service, which has no WSL_DISTRO_NAME.
+const execFileP = promisify(execFile);
+// a systemd unit can cut PATH at the first space ("/mnt/c/Program Files"), so powershell.exe may not be found by name
+const POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+const wslIO = {
+  isWsl: () => { if (process.env.WSL_DISTRO_NAME) return true; try { return /microsoft/i.test(fs.readFileSync('/proc/version', 'utf8')); } catch { return false; } },
+  powershell: () => which('powershell.exe') ? 'powershell.exe' : POWERSHELL,
+  // the Windows profile folder as a Linux path, e.g. /mnt/c/Users/Ann
+  winHome: async ps => {
+    const win = (await execFileP(ps, ['-NoProfile', '-Command', '$env:USERPROFILE'], { timeout: 5000 })).stdout.trim();
+    if (!win) throw new Error('no USERPROFILE');
+    return (await execFileP('wslpath', ['-u', win], { timeout: 5000 })).stdout.trim();
+  },
+};
+let wslCache;
+export const wslNote = () => wslCache ??= wslNoteFrom(wslIO);
+export async function wslNoteFrom(io) {
+  if (!io.isWsl()) return '';
+  const ps = io.powershell();
+  const home = await io.winHome(ps).catch(() => '');
+  return `This machine is WSL (Linux) on the owner's Windows PC${home ? `; their Windows folders (Desktop, Downloads, Documents) are in ${home}` : ''}. `
+    + 'Fixed drives are under /mnt/<drive letter>, e.g. /mnt/c. '
+    + `A USB stick or other drive that isn't under /mnt is still reachable without sudo or mounting: list drives with \`${ps} -NoProfile -Command "Get-Volume"\` `
+    + `and read or copy files the same way, for example \`${ps} -NoProfile -Command 'Copy-Item "E:\\file.pdf" "$env:USERPROFILE\\Downloads"'\`.`;
 }

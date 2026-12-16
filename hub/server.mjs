@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import * as webpush from 'web-push';
 import * as lib from './lib.mjs';
-import { WIN, command, widenPath, childOpts, killTree, alive, background } from './platform.mjs';
+import { WIN, command, widenPath, childOpts, killTree, alive, background, wslNote } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 import { Marked } from './public/vendor/marked.js';
@@ -59,7 +59,7 @@ function commands() {
   let dirs = []; try { dirs = fs.readdirSync(SKILLS).filter(hasSkill); } catch {}
   return lib.commandMenu([...Object.keys(lib.BUILTINS), ...dirs], dirs, describeSkill);
 }
-const HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents.';
+let HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents.';
 // file explorer: what can be shown in the app, and what counts as a secret (needs a deliberate Reveal)
 const VIEW_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', pdf: 'application/pdf' };
 const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
@@ -67,6 +67,8 @@ const TEXT_CAP = 1_000_000;
 const IMG = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const HUB_CLI = path.join(import.meta.dirname, 'cli.mjs');
 widenPath(); // systemd and Windows logon tasks start us with a bare PATH
+// on WSL: where the owner's Windows files and drives are (runTurn waits for it, at most ~10 s once)
+const hubNoteReady = wslNote().then(n => { if (n) HUB_NOTE += `\n\n${n}`; });
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
 const LOGF = path.join(STATE, 'agent.log');
@@ -502,6 +504,7 @@ async function runTurn(t, turn, force) {
     // (a resumed Claude session already holds its own partial work in the copied transcript)
     const carry = lib.contextFor(transcript, seen, intro) + (partial && (family === 'codex' || !resumeId)
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
+    await hubNoteReady;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
     const hint = family !== 'codex' ? '' : lib.withNotes((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
