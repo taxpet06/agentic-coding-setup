@@ -1666,6 +1666,8 @@ let sideAll = null; // every machine's threads, for the sidebar
 const sideTop = h('div', { class: 'side-top' }), sideList = h('div', { class: 'side-threads' });
 const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search threads', 'aria-label': 'Search threads', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
   oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
+// Keep the search node mounted permanently; repaints only replace the areas around it.
+side.replaceChildren(sideTop, sideQ, sideList);
 // mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
 const renaming = () => !!document.activeElement?.matches?.('.ren-field');
 async function paintSide(fetch = true) {
@@ -1692,7 +1694,6 @@ async function paintSide(fetch = true) {
             h('span', { class: 'm num' }, ...joinDots([onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
         renameButton(t, t.device, title));
     };
-    if (!side.contains(sideQ)) side.replaceChildren(sideTop, sideQ, sideList);
     sideTop.replaceChildren(
       h('div', { class: 'side-head' }, h('a', { href: '#/', class: 'brand' }, h('img', { src: 'icon.svg', alt: '' }), 'Hub'),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
