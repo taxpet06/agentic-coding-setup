@@ -16,7 +16,7 @@
 <script>/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls it on a change.
    [browser bar colour, iOS status bar]; iOS reads the status bar style only at launch */
 function hubTheme(k) {
-  const t = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent'] }[k], root = document.documentElement;
+  const t = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent'], dorfic: ['#f6f6f4', 'default'] }[k], root = document.documentElement;
   t ? root.dataset.theme = k : delete root.dataset.theme;
   document.querySelector('meta[name="theme-color"]').content = t?.[0] ?? '#0b0b0c';
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = t?.[1] ?? 'black-translucent';

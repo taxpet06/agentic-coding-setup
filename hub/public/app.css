@@ -1105,12 +1105,12 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="aero"] h1.title { letter-spacing: -0.02em; }
 
 /* gel: primary actions are glossy aqua capsules */
-:root[data-theme="aero"] .btn:not(.quiet):not(.danger):not([aria-pressed]), :root[data-theme="aero"] .round.send, :root[data-theme="aero"] .chip[aria-pressed="true"] {
+:root[data-theme="aero"] .btn:not(.quiet):not(.danger):not([aria-pressed]), :root[data-theme="aero"] .round.send, :root[data-theme="aero"] .chip:is([aria-pressed="true"], [aria-current="page"]) {
   background: var(--gel); color: #fff; text-shadow: 0 -1px 0 rgba(0, 50, 120, 0.45); box-shadow: var(--gel-edge);
 }
 :root[data-theme="aero"] .btn { border-radius: 999px; }
-:root[data-theme="aero"] .chip[aria-pressed="true"] .dot { background: #fff; }
-:root[data-theme="aero"] :is(.btn.quiet, .btn[aria-pressed], .chip, .note-pick, .jump, .seg.sort button[aria-selected="true"]) {
+:root[data-theme="aero"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: #fff; }
+:root[data-theme="aero"] :where(.btn.quiet, .btn[aria-pressed], .chip, .note-pick, .jump), :root[data-theme="aero"] .seg.sort button[aria-selected="true"] { /* :where keeps it below the selected states (:is took its most specific member's weight and beat them) */
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(222, 240, 255, 0.82)); color: var(--text);
   box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(16, 90, 170, 0.2), 0 2px 6px -1px rgba(8, 70, 140, 0.22);
 }
@@ -1154,3 +1154,124 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75), inset 0 -8px 16px rgba(120, 230, 255, 0.35), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }
 :root[data-theme="aero"] .orbit-node .bub svg.i { filter: drop-shadow(0 1px 2px rgba(0, 40, 100, 0.7)); }
 :root[data-theme="aero"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px #fff, 0 0 0 6px rgba(190, 240, 255, 0.3), 0 12px 26px -8px rgba(0, 20, 60, 0.7); }
+
+/* ================= DORFic theme (Settings, per device) =================
+   Daylight, Orange, Red, Futurism, graphIC: the industrial side of Frutiger Aero (Mirror's Edge, the Xbox 360 blades,
+   Portal's white panels). Stark white under even showroom light, one vivid orange doing the work, red and grey behind it,
+   hard edges, cut corners, parallel lines and hexagons. No nature, no gloss, no glow. */
+:root[data-theme="dorfic"] {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --housing: #ffffff;
+  --housing-2: #ececea;
+  --led: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #ececea;
+  --seam: rgba(20, 20, 24, 0.09);
+  --seam-strong: rgba(20, 20, 24, 0.18);
+  --text: #19191b;
+  --text-2: #55555a;
+  --text-3: #6c6c71;
+  --press: rgba(242, 92, 5, 0.08);
+  --user: #ececea;
+  --code-bg: #f1f1ef;
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0a6cff;          /* blue, picked out sparingly */
+  --ok: #16a05a;
+  --bad: #e0302b;
+  --warn: #c98500;
+  --accent: #f25c05;        /* the orange */
+  --on-accent: #ffffff;
+  --link: #c44a00;
+  --r-row: 3px;
+  --r-ctl: 2px;
+  --cut: 12px;              /* the chamfered corner */
+  --logo-tile: #f25c05;
+  --logo-ring: rgba(0, 0, 0, 0.08);
+  --logo-arms: #ffffff;
+  --logo-core: #19191b;
+  --orbit-link: rgba(242, 92, 5, 0.75);
+  --orbit-flow: #ffffff;
+  --orbit-ring: rgba(242, 92, 5, 0.9);
+}
+:root[data-theme="dorfic"] body { background: #f4f4f2; }
+/* the set: white daylight, a pale low-poly facet field, and Mirror's Edge orange and red bands with pinstripes along them */
+:root[data-theme="dorfic"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(118deg, transparent 0 80%, #f25c05 80% 84.5%, transparent 84.5% 85.3%, #f25c05 85.3% 85.8%, transparent 85.8% 86.6%, #d9261c 86.6% 87.6%, transparent 87.6%),
+    linear-gradient(118deg, transparent 0 12%, rgba(242, 92, 5, 0.9) 12% 12.4%, transparent 12.4% 13.2%, rgba(242, 92, 5, 0.9) 13.2% 13.6%, transparent 13.6%),
+    linear-gradient(62deg, transparent 0 58%, rgba(20, 20, 24, 0.035) 58% 70%, transparent 70%),
+    linear-gradient(152deg, transparent 0 30%, rgba(20, 20, 24, 0.03) 30% 46%, transparent 46%),
+    linear-gradient(28deg, transparent 0 66%, rgba(20, 20, 24, 0.04) 66% 76%, transparent 76%),
+    linear-gradient(180deg, #fbfbf9 0%, #efefec 100%);
+}
+:root[data-theme="dorfic"] ::selection { background: rgba(242, 92, 5, 0.28); }
+
+/* panels: flat white under showroom light, one corner cut off */
+:root[data-theme="dorfic"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .skel) {
+  background: #fff; box-shadow: inset 0 0 0 1px var(--seam-strong);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+:root[data-theme="dorfic"] .composer .box { background: #fff; border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="dorfic"] .composer .box:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+:root[data-theme="dorfic"] .cmds { border-radius: var(--r-row); box-shadow: inset 0 0 0 1px var(--seam-strong), 0 12px 28px -12px rgba(0, 0, 0, 0.3); }
+:root[data-theme="dorfic"] .bar, :root[data-theme="dorfic"] .composer { background: #fafaf8; -webkit-backdrop-filter: none; backdrop-filter: none; } /* solid: no blur in this world */
+/* reading: the bands step back behind a conversation */
+:root[data-theme="dorfic"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: rgba(248, 248, 246, 0.86); }
+:root[data-theme="dorfic"] .bar.scrolled { border-bottom: 2px solid var(--accent); }
+:root[data-theme="dorfic"] .composer { border-top: 2px solid var(--accent); }
+:root[data-theme="dorfic"] body.wide #side { background: #fff; border-right: 1px solid var(--seam-strong); }
+:root[data-theme="dorfic"] .side-t.on { background: var(--press); box-shadow: inset 0 0 0 1.5px var(--accent); }
+:root[data-theme="dorfic"] .side-sort button[aria-selected="true"] { background: var(--text); color: #fff; }
+
+/* type: tight heavy titles, tracked caps for section labels behind a slanted orange block */
+:root[data-theme="dorfic"] h1.title { font-weight: 800; letter-spacing: -0.03em; }
+:root[data-theme="dorfic"] h2.section { text-transform: uppercase; letter-spacing: 0.12em; font-size: 12.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 9px; }
+:root[data-theme="dorfic"] h2.section::before { content: ""; flex: none; width: 16px; height: 9px; background: var(--accent); transform: skewX(-24deg); }
+
+/* actions: orange parallelograms; quiet ones are grey plates */
+:root[data-theme="dorfic"] .btn { border-radius: 0; text-transform: uppercase; letter-spacing: 0.06em; font-size: 14px; font-weight: 700;
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); padding: 0 22px; }
+:root[data-theme="dorfic"] .btn.quiet { background: var(--panel-2); color: var(--text); }
+:root[data-theme="dorfic"] .btn[aria-pressed="true"] { background: var(--text); color: #fff; }
+:root[data-theme="dorfic"] .btn.danger { background: var(--bad); color: #fff; box-shadow: none; }
+:root[data-theme="dorfic"] .round { border-radius: 3px; }
+:root[data-theme="dorfic"] .round.send { background: var(--accent); }
+:root[data-theme="dorfic"] .round.stop { background: var(--bad); color: #fff; }
+:root[data-theme="dorfic"] :where(.chip) { border-radius: 2px; background: var(--panel-2); }
+:root[data-theme="dorfic"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: #fff; }
+:root[data-theme="dorfic"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: #fff; }
+:root[data-theme="dorfic"] .seg.sort { border-radius: 2px; background: var(--panel-2); }
+:root[data-theme="dorfic"] .seg.sort button { border-radius: 0; text-transform: uppercase; letter-spacing: 0.08em; font-size: 12.5px; }
+:root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { background: #fff; box-shadow: inset 0 -3px 0 var(--accent); }
+:root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { border-radius: var(--r-ctl); background-color: #fff; border-color: var(--seam-strong); }
+:root[data-theme="dorfic"] :is(select, input, textarea):focus { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+:root[data-theme="dorfic"] .msg-user { border-radius: 3px; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
+:root[data-theme="dorfic"] .toast { background: var(--text); color: #fff; border-radius: 2px; }
+:root[data-theme="dorfic"] .tag, :root[data-theme="dorfic"] .row .tag { border-radius: 2px; }
+
+/* switch: a square slider, orange when on */
+:root[data-theme="dorfic"] .switch { border-radius: 3px; background: #d6d6d3; }
+:root[data-theme="dorfic"] .switch::after { border-radius: 2px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+:root[data-theme="dorfic"] .switch:checked { background: var(--accent); }
+
+/* usage meters: segmented, like a hardware level readout */
+:root[data-theme="dorfic"] :is(.cell .bar-t, .acct .track) { height: 6px; border-radius: 0; background: #e2e2df; }
+:root[data-theme="dorfic"] :is(.cell .bar-t i, .acct .fill) { border-radius: 0; background-image: repeating-linear-gradient(90deg, transparent 0 5px, #fff 5px 7px); background-color: var(--c); }
+:root[data-theme="dorfic"] .cell.out .bar-t i, :root[data-theme="dorfic"] .acct.out .fill { background-color: var(--bad); }
+
+/* sections menu: white hexagons on orange struts over a dark veil; the current one is solid orange */
+:root[data-theme="dorfic"] .orbit-veil { background: rgba(18, 18, 20, 0.8); }
+:root[data-theme="dorfic"] .orbit-links path { stroke-width: 2; }
+:root[data-theme="dorfic"] .orbit-node .bub { border-radius: 0; background: #fff; color: var(--text); box-shadow: none;
+  clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+:root[data-theme="dorfic"] .orbit-node .bub svg.i { color: var(--accent); }
+:root[data-theme="dorfic"] .orbit-node[aria-current="page"] .bub { background: var(--accent); box-shadow: none; }
+:root[data-theme="dorfic"] .orbit-node[aria-current="page"] .bub svg.i { color: #fff; }
+:root[data-theme="dorfic"] .orbit-node .lbl { text-transform: uppercase; letter-spacing: 0.1em; font-size: 11.5px; font-weight: 700; }
+:root[data-theme="dorfic"] .orbit-core { box-shadow: none; }
+:root[data-theme="dorfic"] .orbit-ring::before { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); border-width: 0; background: rgba(242, 92, 5, 0.35); }
+:root[data-theme="dorfic"] .btn:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--text); } /* the cut corners would clip an outline */
