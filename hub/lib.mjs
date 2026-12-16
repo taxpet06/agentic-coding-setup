@@ -364,6 +364,46 @@ export function parseIdeas(text) {
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
 
+// ---------- ready for tonight? (the Night tab's check) ----------
+// each check: ok true, 'warn' (works, but look at it) or false (tonight won't work as planned)
+const GB = 1024 ** 3;
+export function diskCheck(free) {
+  if (free == null) return { ok: 'warn', detail: 'Couldn’t read the free space.' };
+  const gb = `${(free / GB).toFixed(1)} GB free`;
+  return free < GB ? { ok: false, detail: `${gb}. Free up space: a night’s worktrees and screenshots need room.` }
+    : free < 5 * GB ? { ok: 'warn', detail: `${gb}. Getting low; a long night can fill it.` } : { ok: true, detail: gb };
+}
+// list: [{ id, label, loggedIn, installed, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
+// An account without room only fails the check when no account has room.
+export function accountChecks(list, clock) {
+  const any = list.some(x => x.loggedIn && x.room?.ok);
+  return list.map(({ id, label, loggedIn, installed, a = {}, room }) => {
+    const ok = loggedIn && room?.ok ? true : any ? 'warn' : false;
+    if (!loggedIn) return { id: `acct-${id}`, label, ok, detail: installed === false ? 'Not installed' : 'Logged out' };
+    const used = [a.utilization != null && `${Math.round(a.utilization * 100)}% used`, a.resetsAt && `resets ${clock(a.resetsAt)}`].filter(Boolean);
+    const verdict = room?.ok ? 'will have room' : `no room: ${room?.why ?? 'unknown'}${room?.until ? `, back at ${clock(room.until)}` : ''}`;
+    return { id: `acct-${id}`, label, ok, detail: [...used, verdict].join(', ').replace(/^./, c => c.toUpperCase()) };
+  });
+}
+// `git status --porcelain -b` of the hub repo → { ok, detail }. The hub updates itself with `git pull --ff-only`:
+// a diverged branch can't fast-forward, and uncommitted changes can block it.
+export function repoCheck(text) {
+  const [head = '', ...rest] = String(text).split('\n');
+  const dirty = rest.filter(Boolean).length;
+  const gone = /\[gone\]/.test(head), up = gone ? null : head.match(/\.\.\.(\S+)/)?.[1], branch = head.replace(/^## /, '').split('...')[0].split(' ')[0];
+  const ahead = Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind = Number(head.match(/behind (\d+)/)?.[1] ?? 0);
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const parts = [];
+  if (ahead && behind) parts.push([false, `${n(ahead, 'commit')} ahead of and ${n(behind, 'commit')} behind ${up}: the update pull can’t fast-forward`]);
+  else if (ahead) parts.push(['warn', `${n(ahead, 'commit')} not pushed to ${up}`]);
+  else if (behind) parts.push([true, `${n(behind, 'commit')} behind ${up}; the hub pulls them`]);
+  if (!up) parts.push(['warn', `The branch ${branch} ${gone ? 'tracks a remote branch that is gone' : 'doesn’t track a remote branch'}, so updates aren’t pulled`]);
+  if (dirty) parts.push(['warn', `${n(dirty, 'uncommitted change')}, which can block the update pull`]);
+  if (!parts.length) return { ok: true, detail: `Clean, in step with ${up}` };
+  const ok = parts.some(([x]) => x === false) ? false : parts.some(([x]) => x === 'warn') ? 'warn' : true;
+  return { ok, detail: parts.map(([, d]) => d).join('; ') };
+}
+
 // How long a device scan waits for a peer's /api/info. A phone that has never answered as a hub drops the probe
 // silently, so it would hold every fresh scan for the full wait: give it a short one. Phones are not skipped
 // outright, in case one runs a hub; desktops keep the full wait so a hub on a slow relayed link is still found.

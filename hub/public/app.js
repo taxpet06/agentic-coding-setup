@@ -384,11 +384,24 @@ function nightScreen(id, params) {
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null, editing = null; // editing: the task open for editing
-  let zoneSynced = false;
+  let zoneSynced = false, checks = null; // checks: the last "ready for tonight?" answer
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
-  async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
+  async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); check(); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
+  // on open, after a change and on Check again; not every 5 s (it reads git and the disk). A hub without it shows no card.
+  async function check(now = false) { checks = await api(`${dev(id)}night/check`).catch(() => null); if (now || idle()) paint(); }
+  const CHECK_DOT = { true: 'on', warn: 'warn', false: 'bad' };
+  function readiness(b) { // before tonight only: not while it works or on a morning report
+    if (!checks || !['off', 'scheduled'].includes(b.state)) return [];
+    const worst = checks.checks.some(c => c.ok === false) ? false : checks.checks.some(c => c.ok === 'warn') ? 'warn' : true;
+    const again = h('button', { class: 'btn quiet sm', type: 'button', onclick: e => { e.target.disabled = true; e.target.textContent = 'Checking…'; check(true); } }, 'Check again');
+    return [h('div', { class: 'group checks' }, h('div', { class: 'row' }, h('span', { class: `dot ${CHECK_DOT[worst]}`, 'aria-hidden': 'true' }),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, { true: 'Ready for tonight', warn: 'Almost ready', false: 'Not ready yet' }[worst]),
+        h('div', { class: 'meta num' }, `Checked ${timeOf(checks.at)}`)), again),
+      worst === true ? null : checks.checks.map(c => h('div', { class: 'row top' }, h('span', { class: `dot ${CHECK_DOT[c.ok]}`, 'aria-hidden': 'true' }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, c.label, h('span', { class: 'sr' }, { true: ': ok', warn: ': look at this', false: ': not ready' }[c.ok])), h('div', { class: 'meta wrap' }, c.detail)))))];
+  }
   const machines = h('div', { class: 'mfilter night-m', role: 'group', 'aria-label': 'Machine', hidden: true });
   if (!key) content.before(machines);
   async function paintMachines() { // which machine's night shift this is; the one that works at night shows a dot
@@ -551,7 +564,7 @@ function nightScreen(id, params) {
     }
     sub.textContent = `${id} · ${nightLine(data.brief)}`;
     const earlier = data.runs.filter(x => x.key !== data.run?.key);
-    content.replaceChildren(...[
+    content.replaceChildren(...[...readiness(data.brief),
       ...(data.run ? report(data.run) : [h('div', { class: 'empty' }, h('p', { class: 'big' }, 'No night shifts yet'),
         h('p', {}, 'Turn it on below. The first report shows up here the morning after.'))]),
       ...(earlier.length ? [h('h2', { class: 'section' }, 'Last 30 days'), h('div', { class: 'group' }, earlier.map(x => h('a', { class: 'row', href: `#/d/${encodeURIComponent(id)}/night?key=${x.key}` },
@@ -561,16 +574,17 @@ function nightScreen(id, params) {
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
       ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
+  const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
     try {
       [data, projects] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => [])]);
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open; your own changes always do
-      if (now || ((!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])'))) paint();
+      if (now || idle()) paint();
     } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
   }
-  load(); every(5000, load); if (!key) { paintMachines(); every(15000, paintMachines); }
+  load(); every(5000, load); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
 // One toolbar for both: search, and (with more than one machine on) which machine to show. The choice is shared.

@@ -409,3 +409,36 @@ test('device scan: a phone that never answered as a hub gets a short probe, ever
   assert.equal(probeTimeout('windows', true), 2500);
   assert.equal(probeTimeout(undefined, false), 2500);
 });
+
+test('night readiness: disk, accounts and the hub repo turn into ok, warn or fail', async () => {
+  const { diskCheck, accountChecks, repoCheck } = await import('./lib.mjs');
+  const GB = 1024 ** 3;
+  assert.equal(diskCheck(20 * GB).ok, true);
+  assert.equal(diskCheck(3 * GB).ok, 'warn');
+  assert.equal(diskCheck(0.5 * GB).ok, false);
+  assert.equal(diskCheck(null).ok, 'warn');
+  assert.match(diskCheck(20 * GB).detail, /^20\.0 GB free$/);
+
+  const clock = () => '1:40 AM';
+  const room = { personal: { id: 'personal', label: 'Claude personal', loggedIn: true, a: { utilization: 0.62, resetsAt: 1 }, room: { ok: true } },
+    school: { id: 'school', label: 'Claude school', loggedIn: true, a: { utilization: 0.7 }, room: { ok: false, why: 'weekly window at 70%, cap 50%', until: null } },
+    codex: { id: 'codex', label: 'Codex', loggedIn: false, installed: true } };
+  const [p, s, c] = accountChecks([room.personal, room.school, room.codex], clock);
+  assert.deepEqual(p, { id: 'acct-personal', label: 'Claude personal', ok: true, detail: '62% used, resets 1:40 AM, will have room' });
+  assert.equal(s.ok, 'warn', 'one account with room is enough: the others only warn');
+  assert.match(s.detail, /^70% used, no room: weekly window at 70%, cap 50%$/);
+  assert.deepEqual([c.ok, c.detail], ['warn', 'Logged out']);
+  const none = accountChecks([room.school, room.codex], clock);
+  assert.deepEqual(none.map(x => x.ok), [false, false], 'no account with room: tonight has nothing to run on');
+  assert.match(accountChecks([{ ...room.school, room: { ok: false, why: 'out of usage', until: 5 } }], clock)[0].detail, /back at 1:40 AM$/);
+  assert.equal(accountChecks([{ id: 'x', label: 'X', loggedIn: true, a: {}, room: { ok: true } }], clock)[0].detail, 'Will have room');
+
+  assert.deepEqual(repoCheck('## main...origin/main\n'), { ok: true, detail: 'Clean, in step with origin/main' });
+  assert.equal(repoCheck('## main...origin/main [behind 3]\n').ok, true, 'behind: the update pull fast-forwards');
+  assert.equal(repoCheck('## main...origin/main [ahead 1]\n').ok, 'warn');
+  assert.equal(repoCheck('## main...origin/main [ahead 1, behind 2]\n').ok, false, 'diverged: --ff-only fails');
+  const dirty = repoCheck('## main...origin/main\n M hub/app.js\n?? notes.txt\n');
+  assert.deepEqual(dirty, { ok: 'warn', detail: '2 uncommitted changes, which can block the update pull' });
+  assert.match(repoCheck('## night/x\n').detail, /^The branch night\/x doesn’t track a remote branch/);
+  assert.match(repoCheck('## main...origin/main [gone]\n').detail, /remote branch that is gone/);
+});

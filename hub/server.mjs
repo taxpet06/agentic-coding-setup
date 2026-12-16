@@ -1098,6 +1098,28 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
   finally { await abRun(['close']).catch(() => {}); }
 }
 
+// Ready for tonight? What the hub already knows, as plain-word checks for the Night tab. Read-only: installs and changes nothing.
+async function nightCheck(now = Date.now()) {
+  const s = night.settings, tz = nightZone(), w = lib.nightWindow(now, s.sleep, s.wake, tz), accts = effectiveAccounts(now), clock = ms => zClock(ms, tz, false);
+  const others = (devCache.peek() ?? []).filter(d => !d.self && d.hub && d.info?.night?.enabled).map(d => d.id);
+  let free = null;
+  try { const f = fs.statfsSync(HOME); free = f.bavail * f.bsize; } catch {}
+  const repo = await git(HUB_DIR, ['status', '--porcelain', '-b']).then(lib.repoCheck, e => ({ ok: 'warn', detail: `Couldn’t read it: ${String(e.stderr || e.message).trim().split('\n')[0]}` }));
+  const ab = command('agent-browser');
+  const built = Object.keys(STEPS).filter(k => !s.skip.includes(k)).length;
+  return [
+    { id: 'on', label: 'Night shift', ...(s.enabled
+      ? { ok: others.length ? 'warn' : true, detail: `On: ${me.id} works tonight.${others.length ? ` It’s also on for ${others.join(', ')}, which would spend the same accounts on the same work.` : ''}` }
+      : { ok: others.length ? 'warn' : false, detail: others.length ? `Off on ${me.id}; ${others.join(', ')} works at night.` : `Off on ${me.id}. Switch on Work while I sleep below.` }) },
+    { id: 'times', label: 'Schedule', ok: true, detail: `${w.inside ? 'Now' : `From ${clock(w.startAt)}`} until ${clock(w.wakeAt)}, ${tz} time` },
+    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock),
+    { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
+    { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
+    { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => x.on).length} every night, ${built} built in` },
+    { id: 'repo', label: 'Hub repo', ...repo },
+  ];
+}
+
 const KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
 // the account a night task must run on ('' or null: any account)
 function accountOf(a) {
@@ -1123,6 +1145,7 @@ async function nightApi(req, res, [b, c]) {
     return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
       builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, now: Date.now() });
   }
+  if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
   if (b === 'settings' && m === 'PUT') {
     const p = await body(req), s = { ...night.settings };
     if (p.enabled !== undefined) s.enabled = !!p.enabled;

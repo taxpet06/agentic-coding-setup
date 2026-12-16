@@ -114,6 +114,7 @@ a.row:active, button.row:active { background: var(--press); }
 .dot.on { background: var(--ok); }
 .dot.run { background: var(--run); animation: breathe 1.6s ease-in-out infinite; }
 .dot.bad { background: var(--bad); }
+.dot.warn { background: var(--warn); }
 .dot.ask { background: var(--warn); animation: breathe 1.2s ease-in-out infinite; }
 @keyframes breathe { 50% { opacity: 0.35; } }
 
@@ -833,6 +834,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 input[type="time"] { min-width: 0; color-scheme: dark; }
 .gap { margin-top: 12px; }
 .acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
+/* Night: ready for tonight? one tight line per check under the summary row */
+.checks > .row.top { min-height: 0; padding-top: 9px; padding-bottom: 9px; }
+.checks > .row.top .name { font-size: 15px; }
+.checks > .row.top > .dot { margin-top: 6px; }
 .acts-row a.btn { text-decoration: none; }
 .hint.bad { color: var(--bad); }
 details.nstep > summary { min-height: 56px; }
