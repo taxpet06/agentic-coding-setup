@@ -28,7 +28,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : document.documentElement.dataset.theme === 'light' ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero)$/.test(document.documentElement.dataset.theme) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -1861,14 +1861,9 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'] };
-function setTheme(k) {
-  store.set('hub.theme', k);
-  const light = k === 'light', root = document.documentElement;
-  light ? root.dataset.theme = 'light' : delete root.dataset.theme;
-  document.querySelector('meta[name="theme-color"]').content = light ? '#f4f4f6' : '#0b0b0c';
-  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = light ? 'default' : 'black-translucent';
-}
+// a new theme: a row here, its colours in index.html hubTheme, its tokens and surfaces in app.css under :root[data-theme="…"]
+const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'] };
+function setTheme(k) { store.set('hub.theme', k); hubTheme(k); }
 function settings() {
   const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': 'Theme' });
   const paint = () => {

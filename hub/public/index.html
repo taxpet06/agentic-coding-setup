@@ -13,9 +13,15 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<script>/* this device's theme (Settings), before first paint so there's no dark flash; iOS reads the status bar style at launch */
-try { if (localStorage.getItem('hub.theme') === 'light') { document.documentElement.dataset.theme = 'light';
-  document.querySelector('meta[name="theme-color"]').content = '#f4f4f6'; document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = 'default'; } } catch {}</script>
+<script>/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls it on a change.
+   [browser bar colour, iOS status bar]; iOS reads the status bar style only at launch */
+function hubTheme(k) {
+  const t = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent'] }[k], root = document.documentElement;
+  t ? root.dataset.theme = k : delete root.dataset.theme;
+  document.querySelector('meta[name="theme-color"]').content = t?.[0] ?? '#0b0b0c';
+  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = t?.[1] ?? 'black-translucent';
+}
+try { hubTheme(localStorage.getItem('hub.theme')); } catch {}</script>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>

@@ -969,3 +969,132 @@ button.row-main:disabled { cursor: default; }
 /* ---------- settings ---------- */
 .row[role="radio"] .tick { color: var(--text); }
 .row[aria-checked="false"] .tick { visibility: hidden; }
+
+/* ================= Aero theme (Settings, per device) =================
+   Frutiger Aero: a bright sky with a green hill and soap bubbles behind everything, frosted glass for every surface,
+   glossy gel buttons whose highlight breaks at the middle, navy text. Same layout and tokens; the surfaces change. */
+:root[data-theme="aero"] {
+  color-scheme: light;
+  --bg: #e6f5ff;
+  --housing: rgba(255, 255, 255, 0.5);
+  --housing-2: rgba(255, 255, 255, 0.78);
+  --led: rgba(255, 255, 255, 0.7);
+  --panel: rgba(255, 255, 255, 0.66);
+  --panel-2: rgba(16, 98, 190, 0.09);
+  --seam: rgba(16, 80, 150, 0.12);
+  --seam-strong: rgba(16, 80, 150, 0.22);
+  --text: #0a2d52;
+  --text-2: #2b5379;
+  --text-3: #4a6f93;
+  --press: rgba(20, 120, 230, 0.1);
+  --user: #d7efff;
+  --code-bg: rgba(255, 255, 255, 0.72);
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0a6cff;
+  --ok: #16a05a;
+  --bad: #e0302b;
+  --warn: #c98500;
+  --accent: #0b63c9;
+  --on-accent: #ffffff;
+  --link: #0b5fc4;
+  --r-row: 18px;
+  --r-ctl: 12px;
+  --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", Roboto, system-ui, sans-serif;
+  /* the three recipes everything below is built from */
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.56));
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  --glass-lift: 0 10px 28px -10px rgba(8, 70, 140, 0.38);
+  --gel: linear-gradient(180deg, #7fd6ff 0%, #36a6f4 48%, #0c7ddc 52%, #2fa9fb 100%);
+  --gel-edge: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -3px 6px rgba(140, 230, 255, 0.55), 0 0 0 1px rgba(4, 78, 160, 0.5), 0 4px 10px -3px rgba(0, 80, 180, 0.55);
+}
+:root[data-theme="aero"] body { background: #a9dcff; }
+/* the scene: fixed behind everything (background-attachment: fixed is broken on iOS) */
+:root[data-theme="aero"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    /* soap bubbles: a highlight over a clear body with a bright rim */
+    radial-gradient(circle closest-side at 36% 32%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 45%) 92% 30% / 132px 132px no-repeat,
+    radial-gradient(circle closest-side, rgba(200, 238, 255, 0.12) 0 66%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 97%, transparent 100%) 92% 30% / 132px 132px no-repeat,
+    radial-gradient(circle closest-side at 36% 32%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 45%) 72% 18% / 52px 52px no-repeat,
+    radial-gradient(circle closest-side, rgba(200, 238, 255, 0.12) 0 66%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 97%, transparent 100%) 72% 18% / 52px 52px no-repeat,
+    radial-gradient(circle closest-side at 36% 32%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 45%) 5% 48% / 84px 84px no-repeat,
+    radial-gradient(circle closest-side, rgba(200, 238, 255, 0.12) 0 66%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 97%, transparent 100%) 5% 48% / 84px 84px no-repeat,
+    radial-gradient(circle closest-side at 36% 32%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 45%) 95% 64% / 40px 40px no-repeat,
+    radial-gradient(circle closest-side, rgba(200, 238, 255, 0.12) 0 66%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 97%, transparent 100%) 95% 64% / 40px 40px no-repeat,
+    radial-gradient(circle closest-side at 36% 32%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 45%) 16% 80% / 64px 64px no-repeat,
+    radial-gradient(circle closest-side, rgba(200, 238, 255, 0.12) 0 66%, rgba(255, 255, 255, 0.5) 90%, rgba(255, 255, 255, 0.9) 97%, transparent 100%) 16% 80% / 64px 64px no-repeat,
+    radial-gradient(ellipse 70% 38% at 12% -4%, rgba(255, 255, 255, 0.85), transparent 70%),
+    radial-gradient(ellipse 80% 22% at 100% 100%, rgba(0, 196, 186, 0.5), transparent 70%),
+    radial-gradient(ellipse 140% 34% at 30% 106%, #3fbf3a 0, #8ad957 38%, rgba(160, 228, 110, 0.55) 56%, transparent 72%),
+    linear-gradient(180deg, #4aaef5 0%, #7cc8fa 30%, #bfe6ff 62%, #ecf9ff 100%);
+}
+@media (prefers-reduced-transparency: reduce) { :root[data-theme="aero"] { --panel: #f4faff; --glass: linear-gradient(180deg, #ffffff, #eef7ff); } }
+
+/* glass: every surface sits on the sky */
+:root[data-theme="aero"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .skel, .composer .box, .cmds) {
+  background: var(--glass); box-shadow: var(--glass-edge), var(--glass-lift);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
+}
+:root[data-theme="aero"] .cmds .chips { background: rgba(255, 255, 255, 0.85); }
+:root[data-theme="aero"] .update-note { background: var(--glass); box-shadow: var(--glass-edge), var(--glass-lift); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); }
+:root[data-theme="aero"] .bar, :root[data-theme="aero"] .composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(225, 243, 255, 0.4)); -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8);
+}
+:root[data-theme="aero"] .bar:not(.scrolled) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; } /* clear sky until content slides under it */
+/* reading: a conversation sits on a white wash so bubbles and sky stay behind the text, not in it */
+:root[data-theme="aero"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.42)); }
+:root[data-theme="aero"] .bar.scrolled { border-bottom-color: rgba(255, 255, 255, 0.8); box-shadow: 0 6px 18px -12px rgba(8, 70, 140, 0.45); }
+:root[data-theme="aero"] .composer { border-top: 1px solid rgba(255, 255, 255, 0.85); }
+:root[data-theme="aero"] #tabs {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(214, 238, 255, 0.66)); border-top: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 -8px 24px -14px rgba(8, 70, 140, 0.5); -webkit-backdrop-filter: blur(22px) saturate(1.8); backdrop-filter: blur(22px) saturate(1.8);
+}
+:root[data-theme="aero"] #tabs .tab { color: var(--text-2); }
+:root[data-theme="aero"] #tabs .tab[aria-current="page"] { color: var(--accent); }
+:root[data-theme="aero"] #tabs .tab[aria-current="page"] svg.i { filter: drop-shadow(0 2px 3px rgba(11, 99, 201, 0.35)); }
+:root[data-theme="aero"] body.wide #side {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(225, 243, 255, 0.42)); border-right: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 8px 0 28px -18px rgba(8, 70, 140, 0.5); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8);
+}
+:root[data-theme="aero"] .side-link.on, :root[data-theme="aero"] .side-sort button[aria-selected="true"] { background: rgba(255, 255, 255, 0.75); box-shadow: var(--glass-edge), 0 2px 8px -4px rgba(8, 70, 140, 0.35); color: var(--text); }
+
+/* type: embossed onto the glass */
+:root[data-theme="aero"] :is(h1.title, h2.section, .subtitle, .brand) { text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65); }
+:root[data-theme="aero"] h1.title { letter-spacing: -0.02em; }
+
+/* gel: primary actions are glossy aqua capsules */
+:root[data-theme="aero"] .btn:not(.quiet):not(.danger):not([aria-pressed]), :root[data-theme="aero"] .round.send, :root[data-theme="aero"] .chip[aria-pressed="true"] {
+  background: var(--gel); color: #fff; text-shadow: 0 -1px 0 rgba(0, 50, 120, 0.45); box-shadow: var(--gel-edge);
+}
+:root[data-theme="aero"] .btn { border-radius: 999px; }
+:root[data-theme="aero"] .chip[aria-pressed="true"] .dot { background: #fff; }
+:root[data-theme="aero"] :is(.btn.quiet, .btn[aria-pressed], .chip, .note-pick, .jump, .seg.sort button[aria-selected="true"]) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(222, 240, 255, 0.82)); color: var(--text);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(16, 90, 170, 0.2), 0 2px 6px -1px rgba(8, 70, 140, 0.22);
+}
+:root[data-theme="aero"] .btn[aria-pressed="true"] { background: linear-gradient(180deg, #e3f4ff, #bfe3ff); box-shadow: inset 0 1px 2px rgba(8, 70, 140, 0.25), 0 0 0 1px rgba(11, 99, 201, 0.45); }
+:root[data-theme="aero"] .btn.danger { background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 232, 230, 0.8)); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(224, 48, 43, 0.45); }
+:root[data-theme="aero"] .round.stop { background: linear-gradient(180deg, #ff9d8f 0%, #f0503d 48%, #d23523 52%, #f26a55 100%); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 0 0 1px rgba(150, 20, 10, 0.5), 0 4px 10px -3px rgba(200, 40, 20, 0.5); }
+:root[data-theme="aero"] .seg.sort { background: rgba(16, 98, 190, 0.1); box-shadow: inset 0 1px 2px rgba(8, 70, 140, 0.18); }
+:root[data-theme="aero"] :is(.btn, .round, .chip):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 999px; }
+
+/* fields: white glass with a faint inner shade, the way Aero inputs sat into the surface */
+:root[data-theme="aero"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) {
+  background-color: rgba(255, 255, 255, 0.85); border-color: rgba(16, 80, 150, 0.25); box-shadow: inset 0 1px 2px rgba(8, 60, 120, 0.14);
+}
+:root[data-theme="aero"] .composer .box textarea { background: none; box-shadow: none; }
+:root[data-theme="aero"] .msg-user { background: linear-gradient(180deg, #eaf7ff 0%, #c6e8ff 100%); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(16, 98, 190, 0.18), 0 4px 12px -6px rgba(8, 70, 140, 0.4); }
+
+/* switch: a green gel when on, a glass knob */
+:root[data-theme="aero"] .switch { background: rgba(16, 80, 150, 0.16); box-shadow: inset 0 1px 3px rgba(8, 60, 120, 0.3); }
+:root[data-theme="aero"] .switch:checked { background: linear-gradient(180deg, #9be86a 0%, #4cc236 48%, #2fa21f 52%, #5bd043 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 0 0 1px rgba(20, 110, 20, 0.45); }
+:root[data-theme="aero"] .switch::after { background: radial-gradient(circle at 50% 30%, #fff 0 40%, #e4f1fb 100%); box-shadow: 0 0 0 1px rgba(8, 60, 120, 0.2), 0 2px 4px rgba(8, 60, 120, 0.35); }
+
+/* usage meters: glossy filled tubes */
+:root[data-theme="aero"] :is(.cell .bar-t, .acct .track) { height: 6px; border-radius: 3px; background: rgba(16, 80, 150, 0.12); box-shadow: inset 0 1px 1px rgba(8, 60, 120, 0.2); }
+:root[data-theme="aero"] :is(.cell .bar-t i, .acct .fill) { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 55%); background-color: var(--c); }
+:root[data-theme="aero"] .cell.out .bar-t i, :root[data-theme="aero"] .acct.out .fill { background-color: var(--bad); }
+:root[data-theme="aero"] .toast { background: linear-gradient(180deg, #1b5fa8, #0a3d75); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 20px -6px rgba(8, 50, 110, 0.6); }
