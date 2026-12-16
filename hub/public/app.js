@@ -1366,7 +1366,9 @@ function thread(id, tid) {
   function userBubble(turn) {
     const wrap = h('div', { class: 'msg-user-wrap', 'data-id': turn.id, 'data-k': turn.id });
     if (turn.images?.length) wrap.append(h('div', { class: 'imgs' }, turn.images.map((n, i) =>
-      h('a', { href: imgUrl(n), target: '_blank', rel: 'noopener', 'aria-label': `Attached image ${i + 1}` }, h('img', { src: imgUrl(n), alt: '', loading: 'lazy' })))));
+      h('a', { href: imgUrl(n), target: '_blank', rel: 'noopener', 'aria-label': `Attached image ${i + 1}` }, h('img', { src: imgUrl(n), alt: '', loading: 'lazy',
+        // an upload that was cleaned up (or a state copy without uploads/) gets a plain tile, not a broken-image box
+        onerror: e => e.currentTarget.parentElement.replaceWith(h('div', { class: 'gone' }, 'Image no longer available')) })))));
     if (turn.files?.length) wrap.append(h('div', { class: 'files' }, turn.files.map(f =>
       h('a', f.stored ? { class: 'fchip', href: viewHref(f.stored, f.name), title: `Open ${f.name}` } : { class: 'fchip', href: `/api/${dev(id)}threads/${tid}/files/${f.id}/${encodeURIComponent(f.name)}`, download: f.name, title: `Download ${f.name}` },
         icon('file', 'sm'), h('span', {}, f.name), h('small', { class: 'num' }, size(f.size))))));
