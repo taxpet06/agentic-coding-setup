@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn } from 'node:child_process';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -373,6 +373,15 @@ const DOCTOR = [
   }],
   ['agent-browser', () => { const f = which('agent-browser');
     return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
+  ...(WIN ? [['Checkout', () => {
+    const links = git(HUB_DIR, ['ls-files', '-s']).out.split('\n').filter(l => l.startsWith('120000 ')).map(l => l.split('\t')[1]).map(p => {
+      let disk; try { const s = fs.lstatSync(path.join(HUB_DIR, p)); disk = s.isSymbolicLink() ? 'link' : s.isFile() ? 'placeholder' : 'dir'; } catch { disk = 'missing'; }
+      const live = path.join(HOME, p.startsWith('claude/') ? '.claude' : '.agents', 'skills', path.basename(p));
+      return { path: p, disk, installed: !!fs.statSync(live, { throwIfNoEntry: false })?.isDirectory() };
+    });
+    return windowsCheckout(git(HUB_DIR, ['config', '--get', 'core.longpaths']).out, links,
+      { longpaths: `git -C "${HUB_DIR}" config core.longpaths true`, links: `${bootstrap}; it restores missing files and copies the real skills in` });
+  }]] : []),
   ...(WIN ? [['Logon task', () => run('schtasks', ['/Query', '/TN', TASK]).ok ? res(true, `${TASK} starts the hub at sign-in`)
     : res('warn', `no ${TASK} task, so the hub stops when you sign out`, 'open PowerShell with "Run as administrator" and run hub app there once')]] : []),
 ];

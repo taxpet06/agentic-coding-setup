@@ -435,6 +435,24 @@ export function doctorReport(results) {
   return { text: lines.join('\n'), code: n('FAIL') ? 1 : 0 };
 }
 
+// `hub doctor` on Windows: the setup repo's checkout. longpaths = `git config core.longpaths`; links = the repo's tracked
+// symlinks as [{ path, disk: 'link' | 'placeholder' (a small text file holding the path) | 'dir' | 'missing', installed }],
+// installed = the real skill folder is in ~/.claude/skills or ~/.agents/skills. Placeholders are normal on Windows
+// (bootstrap copies the real skills in), so they only WARN when that skill isn't installed.
+export function windowsCheckout(longpaths, links, fix) {
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const some = ls => ls.slice(0, 3).map(l => l.path).join(', ') + (ls.length > 3 ? ', …' : '');
+  const lp = longpaths === 'true' ? { ok: true, detail: 'core.longpaths is on' }
+    : { ok: 'warn', detail: "core.longpaths is off, so a checkout or pull can stop at Windows' 260-character path limit", fix: fix.longpaths };
+  const missing = links.filter(l => l.disk === 'missing'), bare = links.filter(l => l.disk === 'placeholder' && !l.installed);
+  const parts = [missing.length && `${n(missing.length, 'skill link')} never checked out (${some(missing)})`,
+    bare.length && (bare.length === 1 ? '1 skill link checked out as a small text file, and its skill isn’t installed' : `${bare.length} skill links checked out as small text files, and their skills aren’t installed`) + ` (${some(bare)})`].filter(Boolean);
+  const placeholders = links.filter(l => l.disk === 'placeholder').length;
+  const sl = parts.length ? { ok: 'warn', detail: parts.join('; '), fix: fix.links }
+    : { ok: true, detail: placeholders ? `${n(placeholders, 'skill link')} checked out as small text files; the real skills are installed` : `${n(links.length, 'skill link')} in place` };
+  return [{ label: 'Long paths', ...lp }, { label: 'Skill links', ...sl }];
+}
+
 // How long a device scan waits for a peer's /api/info. A phone that has never answered as a hub drops the probe
 // silently, so it would hold every fresh scan for the full wait: give it a short one. Phones are not skipped
 // outright, in case one runs a hub; desktops keep the full wait so a hub on a slow relayed link is still found.

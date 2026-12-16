@@ -1,0 +1,7 @@
+# Always LF, even on Windows with core.autocrlf=true: bash breaks on CRLF ($'\r': command not found)
+*.sh   text eol=lf
+bin/*  text eol=lf
+*.mjs  text eol=lf
+*.js   text eol=lf
+*.json text eol=lf
+*.md   text eol=lf

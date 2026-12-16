@@ -461,6 +461,22 @@ test('hub doctor: one line per check, the fix only when it is not OK, exit 1 onl
   assert.equal(doctorReport([]).code, 0);
 });
 
+test('hub doctor on Windows: long paths and skill links checked out as placeholders', async () => {
+  const { windowsCheckout } = await import('./lib.mjs');
+  const fix = { longpaths: 'git config core.longpaths true', links: 'run ./bootstrap.sh' };
+  const ph = (path, installed) => ({ path, disk: 'placeholder', installed });
+  const [lp, sl] = windowsCheckout('true', [ph('claude/skills/a', true), ph('agents-skills/b', true)], fix);
+  assert.deepEqual(lp, { label: 'Long paths', ok: true, detail: 'core.longpaths is on' });
+  assert.deepEqual(sl, { label: 'Skill links', ok: true, detail: '2 skill links checked out as small text files; the real skills are installed' });
+  for (const off of ['', 'false']) assert.deepEqual(windowsCheckout(off, [], fix)[0], { label: 'Long paths', ok: 'warn', detail: "core.longpaths is off, so a checkout or pull can stop at Windows' 260-character path limit", fix: fix.longpaths });
+  assert.equal(windowsCheckout('true', [{ path: 'claude/skills/a', disk: 'link', installed: false }], fix)[1].ok, true, 'a real link (Developer Mode) is fine');
+  const bad = windowsCheckout('true', [ph('claude/skills/a', false), ph('claude/skills/b', true), { path: 'agents-skills/c', disk: 'missing', installed: true }], fix)[1];
+  assert.deepEqual(bad, { label: 'Skill links', ok: 'warn', fix: fix.links,
+    detail: "1 skill link never checked out (agents-skills/c); 1 skill link checked out as a small text file, and its skill isn’t installed (claude/skills/a)" });
+  const many = windowsCheckout('true', 'abcde'.split('').map(x => ph(`claude/skills/${x}`, false)), fix)[1].detail;
+  assert.match(many, /^5 skill links checked out as small text files, and their skills aren’t installed \(claude\/skills\/a, claude\/skills\/b, claude\/skills\/c, …\)$/);
+});
+
 test('standing notes ride along with every turn, for both families', () => {
   const line = 'Standing instructions from the user for this conversation: hints only';
   for (const empty of [null, undefined, '', '   ']) {

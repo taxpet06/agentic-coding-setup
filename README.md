@@ -64,6 +64,14 @@ cd ~/agentic-coding-setup
 ./bootstrap.sh
 ```
 
+On Windows, clone in Git Bash with two settings, so the checkout doesn't stop at Windows' path length limit or on the repo's skill links:
+
+```bash
+git clone -c core.symlinks=false -c core.longpaths=true <repository-url> ~/agentic-coding-setup
+```
+
+One clone is enough; you don't need a second copy of the repo. If you already cloned without these settings, `./bootstrap.sh` turns them on and restores any files the checkout left out.
+
 `bootstrap.sh` is safe to run again at any time. It installs or configures Node.js, Claude Code, Codex, `uv`, Graphify, Defuddle, Vercel, the shared Claude and Codex configuration, skills and skill packs, MCP servers, the Hub and Tailscale. On Windows, run it in Git Bash. It prints anything missing; fix that and run it again.
 
 It never logs in for you. Afterwards, log in once per account:
@@ -131,7 +139,7 @@ Running Hubs update themselves: a push to this repo reaches every machine within
 - **The phone can't connect**: check Tailscale is signed in, HTTPS certificates are on, and `hub app` is running (`hub app logs` shows why not).
 - **A push didn't happen**: the reason is shown at the next session start; check `HUB_PUSH_ONLY` and the secret guard.
 - **No PDF or screenshots in the night report**: run `agent-browser install --with-deps` on that machine.
-- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task), each with the command that fixes it. Paste its output when asking for help.
+- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task, the repo's long-path setting and its skill links), each with the command that fixes it. Paste its output when asking for help.
 - **Check an install**: `hub doctor`, `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
 
 ## Privacy and licenses

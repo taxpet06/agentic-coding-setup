@@ -6,6 +6,14 @@ R="$(cd "$(dirname "$0")" && pwd)"
 step() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN= ;; esac
+if [ -n "$WIN" ]; then   # Windows checkout, before anything else (clone with: git clone -c core.symlinks=false -c core.longpaths=true <url>)
+  git -C "$R" config core.longpaths true; git -C "$R" config core.symlinks false
+  echo "git: long paths on for this repo (Windows' 260-character limit stopped the checkout); skill links check out as small text files"
+  # put back what a failed first checkout left out (path too long, or 'Function not implemented' on a link)
+  miss=$(git -C "$R" -c core.quotePath=false ls-tree -r --name-only HEAD | while IFS= read -r f; do [ -e "$R/$f" ] || [ -L "$R/$f" ] || echo "$f"; done)
+  [ -n "$miss" ] && { echo "git: restoring $(wc -l <<<"$miss") files the checkout left out"; xargs -d '\n' git -C "$R" restore --source=HEAD --staged --worktree -- <<<"$miss"; }
+  LINKS=$(git -C "$R" ls-files -s | awk '$1==120000{print $4}')   # the repo's skill links: placeholders here, never copied in as skills
+fi
 ps() { powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$*"; }
 export PATH="$HOME/.local/bin:$HOME/.n/bin:$HOME/.local/node/bin:$PATH"
 [ -n "$WIN" ] && export PATH="$PATH:$APPDATA/npm:/c/Program Files/nodejs:/c/Program Files/Tailscale"
@@ -50,8 +58,12 @@ done
 # hooks hardcode the source machine's node path and home; point them at this machine's
 sed -i "s#/home/petros/#$HOME/#g; s#/usr/bin/node#$(command -v node)#g" ~/.claude/settings.json   # home first + trailing slash, so a $HOME like /home/petros_x is not rewritten twice
 mkdir -p ~/.claude/hooks
-cp -a "$R/claude/skills/." ~/.claude/skills/
-cp -a "$R/agents-skills/." ~/.agents/skills/
+copy_tree() {   # cp -a $1/. $2/, but on Windows skip the link placeholders (the real skills are copied below)
+  [ -z "$WIN" ] && { cp -a "$1/." "$2/"; return; }
+  local e; for e in "$1"/* "$1"/.[!.]*; do [ -e "$e" ] && ! grep -qxF "${e#$R/}" <<<"$LINKS" && cp -a "$e" "$2/"; done; return 0
+}
+copy_tree "$R/claude/skills" ~/.claude/skills
+copy_tree "$R/agents-skills" ~/.agents/skills
 rm -f ~/.local/bin/claude-profile   # the old bash wrapper
 for p in personal school; do rm -f ~/.local/bin/claude-$p; launcher claude-$p hub/claude-profile.mjs $p; done
 
@@ -67,6 +79,9 @@ skill_pack() {   # $1 = github owner/repo, $2 = dir under ~/.agents
 }
 skill_pack artemnovitckii/claude-animation-skills claude-animation-skills   # /graph, /map-route, /stick-figure ...
 skill_pack Jeffallan/claude-skills fullstack-dev-skills                      # 67 language/framework experts
+# Windows: claude/skills/<n> are links to ../../.agents/skills/<n>; copy that folder in their place
+[ -n "$WIN" ] && for l in $LINKS; do case $l in claude/skills/*) n=${l##*/}
+  [ -d ~/.agents/skills/$n ] && { rm -rf ~/.claude/skills/$n; cp -r ~/.agents/skills/$n ~/.claude/skills/$n; } ;; esac; done
 A=~/.agents/claude-animation-skills
 # ponytail: needs ffmpeg + python3; --voice pulls ~1 GB of models (stick-figure / zach-d-films only), skipped if already there
 have ffmpeg && bash $A/kit/setup.sh --voice 2>&1 | tail -3 || echo "  MISSING ffmpeg: sudo apt install ffmpeg, then: bash $A/kit/setup.sh --voice"
