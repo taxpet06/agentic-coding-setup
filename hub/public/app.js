@@ -24,7 +24,8 @@ const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info
 const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
 const acctLabel = p => ACCT[p]?.label ?? p;
 const acctShort = p => ACCT[p]?.short ?? p;
-const acctColor = p => ACCT[p]?.color ?? 'var(--text-3)';
+// the hubs' account colours are pastels made for dark; on the light theme darken them to read on white
+const acctColor = p => !ACCT[p]?.color ? 'var(--text-3)' : document.documentElement.dataset.theme === 'light' ? `color-mix(in srgb, ${ACCT[p].color} 68%, #000)` : ACCT[p].color;
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -1856,14 +1857,36 @@ setInterval(() => document.visibilityState === 'visible' && wide.matches && pain
 const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
+// ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
+const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'] };
+function setTheme(k) {
+  store.set('hub.theme', k);
+  const light = k === 'light', root = document.documentElement;
+  light ? root.dataset.theme = 'light' : delete root.dataset.theme;
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f4f4f6' : '#0b0b0c';
+  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = light ? 'default' : 'black-translucent';
+}
+function settings() {
+  const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': 'Theme' });
+  const paint = () => {
+    const cur = store.get('hub.theme', 'dark');
+    group.replaceChildren(...Object.entries(THEMES).map(([k, [name, meta]]) => h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
+      onclick: () => { setTheme(k); paint(); paintSide(false); } }, // the sidebar stays up: repaint its account colours
+      h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta' }, meta)), icon('check', 'tick'))));
+  };
+  paint();
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'),
+    h('p', { class: 'subtitle' }, 'Saved on this device only.'), h('h2', { class: 'section' }, 'Theme'), group));
+}
+
 // ---------- navigation: every section one tap away (tab bar on a phone, the sidebar on desktop) ----------
-const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder']];
+const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder'], ['settings', 'Settings', 'tune']];
 const tabsEl = document.getElementById('tabs');
 let navAt = 'machines';
 // the machine the sections point at: the one open, else the last one visited, else this one
 const navDev = () => at.dev ?? (() => { try { return localStorage.getItem('hub.dev'); } catch { return null; } })() ?? selfId();
 // Threads and Projects cover every machine; Accounts and Files are one machine's
-const navHref = (k, d) => k === 'threads' || k === 'projects' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : k === 'night' ? `#/d/${encodeURIComponent(d)}/night` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
+const navHref = (k, d) => k === 'threads' || k === 'projects' || k === 'settings' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : k === 'night' ? `#/d/${encodeURIComponent(d)}/night` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
 const devHref = (k, d) => k === 'threads' || k === 'projects' ? `#/d/${encodeURIComponent(d)}?tab=${k}` : navHref(k, d);
 function devTab(id, params) {
   const t = params.get('tab');
@@ -1939,7 +1962,7 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3], params.get('turn'));
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
@@ -1949,6 +1972,7 @@ function route() {
   if (parts[0] === 'd' && parts[1]) return device(parts[1], params);
   if (parts[0] === 'threads') return allThreads();
   if (parts[0] === 'projects') return allProjects();
+  if (parts[0] === 'settings') return settings();
   return home();
 }
 // screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps

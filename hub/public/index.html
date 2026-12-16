@@ -13,6 +13,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
+<script>/* this device's theme (Settings), before first paint so there's no dark flash; iOS reads the status bar style at launch */
+try { if (localStorage.getItem('hub.theme') === 'light') { document.documentElement.dataset.theme = 'light';
+  document.querySelector('meta[name="theme-color"]').content = '#f4f4f6'; document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = 'default'; } } catch {}</script>
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>

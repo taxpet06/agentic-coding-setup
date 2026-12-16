@@ -1,6 +1,6 @@
 /* Hub: a quiet graphite tool. One neutral dark surface, the system face throughout, near-white for primary actions,
    colour only where it carries meaning: the three accounts (personal amber, school violet, Codex teal) and one
-   live blue for whatever is running right now. Dark only. */
+   live blue for whatever is running right now. Default dark; Default light (Settings, per device) swaps the same tokens. */
 :root {
   color-scheme: dark;
   --bg: #0b0b0c;
@@ -37,6 +37,34 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --top: env(safe-area-inset-top, 0px);
   --bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f4f6;
+  --housing: #ebebee;
+  --housing-2: #e0e0e4;
+  --led: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #ebebee;
+  --seam: rgba(0, 0, 0, 0.08);
+  --seam-strong: rgba(0, 0, 0, 0.15);
+  --text: #121214;
+  --text-2: #55555c;
+  --text-3: #6b6b72;
+  --press: rgba(0, 0, 0, 0.05);
+  --user: #e6e6ea;
+  --code-bg: #efeff2;
+  --personal: #b86f0e;      /* the same hues, dark enough to read on white */
+  --school: #6a52d9;
+  --codex: #0d8f7b;
+  --live: #1a6fe0;
+  --ok: #12874a;
+  --bad: #d12c2c;
+  --warn: #a87400;
+  --accent: #121214;
+  --on-accent: #ffffff;
+  --link: #1660d0;
 }
 
 * { box-sizing: border-box; }
@@ -847,7 +875,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row.pair { display: grid; grid-template-columns: 1fr 1fr; }
 .row.col { display: grid; gap: 8px; }
-input[type="time"] { min-width: 0; color-scheme: dark; }
+input[type="time"] { min-width: 0; }
 .gap { margin-top: 12px; }
 .acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
 /* Night: ready for tonight? one tight line per check under the summary row */
@@ -937,3 +965,7 @@ button.row-main:disabled { cursor: default; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-pick:active { background-image: linear-gradient(var(--press), var(--press)); }
 @media (hover: hover) { .note-pick:hover { background-image: linear-gradient(var(--press), var(--press)); } }
+
+/* ---------- settings ---------- */
+.row[role="radio"] .tick { color: var(--text); }
+.row[aria-checked="false"] .tick { visibility: hidden; }
