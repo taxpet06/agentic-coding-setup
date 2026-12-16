@@ -24,8 +24,11 @@ const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info
 const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
 const acctLabel = p => ACCT[p]?.label ?? p;
 const acctShort = p => ACCT[p]?.short ?? p;
-// the hubs' account colours are pastels made for dark; on the light theme darken them to read on white
-const acctColor = p => !ACCT[p]?.color ? 'var(--text-3)' : document.documentElement.dataset.theme === 'light' ? `color-mix(in srgb, ${ACCT[p].color} 68%, #000)` : ACCT[p].color;
+// the hubs' account colours (server.mjs PALETTE) are pastels made for dark; the light theme swaps each for a saturated twin
+// (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
+const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
+  '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : document.documentElement.dataset.theme === 'light' ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };

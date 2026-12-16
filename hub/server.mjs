@@ -148,6 +148,7 @@ let providerState = {}; // p -> { installed, loggedIn }
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
 // when present, else Claude accounts by name, then Codex ones. Colours come from per-family palettes, so the first
 // two Claude accounts stay amber and violet and the first Codex account stays teal however many are added.
+// light-theme twins of these live in public/app.js LIGHT_ACCT: add one there for each new colour
 const PALETTE = { claude: ['#eda64a', '#a995ff', '#ff7aa8', '#5fc8ff', '#b8dc4a', '#ff9f6b', '#e0a3ff'], codex: ['#43cdb6', '#7fe3a0', '#5ab0ff', '#ffd36b'] };
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 let ACCTS = [];

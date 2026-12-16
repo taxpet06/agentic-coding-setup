@@ -55,16 +55,16 @@
   --press: rgba(0, 0, 0, 0.05);
   --user: #e6e6ea;
   --code-bg: #efeff2;
-  --personal: #b86f0e;      /* the same hues, dark enough to read on white */
-  --school: #6a52d9;
-  --codex: #0d8f7b;
-  --live: #1a6fe0;
-  --ok: #12874a;
-  --bad: #d12c2c;
-  --warn: #a87400;
+  --personal: #e2680a;      /* the same hues, saturated and deep enough to read on white (keep in step with app.js LIGHT_ACCT) */
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0a6cff;
+  --ok: #16a05a;
+  --bad: #e0302b;
+  --warn: #c98500;
   --accent: #121214;
   --on-accent: #ffffff;
-  --link: #1660d0;
+  --link: #0066dd;
 }
 
 * { box-sizing: border-box; }
