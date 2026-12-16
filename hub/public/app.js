@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -711,7 +711,6 @@ function tabTitle() {
 }
 // one state per thread, shown by a symbol: working (spinner, in the account's colour), needs you (question), failed (warning),
 // and the finished ones, done (check) and stopped (square), which are the only states drawn greyed out
-const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 const stateIcon = (k, cls = '') => k === 'run' ? h('span', { class: `spin st-ic ${cls}`, 'aria-hidden': 'true' })
   : icon({ ask: 'ask', failed: 'alert', stopped: 'stop', done: 'check', idle: 'check' }[k], `sm st-ic ${k} ${cls}`);
 // the account, as its name with its colour dot ("● School")
@@ -1211,7 +1210,12 @@ function thread(id, tid) {
     paintCmds(true); input.focus();
   } }, icon('slash'));
   const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
-  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null]];
+  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null]];
+  async function askAbout() { if (!t) return; // like the Files viewer's Ask the agent: a new thread on this machine, in the hub's own repo (Auto runs there too)
+    const [projects, i] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), infoOf(id)?.hubDir ? infoOf(id) : api(`${dev(id)}info`).catch(() => ({}))]);
+    saved.set(`${id}/new`, askAboutThread(t, id));
+    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
+  }
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
     const m = /^\/(\S*)$/.exec(input.value); // only while the command name is being typed
@@ -1222,11 +1226,12 @@ function thread(id, tid) {
     const codex = t?.provider === 'codex';
     const hits = list.filter(c => c.name.toLowerCase().includes(q) && !(codex && c.kind === 'builtin')).sort((a, b) => b.name.startsWith(q) - a.name.startsWith(q)).slice(0, 60);
     cmdsEl.replaceChildren(
-      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? 'A new thread with this conversation so far',
+      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? (label === 'Fork thread' ? 'A new thread with this conversation so far' : 'A new thread in the hub repo, with this thread’s id and record already typed'),
         onclick: async () => {
           closeCmds();
           try {
             if (cmd) await sendText(cmd);
+            else if (label === 'Ask about this thread') await askAbout();
             else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
           } catch (e) { toast(e.message); }
         } }, label)))]),

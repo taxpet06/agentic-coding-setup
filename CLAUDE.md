@@ -16,3 +16,4 @@ When the user names a project ("do X for battlefield"):
 2. Work in that path with absolute paths (`$HOME` is an additional directory here). Load that repo's own `CLAUDE.md` first.
 3. Before grepping, ask its graph: `graphify query "<question>" --graph <graph>` (when graph is not `-`).
 4. Don't git pull/commit/push by hand: hooks pull every repo at session start and commit+push touched repos (yours only) after every turn. Sync problems show up at session start; fix those first.
+5. Asked about a Hub thread: its full record is `~/.claude/hub/threads/<id>.json` on its machine, and its uploads/attachments are under `~/.claude/hub/uploads/<id>/`.

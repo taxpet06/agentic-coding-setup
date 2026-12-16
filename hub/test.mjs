@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf } from './public/status.js';
+import { stateOf, providerOf, askAboutThread } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -20,6 +20,12 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'failed'}), 'failed');
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'done'}), 'done');
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
+});
+
+test('Ask about this thread names the thread, its machine, its record, state and last account', () => {
+  const t = { id: 'abc123', title: 'Fix the jitter', status: 'idle', turns: [{ provider: 'school', status: 'failed', items: [] }] };
+  assert.equal(askAboutThread(t, 'dell-wsl'), 'About Hub thread "Fix the jitter" (id abc123, on dell-wsl; its record is ~/.claude/hub/threads/abc123.json, status failed, last account school): ');
+  assert.match(askAboutThread({ id: 'n', title: 'New', status: 'running', turns: [] }, 'mac'), /status working, last account none\): $/);
 });
 
 test('thread clocks advance from receipt time, ignore cached samples, and isolate devices', t => {
