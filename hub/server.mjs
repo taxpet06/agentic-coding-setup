@@ -341,6 +341,39 @@ function projects() {
   } catch { return []; }
 }
 
+// is each project's work on GitHub? `git status` only (no fetch: read-only and fast), 4 at a time, cached for a minute
+const GIT_RO = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }; // status doesn't take the index lock or rewrite it
+async function syncOf(p) {
+  const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
+  return out && { ...lib.gitSync(out.stdout), pushable: !!p.origin && lib.pushOnly().test(p.origin) };
+}
+let syncCache = null; // { at, data: Promise<{ [path]: state }> }
+function syncStates() {
+  if (syncCache && Date.now() - syncCache.at < 60_000) return syncCache.data;
+  const list = projects(), out = {};
+  let i = 0;
+  const data = Promise.all(Array.from({ length: 4 }, async () => {
+    while (i < list.length) { const p = list[i++], st = await syncOf(p); if (st) out[p.path] = st; }
+  })).then(() => out);
+  syncCache = { at: Date.now(), data };
+  return data;
+}
+// "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
+async function pushNow(where) {
+  const p = projects().find(x => x.path === where);
+  if (!p) throw new HttpError(404, 'That project isn’t in this machine’s index.');
+  const st = await syncOf(p);
+  if (!st?.pushable) throw new HttpError(403, 'Only your own GitHub repos are pushed from here.');
+  const log = path.join(STATE, 'failed'), from = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+  pushing++;
+  try { await run(process.execPath, [HUB_CLI, 'push', p.path], { timeout: 300_000 }).catch(() => {}); } finally { pushing--; }
+  let added = ''; try { added = fs.readFileSync(log, 'utf8').slice(from); } catch {}
+  const error = added.split('\n').filter(l => l.includes(`${p.path}:`)).map(l => l.replace(/^\S+ \S+ /, '').replace(`${p.path}: `, '')).at(-1) ?? null;
+  const state = await syncOf(p);
+  if (syncCache) syncCache.data = syncCache.data.then(all => ({ ...all, [p.path]: state }));
+  return { state, error };
+}
+
 
 const newThread = (title, project, extra = {}) => {
   const t = { id: crypto.randomUUID(), title, auto: !project, project, createdAt: Date.now(), updatedAt: Date.now(),
@@ -1293,6 +1326,8 @@ async function local(req, res, parts) {
   if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'projects' && m === 'GET') return json(res, 200, projects());
+  if (a === 'sync' && !b && m === 'GET') return json(res, 200, await syncStates());
+  if (a === 'sync' && b === 'push' && m === 'POST') { const where = str((await body(req)).path, 4096); if (!where) throw new HttpError(400, 'Which project?'); return json(res, 200, await pushNow(where)); }
   if (a === 'scan' && m === 'POST') { await run(process.execPath, [HUB_CLI, 'scan'], { timeout: 120_000 }).catch(() => {}); return json(res, 200, projects()); }
   if (a === 'accounts' && b && c === 'reset' && m === 'POST') {
     if (!accountIds().includes(b)) throw new HttpError(404, 'No such account');

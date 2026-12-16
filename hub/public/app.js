@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -637,6 +637,7 @@ async function allThreads() {
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
   let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
+  const sync = {}, pushErr = {}, busy = new Set(); // busy: pushes in flight; sync: { device: { path: state } } from each machine's /api/sync; pushErr: { 'device\npath': message }
   onCleanup(() => { closed = true; });
   const sub = h('p', { class: 'subtitle num' }, '');
   const tb = toolbar('Search projects', on, () => { open = null; list && paint(); });
@@ -652,14 +653,27 @@ async function allProjects() {
     sub.textContent = `${total} ${total === 1 ? 'project' : 'projects'} · ${m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`}`;
     rows.replaceChildren(shown.length ? h('div', { class: 'group' }, shown.flatMap(r => {
       const choosing = open === r.key && r.live.length > 1;
+      const multi = r.live.length > 1;
+      const behind = r.live.map(c => { const st = sync[c.device]?.[c.path]; return { c, st, l: syncLine(st), err: pushErr[`${c.device}\n${c.path}`] }; }).filter(x => x.st && (x.l.text || x.err));
       const row = h('button', { class: 'row', type: 'button', 'aria-expanded': r.live.length > 1 ? String(choosing) : null,
         onclick: () => { if (r.live.length === 1) return start(r.live[0]); open = choosing ? null : r.key; paint(); } },
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
           h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
+          behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${err}` : l.text}`)),
           m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
         r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
         icon(r.live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
-      return choosing ? [row, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [row];
+      const pushes = behind.filter(x => x.st.pushable && x.st.upstream && (x.st.changed || x.st.ahead)).map(({ c }) => h('button', { class: 'act', type: 'button', onclick: async e => {
+        const k = `${c.device}\n${c.path}`; busy.add(k); paint();
+        try {
+          const { state, error } = await api(`${dev(c.device)}sync/push`, { method: 'POST', body: { path: c.path } });
+          (sync[c.device] ??= {})[c.path] = state;
+          if (error) pushErr[k] = error; else { delete pushErr[k]; toast(`Pushed ${short(r.name)}${multi ? ` on ${c.device}` : ''}`); }
+        } catch (err) { pushErr[k] = err.message; }
+        busy.delete(k); if (!closed) paint();
+      }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : multi ? `Push ${c.device}` : 'Push now'));
+      const line = pushes.length ? h('div', {}, row, h('div', { class: 'row-acts' }, pushes)) : row; // a wrapper, so no seam between the row and its action
+      return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
     const where = m ? [m] : on;
     foot.replaceChildren(
@@ -676,6 +690,8 @@ async function allProjects() {
       const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
       if (closed) return;
       list = l; tb.paintChips(on = o); paint();
+      // after the list paints: each machine's push state (its hub caches it for a minute)
+      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed) paint(); }, () => {}));
     } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(15000, load);

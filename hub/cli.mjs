@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn } from 'node:child_process';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -31,7 +31,6 @@ process.env.GIT_TERMINAL_PROMPT = '0'; // a missing credential fails fast instea
 // never auto-commit these; the repo is skipped and reported instead
 const SECRETS = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519).*|credentials\.json|\.credentials\.json|auth\.json|.*\.sqlite)$/;
 // new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK (strayInPublicRepo), tested in test.mjs
-const pushOnly = () => new RegExp(process.env.HUB_PUSH_ONLY || 'github\\.com[:/]taxpet06/');
 
 const run = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000, ...opts });

@@ -821,6 +821,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 @media (hover: hover) { .ren:hover { color: var(--text); background: var(--press); } }
 .trow { display: flex; align-items: center; }
 .trow > a.row { flex: 1; min-width: 0; }
+.row-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -10px; padding: 0 6px 4px; }
+.row-acts > .act { color: var(--text-2); font-size: 14px; }
+.row .meta.warn { color: var(--warn); }
+.row .meta.bad { color: var(--bad); }
 .trow > .ren { width: 44px; height: 44px; margin-right: 6px; }
 .trow.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
 .trow > a.row.is-run { background: none; } /* the row's tint is on .trow, so the divider above shows across the whole row */

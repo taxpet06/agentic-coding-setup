@@ -408,11 +408,19 @@ export function accountChecks(list, clock) {
 }
 // `git status --porcelain -b` of the hub repo → { ok, detail }. The hub updates itself with `git pull --ff-only`:
 // a diverged branch can't fast-forward, and uncommitted changes can block it.
-export function repoCheck(text) {
+// `git status --porcelain -b` → { changed, ahead, behind, upstream } (upstream null: no tracking branch, or it's gone).
+// shortcut: an untracked folder counts as one change (git's default listing); -uall would count its files but is slow on big trees
+export function gitSync(text) {
   const [head = '', ...rest] = String(text).split('\n');
-  const dirty = rest.filter(Boolean).length;
-  const gone = /\[gone\]/.test(head), up = gone ? null : head.match(/\.\.\.(\S+)/)?.[1], branch = head.replace(/^## /, '').split('...')[0].split(' ')[0];
-  const ahead = Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind = Number(head.match(/behind (\d+)/)?.[1] ?? 0);
+  const upstream = /\[gone\]/.test(head) ? null : head.match(/\.\.\.(\S+)/)?.[1] ?? null;
+  return { changed: rest.filter(Boolean).length, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
+}
+// repos `hub push` commits and pushes (the owner's own); everything else is pull-only
+export const pushOnly = () => new RegExp(process.env.HUB_PUSH_ONLY || 'github\\.com[:/]taxpet06/');
+export function repoCheck(text) {
+  const head = String(text).split('\n')[0];
+  const { changed: dirty, ahead, behind, upstream: up } = gitSync(text);
+  const gone = /\[gone\]/.test(head), branch = head.replace(/^## /, '').split('...')[0].split(' ')[0];
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const parts = [];
   if (ahead && behind) parts.push([false, `${n(ahead, 'commit')} ahead of and ${n(behind, 'commit')} behind ${up}: the update pull can’t fast-forward`]);

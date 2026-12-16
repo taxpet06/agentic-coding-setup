@@ -416,6 +416,30 @@ test('device scan: a phone that never answered as a hub gets a short probe, ever
   assert.equal(probeTimeout(undefined, false), 2500);
 });
 
+test('sync state: git status --porcelain -b → changed, ahead, behind, upstream, and the Projects line', async () => {
+  const { gitSync } = await import('./lib.mjs');
+  const { syncLine } = await import('./public/status.js');
+  const clean = gitSync('## main...origin/main\n');
+  assert.deepEqual(clean, { changed: 0, ahead: 0, behind: 0, upstream: 'origin/main' });
+  assert.deepEqual(syncLine(clean), { text: '', warn: false });
+  const dirty = gitSync('## main...origin/main\n M a.js\n?? b.txt\n?? graphify-out/\n');
+  assert.equal(dirty.changed, 3);
+  assert.deepEqual(syncLine(dirty), { text: '3 files not committed', warn: true });
+  assert.deepEqual(gitSync('## main...origin/main [ahead 2]\n'), { changed: 0, ahead: 2, behind: 0, upstream: 'origin/main' });
+  assert.equal(syncLine(gitSync('## main...origin/main [ahead 1]\n')).text, '1 commit not pushed');
+  const behind = gitSync('## main...origin/main [behind 4]\n');
+  assert.deepEqual(behind, { changed: 0, ahead: 0, behind: 4, upstream: 'origin/main' });
+  assert.deepEqual(syncLine(behind), { text: 'behind by 4', warn: false }, 'behind alone: nothing is at risk');
+  const both = gitSync('## dev...origin/dev [ahead 1, behind 2]\n M x\n');
+  assert.deepEqual(both, { changed: 1, ahead: 1, behind: 2, upstream: 'origin/dev' });
+  assert.equal(syncLine(both).text, '1 file not committed, 1 commit not pushed, behind by 2');
+  const local = gitSync('## night/x\n?? y\n');
+  assert.deepEqual(local, { changed: 1, ahead: 0, behind: 0, upstream: null });
+  assert.deepEqual(syncLine(local), { text: '1 file not committed, local only', warn: true });
+  assert.equal(gitSync('## main...origin/main [gone]\n').upstream, null);
+  assert.equal(gitSync('## No commits yet on main\n').upstream, null);
+});
+
 test('night readiness: disk, accounts and the hub repo turn into ok, warn or fail', async () => {
   const { diskCheck, accountChecks, repoCheck } = await import('./lib.mjs');
   const GB = 1024 ** 3;

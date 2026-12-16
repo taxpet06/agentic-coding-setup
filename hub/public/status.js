@@ -10,3 +10,9 @@ export function stateOf(t) {
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
+// a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
+export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null } = {}) {
+  const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && 'local only'].filter(Boolean).join(', ');
+  return { text, warn: !!(changed || ahead || !upstream) };
+}
