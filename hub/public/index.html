@@ -17,15 +17,19 @@
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
-const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'] };
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'] };
+// a "-dark" key is a shade of its theme: data-theme carries the theme (all its rules apply), data-shade="dark" re-lights it
+const themeKey = () => { const r = document.documentElement.dataset; return r.theme ? r.theme + (r.shade ? `-${r.shade}` : '') : 'dark'; };
 function hubStrip(scrolled) {
-  const t = TOPS[document.documentElement.dataset.theme] ?? ['#0b0b0c'], c = (scrolled && t[2]) || t[0];
+  const t = TOPS[themeKey()] ?? ['#0b0b0c'], c = (scrolled && t[2]) || t[0];
   document.querySelector('meta[name="theme-color"]').content = c;
   document.documentElement.style.setProperty('--strip', c);
 }
 function hubTheme(k) {
   const root = document.documentElement;
-  TOPS[k] ? root.dataset.theme = k : delete root.dataset.theme;
+  const [theme, shade] = TOPS[k] ? k.split('-') : [];
+  theme ? root.dataset.theme = theme : delete root.dataset.theme;
+  shade ? root.dataset.shade = shade : delete root.dataset.shade;
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = TOPS[k]?.[1] ?? 'black-translucent';
   hubStrip(false);
 }

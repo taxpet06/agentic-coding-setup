@@ -1297,3 +1297,83 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="dorfic"] .orbit-ring::before { border-radius: 0; border: 0; background: rgba(255, 122, 26, 0.32); clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
 /* reading: the ribbons and grid step back behind a conversation */
 :root[data-theme="dorfic"] body:has(.screen.has-composer)::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: rgba(248, 248, 246, 0.72); }
+
+/* ================= DORFic dark: the same world at night =================
+   DORFic's dark variant (black for white, leaning toward Dark Aero): smoked glass over a near-black technical grid,
+   the orange ribbons now the light source, smoked-chrome plates, orange gel unchanged. Palette: #0D0F14 base,
+   #141820 / #1E222C surfaces, #3A3E48 borders, #FF6600 orange. It shares every DORFic rule above; this only re-lights it. */
+:root[data-theme="dorfic"][data-shade="dark"] {
+  color-scheme: dark;
+  --bg: #0d0f14;
+  --housing: rgba(20, 24, 32, 0.6);
+  --housing-2: rgba(40, 44, 56, 0.85);
+  --led: rgba(30, 34, 44, 0.8);
+  --panel: rgba(30, 34, 44, 0.74);
+  --panel-2: rgba(255, 255, 255, 0.07);
+  --seam: rgba(255, 255, 255, 0.08);
+  --seam-strong: rgba(255, 255, 255, 0.15);
+  --text: #eef0f4;
+  --text-2: #a9afbb;
+  --text-3: #8b919d;
+  --press: rgba(255, 102, 0, 0.13);
+  --user: #2a2018;
+  --code-bg: rgba(0, 0, 0, 0.35);
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --live: #3d9bff;
+  --ok: #3fcf7f;
+  --bad: #ff5a45;
+  --warn: #ffc23d;
+  --accent: #ff6a10;
+  --link: #ff9a4d;
+  --logo-ring: rgba(255, 122, 26, 0.95);
+  --orbit-flow: #ffe2bf;
+  --glass: linear-gradient(180deg, rgba(42, 46, 58, 0.8), rgba(22, 25, 33, 0.68));
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --glass-lift: 0 18px 36px -16px rgba(0, 0, 0, 0.75);
+  --gel-o-edge: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -3px 6px rgba(255, 205, 130, 0.45), 0 0 0 1px rgba(120, 40, 0, 0.8), 0 4px 16px -3px rgba(255, 102, 0, 0.6);
+  --gloss-w: linear-gradient(180deg, #3d424f 0%, #2b2f3a 48%, #1f232c 52%, #2d323d 100%); /* smoked chrome */
+  --gloss-w-edge: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.65), 0 2px 6px -2px rgba(0, 0, 0, 0.6);
+}
+:root[data-theme="dorfic"][data-shade="dark"] body { background: #0d0f14; }
+:root[data-theme="dorfic"][data-shade="dark"] body::before {
+  background:
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 55.4%, rgba(255, 102, 0, 0.9) 55.8%, rgba(255, 160, 51, 0.85) 56.8%, rgba(255, 236, 210, 0.9) 57.2%, rgba(255, 122, 26, 0.9) 57.8%, rgba(255, 102, 0, 0.6) 58.6%, rgba(255, 102, 0, 0) 59.6%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 61%, rgba(255, 102, 0, 0.6) 61.4%, rgba(255, 102, 0, 0) 62.6%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, transparent 0 64.5%, rgba(255, 160, 51, 0.4) 65%, rgba(255, 160, 51, 0) 68%),
+    radial-gradient(ellipse 150% 75% at 118% 128%, rgba(255, 102, 0, 0.2) 0 50%, rgba(255, 102, 0, 0) 58%),
+    radial-gradient(ellipse 120% 60% at -20% -30%, transparent 0 60%, rgba(255, 122, 26, 0.45) 60.6%, rgba(255, 122, 26, 0) 62%),
+    radial-gradient(circle at 104% 26%, rgba(255, 110, 20, 0.22), rgba(255, 110, 20, 0) 36%),
+    radial-gradient(ellipse 70% 60% at 50% 45%, #0d0f14 0 40%, rgba(13, 15, 20, 0) 100%),
+    linear-gradient(180deg, #0d0f14 0 44px, rgba(13, 15, 20, 0) 130px), /* the top edge is exactly the window-controls colour (index.html TOPS) */
+    linear-gradient(90deg, rgba(255, 102, 0, 0.14) 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(0deg, rgba(255, 102, 0, 0.14) 1px, transparent 1px) 0 0 / 120px 120px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(0deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(180deg, #0d0f14 0%, #141820 100%);
+}
+@media (prefers-reduced-transparency: reduce) { :root[data-theme="dorfic"][data-shade="dark"] { --panel: #1e222c; --glass: linear-gradient(180deg, #252a35, #1e222c); } }
+:root[data-theme="dorfic"][data-shade="dark"] .cmds .chips { background: rgba(30, 34, 44, 0.95); }
+:root[data-theme="dorfic"][data-shade="dark"] .bar, :root[data-theme="dorfic"][data-shade="dark"] .composer { background: linear-gradient(180deg, rgba(13, 15, 20, 0.95), rgba(13, 15, 20, 0.8)); }
+:root[data-theme="dorfic"][data-shade="dark"] .bar:not(.scrolled) { background: none; }
+:root[data-theme="dorfic"][data-shade="dark"] .bar.scrolled { box-shadow: 0 1px 0 rgba(255, 102, 0, 0.6), 0 8px 18px -12px rgba(0, 0, 0, 0.8); }
+:root[data-theme="dorfic"][data-shade="dark"] body.wide #side { background: linear-gradient(180deg, rgba(20, 24, 32, 0.78), rgba(13, 15, 20, 0.62)); border-right: 1px solid rgba(255, 255, 255, 0.07); }
+:root[data-theme="dorfic"][data-shade="dark"] .side-t.on { background: rgba(255, 102, 0, 0.12); }
+:root[data-theme="dorfic"][data-shade="dark"] .btn[aria-pressed="true"] { background: linear-gradient(180deg, #4a2a12, #34200f); color: #ffd2ad; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 102, 0, 0.6); }
+:root[data-theme="dorfic"][data-shade="dark"] .round.stop { background: linear-gradient(180deg, #f2f3f5 0%, #d3d6dc 48%, #b9bdc6 52%, #e6e8eb 100%); color: #1a1e28; }
+:root[data-theme="dorfic"][data-shade="dark"] .seg.sort { background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5); }
+:root[data-theme="dorfic"][data-shade="dark"] .seg.sort button[aria-selected="true"] { color: #ff8a3d; }
+:root[data-theme="dorfic"][data-shade="dark"] :is(.btn, .round, .chip):focus-visible { outline-color: #fff; }
+:root[data-theme="dorfic"][data-shade="dark"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.14); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45); }
+:root[data-theme="dorfic"][data-shade="dark"] :is(select, input, textarea):focus { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 102, 0, 0.28); }
+:root[data-theme="dorfic"][data-shade="dark"] .msg-user { background: linear-gradient(180deg, rgba(255, 122, 26, 0.18), rgba(255, 102, 0, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 122, 26, 0.32); }
+:root[data-theme="dorfic"][data-shade="dark"] .toast { background: linear-gradient(180deg, #2d323d, #1e222c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(255, 122, 26, 0.4), 0 10px 24px -6px rgba(0, 0, 0, 0.7); }
+:root[data-theme="dorfic"][data-shade="dark"] .switch { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6); }
+:root[data-theme="dorfic"][data-shade="dark"] :is(.cell .bar-t, .acct .track) { background: rgba(255, 255, 255, 0.09); box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.5); }
+:root[data-theme="dorfic"][data-shade="dark"] :is(.cell .bar-t i, .acct .fill) { background-image: repeating-linear-gradient(90deg, transparent 0 5px, rgba(13, 15, 20, 0.9) 5px 6.5px), linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0) 55%); }
+:root[data-theme="dorfic"][data-shade="dark"] .orbit-veil { background: radial-gradient(circle at 50% 50%, rgba(8, 9, 12, 0.6), rgba(4, 5, 8, 0.9)); }
+:root[data-theme="dorfic"][data-shade="dark"] .orbit-node .bub { color: #ff8a3d; }
+:root[data-theme="dorfic"][data-shade="dark"] .orbit-node[aria-current="page"] .bub { color: #fff; }
+:root[data-theme="dorfic"][data-shade="dark"] body:has(.screen.has-composer)::after { background: rgba(13, 15, 20, 0.74); }
+:root[data-theme="dorfic"][data-shade="dark"] .composer .box textarea { background: none; box-shadow: none; } /* the field style above would otherwise paint inside the composer */
