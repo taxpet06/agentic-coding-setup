@@ -774,9 +774,10 @@ async function info() {
     projects: projects().length, remoteControl: await remoteControl(),
     pushSubs: push.subs.length, night: nightBrief(), now: Date.now() };
 }
-// a peer that is online but runs no hub (a phone) only answers by timing out, 2.5 s: so requests get the last list
+// a peer that is online but runs no hub only answers by timing out (0.6 s for a phone, see probeTimeout): so requests get the last list
 // at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
 let selfStale = false;
+const answeredHubs = new Set(); // peer ids that have answered /api/info in this process: they keep the full probe wait
 const devCache = lib.staleWhileRevalidate(scanDevices, 8000);
 async function devices(fresh = false) {
   const list = await devCache.get(fresh);
@@ -790,7 +791,7 @@ async function scanDevices() {
     const s = await tsStatus();
     peers = await Promise.all(Object.values(s.Peer ?? {}).map(async n => {
       const d = { id: idOf(n), dns: n.DNSName?.replace(/\.$/, ''), ip: n.TailscaleIPs?.[0], os: n.OS, online: !!n.Online, hub: false, self: false, lastSeen: n.LastSeen };
-      if (d.online && d.ip) { try { d.info = await getJSON(`http://${d.ip}:${PORT}/api/info`, 2500); d.hub = true; } catch {} }
+      if (d.online && d.ip) { try { d.info = await getJSON(`http://${d.ip}:${PORT}/api/info`, lib.probeTimeout(d.os, answeredHubs.has(d.id))); d.hub = true; answeredHubs.add(d.id); } catch {} }
       return d;
     }));
   } catch {}

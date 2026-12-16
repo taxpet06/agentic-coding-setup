@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -374,4 +374,13 @@ test('device list: a stale copy answers at once while one reload runs behind it'
   const forced = c.get(true); assert.equal(loads, 3); release('v3');
   assert.equal(await forced, 'v3', 'fresh: wait for a new load');
   assert.equal(c.peek(), 'v3');
+});
+
+test('device scan: a phone that never answered as a hub gets a short probe, everything else the full wait', () => {
+  assert.equal(probeTimeout('iOS', false), 600);
+  assert.equal(probeTimeout('android', false), 600);
+  assert.equal(probeTimeout('iOS', true), 2500, 'a phone that did answer keeps the full wait');
+  assert.equal(probeTimeout('linux', false), 2500, 'a desktop on a slow link must still be found');
+  assert.equal(probeTimeout('windows', true), 2500);
+  assert.equal(probeTimeout(undefined, false), 2500);
 });

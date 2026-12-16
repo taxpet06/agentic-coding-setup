@@ -355,6 +355,11 @@ export function parseIdeas(text) {
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
 
+// How long a device scan waits for a peer's /api/info. A phone that has never answered as a hub drops the probe
+// silently, so it would hold every fresh scan for the full wait: give it a short one. Phones are not skipped
+// outright, in case one runs a hub; desktops keep the full wait so a hub on a slow relayed link is still found.
+export const probeTimeout = (os, answered) => (!answered && /^(ios|android)$/i.test(os ?? '') ? 600 : 2500);
+
 // Answer with the last value at once; once it is maxAge old, reload it behind the answer, one load at a time.
 // get(true), or nothing loaded yet: wait for a new load.
 export function staleWhileRevalidate(load, maxAge, now = Date.now) {
