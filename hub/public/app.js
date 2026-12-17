@@ -28,7 +28,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -1865,7 +1865,8 @@ const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.met
 // a new theme: a row here, its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"]
 const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'],
   dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'],
-  'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'] };
+  'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
+  sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 function setTheme(k) { store.set('hub.theme', k); hubTheme(k); }

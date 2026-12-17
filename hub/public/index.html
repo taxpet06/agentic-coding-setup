@@ -17,7 +17,7 @@
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
-const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'] };
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'] };
 // a "-dark" key is a shade of its theme: data-theme carries the theme (all its rules apply), data-shade="dark" re-lights it
 const themeKey = () => { const r = document.documentElement.dataset; return r.theme ? r.theme + (r.shade ? `-${r.shade}` : '') : 'dark'; };
 function hubStrip(scrolled) {
@@ -74,9 +74,12 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.5H3z"/><path d="M12 10v4.3M12 17v.1"/></symbol>
     <!-- the Hub mark; each theme paints it through --logo-* in app.css (same shape everywhere) -->
     <symbol id="i-hub" viewBox="0 0 256 256">
+      <g style="filter: var(--logo-filter, none)">
       <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>
       <rect x="2" y="2" width="252" height="252" rx="54" style="fill: none; stroke: var(--logo-ring); stroke-width: 4"/>
+      <rect x="21" y="21" width="214" height="214" rx="36" style="fill: none; stroke: var(--logo-frame, none); stroke-width: 7"/>
       <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/></g>
+      </g>
       <path style="fill: var(--logo-gloss, none)" d="M0 56A56 56 0 0 1 56 0H200A56 56 0 0 1 256 56V118C186 142 70 142 0 118Z"/>
     </symbol>
     <linearGradient id="hub-gel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fd6ff"/><stop offset=".5" stop-color="#2c9df0"/><stop offset=".52" stop-color="#0c78d6"/><stop offset="1" stop-color="#36b0ff"/></linearGradient>
@@ -85,6 +88,15 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
     <linearGradient id="hub-dorf-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c515e"/><stop offset=".5" stop-color="#2a2e38"/><stop offset=".52" stop-color="#1a1e28"/><stop offset="1" stop-color="#303542"/></linearGradient>
     <linearGradient id="hub-dorf-chrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#d7dae0"/><stop offset=".52" stop-color="#b6bac4"/><stop offset="1" stop-color="#f3f4f6"/></linearGradient>
     <radialGradient id="hub-dorf-core" cx=".5" cy=".42" r=".6"><stop offset="0" stop-color="#fffbe8"/><stop offset=".3" stop-color="#ffc266"/><stop offset=".62" stop-color="#ff7a1a"/><stop offset=".86" stop-color="#e04a00"/><stop offset="1" stop-color="#a83200"/></radialGradient>
+    <!-- Sumi: a vermilion seal, ink pooled unevenly; hub-stamp wobbles the edges and lifts specks of paper out of the ink -->
+    <radialGradient id="hub-sumi-seal" cx=".34" cy=".3" r=".9"><stop offset="0" stop-color="#d9583a"/><stop offset=".6" stop-color="#c8442a"/><stop offset="1" stop-color="#ad3420"/></radialGradient>
+    <filter id="hub-stamp" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="4" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="7" xChannelSelector="R" yChannelSelector="G" result="inked"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed="11" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  18 0 0 0 -13" result="specks"/>
+      <feComposite in="inked" in2="specks" operator="out"/>
+    </filter>
     <radialGradient id="hub-orb" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#e6ffc4"/><stop offset=".45" stop-color="#6fd84a"/><stop offset="1" stop-color="#2a9a1c"/></radialGradient>
   </defs>
 </svg>

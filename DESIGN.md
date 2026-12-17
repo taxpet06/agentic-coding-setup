@@ -99,6 +99,7 @@ spacing:
   - `badge-96.png` is the white-on-transparent notification badge.
 - **Clear space:** leave one pillar width around the mark. Minimum size is 16 px, using the small cut.
 - **Don't:** rotate it, outline it, add gradients or shadows, put text inside the tile, or swap the dot for another shape.
+- **Theme cuts:** a theme repaints the same mark through the `--logo-*` variables in `app.css` and keeps its shape. The one exception is **Sumi** (ink on warm paper): its mark is a vermilion seal, with the pillars and dot carved out in paper colour, an inner frame line (`--logo-frame`) and a stamped-ink edge (`--logo-filter: url(#hub-stamp)` in `index.html`).
 
 ## Retired
 
