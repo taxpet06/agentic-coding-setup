@@ -201,6 +201,7 @@ const gameClock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), hh = Mat
 async function home() {
   let watching = false, closed = false;
   onCleanup(() => { closed = true; });
+  const setup = new Map(), setupOpen = new Set(); // hub doctor per machine: asked once per visit, not on every poll
   const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const others = h('div');
   const sub = h('p', { class: 'subtitle num' }, 'Looking for machines on your tailnet…');
@@ -210,7 +211,11 @@ async function home() {
       const hubs = ds.filter(d => d.hub || d.lastInfo).sort((a, b) => b.self - a.self || b.online - a.online || a.id.localeCompare(b.id));
       const running = hubs.reduce((n, d) => n + (d.info?.running ?? 0), 0);
       sub.textContent = `${hubs.filter(d => d.hub).length} of ${hubs.length} ${hubs.length === 1 ? 'machine' : 'machines'} online · ${running} running`;
-      list.replaceChildren(h('div', { class: 'group' }, hubs.map(deviceRow)));
+      for (const d of hubs.filter(d => d.hub && !setup.has(d.id))) {
+        setup.set(d.id, null); // a hub on older code answers 404 and shows no line
+        api(`${dev(d.id)}doctor`).then(r => { setup.set(d.id, r); if (!closed && devicesCache) paint(devicesCache); }).catch(() => {});
+      }
+      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => d.hub && setup.get(d.id) ? h('div', { class: 'mcard' }, deviceRow(d), setupLine(d.id, setup.get(d.id), setupOpen)) : deviceRow(d))));
       const rest = ds.filter(d => !d.hub && !d.lastInfo);
       others.replaceChildren(h('p', { class: 'hint foot' }, 'To add a machine, run ', h('code', {}, 'hub app'), ' on it.',
         rest.length ? ` ${rest.length} other ${rest.length === 1 ? 'device' : 'devices'} on your tailnet ${rest.length === 1 ? 'isn’t' : 'aren’t'} running it.` : ''));
@@ -242,6 +247,27 @@ function deviceRow(d) {
         h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, onclick: e => e.stopPropagation() },
           stateBadge(t, true, d.id), h('span', { class: 'ri-t' }, t.title)))) : null),
     icon('chev', 'chev'));
+}
+
+// like the Files viewer's Ask the agent: the new-thread form on this machine, in the hub's own repo (Auto runs there too), text typed but not sent
+async function askInHubRepo(id, text) {
+  const [projects, i] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), infoOf(id)?.hubDir ? infoOf(id) : api(`${dev(id)}info`).catch(() => ({}))]);
+  saved.set(`${id}/new`, text);
+  location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
+}
+// `hub doctor` on one machine, under its card: Setup OK, or the problems with their fixes (the Night tab's check rows)
+const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Ask me before anything that needs a password or a login.';
+function setupLine(id, r, open) {
+  const bad = r.checks.filter(c => c.ok !== true);
+  if (!bad.length) return h('div', { class: 'row setup' }, h('span', { class: 'dot on', 'aria-hidden': 'true' }), h('div', { class: 'body' }, h('div', { class: 'name' }, 'Setup OK')));
+  const d = h('details', { class: 'nstep setup', open: open.has(id), ontoggle: () => (d.open ? open.add(id) : open.delete(id)) },
+    h('summary', { class: 'row' }, h('span', { class: 'dot warn', 'aria-hidden': 'true' }),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, `${bad.length} setup ${bad.length === 1 ? 'problem' : 'problems'}`)), icon('chev', 'chev')),
+    h('div', { class: 'checks' }, bad.map(c => h('div', { class: 'row top' }, h('span', { class: `dot ${c.ok === false ? 'bad' : 'warn'}`, 'aria-hidden': 'true' }),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, c.label, h('span', { class: 'sr' }, c.ok === false ? ': failing' : ': look at this')),
+        h('div', { class: 'meta wrap' }, c.detail), c.fix ? h('div', { class: 'meta wrap' }, 'Fix: ', h('code', {}, c.fix)) : null))),
+      h('div', { class: 'acts-row' }, h('button', { class: 'btn sm', type: 'button', onclick: () => askInHubRepo(id, SETUP_FIX) }, 'Fix with an agent'))));
+  return d;
 }
 
 // ---------- notifications ----------
@@ -1287,11 +1313,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   } }, icon('slash'));
   const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null]];
-  async function askAbout() { if (!t) return; // like the Files viewer's Ask the agent: a new thread on this machine, in the hub's own repo (Auto runs there too)
-    const [projects, i] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), infoOf(id)?.hubDir ? infoOf(id) : api(`${dev(id)}info`).catch(() => ({}))]);
-    saved.set(`${id}/new`, askAboutThread(t, id));
-    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
-  }
+  async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
     const m = /^\/(\S*)$/.exec(input.value); // only while the command name is being typed

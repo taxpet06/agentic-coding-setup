@@ -657,3 +657,11 @@ test('etagOf ignores now and nothing else', () => {
   assert.notEqual(etagOf(v), etagOf({ ...v, run: { steps: [{ status: 'running' }] } }));
   assert.match(etagOf(v), /^"[\w-]+"$/);
 });
+
+test('hub doctor --json prints every check as { label, ok } and exits 0', async () => {
+  const { execFile } = await import('node:child_process');
+  const out = await new Promise((ok, no) => execFile(process.execPath, [new URL('./cli.mjs', import.meta.url).pathname, 'doctor', '--json'], { timeout: 60_000 }, (e, so) => (e ? no(e) : ok(so))));
+  const checks = JSON.parse(out);
+  assert.ok(Array.isArray(checks) && checks.length > 0);
+  for (const c of checks) { assert.equal(typeof c.label, 'string'); assert.ok([true, false, 'warn'].includes(c.ok), `${c.label}: ok is ${c.ok}`); }
+});

@@ -395,12 +395,13 @@ const DOCTOR = [
   ...(WIN ? [['Logon task', () => run('schtasks', ['/Query', '/TN', TASK]).ok ? res(true, `${TASK} starts the hub at sign-in`)
     : res('warn', `no ${TASK} task, so the hub stops when you sign out`, 'open PowerShell with "Run as administrator" and run hub app there once')]] : []),
 ];
-async function doctor() {
+async function doctor(asJson) {
   const results = [];
   for (const [label, check] of DOCTOR) {
     let r; try { r = await check(); } catch (e) { r = res(false, `the check itself failed: ${e.message}`, 'report this'); }
     for (const x of [r].flat()) results.push({ label, ...x });
   }
+  if (asJson) { console.log(JSON.stringify(results)); process.exit(0); } // for the app's Machines screen
   const { text, code } = doctorReport(results);
   console.log(text);
   process.exit(code);
@@ -457,7 +458,7 @@ switch (cmd) {
     break;
   }
   case 'selftest': await selftest(); break;
-  case 'doctor': await doctor(); break;
+  case 'doctor': await doctor(rest.includes('--json')); break;
   default:
     console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 14).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(cmd ? 1 : 0);

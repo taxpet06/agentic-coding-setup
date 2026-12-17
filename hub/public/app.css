@@ -200,7 +200,7 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 .new-acts .grow { flex: 1; }
 .new .thumbs { padding-top: 2px; }
 .hint { font-size: 14px; color: var(--text-2); margin: 0; }
-.hint code, .prose code { font-family: var(--mono); font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+.hint code, .prose code, .setup .meta code { font-family: var(--mono); font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
 
 /* ---------- thread ---------- */
 .band {
@@ -881,6 +881,13 @@ input[type="time"] { min-width: 0; }
 .checks > .row.top .name { font-size: 15px; }
 .checks > .row.top > .dot { margin-top: 6px; }
 .acts-row a.btn { text-decoration: none; }
+/* Machines: hub doctor's line under a machine card, lined up with the card's text */
+.mcard .setup.row, .mcard .setup > summary.row { min-height: 0; padding: 0 14px 12px 35px; margin-top: -4px; font-size: 15px; }
+.mcard .setup .name { font-weight: 500; }
+.mcard details.setup > summary .name { color: var(--warn); }
+.mcard .setup .checks { padding: 0 14px 14px 35px; }
+.mcard .setup .checks > .row { padding-left: 0; padding-right: 0; }
+.mcard .setup .acts-row { margin: 4px 0 0 21px; }
 .hint.bad { color: var(--bad); }
 details.nstep > summary { min-height: 56px; }
 details.nstep > summary .chev { transition: transform 160ms var(--ease); }

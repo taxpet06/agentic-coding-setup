@@ -1339,6 +1339,7 @@ async function body(req, max = 1_000_000) {
 }
 const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v : null);
 
+let doctorRun = null; // { at, p }: `hub doctor --json`, kept 5 minutes
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
   if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
@@ -1346,6 +1347,12 @@ async function local(req, res, parts) {
   if (a === 'projects' && m === 'GET') return json(res, 200, projects());
   if (a === 'sync' && !b && m === 'GET') return json(res, 200, await syncStates());
   if (a === 'sync' && b === 'push' && m === 'POST') { const where = str((await body(req)).path, 4096); if (!where) throw new HttpError(400, 'Which project?'); return json(res, 200, await pushNow(where)); }
+  if (a === 'doctor' && !b && m === 'GET') { // read-only: `hub doctor` only looks
+    if (!doctorRun || new URL(req.url, 'http://x').searchParams.has('fresh') || Date.now() - doctorRun.at > 300_000)
+      doctorRun = { at: Date.now(), p: run(process.execPath, [HUB_CLI, 'doctor', '--json'], { timeout: 60_000 }).then(r => JSON.parse(r.stdout)) };
+    const r = doctorRun; r.p.catch(() => { if (doctorRun === r) doctorRun = null; }); // a failed run isn't cached
+    return json(res, 200, { at: r.at, checks: await r.p });
+  }
   if (a === 'scan' && m === 'POST') { await run(process.execPath, [HUB_CLI, 'scan'], { timeout: 120_000 }).catch(() => {}); return json(res, 200, projects()); }
   if (a === 'accounts' && b && c === 'reset' && m === 'POST') {
     if (!accountIds().includes(b)) throw new HttpError(404, 'No such account');
