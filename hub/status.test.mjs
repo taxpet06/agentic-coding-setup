@@ -83,3 +83,32 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const all = await (await fetch(base + 'all/threads')).json();
   assert.equal(all[0].title, 'New name'); assert.ok(all[0].device, 'every thread says which machine it is on');
 });
+
+test('a hub waiting for a taken port binds once it frees up and says so once, not once per failed try', { timeout: 30_000 }, async t => {
+  const state = await mkdtemp(path.join(tmpdir(), 'hub-port-test-'));
+  const blocker = net.createServer();
+  blocker.listen(0, '127.0.0.1');
+  await once(blocker, 'listening');
+  const port = blocker.address().port;
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
+    env: {...process.env, HUB_STATE: state, HUB_PORT: String(port)}, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { out += d; });
+  t.after(async () => {
+    blocker.close();
+    if (child.exitCode === null && child.signalCode === null) { const exit = once(child, 'exit'); child.kill('SIGTERM'); await exit; }
+    await rm(state, {recursive:true,force:true});
+  });
+  const until = async (f, ms) => { for (const end = Date.now() + ms; !f(); await new Promise(r => setTimeout(r, 100))) if (Date.now() > end) assert.fail(`timed out; hub said:\n${out}`); };
+  await until(() => out.includes(`listen 127.0.0.1:${port} failed: EADDRINUSE`), 15_000);
+  await new Promise(r => setTimeout(r, 2500)); // a few more failed tries
+  await new Promise(r => blocker.close(r));
+  const up = `hub agent on http://127.0.0.1:${port}`;
+  await until(() => out.includes(up), 5000);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/version`)).status, 200);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(out.split(up).length - 1, 1, out);
+  assert.doesNotMatch(out, /MaxListenersExceeded/);
+});

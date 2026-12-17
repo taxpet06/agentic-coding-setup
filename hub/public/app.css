@@ -144,6 +144,7 @@ a.row:active, button.row:active { background: var(--press); }
 .row.top > .dot { margin-top: 8px; }
 .row.top > .chev { margin-top: 1px; }
 .row.dim .name, .row.dim .meta { color: var(--text-3); }
+.trow .row .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* thread titles: night ones all start with "Night · ", so one line on a phone showed little else */
 .tag, .row .tag { font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--panel-2); padding: 2px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
 
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-3); flex: none; }

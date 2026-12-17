@@ -1609,7 +1609,23 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       pending ? h('div', { class: 'btns' }, h('button', { class: 'btn quiet', type: 'button', onclick: answer(false) }, 'Deny'), h('button', { class: 'btn', type: 'button', onclick: answer(true) }, 'Allow')) : null);
   }
   const modelOf = (turn, p) => p && p !== 'codex' && turn.model ? MODELS[turn.model] : null;
-  function repaintTurn(turn) {
+  // a streaming turn sends dozens of events a second and a long turn takes tens of ms to draw: draw each turn at most once a frame
+  const dirty = new Map(); // turn id -> true while only its streamed text changed: then just that box is redrawn
+  let dirtyFrame = 0;
+  onCleanup(() => cancelAnimationFrame(dirtyFrame));
+  function repaintTurn(turn, liveOnly = false) {
+    dirty.set(turn.id, liveOnly && dirty.get(turn.id) !== false);
+    dirtyFrame ||= requestAnimationFrame(() => {
+      dirtyFrame = 0;
+      for (const [k, only] of dirty) {
+        const box = only && turnsEl.querySelector(`[data-id="${CSS.escape(k)}"] > .prose.live`);
+        if (box) { stick(() => box.replaceWith(prose(live, 'prose live'))); continue; }
+        const x = t.turns.find(y => y.id === k); if (x) drawTurn(x); // by id: a snapshot may have replaced t since
+      }
+      dirty.clear();
+    });
+  }
+  function drawTurn(turn) {
     const old = turnsEl.querySelector(`[data-id="${turn.id}"]`);
     const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
     const fresh = markNew(renderTurn(turn));
@@ -1623,6 +1639,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     where.textContent = whereText();
     const hit = jumpTo && t.turns.some(x => x.id === jumpTo);
     if (hit) follow = false; // once: land on the message, not the bottom
+    dirty.clear(); // every turn is drawn fresh just below
     stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
@@ -1655,7 +1672,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!turn) return;
     if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
-    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn); }
+    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
   es.onopen = () => { connection.hidden = true; };

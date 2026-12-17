@@ -81,6 +81,14 @@ fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 const LOGF = path.join(STATE, 'agent.log');
 try { if (fs.statSync(LOGF).size > 5_000_000) fs.renameSync(LOGF, `${LOGF}.1`); } catch {}
 fs.writeFileSync(path.join(STATE, 'agent.pid'), String(process.pid));
+// run by systemd? Only this process: agents' shells (and any hub they start to test) mustn't inherit it, or that hub's self-update
+// would exit for a systemd restart that never comes
+const SYSTEMD = !!process.env.INVOCATION_ID;
+delete process.env.INVOCATION_ID;
+// the hub's own code as it was at start-up; self-update (end of file) and /api/version, which answers from the first request, compare against it
+const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
+const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
+const bornStamp = codeStamp();
 
 // ---------- small helpers ----------
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -113,7 +121,8 @@ async function loadSelf() {
     const s = await tsStatus();
     const o = lib.ownerOf(s, readJSON(OWNERF, {}).login, process.env.HUB_OWNER);
     if (o.learned) writeJSON(OWNERF, { login: o.learned });
-    if (o.tagged && !o.owner) log(`tagged ${s.Self.Tags.join(', ')} with no owner on record: only this computer can use the hub. Write {"login": "<your tailnet login>"} to ${OWNERF}.`);
+    // said when it starts, not on every 30 s re-check: agent.log only rotates at start-up
+    if (o.tagged && !o.owner && !(me.tagged && !me.login)) log(`tagged ${s.Self.Tags.join(', ')} with no owner on record: only this computer can use the hub. Write {"login": "<your tailnet login>"} to ${OWNERF}.`);
     me = { id: idOf(s.Self), ips: s.Self.TailscaleIPs ?? [], dns: s.Self.DNSName?.replace(/\.$/, '') || null, login: o.owner, os: s.Self.OS, ts: true, tagged: o.tagged };
   } catch { /* tailscale down: loopback-only until it comes up */ }
 }
@@ -1704,20 +1713,23 @@ server.requestTimeout = 0; // event streams
 // Bind loopback (for `tailscale serve`) and the tailnet address (for peer hubs). Never all interfaces.
 const bound = new Set();
 const tries = {};
-function listen(host) {
-  if (bound.has(host)) return;
+function listen(host, retry = false) {
+  if (bound.has(host) && !retry) return; // bound, or a retry is already on its way (the 30 s re-check mustn't start a second chain)
   const s = host === '127.0.0.1' ? server : http.createServer(server.listeners('request')[0]);
   s.requestTimeout = 0;
+  const up = () => log(`hub agent on http://${host}:${PORT}`);
   s.once('error', e => { // once: one handler per attempt (on() piled up a handler per retry, so retries multiplied)
-    bound.delete(host); if ((tries[host] ?? 0) < 3 || (tries[host] ?? 0) % 36 === 30) log(`listen ${host}:${PORT} failed: ${e.code}`);
-    if (e.code !== 'EADDRINUSE') return;
+    s.off('listening', up); // or every failed attempt's line is printed at once when the port frees up
+    if ((tries[host] ?? 0) < 3 || (tries[host] ?? 0) % 36 === 30) log(`listen ${host}:${PORT} failed: ${e.code}`);
+    if (e.code !== 'EADDRINUSE') { bound.delete(host); return; } // the address isn't there yet: the 30 s re-check tries again
     // the hub we replace is still letting go: every second at first, then every 10 s for as long as it takes. Never exit
     // over it: whatever holds the port may be a leftover, and this hub is still reachable on its tailnet address meanwhile
     const n = tries[host] = (tries[host] ?? 0) + 1;
     if (n === 30) log(`port ${PORT} on ${host} is still taken; run \`hub app\` to stop leftover hubs (it shows what holds the port)`);
-    setTimeout(() => listen(host), n < 30 ? 1000 : 10_000);
+    setTimeout(() => listen(host, true), n < 30 ? 1000 : 10_000);
   });
-  s.listen(PORT, host, () => log(`hub agent on http://${host}:${PORT}`));
+  s.once('listening', up);
+  s.listen(PORT, host);
   bound.add(host);
 }
 await loadSelf();
@@ -1782,12 +1794,9 @@ setInterval(() => {
 // When the hub's own code changes on disk (an edit, or the hooks' git pull on any machine), restart onto it as soon
 // as no turn is running, so a hub never keeps starting turns against files that moved. The change has to hold still
 // for one check (10 s), so a pull that is still writing files isn't picked up half-way.
-const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
-const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
-const bornStamp = codeStamp();
 let lastStamp = bornStamp;
 const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mtimeMs ?? 0, bornLock = lockStamp();
-let installing = false, failedLock = null, installedLock = bornLock;
+let installing = false, failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
   if (installing || now === bornStamp || !steady || running.size || pushing) return;
@@ -1801,9 +1810,16 @@ setInterval(async () => {
     installedLock = lock;
     if (running.size || pushing) return; // a turn started during the install: restart on a later tick
   }
+  // new code that doesn't even parse (a half-saved edit, a merge conflict) would take the hub down for good: keep running this one
+  if (now === brokenStamp) return; // already said so; the next change on disk tries again
+  for (const f of CODE.filter(x => x.endsWith('.mjs'))) {
+    try { await run(process.execPath, ['--check', f], { timeout: 30_000 }); }
+    catch (e) { brokenStamp = now; log(`hub code changed on disk but ${path.basename(f)} doesn't parse; staying on the running code:`, String(e.stderr || e.message).split('\n').filter(l => /^\S+:\d+$|Error/.test(l)).join(' ')); return; }
+  }
+  if (running.size || pushing) return; // a turn started during the check
   log('hub code changed on disk; restarting onto it');
   flush();
   // systemd restarts us on a non-zero exit (Restart=on-failure); anywhere else, start the new hub ourselves first
-  if (!process.env.INVOCATION_ID) background([path.join(import.meta.dirname, 'server.mjs')], null, { cwd: process.cwd(), env: process.env });
-  setTimeout(() => process.exit(process.env.INVOCATION_ID ? 75 : 0), 300);
+  if (!SYSTEMD) background([path.join(import.meta.dirname, 'server.mjs')], null, { cwd: process.cwd(), env: process.env });
+  setTimeout(() => process.exit(SYSTEMD ? 75 : 0), 300);
 }, 10_000).unref();
