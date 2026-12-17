@@ -1,5 +1,6 @@
 // Pure decisions for the hub agent: which account runs a turn, which project a sentence means,
 // and how each CLI's event stream maps onto one shape. No I/O here; hub/test.mjs covers it.
+import { createHash } from 'node:crypto';
 
 // Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
 // ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
@@ -550,3 +551,5 @@ export function recentNotes(threads, n = 5) {
   }
   return [...seen.values()].slice(0, n);
 }
+// an ETag for a JSON reply that ignores its `now` field (the clock moves every poll; the data rarely does)
+export const etagOf = v => `"${createHash('sha1').update(JSON.stringify({ ...v, now: 0 })).digest('base64url')}"`;

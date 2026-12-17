@@ -1206,8 +1206,12 @@ async function nightApi(req, res, [b, c]) {
     const key = want ?? tonight?.key ?? keys[0];
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
-    return json(res, 200, { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, now: Date.now() });
+    const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, now: Date.now() };
+    // polled every 5 s with a ~200 KB report: unchanged → 304 and the browser reuses its copy (its stale `now` is ignored by syncClock)
+    const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+    res.writeHead(200, headers); return res.end(JSON.stringify(v));
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
   if (b === 'settings' && m === 'PUT') {
@@ -1564,9 +1568,9 @@ async function local(req, res, parts) {
 
 function proxy(req, res, peer, rest) {
   const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000,
-    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id } }, pres => { // via: a browser's request, not this hub's own
+    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id, ...(req.headers['if-none-match'] && { 'if-none-match': req.headers['if-none-match'] }) } }, pres => { // via: a browser's request, not this hub's own
     up.setTimeout(0); // event streams stay open; the peer pings
-    res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': 'no-store' });
+    res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': pres.headers.etag ? 'no-cache' : 'no-store', ...(pres.headers.etag && { etag: pres.headers.etag }) });
     pres.pipe(res);
   });
   up.on('timeout', () => up.destroy(new Error('timeout')));

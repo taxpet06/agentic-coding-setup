@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -649,4 +649,11 @@ test('recent notes: distinct ignoring surrounding whitespace, newest thread firs
   assert.deepEqual(recentNotes(threads, 1).map(x => x.text), ['Hints only, no full solutions']);
   assert.deepEqual(recentNotes(Array.from({ length: 9 }, (_, i) => ({ updatedAt: i, notes: `n${i}` }))).map(x => x.text), ['n8', 'n7', 'n6', 'n5', 'n4']);
   assert.deepEqual(recentNotes([]), []);
+});
+
+test('etagOf ignores now and nothing else', () => {
+  const v = { run: { steps: [{ status: 'done' }] }, now: 1 };
+  assert.equal(etagOf(v), etagOf({ ...v, now: 2 }));
+  assert.notEqual(etagOf(v), etagOf({ ...v, run: { steps: [{ status: 'running' }] } }));
+  assert.match(etagOf(v), /^"[\w-]+"$/);
 });
