@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -20,6 +20,19 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'failed'}), 'failed');
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'done'}), 'done');
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
+});
+
+test('the one-tap follow-ups show only under a finished reply, with nothing typed, off night threads', () => {
+  const done = { status: 'idle', turns: [{ role: 'user', text: 'hi' }, { status: 'done', items: [] }] };
+  assert.equal(showNextSteps(done, false), true);
+  assert.equal(showNextSteps(done, true), false, 'hidden while typing');
+  assert.equal(showNextSteps({ ...done, night: '2026-12-17' }, false), false);
+  assert.equal(showNextSteps({ ...done, status: 'running' }, false), false);
+  for (const status of ['failed', 'interrupted', 'stopped', 'running']) assert.equal(showNextSteps({ ...done, turns: [{ status, items: [] }] }, false), false, status);
+  assert.equal(showNextSteps({ ...done, turns: [{ status: 'done', items: [{ kind: 'question', status: 'pending' }] }] }, false), false, 'waiting on the owner');
+  assert.equal(showNextSteps({ ...done, turns: [...done.turns, { role: 'user', text: 'again' }] }, false), false, 'just sent');
+  assert.equal(showNextSteps({ status: 'idle', turns: [] }, false), false);
+  assert.equal(showNextSteps(null, false), false);
 });
 
 test('Ask about this thread names the thread, its machine, its record, state and last account', () => {

@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -1388,8 +1388,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
     busy = false; send.disabled = false; paintSend();
   }
+  // one tap fills the box and sends it the Send button's way, so the duplicate guard and the queue still apply
+  const nextEl = h('div', { class: 'next-steps', role: 'group', 'aria-label': 'Quick follow-ups', hidden: true },
+    NEXT_STEPS.map(([label, text]) => h('button', { class: 'chip', type: 'button', title: text, onclick: () => { input.value = text; grow(); submit(false); } }, label)));
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, nextEl, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -1430,6 +1433,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     send.setAttribute('aria-busy', String(busy));
     send.setAttribute('aria-label', editing ? 'Send edited message' : running ? 'Queue message' : 'Send');
     input.placeholder = editing ? 'Edit your message' : running ? 'Queue a follow-up…' : 'Follow up…';
+    nextEl.hidden = busy || !!editing || !showNextSteps(t, has);
   }
   function paintQueue() {
     const q = t?.queue ?? [];

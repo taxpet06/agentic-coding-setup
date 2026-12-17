@@ -693,6 +693,8 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 /* ---------- commands panel above the composer ---------- */
 .cmds { max-height: min(46dvh, 420px); overflow-y: auto; overscroll-behavior: contain; margin-bottom: 8px; border-radius: 14px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
 .cmds .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 10px 10px 6px; position: sticky; top: 0; background: var(--panel); }
+/* the one-tap follow-ups above the message box: one line that scrolls sideways on a narrow phone */
+.next-steps { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .chip { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 15px; font-weight: 500; }
 .chip:active { background: var(--housing-2); }
 .chip:disabled { color: var(--text-3); cursor: default; }

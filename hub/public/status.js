@@ -31,3 +31,6 @@ export function looksLikeCode(text) {
   return share(/^\s/) >= 0.4 || share(/[{};]\s*$/) >= 1 / 3
     || lines.some(l => /^(class |def |import |from \S+ import|function |const |PS [A-Z]:\\|Traceback|\s+at |\s*File ")/.test(l));
 }
+// one-tap follow-ups under a finished reply: only when the last turn is done (failed/interrupted have Retry/Continue), nothing typed, never on night threads
+export const NEXT_STEPS = [['Explain it simpler', 'Explain that again more simply, step by step, as if I’m new to this.'], ['Check it again', 'Check again that everything works now, and tell me plainly if anything is still wrong.'], ['Keep going', 'Keep going from where you stopped.']];
+export const showNextSteps = (t, typed) => !!t && !typed && !t.night && stateOf(t) === 'done';
