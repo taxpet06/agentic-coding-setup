@@ -52,7 +52,7 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
     reload.onclick = () => location.reload();
     reset.onclick = async () => { // drop the service worker and every cached file, so a stale or broken copy can't come back
       reset.disabled = true;
-      try {
+      if (!location.pathname.startsWith('/preview/')) try { // a night's preview leaves the live app's worker and cache alone
         for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
         for (const k of await window.caches?.keys() ?? []) await caches.delete(k);
       } catch {}

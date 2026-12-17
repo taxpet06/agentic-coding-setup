@@ -1199,7 +1199,7 @@ async function nightCheck(now = Date.now()) {
   ];
 }
 
-const KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+const KEY = lib.NIGHT_KEY;
 // the account a night task must run on ('' or null: any account)
 function accountOf(a) {
   if (!a) return {};
@@ -1213,6 +1213,17 @@ function projectOf(name) {
   if (!proj) throw new HttpError(404, `No project ${name} on ${me.id}`);
   return { repo: proj.path, project: proj.name };
 }
+// the night's hub worktree changed the app's front end: its report gets Try it (/preview/<key>/). Cached a minute, as the Night screen polls every 5 s
+const previewSeen = new Map();
+async function previewable(r) {
+  const dir = r?.trees?.[HUB_DIR], base = r?.steps.find(s => (s.repo ?? HUB_DIR) === HUB_DIR && s.base)?.base;
+  if (!dir || !base || !fs.existsSync(dir)) return false;
+  const m = previewSeen.get(r.key);
+  if (m && Date.now() - m.at < MIN) return m.v;
+  const v = !!(await git(dir, ['diff', '--name-only', base, '--', 'hub/public']).catch(() => '')).trim();
+  previewSeen.set(r.key, { at: Date.now(), v });
+  return v;
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
@@ -1222,7 +1233,7 @@ async function nightApi(req, res, [b, c]) {
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), now: Date.now() };
     // polled every 5 s with a ~200 KB report: unchanged → 304 and the browser reuses its copy (its stale `now` is ignored by syncClock)
     const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
@@ -1608,10 +1619,23 @@ async function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
   const f = path.resolve(PUBLIC, rel);
   if (!f.startsWith(PUBLIC + path.sep)) throw new HttpError(404, 'Not found');
-  const data = await fsp.readFile(f).catch(() => null);
+  return sendFile(res, f);
+}
+async function sendFile(res, f, cache = 'no-cache') {
+  const data = f && await fsp.readFile(f).catch(() => null); // a folder fails too: no listings
   if (!data) throw new HttpError(404, 'Not found');
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' });
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff' });
   res.end(data);
+}
+// /preview/<key>/…: a night's front end (its hub worktree's hub/public), read-only, against this hub's live /api/
+async function servePreview(res, pathname) {
+  const [, key, rest] = pathname.match(/^\/preview\/([^/]*)(?:\/(.*))?$/);
+  if (rest === undefined && KEY.test(key)) { res.writeHead(301, { location: `/preview/${key}/` }); return res.end(); } // relative app.css etc. need the slash
+  const p = lib.previewFile(key, rest ?? '', KEY.test(key) && (tonight?.key === key ? tonight : nightRun(key)), HUB_DIR, fs.existsSync);
+  try { await sendFile(res, p.file, 'no-store'); } catch {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(p.gone && KEY.test(key) ? 'This night’s preview is gone: its changes were merged or cleaned up.' : 'Not found');
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1627,6 +1651,7 @@ const server = http.createServer(async (req, res) => {
         !(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'Send JSON.' });
     }
     const { pathname } = new URL(req.url, 'http://x');
+    if (pathname.startsWith('/preview/')) return await servePreview(res, pathname);
     if (!pathname.startsWith('/api/')) return await serveStatic(req, res, pathname);
     const parts = pathname.slice(5).split('/').filter(Boolean);
     if (parts[0] === 'devices' && req.method === 'GET') return json(res, 200, await devices(new URL(req.url, 'http://x').searchParams.has('fresh')));

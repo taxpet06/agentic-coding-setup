@@ -1,6 +1,7 @@
 // Pure decisions for the hub agent: which account runs a turn, which project a sentence means,
 // and how each CLI's event stream maps onto one shape. No I/O here; hub/test.mjs covers it.
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 // Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
 // ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
@@ -594,3 +595,16 @@ export function recentNotes(threads, n = 5) {
 }
 // an ETag for a JSON reply that ignores its `now` field (the clock moves every poll; the data rarely does)
 export const etagOf = v => `"${createHash('sha1').update(JSON.stringify({ ...v, now: 0 })).digest('base64url')}"`;
+
+// a night's key: STATE/night/<key>/, its branch night/<key> and its preview /preview/<key>/
+export const NIGHT_KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+// /preview/<key>/<rest> → a file in that night's hub worktree's hub/public. { gone } when there's no such night or its
+// worktree was cleaned up (merged); { file: null } when the path escapes hub/public (../, %2e%2e%2f) or doesn't decode
+export function previewFile(key, rest, run, hubDir, exists) {
+  const dir = NIGHT_KEY.test(key) && run?.trees?.[hubDir];
+  if (!dir || !exists(dir)) return { gone: true };
+  const root = path.join(dir, 'hub', 'public');
+  let rel; try { rel = decodeURIComponent(rest) || 'index.html'; } catch { return { file: null }; }
+  const f = path.resolve(root, rel);
+  return { file: f.startsWith(root + path.sep) ? f : null };
+}

@@ -39,7 +39,7 @@
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --top: env(safe-area-inset-top, 0px);
+  --top: calc(env(safe-area-inset-top, 0px) + var(--pv, 0px)); /* --pv: a night preview's banner (app.js) */
   --bottom: env(safe-area-inset-bottom, 0px);
 }
 
@@ -502,6 +502,13 @@ body.wide { --side: 316px; }
 body.wide #side { display: flex; flex-direction: column; gap: 6px; position: fixed; inset: 0 auto 0 0; width: var(--side); z-index: 8; overflow-y: auto;
   padding: 10px 10px 24px; background: var(--panel); border-right: 1px solid var(--seam); overscroll-behavior: contain; }
 body.wide #app { margin-left: var(--side); }
+/* a night's preview (/preview/<key>/): a banner just under the system's top area, in the top-edge colour (--strip) so theme-color still matches */
+.preview-bar { position: fixed; z-index: 51; left: 0; right: 0; top: calc(var(--top) - var(--pv, 0px)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px;
+  padding: 7px 16px; background: var(--strip, var(--bg)); border-bottom: 1px solid var(--seam); font-size: 13px; line-height: 1.35; }
+.preview-bar b { font-weight: 600; }
+.preview-bar .sub { display: block; color: var(--text-2); font-size: 12px; }
+.preview-bar a { color: var(--link); font-weight: 600; text-decoration: none; white-space: nowrap; padding: 12px 0; margin: -12px 0; } /* 44px to tap, no taller banner */
+:root:has(.preview-bar) body.wide #side { padding-top: calc(var(--top) + 8px); }
 body.wide .composer { left: var(--side); }
 body.wide .toast { left: calc(50% + var(--side) / 2); }
 body.wide .screen { max-width: 800px; padding-left: 28px; padding-right: 28px; }
@@ -1158,10 +1165,10 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 
 /* desktop PWA with "Hide title bar" on: no browser strip, the OS buttons float over the top-right corner */
 @media (display-mode: window-controls-overlay) {
-  :root { --top: env(titlebar-area-height, 33px); }
+  :root { --top: calc(env(titlebar-area-height, 33px) + var(--pv, 0px)); }
   body.wide #side { padding-top: calc(var(--top) + 8px); }
   /* the strip under the window controls, in exactly the colour Chrome paints behind them (index.html TOPS), so they read as part of the app */
-  html::after { content: ""; position: fixed; inset: 0 0 auto; height: var(--top); z-index: 50; app-region: drag; -webkit-app-region: drag; background: var(--strip, transparent); transition: background-color 160ms var(--ease); }
+  html::after { content: ""; position: fixed; inset: 0 0 auto; height: calc(var(--top) - var(--pv, 0px)); z-index: 50; app-region: drag; -webkit-app-region: drag; background: var(--strip, transparent); transition: background-color 160ms var(--ease); }
 }
 
 /* Aero sections: soap bubbles with an oil-film shimmer over a deep-blue veil */

@@ -426,7 +426,7 @@ function nightScreen(id, params) {
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
-  let data = null, projects = null, editing = null; // editing: the task open for editing
+  let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
   let zoneSynced = false, checks = null, shown = ''; // checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
@@ -595,6 +595,8 @@ function nightScreen(id, params) {
       e.target.disabled = true;
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, reviewLabel()) : null;
+    // the night changed the app's look: open its front end (/preview/<key>/, served by this hub) in a new tab on desktop, in place on the phone
+    const tryIt = data.preview && id === serving ? h('a', { class: 'btn quiet sm', href: `/preview/${r.key}/`, rel: 'noopener', onclick: e => { e.currentTarget.target = document.body.classList.contains('wide') ? '_blank' : ''; } }, 'Try it') : null;
     const keep = s => reviewBtn && changed.has(s.id) ? h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !drop.has(s.id), 'aria-label': `Keep ${s.title}`, onchange: e => {
       e.target.checked ? drop.delete(s.id) : drop.add(s.id);
       try { drop.size ? localStorage.setItem(dropKey, JSON.stringify([...drop])) : localStorage.removeItem(dropKey); } catch {}
@@ -605,7 +607,7 @@ function nightScreen(id, params) {
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
-      reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
       h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
@@ -631,7 +633,7 @@ function nightScreen(id, params) {
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
     try {
-      [data, projects] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => [])]);
+      [data, projects, serving] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
@@ -2172,6 +2174,16 @@ function route() {
 }
 // screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps
 addEventListener('hashchange', () => document.startViewTransition && !calm() ? document.startViewTransition(route) : route());
-if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
+// /preview/<key>/: a night's front end before it's merged (server.mjs servePreview). It never registers a worker of its own;
+// a banner says what it is, and its height (--pv) joins --top so every bar and screen makes room under it
+const previewKey = location.pathname.match(/^\/preview\/([^/]+)\//)?.[1];
+if (previewKey) {
+  const day = new Date(`${previewKey.slice(0, 10)}T12:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const bn = h('div', { class: 'preview-bar', role: 'note' },
+    h('span', {}, h('b', {}, `Preview of the night of ${day}: not merged yet`), h('span', { class: 'sub' }, 'The server’s own changes from that night aren’t in it.')),
+    h('a', { href: '/' }, 'Back to the live app'));
+  document.body.prepend(bn);
+  new ResizeObserver(() => document.documentElement.style.setProperty('--pv', `${bn.offsetHeight}px`)).observe(bn);
+} else if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
 window.hubStarted = true; // the first screen is drawn: index.html's start-up safety net stands down

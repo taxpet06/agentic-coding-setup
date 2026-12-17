@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -733,4 +733,19 @@ test('Review and merge lists the steps the owner left out, with their commit ran
   assert.doesNotMatch(two, /zzz/);
   assert.match(reviewPrompt(r, trees, ['c'], hub), /- Older step \(worktree \/n\/work\/hub-1\): find its commits by the subject line 'night: Older step'/);
   assert.equal(reviewPrompt(r, trees, [...Array(100).fill('x'), 'a'], hub), plain, 'only the first 100 ids are read');
+});
+
+test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
+  const run = { trees: { '/live/hub': '/n/work/hub-abc' } }, there = d => d === '/n/work/hub-abc';
+  const at = (key, rest, r = run, ex = there) => previewFile(key, rest, r, '/live/hub', ex);
+  assert.deepEqual(at('2026-12-17', ''), { file: '/n/work/hub-abc/hub/public/index.html' });
+  assert.deepEqual(at('2026-12-17', 'vendor/marked.js'), { file: '/n/work/hub-abc/hub/public/vendor/marked.js' });
+  assert.deepEqual(at('2026-12-17-0130', 'app.css'), { file: '/n/work/hub-abc/hub/public/app.css' });
+  for (const bad of ['../server.mjs', '../../../../etc/passwd', '..%2fserver.mjs', '%2e%2e%2f%2e%2e%2fCLAUDE.md', '%2e%2e', 'vendor/..%2f..%2fx', '%E0%A4%A']) assert.deepEqual(at('2026-12-17', bad), { file: null }, bad);
+  assert.deepEqual(at('2026-12-17', '/etc/passwd'), { file: null }, 'an absolute path escapes too');
+  assert.deepEqual(at('..', 'x'), { gone: true }, 'not a night key');
+  assert.deepEqual(at('2026-12-17%2f..', 'x'), { gone: true });
+  assert.deepEqual(at('2026-12-18', '', null), { gone: true }, 'unknown night');
+  assert.deepEqual(at('2026-12-17', '', { trees: { '/other/repo': '/n/work/other' } }), { gone: true }, 'no hub worktree that night');
+  assert.deepEqual(at('2026-12-17', '', run, () => false), { gone: true }, 'worktree removed after the merge');
 });

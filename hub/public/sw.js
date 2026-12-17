@@ -8,7 +8,8 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  // a night's preview (/preview/<key>/) is never cached, nor answered with the live app's files when offline
+  if (e.request.method !== 'GET' || url.origin !== location.origin || /^\/(api|preview)\//.test(url.pathname)) return;
   // network first so a `git pull` on the machine shows up at once; the cache only covers being offline
   e.respondWith(fetch(e.request).then(r => { const copy = r.clone(); caches.open(SHELL).then(c => c.put(e.request, copy)); return r; })
     .catch(() => caches.match(e.request).then(r => r ?? caches.match('index.html'))));
