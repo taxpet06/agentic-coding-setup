@@ -1929,7 +1929,8 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'],
   'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
   sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
-  'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'] };
+  'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
+  orrery: ['Orrery', 'Brass rings over a midnight star chart'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 function setTheme(k) { store.set('hub.theme', k); hubTheme(k); paintFavicon(); }

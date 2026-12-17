@@ -17,7 +17,7 @@
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
-const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'] };
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'], orrery: ['#0a0e1a', 'black-translucent'] };
 // a "-dark" key is a shade of its theme: data-theme carries the theme (all its rules apply), data-shade="dark" re-lights it
 const themeKey = () => { const r = document.documentElement.dataset; return r.theme ? r.theme + (r.shade ? `-${r.shade}` : '') : 'dark'; };
 function hubStrip(scrolled) {
@@ -109,7 +109,8 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
       <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>
       <rect x="2" y="2" width="252" height="252" rx="54" style="fill: none; stroke: var(--logo-ring); stroke-width: 4"/>
       <rect x="21" y="21" width="214" height="214" rx="36" style="fill: none; stroke: var(--logo-frame, none); stroke-width: 7"/>
-      <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/></g>
+      <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><g transform="translate(128 128) rotate(-22)"><ellipse style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5" rx="44" ry="13"/></g><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/><g transform="translate(128 128) rotate(-22)"><path style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5; stroke-linecap: round" d="M-44 0A44 13 0 0 0 44 0"/><circle style="fill: var(--logo-moon, none)" cx="41" cy="4.7" r="7.5"/></g></g>
+      <g style="fill: var(--logo-stars, none)"><circle cx="58" cy="54" r="3.2"/><circle cx="206" cy="66" r="2.2"/><circle cx="196" cy="206" r="2.8"/><circle cx="48" cy="198" r="1.8"/></g>
       </g>
       <path style="fill: var(--logo-gloss, none)" d="M0 56A56 56 0 0 1 56 0H200A56 56 0 0 1 256 56V118C186 142 70 142 0 118Z"/>
     </symbol>
@@ -128,6 +129,10 @@ try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub
       <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  18 0 0 0 -13" result="specks"/>
       <feComposite in="inked" in2="specks" operator="out"/>
     </filter>
+    <!-- Orrery: a midnight tile, engraved brass pillars, the live dot as a pale blue star with its own ring and moon -->
+    <radialGradient id="hub-orrery-tile" cx=".3" cy=".22" r="1"><stop offset="0" stop-color="#22305a"/><stop offset=".55" stop-color="#111a33"/><stop offset="1" stop-color="#080c18"/></radialGradient>
+    <linearGradient id="hub-brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6e2b0"/><stop offset=".45" stop-color="#d4b072"/><stop offset=".7" stop-color="#a9823f"/><stop offset="1" stop-color="#e3c68a"/></linearGradient>
+    <radialGradient id="hub-orrery-star" cx=".4" cy=".36" r=".7"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#cfe6ff"/><stop offset="1" stop-color="#5f9dff"/></radialGradient>
     <radialGradient id="hub-orb" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#e6ffc4"/><stop offset=".45" stop-color="#6fd84a"/><stop offset="1" stop-color="#2a9a1c"/></radialGradient>
   </defs>
 </svg>
