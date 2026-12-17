@@ -86,7 +86,7 @@ const dev = id => `d/${encodeURIComponent(id)}/`;
 const short = name => (name ?? 'hub').split('/').pop();
 // reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-// \u00a0: a narrow meter wraps before "3h 29m", never inside it
+// \u00a0: a countdown never breaks inside "3h 29m"
 const countdown = ms => { const m = Math.max(1, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh >= 48 ? `${Math.round(hh / 24)}d` : hh ? `${hh}h\u00a0${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
 const resetIn = (at, now = Date.now()) => `${countdown(at - now)} (${clock(at)})`;
 const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; };
@@ -182,13 +182,16 @@ function meters(info) {
     const out = a.limitedUntil && a.limitedUntil > now, off = !a.installed || !a.loggedIn, live = !!info.live?.includes(p), next = !live && info.next === p;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const resets = a.resetsAt > now ? a.resetsAt : null;
+    // a narrow meter drops the caption's lead word ("resets 4h 08m" -> "4h 08m", "next · 4h 08m" -> "next 4h 08m") so it stays one line; the title keeps the full text
+    const nextUp = next && !out && !off, [lead, until] = out ? ['back in ', a.limitedUntil] : off || live ? [] : resets ? [nextUp ? ' · ' : 'resets ', resets] : [];
     const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets ${countdown(resets - now)}` : pct != null ? 'used' : '';
     return h('div', { class: `cell${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
       style: { '--w': `${pct ?? 0}%`, '--c': acctColor(p) }, 'aria-label': `${acctLabel(p)}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
       h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, acctShort(p))),
       h('div', { class: 'score num', 'aria-hidden': 'true' }, out ? 'Out' : off ? 'Off' : pct == null ? 'Ready' : [String(pct), h('small', {}, '%')]),
       h('div', { class: 'bar-t', 'aria-hidden': 'true' }, h('i')),
-      h('div', { class: 'v', 'aria-hidden': 'true' }, next && !out && !off ? (resets ? `next · ${countdown(resets - now)}` : 'next up') : state));
+      h('div', { class: 'v', 'aria-hidden': 'true', title: until ? `${out ? 'back in' : 'resets in'} ${resetIn(until, now)}${nextUp ? ' · used next' : ''}` : null },
+        until ? [nextUp ? 'next' : null, h('span', { class: 'vw' }, lead), nextUp ? h('span', { class: 'vn' }, ' ') : null, countdown(until - now)] : nextUp ? 'next up' : state));
   }));
 }
 // elapsed clock: 04:31, or 1:04:31 past an hour

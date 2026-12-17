@@ -642,7 +642,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 
 /* accounts: three quiet meters, one per account; the one running now gets the live dot */
 .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 12px 10px; margin-top: 14px; } /* any number of accounts: as many columns as fit, then wrap */
-.cell { min-width: 0; display: grid; gap: 3px; align-content: start; }
+.cell { min-width: 0; display: grid; gap: 3px; align-content: start; container-type: inline-size; }
 .cell .k { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .cell .k::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 .cell .kn { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -650,7 +650,9 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .cell .score small { font-size: 13px; font-weight: 500; color: var(--text-2); margin-left: 1px; }
 .cell .bar-t { height: 3px; border-radius: 2px; background: var(--panel-2); overflow: hidden; margin-top: 2px; }
 .cell .bar-t i { display: block; height: 100%; width: var(--w, 0%); background: var(--c); border-radius: inherit; }
-.cell .v { font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; } /* wraps rather than cutting off the reset time */
+.cell .v { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line, so the meters keep one height */
+.cell .vn { display: none; }
+@container (max-width: 96px) { .cell .vw { display: none; } .cell .vn { display: inline; } } /* narrow: "4h 08m", not "resets 4h 08m" (86px); the title holds the full text */
 .cell .poss { order: 2; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
 .cell.live .k { color: var(--text); }
 .cell.next .v { color: var(--text-2); }

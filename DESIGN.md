@@ -80,7 +80,7 @@ spacing:
   - Accounts: the three account colours appear only as small dots and thin usage bars.
   - Running now: `live-blue`, and nothing else uses it.
   - Status colours: needs-you is yellow, failed is red, and ok is green.
-- **Accounts:** three quiet meters per machine. Each shows a dot and name, the value (`14%`, `Ready`, `Out`, `Off`), a 3px usage bar, and a small state line. A static blue dot after the name marks the live account.
+- **Accounts:** three quiet meters per machine. Each shows a dot and name, the value (`14%`, `Ready`, `Out`, `Off`), a 3px usage bar, and a small state line that never wraps: in a narrow meter it drops its lead word (`4h 08m`, `next 4h 08m`) and keeps the full text in its tooltip. A static blue dot after the name marks the live account.
 - **Thread band:** plain text with the state word in its state colour, elapsed time (`04:31`), who, when, and `N queued`. A thin moving hairline shows a turn is running. No LED panels, clocks in boxes or stamps.
 - **Handoffs:** a centred hairline seam reading "● → ● Claude school took over · reason".
 - **Motion:** state changes ease out (`cubic-bezier(0.22, 1, 0.36, 1)`). Running dots in lists breathe. Everything respects `prefers-reduced-motion`.
