@@ -70,8 +70,12 @@ const HUB_CLI = path.join(import.meta.dirname, 'cli.mjs');
 widenPath(); // systemd and Windows logon tasks start us with a bare PATH
 // on WSL: where the owner's Windows files and drives are (runTurn waits for it, at most ~10 s once)
 const hubNoteReady = wslNote().then(n => { if (n) HUB_NOTE += `\n\n${n}`; });
+// the owner's preferences and decisions, kept by the night shift's memory step (private: never in a repo)
+const MEMORY = path.join(STATE, 'memory'), MEMORY_GRAPH = path.join(MEMORY, 'everything.json');
+fs.mkdirSync(MEMORY, { recursive: true }); // Codex refuses a writable root that doesn't exist
+const memoryNote = () => fs.existsSync(MEMORY_GRAPH) ? `\n\nWhat the owner prefers and has decided, from past conversations, is in ${path.join(MEMORY, 'notes.md')}. One graph of it and every project is ${MEMORY_GRAPH}: \`graphify query "<question>" --graph ${MEMORY_GRAPH}\`. Check it before asking the owner something they may have answered before.` : '';
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
-const hubNote = (t, cwd) => cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE;
+const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
 const LOGF = path.join(STATE, 'agent.log');
@@ -443,6 +447,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     cfg.push('-c', `mcp_servers.hub.command=${JSON.stringify(process.execPath)}`, '-c', `mcp_servers.hub.args=${JSON.stringify([MCP])}`, '-c', `mcp_servers.hub.env={${tomlEnv}}`,
       '-c', 'mcp_servers.hub.default_tools_approval_mode="approve"'); // with approval_policy=never Codex refuses MCP tools that aren't pre-approved
     if (cwd === HUB_DIR) cfg.push('-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(HOME)}]`);
+    else if (t.night) cfg.push('-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(MEMORY)}]`); // the memory step writes outside its worktree
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
     args = [...c.pre, ...(resumeId ? ['exec', 'resume', resumeId, ...img, '--json', '--skip-git-repo-check', ...cfg, '-'] : ['exec', ...img, '--json', '--skip-git-repo-check', ...cfg, '-'])];
   }
@@ -943,6 +948,12 @@ Install nothing. Write .night/research.md and attach it. Anything worth building
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
 Write .night/audit.md and attach it.` },
+  memory: { title: 'Remember what you learned', desc: 'Notes on your preferences and decisions from the day’s threads, merged into one graph with every project', prompt: () => `Keep the owner's long-term memory, so every agent (Claude or Codex) knows what they like and what they decided without asking again. It lives in ${MEMORY}, outside any repo: never copy it into a repo, this worktree included.
+1. Read the threads in ${THREADS}/*.json changed since ${path.join(MEMORY, 'notes.md')} was last written (all of them if it doesn't exist yet). Skip night shift threads. What the owner wrote matters most; agents' replies are only context.
+2. Update ${path.join(MEMORY, 'notes.md')} with what is worth knowing next time, under these headings: Preferences (how they like things done, tools, style, what annoys them), Decisions (what was settled, and why), People and projects (who and what comes up, with the facts that matter), Open threads (things left unfinished). One line each, ending with the date and thread id it came from. Merge with what is there: update a line the owner changed their mind on instead of adding a second one, and drop what is no longer true. Write down no passwords, tokens, codes or account numbers.
+3. Build its graph with graphify (use the graphify skill) on ${MEMORY}, so it lands in ${path.join(MEMORY, 'graphify-out', 'graph.json')}.
+4. Merge it with every project's graph (the graph column of ${path.join(STATE, 'projects.tsv')}, where it isn't -): \`graphify merge-graphs ${path.join(MEMORY, 'graphify-out', 'graph.json')} <each project graph> --out ${MEMORY_GRAPH}\`. Check that one query works on it.
+Write .night/memory.md: what you added, changed and dropped in notes.md (no secrets), and how many projects went into the merged graph.` },
   ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
@@ -1014,7 +1025,7 @@ function syncRecurring(x) {
 function startNight(key, wakeAt, now = Date.now(), manual = false) {
   const queued = night.tasks.filter(t => t.status === 'queued');
   const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
-    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit']),
+    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory']),
       ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
   saveRun(r); tonight = r; stayAwake(true);
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
