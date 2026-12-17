@@ -525,7 +525,9 @@ export function unwrapLinks(text) {
 
 // the hub repo is public and pushed after every turn: a new file outside the setup's own folders (a stray note, a PDF) stays local
 export const PUBLIC_OK = /^((hub|claude|codex|agents-skills|bin|graphify-out|\.impeccable|\.claude)\/|[A-Z][A-Z0-9_-]*\.md$|[\w-]+\.sh$|\.git(ignore|attributes)$)/;
-export const strayInPublicRepo = files => files.filter(f => !PUBLIC_OK.test(f));
+// images, PDFs and videos are screenshots (which show the owner's threads) unless they sit where the real assets live
+const MEDIA = /\.(png|jpe?g|gif|webp|pdf|mp4|mov|heic)$/i, MEDIA_OK = /^(hub\/public|hub\/brand|agents-skills|claude|codex)\//;
+export const strayInPublicRepo = files => files.filter(f => !PUBLIC_OK.test(f) || (MEDIA.test(f) && !MEDIA_OK.test(f)));
 
 // minutes a running turn has gone without any agent output, once that reaches the threshold (else 0); waiting on the owner isn't stuck
 export const QUIET_MIN = Number(process.env.HUB_QUIET_MIN) || 10;

@@ -31,7 +31,7 @@ const PORT = Number(process.env.HUB_PORT || 7787);
 process.env.GIT_TERMINAL_PROMPT = '0'; // a missing credential fails fast instead of hanging a background job
 // never auto-commit these; the repo is skipped and reported instead
 const SECRETS = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519).*|credentials\.json|\.credentials\.json|auth\.json|.*\.sqlite)$/;
-// new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK (strayInPublicRepo), tested in test.mjs
+// new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK and MEDIA_OK (strayInPublicRepo), tested in test.mjs
 
 const run = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000, ...opts });

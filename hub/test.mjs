@@ -611,8 +611,10 @@ test('LinkedIn safety links become the real link; everything else is left exactl
 });
 
 test('new files outside the setup folders are held back from the public hub repo', () => {
-  const pass = ['hub/new.mjs', 'agents-skills/x/SKILL.md', 'README.md', 'graphify-out/graph.json', 'bootstrap.sh', '.gitattributes', '.claude/settings.json'];
-  const hold = ['finances.md', 'notes/loan.pdf', 'loan-notes.md', 'statement.jpg', 'hubby/x.md', 'Brush.abr'];
+  const pass = ['hub/new.mjs', 'agents-skills/x/SKILL.md', 'README.md', 'graphify-out/graph.json', 'bootstrap.sh', '.gitattributes', '.claude/settings.json',
+    'hub/server.mjs', 'hub/public/icon-180.png', 'hub/brand/x.svg', 'agents-skills/foo/assets/a.png', 'codex/skills/x/assets/i.PNG'];
+  const hold = ['finances.md', 'notes/loan.pdf', 'loan-notes.md', 'statement.jpg', 'hubby/x.md', 'Brush.abr',
+    'hub/light-threads.png', 'hub/shot.pdf', 'hub/lib/clip.MOV', 'hub/publicity/a.png', 'graphify-out/s.webp'];
   assert.deepEqual(strayInPublicRepo([...pass, ...hold]), hold);
 });
 
