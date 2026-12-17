@@ -1470,7 +1470,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (running && liveTurn === turn.id && live) el.append(prose(live, 'prose live'));
     else if (running && !turn.items.some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending')) el.append(h('p', { class: 'note live' }, 'Working'));
     if (turn.status === 'stopped') el.append(h('span', { class: 'stamp muted' }, 'Stopped'));
-    if (turn.status === 'interrupted') el.append(h('div', {}, h('span', { class: 'stamp muted' }, 'Interrupted'), h('p', { class: 'note' }, 'The hub restarted during this turn. Send a follow-up to continue.')));
+    if (turn.status === 'interrupted') el.append(h('div', {}, h('span', { class: 'stamp muted' }, 'Interrupted'), h('p', { class: 'note' }, 'The hub restarted during this turn.'),
+      t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', onclick: async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
+      } }, 'Continue') : null));
     const text = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,

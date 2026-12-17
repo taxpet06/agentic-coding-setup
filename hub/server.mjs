@@ -271,7 +271,7 @@ async function pollUsage() {
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // ---------- threads ----------
-const threads = new Map();
+const threads = new Map(), interrupted = [];
 for (const f of fs.readdirSync(THREADS)) {
   if (!f.endsWith('.json')) continue;
   const t = readJSON(path.join(THREADS, f), null);
@@ -279,6 +279,8 @@ for (const f of fs.readdirSync(THREADS)) {
   if (t.status === 'running') { // the agent died mid-turn; say so instead of pretending
     t.status = 'idle';
     for (const turn of t.turns) if (turn.status === 'running') { turn.status = 'interrupted'; turn.endedAt = Date.now(); }
+    writeJSON(path.join(THREADS, f), t); // saved now, so a second restart doesn't buzz about the same turn again
+    if (!t.night && t.turns.at(-1)?.status === 'interrupted') interrupted.push(t); // night threads stay quiet
   }
   threads.set(t.id, t);
 }
@@ -1668,6 +1670,8 @@ setInterval(nightTick, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); /
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
+// turns the last restart cut off: one buzz each, so the phone hears about them (me.id is known by now, for the link)
+for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · interrupted`, body: 'The hub restarted mid-turn. Tap to continue.', tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
 // only threads with a save still pending; archived ones are no longer in threads, so they stay archived
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
