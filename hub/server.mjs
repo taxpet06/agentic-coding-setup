@@ -844,8 +844,19 @@ function remoteControl() {
   if (Date.now() - rc.at < 15_000) return rc.val;
   return rc.p ??= serving().then(val => { rc = { at: Date.now(), val, p: null }; return val; });
 }
+// the commit this hub serves (Machines screen): read at startup, after each self-update pull, and when codeVersion() moves; never per request
+let code, codeFor = null;
+async function readCode() {
+  try {
+    const [sha, at] = (await git(HUB_DIR, ['log', '-1', '--format=%h %ct'])).trim().split(' ');
+    const dirty = (await git(HUB_DIR, ['status', '--porcelain', '--', 'hub'])).trim();
+    code = { sha: sha + (dirty ? ' +changes' : ''), at: Number(at) * 1000 };
+  } catch { code = undefined; }
+}
 async function info() {
-  return { id: me.id, dns: me.dns, os: me.os, version: VERSION, hubDir: HUB_DIR, accounts: effectiveAccounts(), ready: ready(),
+  const v = codeVersion();
+  if (v !== codeFor) { codeFor = v; await readCode(); }
+  return { id: me.id, dns: me.dns, os: me.os, version: VERSION, hubDir: HUB_DIR, code, accounts: effectiveAccounts(), ready: ready(),
     providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })), codexModels: codexModels(),
     next: lib.pickProvider(effectiveAccounts(), Date.now(), { installed: ready() }),
     live: [...new Set([...running.keys()].map(id => threads.get(id)?.provider).filter(Boolean))], // accounts running a turn right now
@@ -1694,7 +1705,7 @@ let lastPull = Date.now();
 setInterval(async () => {
   if (running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return;
   pullWanted = false; lastPull = Date.now();
-  try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
+  try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); await readCode(); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
 }, 10_000).unref();
 setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
 

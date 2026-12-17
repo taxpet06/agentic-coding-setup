@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -215,7 +215,8 @@ async function home() {
         setup.set(d.id, null); // a hub on older code answers 404 and shows no line
         api(`${dev(d.id)}doctor`).then(r => { setup.set(d.id, r); if (!closed && devicesCache) paint(devicesCache); }).catch(() => {});
       }
-      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => d.hub && setup.get(d.id) ? h('div', { class: 'mcard' }, deviceRow(d), setupLine(d.id, setup.get(d.id), setupOpen)) : deviceRow(d))));
+      const behind = behindHubs(hubs.filter(d => d.hub).map(d => ({ id: d.id, code: d.info?.code })));
+      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => d.hub && setup.get(d.id) ? h('div', { class: 'mcard' }, deviceRow(d, behind.has(d.id)), setupLine(d.id, setup.get(d.id), setupOpen)) : deviceRow(d, behind.has(d.id)))));
       const rest = ds.filter(d => !d.hub && !d.lastInfo);
       others.replaceChildren(h('p', { class: 'hint foot' }, 'To add a machine, run ', h('code', {}, 'hub app'), ' on it.',
         rest.length ? ` ${rest.length} other ${rest.length === 1 ? 'device' : 'devices'} on your tailnet ${rest.length === 1 ? 'isn’t' : 'aren’t'} running it.` : ''));
@@ -233,7 +234,8 @@ async function home() {
   onMachineStatus(null, () => { if (devicesCache) paint(devicesCache); });
   load(); every(6000, () => load());
 }
-function deviceRow(d) {
+const codeLine = c => `code ${c.sha} · ${since(c.at)}`;
+function deviceRow(d, behind) {
   const info = d.info ?? d.lastInfo;
   const meta = d.hub ? `${info.threads} ${info.threads === 1 ? 'thread' : 'threads'} · ${info.projects} ${info.projects === 1 ? 'project' : 'projects'}` : `offline${d.lastSeen ? ` · seen ${since(Date.parse(d.lastSeen))}` : ''}`;
   return h('a', { class: `row top machine${d.hub ? '' : ' dim'}`, href: `#/d/${encodeURIComponent(d.id)}` },
@@ -242,6 +244,8 @@ function deviceRow(d) {
       h('div', { class: 'name' }, d.id, d.self ? h('span', { class: 'tag' }, 'serving this app') : null,
         d.hub ? h('span', { class: `count num${info.running ? ' on' : ''}` }, String(info.running ?? 0), h('small', {}, ' running')) : null),
       h('div', { class: 'meta num' }, meta),
+      d.hub && info?.code ? h('div', { class: `meta num${behind ? ' warn' : ''}`, title: behind ? 'Behind the newest machine. It pulls on its own every 5 minutes and restarts once no turn is running.' : null },
+        codeLine(info.code), behind ? ' · behind' : null) : null,
       info && d.hub ? meters(info) : null,
       d.hub && info?.runningThreads?.length ? h('div', { class: 'running-list' }, info.runningThreads.map(t =>
         h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, onclick: e => e.stopPropagation() },
@@ -1917,9 +1921,11 @@ function settings() {
     paint();
     return [h('h2', { class: 'section' }, label), group];
   };
+  const served = h('p', { class: 'hint foot num' });
   mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
     ...choice('Theme', 'hub.theme', 'dark', THEMES, setTheme, () => paintSide(false)), // the sidebar stays up: repaint its account colours
-    ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion)));
+    ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion), served));
+  api('info').then(i => { served.textContent = `This app: served by ${i.id}${i.code ? `, code ${i.code.sha}` : ''}`; }).catch(() => {});
 }
 
 // ---------- navigation: the Hub logo (top bar on a phone, sidebar on desktop) opens every section as bubbles around it ----------

@@ -16,3 +16,10 @@ export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null }
   const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && 'local only'].filter(Boolean).join(', ');
   return { text, warn: !!(changed || ahead || !upstream) };
 }
+// online hubs ({ id, code }) on an older commit than the newest one: their Machines card says 'behind'. One shared sha, or no code field (older hub): nobody
+export function behindHubs(hubs) {
+  const known = hubs.filter(d => d.code?.sha);
+  if (new Set(known.map(d => d.code.sha)).size < 2) return new Set();
+  const newest = Math.max(...known.map(d => d.code.at));
+  return new Set(known.filter(d => d.code.at < newest).map(d => d.id));
+}

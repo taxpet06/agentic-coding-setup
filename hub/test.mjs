@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -664,4 +664,12 @@ test('hub doctor --json prints every check as { label, ok } and exits 0', async 
   const checks = JSON.parse(out);
   assert.ok(Array.isArray(checks) && checks.length > 0);
   for (const c of checks) { assert.equal(typeof c.label, 'string'); assert.ok([true, false, 'warn'].includes(c.ok), `${c.label}: ok is ${c.ok}`); }
+});
+
+test('behindHubs: only hubs on an older commit than the newest online one', () => {
+  const a = { id: 'a', code: { sha: 'abc1234', at: 2000 } }, b = { id: 'b', code: { sha: 'abc1234', at: 2000 } };
+  assert.deepEqual([...behindHubs([a, b])], [], 'same sha: none behind');
+  assert.deepEqual([...behindHubs([a, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'older commit time: behind');
+  assert.deepEqual([...behindHubs([a, { id: 'old' }, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'missing code field: not flagged');
+  assert.deepEqual([...behindHubs([a, { id: 'd', code: { sha: 'abc1234 +changes', at: 2000 } }])], [], 'local edits on the same commit: not behind');
 });
