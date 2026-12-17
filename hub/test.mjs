@@ -485,6 +485,22 @@ test('hub doctor: one line per check, the fix only when it is not OK, exit 1 onl
   assert.equal(doctorReport([]).code, 0);
 });
 
+test('hub doctor Agent tools: which CLIs are behind their newest release, and how to update them', async () => {
+  const { toolsCheck, newer } = await import('./lib.mjs');
+  const have = { claude: '2.1.348', codex: '0.178.0', graphify: '0.9.101', 'agent-browser': '0.45.0' };
+  assert.deepEqual(toolsCheck({ claude: '2.1.351', codex: '0.178.0' }, { claude: '2.1.351', codex: '0.178.0', graphify: '1.0.0' }),
+    { ok: true, detail: 'up to date: claude 2.1.351, codex 0.178.0' }, 'nothing behind; a tool that is not installed is not listed');
+  assert.deepEqual(toolsCheck(have, { claude: '2.1.351', codex: '0.178.0', graphify: '0.9.130', 'agent-browser': '0.45.0' }), { ok: 'warn',
+    detail: 'claude 2.1.348 → 2.1.351, graphify 0.9.101 → 0.9.130', fix: 'claude update && uv tool upgrade graphifyy && graphify install' });
+  assert.equal(toolsCheck(have, { graphify: '0.9.130' }, true).fix, 'uv tool upgrade graphifyy; graphify install', 'no && for Windows PowerShell');
+  assert.deepEqual(toolsCheck(have, { codex: '0.179.0' }), { ok: 'warn', detail: 'codex 0.178.0 → 0.179.0', fix: 'npm i -g @openai/codex@latest' }, 'a missing latest is left out');
+  assert.deepEqual(toolsCheck(have, {}), { ok: true, detail: 'newest versions unknown (offline?)' }, 'offline never fails');
+  assert.equal(newer('0.10.0', '0.9.99'), true);
+  assert.equal(newer('0.9.130', '0.9.101'), true);
+  assert.equal(newer('0.9.101', '0.9.101'), false);
+  assert.equal(newer('2.1.348', '2.1.351'), false, 'installed newer than the release (a prerelease) is not behind');
+});
+
 test('hub doctor on Windows: long paths and skill links checked out as placeholders', async () => {
   const { windowsCheckout } = await import('./lib.mjs');
   const fix = { longpaths: 'git config core.longpaths true', links: 'run ./bootstrap.sh' };

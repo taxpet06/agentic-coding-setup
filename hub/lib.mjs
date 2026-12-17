@@ -444,6 +444,21 @@ export function doctorReport(results) {
   return { text: lines.join('\n'), code: n('FAIL') ? 1 : 0 };
 }
 
+// `hub doctor`'s Agent tools check. installed / latest = { name: 'x.y.z' }; a tool missing from latest (lookup failed) is
+// left out. win: Windows PowerShell 5 has no &&, so commands are joined with ; there.
+const TOOL_FIX = { claude: 'claude update', codex: 'npm i -g @openai/codex@latest', graphify: 'uv tool upgrade graphifyy && graphify install', 'agent-browser': 'npm i -g agent-browser@latest' };
+export function newer(a, b) { // a > b, per numeric part
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+export function toolsCheck(installed, latest, win) {
+  const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
+  const and = win ? '; ' : ' && ';
+  if (!behind.length) return { ok: true, detail: known.length ? `up to date: ${known.map(t => `${t} ${installed[t]}`).join(', ')}` : 'newest versions unknown (offline?)' };
+  return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
+}
+
 // `hub doctor` on Windows: the setup repo's checkout. longpaths = `git config core.longpaths`; links = the repo's tracked
 // symlinks as [{ path, disk: 'link' | 'placeholder' (a small text file holding the path) | 'dir' | 'missing', installed }],
 // installed = the real skill folder is in ~/.claude/skills or ~/.agents/skills. Placeholders are normal on Windows

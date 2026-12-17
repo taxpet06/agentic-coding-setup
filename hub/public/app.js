@@ -260,7 +260,7 @@ async function askInHubRepo(id, text) {
   location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
 }
 // `hub doctor` on one machine, under its card: Setup OK, or the problems with their fixes (the Night tab's check rows)
-const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Ask me before anything that needs a password or a login.';
+const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Updating agent tools (claude, codex, graphify, agent-browser) is fine without asking. Ask me before anything that needs a password or a login.';
 function setupLine(id, r, open) {
   const bad = r.checks.filter(c => c.ok !== true);
   if (!bad.length) return h('div', { class: 'row setup' }, h('span', { class: 'dot on', 'aria-hidden': 'true' }), h('div', { class: 'body' }, h('div', { class: 'name' }, 'Setup OK')));

@@ -15,9 +15,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync, spawn } from 'node:child_process';
+import { spawnSync, spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -318,7 +319,8 @@ async function selftest() {
 }
 
 // ---------- hub doctor ----------
-// Read-only: each check returns { ok: true | 'warn' | false, detail, fix } (or a list of them); nothing is written.
+// Read-only: each check returns { ok: true | 'warn' | false, detail, fix } (or a list of them); nothing is written
+// except Agent tools' cache of the newest versions (tool-versions.json).
 const res = (ok, detail, fix) => ({ ok, detail, fix });
 const bootstrap = `run ./bootstrap.sh in ${HUB_DIR}${WIN ? ' (Git Bash)' : ''}`;
 const DOCTOR = [
@@ -383,6 +385,11 @@ const DOCTOR = [
   }],
   ['agent-browser', () => { const f = which('agent-browser');
     return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
+  ['Agent tools', async () => {
+    const ver = c => { const x = command(c); return x && run(x.cmd, [...x.pre, '--version'], { timeout: 10_000, shell: x.shell }).out.match(/\d+\.\d+\.\d+/)?.[0]; };
+    const installed = Object.fromEntries(Object.keys(TOOL_SRC).map(t => [t, ver(t)]).filter(([, v]) => v)); // not installed: other checks cover it
+    return toolsCheck(installed, await latestTools(), WIN);
+  }],
   ...(WIN ? [['Checkout', () => {
     const links = git(HUB_DIR, ['ls-files', '-s']).out.split('\n').filter(l => l.startsWith('120000 ')).map(l => l.split('\t')[1]).map(p => {
       let disk; try { const s = fs.lstatSync(path.join(HUB_DIR, p)); disk = s.isSymbolicLink() ? 'link' : s.isFile() ? 'placeholder' : 'dir'; } catch { disk = 'missing'; }
@@ -395,6 +402,21 @@ const DOCTOR = [
   ...(WIN ? [['Logon task', () => run('schtasks', ['/Query', '/TN', TASK]).ok ? res(true, `${TASK} starts the hub at sign-in`)
     : res('warn', `no ${TASK} task, so the hub stops when you sign out`, 'open PowerShell with "Run as administrator" and run hub app there once')]] : []),
 ];
+// newest release of each agent CLI: npm package, or pypi: project. Kept 12 hours (the app runs doctor every 5 minutes);
+// a failed lookup (offline) is left out, and nothing is cached when every lookup failed.
+const TOOL_SRC = { claude: '@anthropic-ai/claude-code', codex: '@openai/codex', graphify: 'pypi:graphifyy', 'agent-browser': 'agent-browser' };
+async function latestTools() {
+  const f = path.join(H, 'tool-versions.json');
+  try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); if (Date.now() - c.at < 12 * 3600_000) return c.latest; } catch {}
+  const npm = command('npm'), opts = { timeout: 10_000, windowsHide: true };
+  const look = async src => src.startsWith('pypi:')
+    ? fetch(`https://pypi.org/pypi/${src.slice(5)}/json`, { signal: AbortSignal.timeout(10_000) }).then(r => r.json()).then(j => j.info.version)
+    : promisify(execFile)(npm.cmd, [...npm.pre, 'view', src, 'version'], { ...opts, shell: npm.shell }).then(r => r.stdout.trim());
+  const got = await Promise.all(Object.entries(TOOL_SRC).map(([t, src]) => look(src).then(v => /^\d+\.\d+\.\d+/.test(v) && [t, v], () => null)));
+  const latest = Object.fromEntries(got.filter(Boolean));
+  if (Object.keys(latest).length) try { fs.mkdirSync(H, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ at: Date.now(), latest })); } catch {}
+  return latest;
+}
 async function doctor(asJson) {
   const results = [];
   for (const [label, check] of DOCTOR) {
