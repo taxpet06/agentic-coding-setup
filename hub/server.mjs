@@ -687,8 +687,10 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       setTurn(t, turn); saveThread(t, true);
       // commit + push the repo (own repos only), then say on the card whether it made it
       pushing++;
-      const pushed = new Promise(r => { const c = spawn(process.execPath, [HUB_CLI, 'push', where], { detached: true, windowsHide: true, stdio: 'ignore' }); c.on('close', r); c.on('error', r); c.unref(); });
-      pushed.finally(() => pushing--);
+      const pushRepo = p => new Promise(r => { const c = spawn(process.execPath, [HUB_CLI, 'push', p], { detached: true, windowsHide: true, stdio: 'ignore' }); c.on('close', r); c.on('error', r); c.unref(); });
+      const pushed = pushRepo(where);
+      // a review thread merges night branches in other repos too: push those after, one at a time
+      pushed.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
       if (card) pushed.then(() => pushState(where)).then(st => { Object.assign(card, st); patchItem(t, turn, card); }).catch(() => {});
       const last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
       const proj = (t.project?.name ?? 'hub').split('/').pop();
@@ -1309,6 +1311,9 @@ async function nightApi(req, res, [b, c]) {
     const text = `Review the night shift's work from ${key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
+    // each worktree's live checkout, so the merges it makes there get pushed after every turn
+    const mains = await Promise.all(trees.map(([, d]) => git(d, ['rev-parse', '--path-format=absolute', '--git-common-dir']).then(s => path.dirname(s.trim()), () => null)));
+    t.alsoPush = [...new Set(mains)].filter(p => p && p !== HUB_DIR);
     try { enqueue(t, { text }); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, summary(t));
   }
