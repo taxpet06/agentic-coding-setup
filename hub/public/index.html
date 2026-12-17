@@ -35,6 +35,37 @@ function hubTheme(k) {
 }
 try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
 <link rel="stylesheet" href="app.css">
+<script>/* start-up safety net: if app.js fails to load, or hasn't drawn its first screen (window.hubStarted) after 8 s,
+   show what went wrong and a way out instead of a blank page. Colours fall back to plain dark ones if app.css didn't load. */
+(() => {
+  let why = '';
+  function hubFail(msg) {
+    if (window.hubStarted || document.getElementById('boot-fail')) return;
+    if (!document.body) return addEventListener('DOMContentLoaded', () => hubFail(msg));
+    const box = document.createElement('main'), btn = 'min-height:44px;padding:0 18px;margin:0 8px 8px 0;border-radius:var(--r-ctl,9px);font:600 15px var(--font,system-ui,sans-serif);';
+    box.id = 'boot-fail';
+    box.style.cssText = 'box-sizing:border-box;min-height:100vh;padding:calc(env(safe-area-inset-top,0px) + 32px) 20px 24px;background:var(--bg,#0b0b0c);color:var(--text,#f2f2f3);font:15px/1.45 var(--font,system-ui,sans-serif)';
+    box.innerHTML = `<h1 style="font-size:34px;font-weight:700;margin:0 0 8px">Hub couldn't start</h1><p style="color:var(--text-2,#a3a3a9);margin:0 0 20px"></p>
+      <button style="${btn}border:0;background:var(--accent,#f2f2f3);color:var(--on-accent,#0b0b0c)">Reload</button><button style="${btn}border:1px solid var(--seam-strong,#3a3a3e);background:var(--panel,#161618);color:var(--text,#f2f2f3)">Reset app</button>`;
+    box.querySelector('p').textContent = msg; // the message can carry page text: never innerHTML
+    const [reload, reset] = box.querySelectorAll('button');
+    reload.onclick = () => location.reload();
+    reset.onclick = async () => { // drop the service worker and every cached file, so a stale or broken copy can't come back
+      reset.disabled = true;
+      try {
+        for (const r of await navigator.serviceWorker?.getRegistrations() ?? []) await r.unregister();
+        for (const k of await window.caches?.keys() ?? []) await caches.delete(k);
+      } catch {}
+      location.reload();
+    };
+    document.body.style.margin = 0; // no white frame when app.css didn't load
+    document.body.replaceChildren(box);
+  }
+  // capture phase also sees the module <script> failing to load (that error doesn't bubble); img errors etc. are ignored
+  addEventListener('error', e => e.target?.src?.endsWith?.('/app.js') ? hubFail(`app.js didn't load (${e.target.src}). Check your connection, then reload.`) : e.message && (why ||= e.message), true);
+  addEventListener('unhandledrejection', e => why ||= String(e.reason?.message ?? e.reason));
+  setTimeout(() => hubFail(why || "It didn't finish loading within 8 seconds."), 8000);
+})();</script>
 <script type="module" src="app.js"></script>
 </head>
 <body>

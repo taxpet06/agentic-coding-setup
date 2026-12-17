@@ -2157,3 +2157,4 @@ function route() {
 addEventListener('hashchange', () => document.startViewTransition && !calm() ? document.startViewTransition(route) : route());
 if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
+window.hubStarted = true; // the first screen is drawn: index.html's start-up safety net stands down
