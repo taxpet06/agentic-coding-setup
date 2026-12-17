@@ -1466,8 +1466,8 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="sumi"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam-strong); }
 :root[data-theme="sumi"] .composer .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--text); }
 :root[data-theme="sumi"] .bar.scrolled { border-bottom-color: var(--seam-strong); }
-:root[data-theme="sumi"] :is(.bar, body.wide #side) { background-image: var(--grain); background-size: 240px 240px; }
-:root[data-theme="sumi"] .bar:not(.scrolled) { background: none; } /* the sheet runs up under the bar until content slides beneath it */
+:root[data-theme="sumi"] .bar, :root[data-theme="sumi"] body.wide #side { background-image: var(--grain); background-size: 240px 240px; }
+:root[data-theme="sumi"] .bar:not(.scrolled) { background: none; } /* the sheet runs up under the bar until content slides beneath it (keep the rule above free of #side, or its id outranks this) */
 :root[data-theme="sumi"] .side-t.on { box-shadow: inset 2px 0 0 var(--shu); }
 
 /* type: serif titles signed with a tapered brush stroke; sections in serif italic */
@@ -1493,3 +1493,55 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="sumi"] .orbit-node .lbl { font-family: var(--serif); font-size: 14px; color: var(--text); text-shadow: 0 0 6px #f3eee3, 0 0 2px #f3eee3; }
 :root[data-theme="sumi"] .orbit-node:focus-visible .bub { outline-color: var(--text); }
 :root[data-theme="sumi"] .orbit-core { box-shadow: 0 12px 24px -10px rgba(120, 40, 20, 0.55); }
+
+/* ================= Sumi dark: the same sheet at night =================
+   Sumi-black paper (the ink stick's own colour) lettered in pale paper tones. The vermilion seal stays the one warm
+   colour, its carving now showing the dark sheet; the low sun becomes a pale moon over misted ridges. Flat buttons turn to paper on ink. */
+:root[data-theme="sumi"][data-shade="dark"] {
+  color-scheme: dark;
+  --bg: #161411;
+  --housing: #1c1a16;
+  --housing-2: #26231e;
+  --led: #201d19;
+  --panel: #201d19;
+  --panel-2: #2b2722;
+  --seam: rgba(236, 229, 214, 0.1);
+  --seam-strong: rgba(236, 229, 214, 0.2);
+  --text: #ece5d6;
+  --text-2: #b3aa99;
+  --text-3: #988f80;
+  --press: rgba(236, 229, 214, 0.06);
+  --user: #2a2621;
+  --code-bg: #1c1a16;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --live: #7ea6e0;
+  --ok: #5fb27a;
+  --bad: #e2604f;
+  --warn: #d9a441;
+  --accent: #ece5d6;
+  --on-accent: #161411;
+  --link: #8fb0e0;
+  --shu: #d4502f;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .9 0 0 0 0 .84 .14 0 0 0 -.06'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --logo-frame: #161411;
+  --logo-arms: #161411;
+  --logo-core: #161411;
+  --orbit-link: rgba(236, 229, 214, 0.3);
+}
+:root[data-theme="sumi"][data-shade="dark"] body { background: #161411; }
+:root[data-theme="sumi"][data-shade="dark"] body::before {
+  background:
+    var(--grain) 0 0 / 240px 240px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 260'%3E %3Cdefs%3E %3Cfilter id='b'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.02 .09' numOctaves='3' seed='5'/%3E%3CfeDisplacementMap in='SourceGraphic' scale='9'/%3E%3C/filter%3E %3ClinearGradient id='f' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ece5d6' stop-opacity='.09'/%3E%3Cstop offset='.55' stop-color='%23ece5d6' stop-opacity='.03'/%3E%3Cstop offset='1' stop-color='%23ece5d6' stop-opacity='0'/%3E%3C/linearGradient%3E %3ClinearGradient id='m' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ece5d6' stop-opacity='.14'/%3E%3Cstop offset='.6' stop-color='%23ece5d6' stop-opacity='.05'/%3E%3Cstop offset='1' stop-color='%23ece5d6' stop-opacity='.02'/%3E%3C/linearGradient%3E %3ClinearGradient id='n' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23ece5d6' stop-opacity='.2'/%3E%3Cstop offset='1' stop-color='%23ece5d6' stop-opacity='.09'/%3E%3C/linearGradient%3E %3C/defs%3E %3Ccircle cx='640' cy='84' r='30' fill='%23ece5d6' fill-opacity='.3'/%3E %3Cg filter='url(%23b)'%3E %3Cpath fill='url(%23f)' d='M-20 170C80 150 140 118 220 134S360 88 450 108 600 66 700 100 860 122 1020 92V270H-20Z'/%3E %3Cpath fill='url(%23m)' d='M-20 204C120 172 200 150 300 176S480 148 560 182 760 138 860 170 960 158 1020 176V270H-20Z'/%3E %3Cpath fill='url(%23n)' d='M-20 242C150 216 300 204 420 228S700 198 820 226 950 218 1020 232V270H-20Z'/%3E %3C/g%3E%3C/svg%3E") 50% 100% / max(100%, 1000px) auto no-repeat,
+    #161411;
+}
+:root[data-theme="sumi"][data-shade="dark"] body:has(.screen.has-composer)::before { background: var(--grain) 0 0 / 240px 240px, #161411; }
+:root[data-theme="sumi"][data-shade="dark"] ::selection { background: rgba(212, 80, 47, 0.32); }
+:root[data-theme="sumi"][data-shade="dark"] h1.title:not(.file-title)::after { background: linear-gradient(90deg, var(--text) 0 55%, rgba(236, 229, 214, 0.5)); }
+:root[data-theme="sumi"][data-shade="dark"] .switch:not(:checked) { background: rgba(236, 229, 214, 0.16); }
+:root[data-theme="sumi"][data-shade="dark"] .switch::after { background: #ece5d6; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+:root[data-theme="sumi"][data-shade="dark"] .orbit-veil { background: radial-gradient(circle at 50% 50%, rgba(22, 20, 17, 0.86), rgba(14, 13, 11, 0.96)); }
+:root[data-theme="sumi"][data-shade="dark"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 0 8px 18px -10px rgba(0, 0, 0, 0.8); }
+:root[data-theme="sumi"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #161411, 0 0 2px #161411; }
