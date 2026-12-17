@@ -286,7 +286,7 @@ const saveTimers = new Map();
 function saveThread(t, now = false) {
   t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
-  const w = () => writeJSON(path.join(THREADS, `${t.id}.json`), t);
+  const w = () => { saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); };
   if (now) w(); else saveTimers.set(t.id, setTimeout(w, 300));
 }
 const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
@@ -1492,7 +1492,7 @@ async function local(req, res, parts) {
   }
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
-    threads.delete(t.id);
+    threads.delete(t.id); clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); // a pending save would write the file back after the move
     publishStatus();
     await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
     return json(res, 200, { ok: true });
@@ -1663,7 +1663,8 @@ setInterval(nightTick, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); /
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
-const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) writeJSON(path.join(THREADS, `${t.id}.json`), t); };
+// only threads with a save still pending; archived ones are no longer in threads, so they stay archived
+const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const [, job] of running) if (job.child) killTree(job.child);
   flush();
