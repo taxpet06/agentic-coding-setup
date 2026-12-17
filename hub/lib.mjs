@@ -420,6 +420,25 @@ export function diskCheck(free) {
   return free < GB ? { ok: false, detail: `${gb}. Free up space: a night’s worktrees and screenshots need room.` }
     : free < 5 * GB ? { ok: 'warn', detail: `${gb}. Getting low; a long night can fill it.` } : { ok: true, detail: gb };
 }
+// `powercfg /qh SCHEME_CURRENT SUB_BUTTONS LIDACTION` → { ac, dc } (0 do nothing, 1 sleep, 2 hibernate, 3 shut down) or null.
+// The AC and DC indexes are the last two 0x numbers; that holds on a non-English Windows too, where the labels are translated.
+export function parseLid(text) {
+  const n = [...String(text ?? '').matchAll(/:\s*0x([0-9a-f]+)\s*$/gim)].map(m => parseInt(m[1], 16));
+  return n.length >= 2 ? { ac: n.at(-2), dc: n.at(-1) } : null;
+}
+const LID = ['do nothing', 'sleep', 'hibernate', 'shut down'];
+export function lidCheck(lid) {
+  if (!lid) return { ok: 'warn', detail: 'Couldn’t read the lid setting.' };
+  const battery = lid.dc ? ` On battery it will ${LID[lid.dc] ?? 'stop'} when the lid closes, so keep it plugged in.` : '';
+  if (lid.ac === 0) return { ok: true, detail: `Plugged in, closing the lid keeps it working.${battery}` };
+  return { ok: 'warn', detail: `Closing the lid makes it ${LID[lid.ac] ?? 'stop'}, and the night shift stops with it. To fix: Control Panel → Power Options → Choose what closing the lid does → When plugged in: Do nothing.${battery}` };
+}
+// helper: platform.awakeHelper()'s label, or null when this machine has nothing to hold off sleep
+export function awakeCheck(helper) {
+  if (!helper) return { ok: 'warn', detail: 'Nothing here can keep it awake (no systemd-inhibit or caffeinate). Turn off automatic sleep for tonight.' };
+  const how = { Windows: 'The hub asks Windows to stay awake', caffeinate: 'The hub runs caffeinate', 'systemd-inhibit': 'The hub holds off sleep with systemd-inhibit' }[helper] ?? `The hub runs ${helper}`;
+  return { ok: true, detail: `${how} while the night shift runs. The screen can still turn off.` };
+}
 // list: [{ id, label, loggedIn, installed, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
 // An account without room only fails the check when no account has room.
 export function accountChecks(list, clock) {

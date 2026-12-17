@@ -473,6 +473,42 @@ test('night readiness: disk, accounts and the hub repo turn into ok, warn or fai
   assert.match(repoCheck('## main...origin/main [gone]\n').detail, /remote branch that is gone/);
 });
 
+test('night readiness: the lid setting from powercfg, and what keeps the machine awake', async () => {
+  const { parseLid, lidCheck, awakeCheck } = await import('./lib.mjs');
+  const { awakeHelper } = await import('./platform.mjs');
+  const out = (ac, dc) => `Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)
+  Subgroup GUID: 4f971e89-eebd-4455-a8de-9e59040e7347  (Power buttons and lid)
+    Power Setting GUID: 5ca83367-6e45-459f-a27b-476b1d01c936  (Lid close action)
+      GUID Alias: LIDACTION
+      Possible Setting Index: 000
+      Possible Setting Friendly Name: Do nothing
+      Possible Setting Index: 001
+      Possible Setting Friendly Name: Sleep
+    Current AC Power Setting Index: 0x0000000${ac}\r
+    Current DC Power Setting Index: 0x0000000${dc}\r
+`;
+  assert.deepEqual(parseLid(out(0, 1)), { ac: 0, dc: 1 });
+  assert.deepEqual(parseLid(out(1, 1)), { ac: 1, dc: 1 });
+  assert.deepEqual(parseLid('    Index der aktuellen Wechselstromeinstellung: 0x00000002\n    Index der aktuellen Gleichstromeinstellung: 0x00000000\n'), { ac: 2, dc: 0 }, 'a translated Windows');
+  assert.equal(parseLid('Power Scheme GUID: 8c5e7fda (High performance)\n  GUID Alias: SCHEME_MIN\n'), null, '/q without the hidden setting');
+  assert.equal(parseLid('Access denied.'), null);
+  assert.equal(parseLid(null), null);
+
+  assert.deepEqual(lidCheck({ ac: 0, dc: 0 }), { ok: true, detail: 'Plugged in, closing the lid keeps it working.' });
+  assert.deepEqual(lidCheck(parseLid(out(0, 1))), { ok: true, detail: 'Plugged in, closing the lid keeps it working. On battery it will sleep when the lid closes, so keep it plugged in.' });
+  const sleeps = lidCheck(parseLid(out(1, 2)));
+  assert.equal(sleeps.ok, 'warn');
+  assert.match(sleeps.detail, /^Closing the lid makes it sleep, and the night shift stops with it\. To fix: Control Panel → Power Options → Choose what closing the lid does → When plugged in: Do nothing\. On battery it will hibernate/);
+  assert.deepEqual(lidCheck(parseLid('garbage')), { ok: 'warn', detail: 'Couldn’t read the lid setting.' });
+
+  assert.equal(awakeCheck('Windows').ok, true);
+  assert.match(awakeCheck('Windows').detail, /^The hub asks Windows to stay awake while the night shift runs\. The screen can still turn off\.$/);
+  assert.match(awakeCheck('systemd-inhibit').detail, /systemd-inhibit/);
+  assert.equal(awakeCheck(undefined).ok, 'warn');
+  const h = awakeHelper(123); // whatever this machine has: a command that waits, or null
+  if (h) assert.ok(h.cmd && h.args.length && h.label);
+});
+
 test('hub doctor: one line per check, the fix only when it is not OK, exit 1 only on a FAIL', async () => {
   const { doctorReport } = await import('./lib.mjs');
   const ok = { label: 'Node', ok: true, detail: 'v22.1.0', fix: 'install Node' };

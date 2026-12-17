@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, widenPath, childOpts, killTree, alive, background, wslNote } from './platform.mjs';
+import { WIN, command, widenPath, childOpts, killTree, alive, background, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 import { Marked } from './public/vendor/marked.js';
@@ -1016,7 +1016,7 @@ function startNight(key, wakeAt, now = Date.now(), manual = false) {
   const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
     steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit']),
       ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
-  saveRun(r); tonight = r;
+  saveRun(r); tonight = r; stayAwake(true);
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
@@ -1119,8 +1119,22 @@ async function nightTick(now = Date.now()) {
     }
     if (next.start) startNight(w.key, w.wakeAt, now);
   } catch (e) { log('night', e); }
-  finally { nightBusy = false; }
+  finally { nightBusy = false; stayAwake(tonight?.status === 'running'); } // also starts it again after a restart mid-night
 }
+// While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
+let awake = null, awakeSaid = false;
+function stayAwake(on) {
+  if (!on) { if (awake) { killTree(awake); awake = null; log('stay awake: stopped'); } return; }
+  if (awake) return;
+  const h = awakeHelper();
+  if (!h) { if (!awakeSaid) log('stay awake: nothing on this machine can hold off sleep; it may sleep during the night shift'); awakeSaid = true; return; }
+  const c = awake = spawn(h.cmd, h.args, { ...childOpts, stdio: ['pipe', 'ignore', 'ignore'] }); // the helper waits on this pipe
+  c.on('error', e => { if (!awakeSaid) log('stay awake', e.message); awakeSaid = true; });
+  c.on('exit', code => { if (awake === c) { awake = null; if (!awakeSaid) log(`stay awake: ${h.label} helper exited (${code}); trying again next minute`); awakeSaid = true; } });
+  log(`stay awake: ${h.label} helper started`);
+}
+// powercfg is slow and the Night tab polls the check: ask Windows once every 5 minutes
+const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid, () => null), 5 * MIN);
 function nightBrief() {
   const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
   return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
@@ -1194,6 +1208,8 @@ async function nightCheck(now = Date.now()) {
     ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock),
     { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
+    { id: 'awake', label: 'Stays awake', ...lib.awakeCheck(awakeHelper()?.label) },
+    ...(WIN || isWsl() ? [{ id: 'lid', label: 'Closing the lid', ...lib.lidCheck(await lidCache.get()) }] : []),
     { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => x.on).length} every night, ${built} built in` },
     { id: 'repo', label: 'Hub repo', ...repo },
   ];
@@ -1719,6 +1735,7 @@ for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'h
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const [, job] of running) if (job.child) killTree(job.child);
+  stayAwake(false);
   flush();
   process.exit(0);
 });

@@ -99,3 +99,23 @@ export async function wslNoteFrom(io) {
     + `A USB stick or other drive that isn't under /mnt is still reachable without sudo or mounting: list drives with \`${ps} -NoProfile -Command "Get-Volume"\` `
     + `and read or copy files the same way, for example \`${ps} -NoProfile -Command 'Copy-Item "E:\\file.pdf" "$env:USERPROFILE\\Downloads"'\`.`;
 }
+
+// What keeps this machine from sleeping while it runs (the screen may still turn off): { cmd, args, label } or null.
+// Each waits on its stdin, so it ends with the hub even when the hub dies without stopping it.
+// Windows: SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) holds until that powershell exits.
+const AWAKE_PS = `$t = Add-Type -Name P -Namespace HubAwake -PassThru -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [void]$t::SetThreadExecutionState([uint32]2147483649); [void][Console]::In.ReadToEnd()`;
+export const isWsl = () => wslIO.isWsl();
+export function awakeHelper(pid = process.pid) {
+  if (WIN || isWsl()) {
+    const ps = WIN ? which('powershell.exe') : wslIO.powershell();
+    return ps && (ps === 'powershell.exe' || fs.existsSync(ps)) ? { cmd: ps, args: ['-NoProfile', '-Command', AWAKE_PS], label: 'Windows' } : null;
+  }
+  if (process.platform === 'darwin') return which('caffeinate') ? { cmd: 'caffeinate', args: ['-i', '-w', String(pid)], label: 'caffeinate' } : null;
+  return which('systemd-inhibit') ? { cmd: 'systemd-inhibit', args: ['--what=idle:sleep', '--who=Hub', '--why=Night shift', '--mode=block', 'cat'], label: 'systemd-inhibit' } : null;
+}
+// the lid setting as powercfg prints it (/qh: /q hides LIDACTION on some power plans), or '' when it can't be read
+export async function powercfgLid() {
+  const args = ['/qh', 'SCHEME_CURRENT', 'SUB_BUTTONS', 'LIDACTION'];
+  const [cmd, a] = WIN ? ['powercfg', args] : [wslIO.powershell(), ['-NoProfile', '-Command', `powercfg ${args.join(' ')}`]];
+  return (await execFileP(cmd, a, { timeout: 15000, windowsHide: true })).stdout;
+}
