@@ -14,6 +14,7 @@ Never commit credentials: `.credentials.json`, `.claude.json`, `auth.json`, `his
 When the user names a project ("do X for battlefield"):
 1. `hub find battlefield` → name, path, graph. Several hits: pick the top-level repo unless the request names a sub-repo; ask only if truly ambiguous. No hit: `hub scan`, then retry.
 2. Work in that path with absolute paths (`$HOME` is an additional directory here). Load that repo's own `CLAUDE.md` first.
-3. Before grepping, ask its graph: `graphify query "<question>" --graph <graph>` (when graph is not `-`).
+3. Before grepping, ask its graph (when graph is not `-`). Where is X defined / who calls X / what imports this file / which tests cover X: `graphify def|callers|callees|importers|tests <name> --graph <graph>` (file:line answers).
+   Open questions: `graphify query "<question>" --graph <graph>`. If a quick command is unknown (older graphify), fall back to `graphify query`.
 4. Don't git pull/commit/push by hand: hooks pull every repo at session start and commit+push touched repos (yours only) after every turn. Sync problems show up at session start; fix those first.
 5. Asked about a Hub thread: its full record is `~/.claude/hub/threads/<id>.json` on its machine, and its uploads/attachments are under `~/.claude/hub/uploads/<id>/`.
