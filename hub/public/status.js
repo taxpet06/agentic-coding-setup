@@ -23,3 +23,11 @@ export function behindHubs(hubs) {
   const newest = Math.max(...known.map(d => d.code.at));
   return new Set(known.filter(d => d.code.at < newest).map(d => d.id));
 }
+// a user message that is pasted code or terminal output: shown monospaced with its indentation kept (lives here, not lib.mjs, because the browser can't load lib.mjs)
+export function looksLikeCode(text) {
+  const lines = String(text ?? '').split('\n').filter(l => l.trim());
+  if (lines.length < 3) return false;
+  const share = re => lines.filter(l => re.test(l)).length / lines.length;
+  return share(/^\s/) >= 0.4 || share(/[{};]\s*$/) >= 1 / 3
+    || lines.some(l => /^(class |def |import |from \S+ import|function |const |PS [A-Z]:\\|Traceback|\s+at |\s*File ")/.test(l));
+}

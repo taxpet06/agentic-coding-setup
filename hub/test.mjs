@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -688,4 +688,11 @@ test('behindHubs: only hubs on an older commit than the newest online one', () =
   assert.deepEqual([...behindHubs([a, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'older commit time: behind');
   assert.deepEqual([...behindHubs([a, { id: 'old' }, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'missing code field: not flagged');
   assert.deepEqual([...behindHubs([a, { id: 'd', code: { sha: 'abc1234 +changes', at: 2000 } }])], [], 'local edits on the same commit: not behind');
+});
+
+test('pasted code and terminal output show as code; questions and one-liners do not', () => {
+  assert.equal(looksLikeCode('class Solution:\n    def twoSum(self, nums, target):\n        seen = {}\n        for i, n in enumerate(nums):\n            if target - n in seen:\n                return [seen[target - n], i]\n            seen[n] = i'), true);
+  assert.equal(looksLikeCode("PS C:\\Users\\me> wsl --install\nwsl : The term 'wsl' is not recognized as the name of a cmdlet.\nAt line:1 char:1\n+ wsl --install\n    + CategoryInfo          : ObjectNotFound: (wsl:String) [], CommandNotFoundException"), true);
+  assert.equal(looksLikeCode('Can you check these before tomorrow?\n- the login page\n- the settings screen'), false);
+  assert.equal(looksLikeCode('    def f(): return 1;'), false);
 });

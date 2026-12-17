@@ -213,6 +213,8 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 .msg-user-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin: 18px 0 10px; }
 .msg-user { max-width: 86%; width: fit-content; background: var(--user); padding: 10px 14px; border-radius: 18px 18px 6px 18px;
   white-space: pre-wrap; overflow-wrap: anywhere; cursor: default; }
+.msg-user.code { font-family: var(--mono); font-size: 13px; white-space: pre; overflow-x: auto; overflow-wrap: normal; max-width: 92%; }
+.msg-user-wrap .more { min-height: 44px; margin: -6px -8px -6px 0; }
 .msg-user-wrap .acts { margin: -4px -8px 0 0; display: none; }
 .msg-user-wrap .acts.always, .msg-user-wrap.show .acts { display: flex; }
 .imgs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 86%; }
@@ -506,7 +508,7 @@ body.wide .screen { max-width: 800px; padding-left: 28px; padding-right: 28px; }
 body.wide .bar { margin-left: -28px; margin-right: -28px; padding-left: 16px; padding-right: 16px; }
 body.wide .band { margin-left: -28px; margin-right: -28px; padding-left: 28px; padding-right: 28px; }
 body.wide .composer .wrap { max-width: 760px; }
-body.wide .msg-user { max-width: 72%; }
+body.wide .msg-user:not(.code) { max-width: 72%; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); text-decoration: none; }
 .brand > a { color: inherit; text-decoration: none; }

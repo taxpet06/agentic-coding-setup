@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode } from './status.js';
 import { createDictation, speechSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -1268,6 +1268,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     return root;
   };
   const drafts = new Map(); // question id -> answers being picked, so a repaint keeps them
+  const unfolded = new Set(); // long pasted messages the owner opened, so a repaint keeps them open
   const turnsEl = h('div', { class: 'turns' });
   const bandWhat = h('div', { class: 'what num' }, 'Loading…');
   const band = h('div', { class: 'band', role: 'status' }, bandWhat);
@@ -1530,7 +1531,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         icon('file', 'sm'), h('span', {}, f.name), h('small', { class: 'num' }, size(f.size))))));
     const lastUser = t.turns.findLast(x => x.role === 'user') === turn;
     // the newest message shows its actions; tap an older one to reveal them
-    wrap.append(h('div', { class: 'msg-user', role: 'button', tabindex: 0, 'aria-expanded': String(lastUser), onclick: () => { if (!lastUser) { wrap.classList.toggle('show'); } } }, turn.text),
+    const code = looksLikeCode(turn.text), lines = turn.text.split('\n');
+    // a long paste shows its first 8 lines; the newest message always shows in full
+    const fold = code && lines.length > 12 && !lastUser && !unfolded.has(turn.id);
+    const bubble = h('div', { class: `msg-user${code ? ' code' : ''}`, role: 'button', tabindex: 0, 'aria-expanded': String(lastUser), onclick: () => { if (!lastUser) { wrap.classList.toggle('show'); } } }, fold ? lines.slice(0, 8).join('\n') : turn.text);
+    const more = fold ? h('button', { class: 'act more', type: 'button', onclick: () => { unfolded.add(turn.id); bubble.textContent = turn.text; more.remove(); } }, `Show all ${lines.length} lines`) : null;
+    wrap.append(bubble, ...(more ? [more] : []),
       h('div', { class: `acts end${lastUser ? ' always' : ''}` }, copyButton(turn.text),
         h('button', { class: 'act', type: 'button', onclick: () => startEdit(turn) }, icon('edit', 'sm'), 'Edit')));
     return wrap;
