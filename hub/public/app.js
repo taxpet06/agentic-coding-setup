@@ -162,7 +162,11 @@ function bar({ back, mid, end = [], always = false }) {
   addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
   const ro = new ResizeObserver(() => {
     b.parentElement?.style.setProperty('--bar-h', `${b.offsetHeight}px`);
-    b.style.setProperty('--bar-side', `${Math.max(b.firstElementChild.scrollWidth, b.lastElementChild.scrollWidth)}px`);
+    const l = b.firstElementChild.scrollWidth, r = b.lastElementChild.scrollWidth, side = Math.max(l, r);
+    b.style.setProperty('--bar-side', `${side}px`);
+    // centred title, unless that leaves it under 40% of the bar (phone: "Menu" + back left a thread title 3 letters):
+    // then it takes the room the narrower side doesn't need, as iOS shifts a title off-centre
+    b.style.gridTemplateColumns = b.clientWidth - 2 * side < 0.4 * b.clientWidth ? `${l}px minmax(0, 1fr) ${r}px` : '';
   });
   ro.observe(b); onCleanup(() => ro.disconnect());
   return b;
@@ -390,7 +394,7 @@ function nightScreen(id, params) {
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null, editing = null; // editing: the task open for editing
-  let zoneSynced = false, checks = null; // checks: the last "ready for tonight?" answer
+  let zoneSynced = false, checks = null, shown = ''; // checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
@@ -586,8 +590,10 @@ function nightScreen(id, params) {
       [data, projects] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => [])]);
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
-      // the 5-second refresh never repaints under a field being typed in or a list left open; your own changes always do
-      if (now || idle()) paint();
+      // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
+      // (a report is thousands of nodes); your own changes always do
+      const sig = JSON.stringify({ ...data, now: 0, checks });
+      if (now || (idle() && sig !== shown)) { shown = sig; paint(); }
     } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
   }
   load(); every(5000, load); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
