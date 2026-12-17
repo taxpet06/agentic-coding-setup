@@ -385,6 +385,18 @@ export function parseIdeas(text) {
   return (Array.isArray(j) ? j : []).filter(x => typeof x?.title === 'string' && x.title.trim()).slice(0, 6)
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
+// the morning 'Review and merge' thread's first message. drop: step ids the owner switched off on the report
+// (untrusted: only this run's steps that made commits count). A step's commits are base..head in its own worktree;
+// steps from before head was recorded are found by the subject line commitStep gives them.
+export const DROP_MAX = 100;
+export function reviewPrompt(r, trees, drop, hubDir) {
+  const text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
+  const ids = new Set(Array.isArray(drop) ? drop.slice(0, DROP_MAX).filter(x => typeof x === 'string') : []);
+  const out = (r.steps ?? []).filter(s => ids.has(s.id) && s.commit?.commits > 0);
+  if (!out.length) return text;
+  const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
+  return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
+}
 // what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
 export function builtTitles(tasks, max = 60, chars = 4000) {
   const out = [], have = new Set();

@@ -561,14 +561,14 @@ function nightScreen(id, params) {
       h('h3', { class: 'sub' }, 'Built in'), h('div', { class: 'group' }, built),
       h('p', { class: 'hint gap' }, 'These run every night after your tasks for tonight. Switch one off to skip it until you switch it back on.')];
   }
-  function stepRow(s, tz) {
+  function stepRow(s, tz, keep) { // keep: the Keep switch for a step that made code changes
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
-    const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}` : s.status === 'done' ? 'no code changes' : null;
+    const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}${keep && !keep.checked ? ' · left out' : ''}` : s.status === 'done' ? 'no code changes' : null;
     const d = h('details', { class: 'nstep', open: open.has(s.id), ontoggle: () => (d.open ? open.add(s.id) : open.delete(s.id)) },
-      h('summary', { class: 'row' }, h('span', { class: `dot ${stepDot(s.status)}` }),
+      h('summary', { class: `row${keep && !keep.checked ? ' dim' : ''}` }, h('span', { class: `dot ${stepDot(s.status)}` }),
         h('div', { class: 'body' }, h('div', { class: 'name' }, s.title),
           h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.status}` }, STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctShort(s.waitingFor)}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
-        icon('chev', 'chev')),
+        keep, icon('chev', 'chev')),
       h('div', { class: 'nbody' },
         s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
         s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
@@ -587,17 +587,28 @@ function nightScreen(id, params) {
     for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
     const used = Object.entries(spent).filter(([, x]) => x.five || x.week);
     const day = new Date(r.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+    // steps switched off before Review and merge, remembered per night on this device; the review thread reverts them
+    const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
+    const drop = new Set((() => { try { return JSON.parse(localStorage.getItem(dropKey)) ?? []; } catch { return []; } })().filter(x => changed.has(x)));
+    const reviewLabel = () => drop.size ? `Review and merge (${drop.size} left out)` : 'Review and merge';
     const reviewBtn = !live && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', onclick: async e => {
       e.target.disabled = true;
-      try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
-    } }, 'Review and merge') : null;
+      try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
+    } }, reviewLabel()) : null;
+    const keep = s => reviewBtn && changed.has(s.id) ? h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !drop.has(s.id), 'aria-label': `Keep ${s.title}`, onchange: e => {
+      e.target.checked ? drop.delete(s.id) : drop.add(s.id);
+      try { drop.size ? localStorage.setItem(dropKey, JSON.stringify([...drop])) : localStorage.removeItem(dropKey); } catch {}
+      reviewBtn.textContent = reviewLabel();
+      const k = keep(s); // repaint just this row (dim, 'left out'), keeping focus on its switch
+      e.target.closest('details').replaceWith(stepRow(s, r.tz, k)); k.focus();
+    } }) : null;
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       reviewBtn || r.pdf ? h('div', { class: 'acts-row' }, reviewBtn, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
-      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz)))];
+      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
   }
   function paint() {
     if (!data) return;

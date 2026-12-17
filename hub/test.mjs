@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -708,4 +708,29 @@ test('the ideas step hears what the backlog already holds: newest first, deduped
   assert.ok(builtTitles(long).join('; ').length <= 4000);
   assert.equal(builtTitles(long)[0].slice(0, 2), '99');
   assert.deepEqual(builtTitles([]), []);
+});
+
+test('Review and merge lists the steps the owner left out, with their commit ranges, and ignores anything else', () => {
+  const hub = '/h/hub', tree = '/n/work/hub-1', other = '/n/work/app-2';
+  const r = { key: '2026-12-16', branch: 'night/2026-12-16', report: '/n/report.html', trees: { [hub]: tree, '/h/app': other }, steps: [
+    { id: 'a', title: 'Keep switch', base: 'b1', commit: { commits: 2, head: 'h1' } },
+    { id: 'b', title: 'Fix the app', repo: '/h/app', base: 'b2', commit: { commits: 1, head: 'h2' } },
+    { id: 'c', title: 'Older step', base: 'b3', commit: { commits: 1 } },
+    { id: 'd', title: 'Research', base: 'b4', commit: { commits: 0, head: 'b4' } },
+  ] };
+  const trees = Object.entries(r.trees);
+  const plain = reviewPrompt(r, trees, undefined, hub);
+  assert.match(plain, /^Review the night shift's work from 2026-12-16: the branch night\/2026-12-16 in \/h\/hub \(worktree \/n\/work\/hub-1\) and \/h\/app/);
+  assert.doesNotMatch(plain, /left these steps out|revert/);
+  assert.equal(reviewPrompt(r, trees, [], hub), plain, 'no drops: unchanged');
+  assert.equal(reviewPrompt(r, trees, ['zzz', 'd', 42], hub), plain, 'unknown ids, no-change steps and non-strings are ignored');
+  assert.equal(reviewPrompt(r, trees, 'a', hub), plain, 'not an array: ignored');
+  const two = reviewPrompt(r, trees, ['a', 'b', 'zzz'], hub);
+  assert.ok(two.startsWith(plain));
+  assert.match(two, /- Keep switch \(worktree \/n\/work\/hub-1\): commits b1\.\.h1\n/);
+  assert.match(two, /- Fix the app \(worktree \/n\/work\/app-2\): commits b2\.\.h2\n/);
+  assert.match(two, /git revert \(newest first\).*Tell me if a dropped change can't be taken out cleanly\.$/s);
+  assert.doesNotMatch(two, /zzz/);
+  assert.match(reviewPrompt(r, trees, ['c'], hub), /- Older step \(worktree \/n\/work\/hub-1\): find its commits by the subject line 'night: Older step'/);
+  assert.equal(reviewPrompt(r, trees, [...Array(100).fill('x'), 'a'], hub), plain, 'only the first 100 ids are read');
 });

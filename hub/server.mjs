@@ -982,7 +982,7 @@ async function commitStep(dir, title, base) {
     }
   }
   const ch = base ? await changesSince(dir, base).catch(() => null) : null;
-  return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };
+  return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, head: await gitHead(dir), ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };
 }
 // ideas any step left in .night/ideas.json join the backlog (and tonight's queue); the file is moved aside so they land once
 function importIdeas(r, dir) {
@@ -1316,12 +1316,12 @@ async function nightApi(req, res, [b, c]) {
     return json(res, 202, { brief: nightBrief() });
   }
   if (b === 'review' && m === 'POST') { // a daytime thread that walks the owner through the branch and merges it
-    const key = str((await body(req)).key, 40);
+    const q = await body(req), key = str(q.key, 40);
     const r = key && KEY.test(key) && nightRun(key);
     if (!r) throw new HttpError(404, 'No such night');
     const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
-    const text = `Review the night shift's work from ${key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
+    const text = lib.reviewPrompt(r, trees, q.drop, HUB_DIR);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn
