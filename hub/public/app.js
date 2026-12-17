@@ -1932,7 +1932,18 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-function setTheme(k) { store.set('hub.theme', k); hubTheme(k); }
+function setTheme(k) { store.set('hub.theme', k); hubTheme(k); paintFavicon(); }
+// the browser tab icon wears this theme's logo: the #i-hub mark with its --logo-* values filled in, plus the gradients and filters it points at
+// shortcut: browser tabs only; an installed app's home-screen/taskbar icon comes from icon-180.png and the manifest, read once at install
+function paintFavicon() {
+  const logo = document.getElementById('i-hub'), css = getComputedStyle(document.documentElement);
+  if (!logo || !css.getPropertyValue('--logo-tile')) return; // no stylesheet: keep icon.svg
+  const defs = [...logo.parentNode.children].filter(n => n.localName !== 'symbol').map(n => n.outerHTML).join('');
+  const mark = logo.innerHTML.replace(/var\((--logo-[a-z]+)(?:,\s*([^)]+))?\)/g, (_, v, fb) => css.getPropertyValue(v).trim() || fb || 'none');
+  document.querySelector('link[rel="icon"]').href = 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs>${defs}</defs>${mark}</svg>`);
+}
+paintFavicon();
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
 function settings() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
