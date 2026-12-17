@@ -385,6 +385,18 @@ export function parseIdeas(text) {
   return (Array.isArray(j) ? j : []).filter(x => typeof x?.title === 'string' && x.title.trim()).slice(0, 6)
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
+// what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
+export function builtTitles(tasks, max = 60, chars = 4000) {
+  const out = [], have = new Set();
+  let len = 0;
+  for (const t of [...tasks].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
+    const title = String(t.title ?? '').trim(), k = title.toLowerCase();
+    if (!title || have.has(k)) continue;
+    if (out.length >= max || len + title.length + 2 > chars) break;
+    out.push(title); have.add(k); len += title.length + 2; // + 2 for the '; ' that joins them
+  }
+  return out;
+}
 
 // ---------- ready for tonight? (the Night tab's check) ----------
 // each check: ok true, 'warn' (works, but look at it) or false (tonight won't work as planned)

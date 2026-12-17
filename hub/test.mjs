@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -697,4 +697,15 @@ test('pasted code and terminal output show as code; questions and one-liners do 
   assert.equal(looksLikeCode("PS C:\\Users\\me> wsl --install\nwsl : The term 'wsl' is not recognized as the name of a cmdlet.\nAt line:1 char:1\n+ wsl --install\n    + CategoryInfo          : ObjectNotFound: (wsl:String) [], CommandNotFoundException"), true);
   assert.equal(looksLikeCode('Can you check these before tomorrow?\n- the login page\n- the settings screen'), false);
   assert.equal(looksLikeCode('    def f(): return 1;'), false);
+});
+
+test('the ideas step hears what the backlog already holds: newest first, deduped, capped by count and length', () => {
+  const tasks = [{ title: 'Search', at: 1, status: 'done' }, { title: 'Doctor', at: 3, status: 'done', source: 'agent' }, { title: 'search ', at: 2, status: 'queued' }, { title: '', at: 4 }];
+  assert.deepEqual(builtTitles(tasks), ['Doctor', 'search']);
+  assert.deepEqual(builtTitles(tasks, 1), ['Doctor']);
+  const long = Array.from({ length: 100 }, (_, i) => ({ title: `${i}`.padEnd(98, 'x'), at: i }));
+  assert.equal(builtTitles(long).length, 40, '40 titles of 98 chars plus "; " is the 4000-char cap');
+  assert.ok(builtTitles(long).join('; ').length <= 4000);
+  assert.equal(builtTitles(long)[0].slice(0, 2), '99');
+  assert.deepEqual(builtTitles([]), []);
 });
