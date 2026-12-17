@@ -18,3 +18,4 @@ When the user names a project ("do X for battlefield"):
    Open questions: `graphify query "<question>" --graph <graph>`. If a quick command is unknown (older graphify), fall back to `graphify query`.
 4. Don't git pull/commit/push by hand: hooks pull every repo at session start and commit+push touched repos (yours only) after every turn. Sync problems show up at session start; fix those first.
 5. Asked about a Hub thread: its full record is `~/.claude/hub/threads/<id>.json` on its machine, and its uploads/attachments are under `~/.claude/hub/uploads/<id>/`.
+6. After changing anything in `hub/public`, run `cd hub && npm test` before ending the turn (the hub restarts onto new code by itself; `smoke.test.mjs` opens the real app in every theme at phone and desktop size and fails on a blank or broken screen).
