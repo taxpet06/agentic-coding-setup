@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -111,4 +111,29 @@ test('a hub waiting for a taken port binds once it frees up and says so once, no
   await new Promise(r => setTimeout(r, 1500));
   assert.equal(out.split(up).length - 1, 1, out);
   assert.doesNotMatch(out, /MaxListenersExceeded/);
+});
+
+test('a private copy of the hub (HUB_STATE set) never starts a night shift on schedule, and says why once', { timeout: 45_000 }, async t => {
+  const state = await mkdtemp(path.join(tmpdir(), 'hub-night-copy-test-'));
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const clock = ms => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz }).format(ms);
+  const now = Date.now();
+  await writeFile(path.join(state, 'night.json'), JSON.stringify({ tasks: [], recurring: [],
+    settings: { enabled: true, sleep: clock(now - 60_000), wake: clock(now + 3_600_000), tz, tzAuto: false, cap: 50, skip: [] } }));
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
+    env: {...process.env, HUB_STATE: state, HUB_PORT: '0'}, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', d => { out += d; });
+  child.stderr.on('data', d => { out += d; });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) { const exit = once(child, 'exit'); child.kill('SIGTERM'); await exit; }
+    await rm(state, {recursive:true,force:true});
+  });
+  const said = /night shift: not starting \S+ on schedule: this hub's state is .*private copy/;
+  for (const end = Date.now() + 30_000; !said.test(out); await new Promise(r => setTimeout(r, 250))) if (Date.now() > end) assert.fail(`no reason logged; hub said:\n${out}`);
+  const runs = await readdir(path.join(state, 'night'), { recursive: true }).catch(() => []);
+  assert.deepEqual(runs.filter(f => f.endsWith('run.json')), [], 'no night run was created');
+  assert.equal(out.match(/night shift: not starting/g).length, 1, 'said once');
+  assert.doesNotMatch(out, /night shift \S+ started|stay awake/);
 });

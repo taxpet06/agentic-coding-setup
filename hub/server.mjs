@@ -929,6 +929,12 @@ const saveNight = () => writeJSON(NIGHTF, night);
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
+// Only the machine's real hub (default STATE) runs nights on schedule; a private copy (HUB_STATE=…, like the bug-hunt
+// step's) may hold a copy of the real night.json and run.json, so it neither starts a night nor drives one it didn't start.
+const MAIN_STATE = path.join(HOME, '.claude/hub'), MAIN_HUB = path.resolve(STATE) === path.resolve(MAIN_STATE);
+const ours = r => path.resolve(r.state ?? MAIN_STATE) === path.resolve(STATE);
+let nightSaid = false;
+const nightSay = why => { if (!nightSaid) log(`night shift: ${why}`); nightSaid = true; };
 let tonight = nightKeys().map(nightRun).find(r => r && (r.status === 'running' || !r.notified)) ?? null; // survives a restart
 const MIN = 60_000;
 const nightRooms = (r, now = Date.now()) => Object.fromEntries(ready().map(p => [p, lib.nightRoom(effectiveAccounts()[p], now, r.wakeAt, r.cap / 100)]));
@@ -1033,18 +1039,19 @@ function syncRecurring(x) {
 
 function startNight(key, wakeAt, now = Date.now(), manual = false) {
   const queued = night.tasks.filter(t => t.status === 'queued');
-  const r = { key, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
+  const r = { key, state: STATE, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
     steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory']),
       ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
   saveRun(r); tonight = r; stayAwake(true);
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
-  background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
+  if (MAIN_HUB) background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
 }
 // worktrees of earlier nights whose branch is merged are done with; nights older than KEEP_DAYS go entirely
 // (report, screenshots, worktree). An unmerged branch outlives its night: the commits stay in the repo.
 const KEEP_DAYS = 30;
 async function pruneNights(current) {
+  if (!MAIN_HUB) return; // a copy's run.json points at the real worktrees and branches
   for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
     const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
     for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
@@ -1123,6 +1130,7 @@ async function nightTick(now = Date.now()) {
   nightBusy = true;
   try {
     const r = tonight;
+    if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
       const step = r.steps.find(s => s.status === 'running');
       if (step && !running.has(step.threadId) && !threads.get(step.threadId)?.queue?.length) await finishStep(r, step);
@@ -1137,9 +1145,10 @@ async function nightTick(now = Date.now()) {
       const done = r.steps.filter(s => s.status === 'done').length;
       notify({ title: 'Morning report', body: `${done} of ${r.steps.length} night steps done on ${me.id}. ${r.why}`, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {});
     }
-    if (next.start) startNight(w.key, w.wakeAt, now);
+    if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
+    else if (next.start) startNight(w.key, w.wakeAt, now);
   } catch (e) { log('night', e); }
-  finally { nightBusy = false; stayAwake(tonight?.status === 'running'); } // also starts it again after a restart mid-night
+  finally { nightBusy = false; stayAwake(tonight?.status === 'running' && ours(tonight)); } // also starts it again after a restart mid-night
 }
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
