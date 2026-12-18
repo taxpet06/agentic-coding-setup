@@ -580,21 +580,31 @@ function nightScreen(id, params) {
         s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
     return d;
   }
-  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the ticks stay on this device
+  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the ticks stay on this device;
+  // Not now is kept by the hub (night/declined.json) for 2 weeks, and the night steps are told not to raise it again
   function forYou(r) {
     const items = r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: s.title, k: `${s.id}:${i}` })));
     if (!items.length) return [];
     const tickKey = `hub.forYou.${r.key}`;
     const ticked = new Set((() => { try { return JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const isDeclined = x => (data.declined ?? []).some(d => d.action.trim().toLowerCase() === x.action.trim().toLowerCase());
     const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
-    const row = x => h('div', { class: `row top${ticked.has(x.k) ? ' dim' : ''}` },
+    const setDeclined = async (e, x, days) => {
+      e.target.disabled = true;
+      try {
+        data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
+        content.querySelectorAll('.foryou > .row').forEach((el, i) => { if (items[i].action.trim().toLowerCase() === x.action.trim().toLowerCase()) { const n = row(items[i]); el.replaceWith(n); if (items[i] === x) n.querySelector('.acts-row .btn')?.focus(); } });
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    };
+    const row = x => { const no = isDeclined(x); return h('div', { class: `row top${no || ticked.has(x.k) ? ' dim' : ''}` },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ticked.has(x.k), 'aria-label': `Done: ${x.action}`, onchange: e => {
         e.target.checked ? ticked.add(x.k) : ticked.delete(x.k);
         try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {}
-        e.target.closest('.row').classList.toggle('dim', e.target.checked);
+        e.target.closest('.row').classList.toggle('dim', e.target.checked || isDeclined(x));
       } })),
-      h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, x.from)),
-      h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'));
+      h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.from),
+        h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
+          : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')]))); };
     return [h('h2', { class: 'section' }, 'For you'), h('div', { class: 'group foryou' }, items.map(row))];
   }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day

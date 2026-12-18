@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -851,6 +851,30 @@ test('night summaries: the For you list comes out of the text as items', () => {
   assert.equal(many.items.length, 5, 'at most 5');
   assert.equal(many.items[4].action, 'step 5');
   assert.equal(forYouFrom('a\nFor you:\n- b\n\nP.S. kept').text, 'a\nP.S. kept', 'text after the list stays');
+});
+
+test('Not now: declined For-you items expire, stay one per action, and reach the night prompt', () => {
+  const day = 86_400_000;
+  let list = decline([], 'Upgrade graphify', 14, now);
+  assert.deepEqual(list, [{ action: 'Upgrade graphify', until: now + 14 * day, at: now }]);
+  list = decline(list, 'Fix the 5 Python test files', 14, now + 1);
+  list = decline(list, '  upgrade GRAPHIFY ', 3, now + 2);
+  assert.deepEqual(list.map(x => x.action), ['upgrade GRAPHIFY', 'Fix the 5 Python test files'], 'same action replaced, newest first');
+  assert.equal(list[0].until, now + 2 + 3 * day);
+  assert.deepEqual(decline(list, 'Upgrade graphify', 0, now).map(x => x.action), ['Fix the 5 Python test files'], 'days 0 removes');
+  assert.deepEqual(declinedLive(list, now + 4 * day).map(x => x.action), ['Fix the 5 Python test files'], 'expired entries drop on read');
+  assert.deepEqual(declinedLive([null, { action: '' , until: now + day }, { action: 'x', until: 'soon' }, 'junk'], now), [], 'bad entries drop');
+  assert.deepEqual(declinedLive({ not: 'a list' }, now), []);
+  assert.equal(decline(Array.from({ length: 150 }, (_, i) => ({ action: `a${i}`, until: now + day, at: i })), 'new', 1, now).length, DECLINED_MAX);
+
+  const note = declinedNote(list, 'UTC', now);
+  assert.match(note, /^The owner said not now to these; don't raise them again in For you or your report until the date given:\n- upgrade GRAPHIFY \(until /);
+  assert.match(note, /\n- Fix the 5 Python test files \(until \w+ \d+\)$/);
+  assert.equal(declinedNote([], 'UTC', now), '', 'absent without entries');
+  assert.equal(declinedNote(list, 'UTC', now + 30 * day), '', 'absent once all expired');
+  const many = declinedNote(Array.from({ length: 20 }, (_, i) => ({ action: `a${i}`, until: now + day, at: i })), 'UTC', now).split('\n');
+  assert.equal(many.length, 9, 'header plus 8 lines');
+  assert.equal(many[1], `- a19 (until ${new Date(now + day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })})`, 'newest first');
 });
 
 test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {

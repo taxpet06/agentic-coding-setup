@@ -946,6 +946,9 @@ night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: n
 const nightZone = () => night.settings.tz || lib.localZone();
 const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
 const saveNight = () => writeJSON(NIGHTF, night);
+// For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
+const DECLINEDF = path.join(NIGHT, 'declined.json');
+const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
@@ -1002,7 +1005,7 @@ Files for the morning report go in ${dir}/.night/ (never committed). Attach ever
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 For you:
-- <one plain-words action> [repo: <absolute repo path or none>]]
+- <one plain-words action> [repo: <absolute repo path or none>]]${(d => d ? `\n\n${d}` : '')(lib.declinedNote(declined(), r.tz))}
 
 ${body}`;
 }
@@ -1305,7 +1308,7 @@ async function nightApi(req, res, [b, c]) {
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -1320,6 +1323,14 @@ async function nightApi(req, res, [b, c]) {
     if (p.skip !== undefined) { if (!Array.isArray(p.skip) || p.skip.some(k => !STEPS[k])) throw new HttpError(400, 'Unknown built-in step.'); s.skip = [...new Set(p.skip)]; }
     night.settings = s; saveNight(); nightTick();
     return json(res, 200, { settings: s, brief: nightBrief() });
+  }
+  if (b === 'decline' && m === 'POST') { // 'Not now' on a For-you item: days 14 by default, 0 takes it back
+    const p = await body(req), action = str(p.action, 1000)?.trim(), days = p.days === undefined ? 14 : Number(p.days);
+    if (!action) throw new HttpError(400, 'Say which item.');
+    if (!Number.isInteger(days) || days < 0 || days > 365) throw new HttpError(400, 'Days is a whole number from 0 to 365.');
+    const list = lib.decline(declined(), action, days);
+    fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list);
+    return json(res, 200, { declined: list });
   }
   if (b === 'tasks' && !c && m === 'POST') {
     const p = await body(req), text = str(p.text, 4000)?.trim();

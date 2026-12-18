@@ -463,6 +463,25 @@ export function forYouFrom(summary) {
   }).filter(x => x.action);
   return { text: [...lines.slice(0, at), ...lines.slice(end)].join('\n').trim(), items };
 }
+// For-you items the owner tapped 'Not now' on (STATE/night/declined.json): [{action, until, at}], live ones only, newest first.
+// Same action (any case) is one entry; days 0 takes it out. Kept to DECLINED_MAX so the file can't grow without end.
+export const DECLINED_MAX = 100;
+const sameAction = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+export function declinedLive(list, now = Date.now()) {
+  return (Array.isArray(list) ? list : []).filter(x => x && typeof x.action === 'string' && x.action.trim() && Number(x.until) > now)
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, DECLINED_MAX);
+}
+export function decline(list, action, days, now = Date.now()) {
+  const rest = declinedLive(list, now).filter(x => !sameAction(x.action, action));
+  return days > 0 ? [{ action: action.trim(), until: now + days * 86_400_000, at: now }, ...rest].slice(0, DECLINED_MAX) : rest;
+}
+// the night prompt's paragraph about them ('' when there are none): header plus up to 8 lines, newest first
+export function declinedNote(list, tz = 'UTC', now = Date.now()) {
+  const live = declinedLive(list, now).slice(0, 8);
+  if (!live.length) return '';
+  const day = ms => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
+  return `The owner said not now to these; don't raise them again in For you or your report until the date given:\n${live.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (until ${day(x.until)})`).join('\n')}`;
+}
 // a thread title from its first message: whole words up to n chars, '…' when cut; a hard cut when the last space is too early (one long word or URL)
 export function titleOf(text, n = 80) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();

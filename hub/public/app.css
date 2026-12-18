@@ -146,6 +146,7 @@ a.row:active, button.row:active { background: var(--press); }
 .row.dim .name, .row.dim .meta { color: var(--text-3); }
 .foryou .name { white-space: normal; overflow-wrap: anywhere; } /* an action is a sentence: let it wrap */
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
+.foryou .acts-row { margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 .trow .row .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* thread titles: night ones all start with "Night · ", so one line on a phone showed little else */
 .tag, .row .tag { font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--panel-2); padding: 2px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
 
