@@ -1586,25 +1586,25 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="sumi"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #161411, 0 0 2px #161411; }
 
 /* ================= Orrery theme (Settings, per device) =================
-   A brass orrery on a midnight star chart. Navy paper sprinkled with stars, engraved brass orbit rings turning out of
-   the bottom-right corner, cards ruled with a brass hairline, titles signed with a planet riding its track.
-   Brass is the instrument colour: primary actions, the current section, focus. Pale star blue keeps the "running now" job. */
+   An orrery drawn as a diagram, not an instrument: hairline orbits around a warm sun in the bottom-right corner, over
+   flat midnight ink. One planet really orbits (the theme's one moving thing); everything else is still and flat.
+   No brass, no gradients on controls: actions are near-white like Default dark. Pale blue keeps the "running now" job. */
 :root[data-theme="orrery"] {
   color-scheme: dark;
-  --bg: #0a0e1a;
-  --housing: #0d1222;
-  --housing-2: #182036;
-  --led: #111829;
-  --panel: #111829;
-  --panel-2: #1c2439;
-  --seam: rgba(212, 176, 114, 0.11);
-  --seam-strong: rgba(212, 176, 114, 0.24);
-  --text: #f0eadc;
-  --text-2: #aaaebe;
-  --text-3: #8e93a6;
-  --press: rgba(212, 176, 114, 0.08);
-  --user: #1b2440;
-  --code-bg: #0c1120;
+  --bg: #070a12;
+  --housing: #0b0f19;
+  --housing-2: #151a26;
+  --led: #0e1320;
+  --panel: #0e1320;
+  --panel-2: #171d2b;
+  --seam: rgba(205, 218, 255, 0.08);
+  --seam-strong: rgba(205, 218, 255, 0.15);
+  --text: #edf0f7;
+  --text-2: #a4abbc;
+  --text-3: #858ca0;
+  --press: rgba(205, 218, 255, 0.06);
+  --user: #151c2e;
+  --code-bg: #0a0e18;
   --personal: #eda64a;
   --school: #a995ff;
   --codex: #43cdb6;
@@ -1612,77 +1612,57 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --ok: #5fd69a;
   --bad: #ff6b6b;
   --warn: #ffd25e;
-  --accent: #dcbc7f;
-  --on-accent: #17120a;
+  --accent: #edf0f7;
+  --on-accent: #070a12;
   --link: #a9c6f7;
-  --brass: #d4b072;
-  --brass-plate: linear-gradient(180deg, #ecd39d 0%, #d4b072 55%, #b8914f 100%);
-  --stars: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Cg fill='%23efe6d2'%3E%3Ccircle cx='116.6' cy='54.3' r='1.1' fill-opacity='0.28'/%3E%3Ccircle cx='295.7' cy='33.9' r='0.9' fill-opacity='0.28'/%3E%3Ccircle cx='182.7' cy='13.5' r='0.8' fill-opacity='0.48'/%3E%3Ccircle cx='86.6' cy='198.4' r='0.5' fill-opacity='0.7'/%3E%3Ccircle cx='44.6' cy='80.4' r='1.1' fill-opacity='0.57'/%3E%3Ccircle cx='22.3' cy='210.8' r='0.5' fill-opacity='0.79'/%3E%3Ccircle cx='16.8' cy='309.0' r='0.7' fill-opacity='0.48'/%3E%3Ccircle cx='194.6' cy='205.5' r='0.9' fill-opacity='0.7'/%3E%3Ccircle cx='65.1' cy='209.4' r='1.1' fill-opacity='0.35'/%3E%3Ccircle cx='35.1' cy='256.4' r='0.9' fill-opacity='0.28'/%3E%3Ccircle cx='74.1' cy='244.9' r='0.8' fill-opacity='0.68'/%3E%3Ccircle cx='167.6' cy='332.4' r='0.7' fill-opacity='0.41'/%3E%3Ccircle cx='286.0' cy='251.6' r='0.6' fill-opacity='0.3'/%3E%3Ccircle cx='108.1' cy='178.2' r='0.7' fill-opacity='0.65'/%3E%3Ccircle cx='103.7' cy='352.9' r='0.5' fill-opacity='0.53'/%3E%3Ccircle cx='59.4' cy='123.1' r='0.8' fill-opacity='0.48'/%3E%3Ccircle cx='346.3' cy='27.9' r='0.9' fill-opacity='0.57'/%3E%3Ccircle cx='315.2' cy='112.9' r='1.1' fill-opacity='0.44'/%3E%3Ccircle cx='178.8' cy='286.9' r='0.5' fill-opacity='0.71'/%3E%3Ccircle cx='340.1' cy='170.7' r='1.1' fill-opacity='0.29'/%3E%3Ccircle cx='263.2' cy='111.5' r='0.9' fill-opacity='0.8'/%3E%3Ccircle cx='295.9' cy='102.5' r='0.8' fill-opacity='0.74'/%3E%3Ccircle cx='124.9' cy='338.6' r='0.7' fill-opacity='0.34'/%3E%3Ccircle cx='42.2' cy='21.2' r='1.3' fill-opacity='0.41'/%3E%3Ccircle cx='265.8' cy='143.2' r='1.3' fill-opacity='0.52'/%3E%3Ccircle cx='59.9' cy='144.6' r='0.7' fill-opacity='0.74'/%3E%3Ccircle cx='294.9' cy='311.0' r='0.7' fill-opacity='0.64'/%3E%3Ccircle cx='355.1' cy='245.8' r='0.8' fill-opacity='0.78'/%3E%3Ccircle cx='54.3' cy='63.4' r='0.6' fill-opacity='0.61'/%3E%3Ccircle cx='4.3' cy='299.2' r='0.6' fill-opacity='0.39'/%3E%3Ccircle cx='1.5' cy='150.8' r='0.7' fill-opacity='0.59'/%3E%3Ccircle cx='114.7' cy='45.2' r='1.3' fill-opacity='0.53'/%3E%3Ccircle cx='222.3' cy='243.4' r='0.5' fill-opacity='0.5'/%3E%3Ccircle cx='313.6' cy='342.7' r='1.1' fill-opacity='0.69'/%3E%3Ccircle cx='145.6' cy='147.7' r='5' fill-opacity='.06'/%3E%3Ccircle cx='145.6' cy='147.7' r='1.5'/%3E%3Ccircle cx='53.1' cy='223.0' r='5' fill-opacity='.06'/%3E%3Ccircle cx='53.1' cy='223.0' r='1.5'/%3E%3Ccircle cx='39.9' cy='41.6' r='5' fill-opacity='.06'/%3E%3Ccircle cx='39.9' cy='41.6' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
-  --logo-tile: url(#hub-orrery-tile);
-  --logo-ring: rgba(212, 176, 114, 0.85);
-  --logo-arms: url(#hub-brass);
-  --logo-core: url(#hub-orrery-star);
-  --logo-orbit: #efe6d2;
-  --logo-moon: #f6e2b0;
-  --logo-stars: rgba(239, 230, 210, 0.7);
-  --orbit-link: rgba(212, 176, 114, 0.34);
-  --orbit-flow: #f6e2b0;
-  --orbit-ring: rgba(212, 176, 114, 0.8);
+  --logo-tile: #0e1320;
+  --logo-ring: rgba(205, 218, 255, 0.16);
+  --logo-arms: #edf0f7;
+  --logo-core: #8cc4ff;
+  --logo-orbit: rgba(237, 240, 247, 0.75);
+  --logo-moon: #edf0f7;
+  --orbit-link: rgba(205, 218, 255, 0.18);
+  --orbit-flow: #edf0f7;
+  --orbit-ring: rgba(237, 240, 247, 0.6);
 }
-:root[data-theme="orrery"] body { background: #0a0e1a; }
-/* the chart: stars at two scales so the tile never shows, a faint nebula high up, the brass orrery turning in the corner */
+:root[data-theme="orrery"] body { background: #070a12; }
+/* the diagram: five hairline orbits (non-scaling, so 1px at any size) around a warm sun at the corner, four still planets */
 :root[data-theme="orrery"] body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    linear-gradient(180deg, #0a0e1a 0 44px, rgba(10, 14, 26, 0) 120px), /* the top edge is exactly the window-controls colour (index.html TOPS) */
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 640'%3E%3Cdefs%3E%3CradialGradient id='s'%3E%3Cstop offset='0' stop-color='%23d4b072' stop-opacity='.35'/%3E%3Cstop offset='1' stop-color='%23d4b072' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='640' cy='640' r='90' fill='url(%23s)'/%3E%3Ccircle cx='640' cy='640' r='40' fill='%23d4b072' fill-opacity='.5'/%3E%3Ccircle cx='640' cy='640' r='140' fill='none' stroke='%23d4b072' stroke-opacity='.2' stroke-width='1.2'/%3E%3Ccircle cx='508.4' cy='592.1' r='3.9' fill='%23d4b072' fill-opacity='.45'/%3E%3Ccircle cx='640' cy='640' r='230' fill='none' stroke='%23d4b072' stroke-opacity='.2' stroke-width='1.2' stroke-dasharray='2 7'/%3E%3Ccircle cx='511.4' cy='449.3' r='4.4' fill='%23d4b072' fill-opacity='.45'/%3E%3Ccircle cx='640' cy='640' r='320' fill='none' stroke='%23d4b072' stroke-opacity='.2' stroke-width='1.2'/%3E%3Ccircle cx='368.6' cy='470.4' r='5.0' fill='%23d4b072' fill-opacity='.45'/%3E%3Ccircle cx='640' cy='640' r='460' fill='none' stroke='%23d4b072' stroke-opacity='.2' stroke-width='1.2'/%3E%3Ccircle cx='467.7' cy='213.5' r='5.9' fill='%23d4b072' fill-opacity='.45'/%3E%3Ccircle cx='640' cy='640' r='610' fill='none' stroke='%23d4b072' stroke-opacity='.2' stroke-width='1.2' stroke-dasharray='1 5'/%3E%3Ccircle cx='513.2' cy='43.3' r='6.8' fill='%23d4b072' fill-opacity='.45'/%3E%3Ccircle cx='368.6' cy='470.4' r='18' fill='none' stroke='%23d4b072' stroke-opacity='.2'/%3E%3Ccircle cx='386.6' cy='470.4' r='2' fill='%23efe6d2' fill-opacity='.6'/%3E%3C/svg%3E") 100% 100% / min(860px, 150vw) auto no-repeat,
-    var(--stars) 0 0 / 360px 360px,
-    var(--stars) 170px 90px / 560px 560px,
-    radial-gradient(ellipse 80% 50% at 18% 8%, rgba(70, 92, 168, 0.22), rgba(70, 92, 168, 0) 70%),
-    radial-gradient(ellipse 60% 40% at 92% 30%, rgba(120, 84, 160, 0.12), rgba(120, 84, 160, 0) 70%),
-    linear-gradient(180deg, #0a0e1a 0%, #0c1224 100%);
+    linear-gradient(180deg, #070a12 0 44px, rgba(7, 10, 18, 0) 120px), /* the top edge is exactly the window-controls colour (index.html TOPS) */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 640'%3E%3Cdefs%3E%3CradialGradient id='s'%3E%3Cstop offset='0' stop-color='%23ffb877' stop-opacity='.28'/%3E%3Cstop offset='1' stop-color='%23ffb877' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='640' cy='640' r='170' fill='url(%23s)'/%3E%3Ccircle cx='640' cy='640' r='30' fill='%23ffc48c' fill-opacity='.9'/%3E%3Cg fill='none' stroke='%23cdd9ff' stroke-opacity='.11' vector-effect='non-scaling-stroke'%3E%3Ccircle cx='640' cy='640' r='140' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='230' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='320' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='460' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='610' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3Cg fill='%23edf0f7'%3E%3Ccircle cx='508.4' cy='592.1' r='3' fill-opacity='.55'/%3E%3Ccircle cx='449.3' cy='510.8' r='4' fill-opacity='.45'/%3E%3Ccircle cx='314.7' cy='314.7' r='5' fill-opacity='.4'/%3E%3Ccircle cx='513.2' cy='43.3' r='4.5' fill-opacity='.35'/%3E%3C/g%3E%3C/svg%3E") 100% 100% / min(860px, 150vw) auto no-repeat,
+    radial-gradient(ellipse 80% 50% at 15% 0%, rgba(84, 112, 200, 0.12), rgba(84, 112, 200, 0) 70%),
+    #070a12;
 }
-/* one slow brass sweep along the r=320 ring of the corner orrery (its SVG above), like the arm of the instrument; reduce-motion stops it in place */
+/* the one moving thing: a planet on the middle orbit (r=320 above, the edge of this box), a short fading trail behind it */
 :root[data-theme="orrery"] body::after {
   content: ""; position: fixed; right: max(-430px, -75vw); bottom: max(-430px, -75vw); width: min(860px, 150vw); aspect-ratio: 1; z-index: -1; pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, transparent 0 calc(50% - 1px), rgba(212, 176, 114, 0.5) calc(50% - 1px) 50%, transparent 50%);
-  -webkit-mask: conic-gradient(transparent 0deg, #000 34deg 40deg, transparent 40deg); mask: conic-gradient(transparent 0deg, #000 34deg 40deg, transparent 40deg);
-  animation: orrery-sweep 40s linear infinite;
+  background:
+    radial-gradient(circle at 75% 6.7%, #edf0f7 0 4px, transparent 4.5px),
+    radial-gradient(closest-side, transparent calc(100% - 1.5px), rgba(237, 240, 247, 0.55) calc(100% - 1.5px) 100%, transparent 100%);
+  -webkit-mask: conic-gradient(transparent 0deg, #000 30deg 32deg, transparent 32deg); mask: conic-gradient(transparent 0deg, #000 30deg 32deg, transparent 32deg);
+  animation: orrery-orbit 90s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) { :root[data-theme="orrery"]:not([data-motion="full"]) body::after { animation: none; } }
-@keyframes orrery-sweep { to { rotate: 360deg; } }
-:root[data-theme="orrery"] ::selection { background: rgba(212, 176, 114, 0.32); }
-:root[data-theme="orrery"] * { scrollbar-color: rgba(212, 176, 114, 0.3) transparent; }
-:root[data-theme="orrery"] textarea, :root[data-theme="orrery"] input { caret-color: var(--brass); }
-/* reading: a conversation keeps the stars but loses the orrery, so nothing moves behind the text */
-:root[data-theme="orrery"] body:has(.screen.has-composer)::before { background: var(--stars) 0 0 / 360px 360px, linear-gradient(180deg, #0a0e1a 0%, #0c1224 100%); }
+@keyframes orrery-orbit { to { rotate: 360deg; } }
+:root[data-theme="orrery"] * { scrollbar-color: rgba(205, 218, 255, 0.2) transparent; }
+/* reading: a conversation is plain ink, so nothing sits or moves behind the text */
+:root[data-theme="orrery"] body:has(.screen.has-composer)::before { background: #070a12; }
 :root[data-theme="orrery"] body:has(.screen.has-composer)::after { content: none; }
 
-/* instrument plates ruled with a brass hairline (no shadow: the line is the edge) */
+/* surfaces: flat panels with a cool hairline edge (the line is the edge, no shadow) */
 :root[data-theme="orrery"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam); }
-:root[data-theme="orrery"] .composer .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--brass), 0 0 0 4px rgba(212, 176, 114, 0.14); }
 :root[data-theme="orrery"] .bar.scrolled { background: var(--bg); border-bottom-color: var(--seam-strong); }
 :root[data-theme="orrery"] .bar:not(.scrolled) { background: none; }
-:root[data-theme="orrery"] body.wide #side { background: rgba(13, 18, 34, 0.9); border-right-color: var(--seam-strong); }
-:root[data-theme="orrery"] .side-t.on { background: rgba(212, 176, 114, 0.1); box-shadow: inset 0 0 0 1px rgba(212, 176, 114, 0.55); }
-:root[data-theme="orrery"] .msg-user { box-shadow: inset 0 0 0 1px rgba(140, 170, 255, 0.14); }
-
-/* type: the system face, signed with a brass track and its planet under each large title; sections in brass */
-:root[data-theme="orrery"] h1.title:not(.file-title)::after { content: ""; display: block; width: 72px; height: 9px; margin-top: 8px;
-  background: radial-gradient(circle at 46px 50%, #f6e2b0 0 2.5px, var(--brass) 3px 4px, transparent 4.5px), linear-gradient(90deg, var(--brass) 30%, rgba(212, 176, 114, 0)) 0 50% / 100% 1px no-repeat; }
-:root[data-theme="orrery"] h2.section { color: #cdb27f; }
-
-/* controls: brass plate for what acts, navy for the rest */
-:root[data-theme="orrery"] :is(.btn:not(.quiet, .danger), .round.send, .chip:is([aria-pressed="true"], [aria-current="page"])) { background: var(--brass-plate); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 246, 220, 0.55), 0 1px 2px rgba(0, 0, 0, 0.45); }
+:root[data-theme="orrery"] body.wide #side { background: rgba(11, 15, 25, 0.92); border-right-color: var(--seam); }
 :root[data-theme="orrery"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 0 0 1px var(--seam); }
-:root[data-theme="orrery"] .btn[aria-pressed="true"] { background: rgba(212, 176, 114, 0.14); color: #f6e2b0; box-shadow: inset 0 0 0 1px rgba(212, 176, 114, 0.6); }
 :root[data-theme="orrery"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="orrery"] .composer .box textarea { background: none; }
-:root[data-theme="orrery"] .switch::after { background: #f0eadc; }
 :root[data-theme="orrery"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam); }
 
-/* sections menu: navy moons on brass arms over a deep-space veil; the current one is a brass planet */
-:root[data-theme="orrery"] .orbit-veil { background: radial-gradient(circle at 50% 50%, rgba(14, 20, 40, 0.82), rgba(5, 7, 14, 0.95)); }
-:root[data-theme="orrery"] .orbit-node .bub { color: #e6cf9f; box-shadow: inset 0 0 0 1px rgba(212, 176, 114, 0.4), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
-:root[data-theme="orrery"] .orbit-node[aria-current="page"] .bub { background: var(--brass-plate); color: var(--on-accent); box-shadow: inset 0 1px 0 rgba(255, 246, 220, 0.6), 0 0 0 6px rgba(212, 176, 114, 0.16), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
-:root[data-theme="orrery"] .orbit-core { box-shadow: 0 0 0 1px rgba(212, 176, 114, 0.3), 0 14px 30px -8px rgba(0, 0, 0, 0.8); }
+/* sections menu: flat ink bubbles on hairline arms over a deep veil; the current one is solid near-white */
+:root[data-theme="orrery"] .orbit-veil { background: rgba(5, 7, 13, 0.9); }
+:root[data-theme="orrery"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
+:root[data-theme="orrery"] .orbit-node[aria-current="page"] .bub { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 6px rgba(237, 240, 247, 0.1), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
+:root[data-theme="orrery"] .orbit-core { box-shadow: 0 0 0 1px var(--seam-strong), 0 14px 30px -8px rgba(0, 0, 0, 0.8); }
