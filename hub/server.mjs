@@ -984,6 +984,7 @@ Install nothing. Write .night/research.md and attach it. Anything worth building
 1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
+Skip test suites inside copied third-party skills (agents-skills/, codex/skills/, and any folder named in bootstrap.sh's skill sources); only run the project's own suites (for this repo: hub's \`npm test\`).
 4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
 Write .night/audit.md and attach it.` },
   memory: { title: 'Remember what you learned', desc: 'Notes on your preferences and decisions from the day’s threads, merged into one graph with every project', prompt: () => `Keep the owner's long-term memory, so every agent (Claude or Codex) knows what they like and what they decided without asking again. It lives in ${MEMORY}, outside any repo: never copy it into a repo, this worktree included.

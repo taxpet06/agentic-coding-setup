@@ -1056,3 +1056,10 @@ test('hub push: rebase conflicts only in graphify-out/ take the remote graph and
   assert.deepEqual([read(c.b, 'a.js'), read(c.b, 'graphify-out/graph.json')], ['mine\n', '{"built":"mine"}\n']);
   assert.ok(!fs.existsSync(path.join(c.b, '.git', 'rebase-merge')) && !fs.existsSync(path.join(c.b, '.git', 'rebase-apply')));
 });
+
+test('night audit skips test suites in copied third-party skills', async () => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  // server.mjs starts the hub on import, so read the prompt text instead
+  const audit = fs.readFileSync(path.join(import.meta.dirname, 'server.mjs'), 'utf8').match(/^  audit: \{[\s\S]*?\n  memory: /m)?.[0] || '';
+  assert.match(audit, /Skip test suites inside copied third-party skills \(agents-skills\/, codex\/skills\//);
+});
