@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -825,6 +825,21 @@ test('thread titles cut at a word boundary with an ellipsis, and only when too l
   assert.equal(word, 'y'.repeat(79) + '…', 'one 120-char word still gets cut');
   assert.equal(titleOf('see ' + 'z'.repeat(120)), 'see ' + 'z'.repeat(75) + '…', 'a space too early does not leave a stub title');
   assert.equal(titleOf(undefined), '');
+});
+
+test('tonightTask: Do it tonight turns the composer text (or carry on) into an Up next task that points back at the thread', () => {
+  const thread = { id: 'abc-123', title: 'Fix the login flow', project: { name: 'me/battlefield', path: '/home/x/battlefield' } };
+  const line = '\n\nFrom thread abc-123 (record: ~/.claude/hub/threads/abc-123.json); read it first.';
+  assert.deepEqual(tonightTask({ text: '  Add the bug you found to the task list\nwith a test ', thread }),
+    { title: 'Add the bug you found to the task list', prompt: 'Add the bug you found to the task list\nwith a test' + line, project: 'me/battlefield', path: '/home/x/battlefield' }, 'text: first line is the title, all of it the task');
+  const empty = tonightTask({ text: '  ', thread });
+  assert.equal(empty.prompt, 'Carry on with the work in this thread: Fix the login flow' + line, 'empty: carry on, with the thread title');
+  assert.equal(empty.title, 'Carry on with the work in this thread: Fix the login flow');
+  const long = tonightTask({ text: 'word '.repeat(40), thread });
+  assert.ok(long.title.length <= 80 && long.title.endsWith('…'), 'long text: title cut at 80 with an ellipsis');
+  assert.ok(long.prompt.startsWith('word word') && long.prompt.endsWith(line), 'long text: the whole text stays in the prompt');
+  const none = tonightTask({ text: 'x', thread: { id: 'n1', title: 'T' } });
+  assert.equal(none.project, null, 'no project: the hub repo'); assert.equal(none.path, null);
 });
 
 test('prefsFrom: only the Preferences bullets from the memory notes, source tags dropped, cut at whole lines', () => {

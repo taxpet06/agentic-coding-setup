@@ -147,10 +147,10 @@ let cleanups = [];
 const onCleanup = f => cleanups.push(f);
 function every(ms, f) { const t = setInterval(() => document.visibilityState === 'visible' && f(), ms); onCleanup(() => clearInterval(t)); }
 function mount(...nodes) { app.replaceChildren(...nodes); }
-function toast(text) {
+function toast(text, act) { // act: { label, onclick }, one button in the toast (Undo), which stays longer to reach it
   document.querySelector('.toast')?.remove();
-  const t = h('div', { class: 'toast', role: 'status' }, text);
-  document.body.append(t); setTimeout(() => t.remove(), 3200);
+  const t = h('div', { class: 'toast', role: 'status' }, text, act ? h('button', { type: 'button', onclick: () => { t.remove(); act.onclick(); } }, act.label) : null);
+  document.body.append(t); setTimeout(() => t.remove(), act ? 6000 : 3200);
 }
 function bar({ back, mid, end = [], always = false }) {
   const b = h('header', { class: `bar${always ? ' always' : ''}` },
@@ -1398,8 +1398,17 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     paintCmds(true); input.focus();
   } }, icon('slash'));
   const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
-  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null]];
+  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Do it tonight', null]];
   async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
+  // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
+  async function doTonight() {
+    const text = input.value.trim(), night = (await api('devices')).find(d => d.hub && d.info?.night?.enabled);
+    if (!night) return toast('Night shift is off; turn it on in the Night tab');
+    const task = await api(`${dev(night.id)}night/tasks`, { method: 'POST', body: { text, thread: { id: tid, title: t?.title ?? '', project: t?.project } } });
+    if (text) { input.value = ''; saved.set(dkey, ''); grow(); paintSend(); }
+    toast(`Added to tonight · ${task.missing ? `hub (${short(task.missing)} isn’t on ${night.id})` : short(task.project)}`, { label: 'Undo', onclick: () =>
+      api(`${dev(night.id)}night/tasks/${task.id}`, { method: 'DELETE' }).then(() => toast('Taken off tonight’s list'), e => toast(e.message)) });
+  }
   function closeCmds() { cmdsEl.hidden = true; if (input.value.trim() === '/') { input.value = ''; grow(); paintSend(); } }
   async function paintCmds(force) {
     const m = /^\/(\S*)$/.exec(input.value); // only while the command name is being typed
@@ -1410,12 +1419,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const codex = t?.provider === 'codex';
     const hits = list.filter(c => c.name.toLowerCase().includes(q) && !(codex && c.kind === 'builtin')).sort((a, b) => b.name.startsWith(q) - a.name.startsWith(q)).slice(0, 60);
     cmdsEl.replaceChildren(
-      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? (label === 'Fork thread' ? 'A new thread with this conversation so far' : 'A new thread in the hub repo, with this thread’s id and record already typed'),
+      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project' }[label],
         onclick: async () => {
           closeCmds();
           try {
             if (cmd) await sendText(cmd);
             else if (label === 'Ask about this thread') await askAbout();
+            else if (label === 'Do it tonight') await doTonight();
             else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
           } catch (e) { toast(e.message); }
         } }, label)))]),

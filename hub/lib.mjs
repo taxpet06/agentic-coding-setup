@@ -523,6 +523,13 @@ export function titleOf(text, n = 80) {
   const head = s.slice(0, n), sp = head.lastIndexOf(' ');
   return (sp > n / 2 ? head.slice(0, sp) : head.slice(0, n - 1)).trimEnd() + '…';
 }
+// 'Do it tonight' in a thread's / panel: the typed text (or "carry on") as an Up next task, pointing the night agent back at the thread.
+// project/path: the thread's, for the night machine to look up (null: the hub repo, as Night tasks do)
+export function tonightTask({ text, thread }) {
+  const task = String(text ?? '').trim() || `Carry on with the work in this thread: ${thread.title}`;
+  return { title: titleOf(task.split('\n')[0]), prompt: `${task}\n\nFrom thread ${thread.id} (record: ~/.claude/hub/threads/${thread.id}.json); read it first.`,
+    project: thread.project?.name ?? null, path: thread.project?.path ?? null };
+}
 // what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
 export function builtTitles(tasks, max = 60, chars = 4000) {
   const out = [], have = new Set();

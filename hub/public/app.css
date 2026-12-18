@@ -446,6 +446,8 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--tabs-top) + 96px); transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
   padding: 10px 16px; border-radius: 12px; font-size: 15px; max-width: calc(100vw - 32px); animation: rise 220ms var(--ease); }
 @keyframes rise { from { opacity: 0; transform: translate(-50%, 8px); } }
+.toast:has(button) { display: flex; align-items: center; gap: 12px; padding-block: 0; width: max-content; }
+.toast button { color: inherit; background: none; border: 0; font: inherit; font-weight: 600; min-height: 44px; padding: 0 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="full"]) *, :root:not([data-motion="full"]) *::before, :root:not([data-motion="full"]) *::after { transition: none !important; }

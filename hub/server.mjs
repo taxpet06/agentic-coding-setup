@@ -1350,17 +1350,22 @@ async function nightApi(req, res, [b, c]) {
     return json(res, 200, { declined: list });
   }
   if (b === 'tasks' && !c && m === 'POST') {
-    const p = await body(req), text = str(p.text, 4000)?.trim();
+    const p = await body(req), th = p.thread; // thread: 'Do it tonight' from a thread's / panel ({ id, title, project })
+    if (th && !(typeof th.id === 'string' && /^[\w-]{1,80}$/.test(th.id))) throw new HttpError(400, 'Which thread?');
+    if (th && !night.settings.enabled) throw new HttpError(409, 'Night shift is off; turn it on in the Night tab'); // the app's machine list may be a few seconds old
+    const from = th && lib.tonightTask({ text: str(p.text, 4000) ?? '', thread: { id: th.id, title: str(th.title, 1000) ?? '', project: th.project && { name: str(th.project.name, 1000), path: str(th.project.path, 4000) } } });
+    const text = from?.prompt ?? str(p.text, 4000)?.trim();
     if (!text) throw new HttpError(400, 'Say what to do.');
-    const proj = p.project ? projects().find(x => x.name === p.project) : null;
-    if (p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
-    const task = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}), ...accountOf(p.account) };
+    // a thread's project: same path, else same name (a clone elsewhere); not on this machine → the hub repo, and the reply says so
+    const proj = from ? projects().find(x => x.path === from.path) ?? projects().find(x => x.name === from.project) : p.project ? projects().find(x => x.name === p.project) : null;
+    if (!from && p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
+    const task = { id: crypto.randomUUID(), title: from?.title ?? text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}), ...accountOf(p.account) };
     night.tasks.push(task); saveNight();
     if (tonight?.status === 'running') { // tonight's shift picks it up next
       const i = tonight.steps.findIndex(s => s.status === 'queued');
       tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
     }
-    return json(res, 201, task);
+    return json(res, 201, from?.project && !proj ? { ...task, missing: from.project } : task);
   }
   if (b === 'tasks' && c && m === 'PATCH') {
     const task = night.tasks.find(t => t.id === c);
