@@ -713,7 +713,9 @@ async function allThreads() {
   });
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
   const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, coming, tb.el, content));
+  const news = h('section', { class: 'whats-new', hidden: true, 'aria-label': 'What’s new' });
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, news, coming, tb.el, content));
+  newsP.then(r => r && !r.seen && !closed && paintNews(news, r));
   // Coming up: dated For-you items each hub keeps (/api/upcoming), shared by every device. Asked once a minute, not every 5 s.
   // A tick dims the row (untick to undo); done ones leave on the next load.
   let upList = [], upAll = false, loads = 0;
@@ -2312,6 +2314,23 @@ checkCode();
 setInterval(() => document.visibilityState === 'visible' && checkCode(), 20_000);
 setInterval(() => updateWait && document.visibilityState === 'visible' && checkCode(), 5_000); // follow the restart quickly
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkCode());
+
+// ---------- What's new: the app's commits since this device last looked (GET /api/changes), shown on the Threads screen ----------
+// The first load on a device only remembers where it is; Got it (or nothing new) moves the mark. Never in a /preview/<night>/ page.
+const newsP = location.pathname.startsWith('/preview/') ? Promise.resolve(null) : (async () => {
+  const seen = store.get('hub.seenHead');
+  const r = await api(`changes${seen ? `?since=${encodeURIComponent(seen)}` : ''}`).catch(() => null); // an older hub: nothing
+  if (r && !r.changes.length) store.set('hub.seenHead', r.head);
+  return r?.changes.length ? r : null;
+})();
+function paintNews(el, r, all = false) {
+  const shown = all ? r.changes : r.changes.slice(0, 8);
+  el.hidden = false;
+  el.replaceChildren(h('h2', { class: 'section' }, 'What’s new'), h('div', { class: 'group' },
+    h('ul', {}, shown.map(c => h('li', {}, c.title))),
+    h('div', { class: 'foot' }, r.changes.length > shown.length ? h('button', { class: 'more', type: 'button', onclick: () => paintNews(el, r, true) }, `and ${r.changes.length - shown.length} more`) : null,
+      h('button', { class: 'btn sm', type: 'button', onclick: () => { store.set('hub.seenHead', r.head); r.seen = el.hidden = true; } }, 'Got it'))));
+}
 
 // ---------- router ----------
 function route() {

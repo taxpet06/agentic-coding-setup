@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1096,4 +1096,40 @@ test('Coming up: same action merges (earliest due), expiry after 7 days, reminde
   assert.deepEqual(upcomingReminders([{ ...list[0], done: true, doneAt: at('2026-12-27', 0) }], at('2026-12-28', 9)), []);
   // 9:00 in the owner's zone, not UTC: 07:00 UTC is 09:00 in Athens
   assert.equal(upcomingReminders(list, at('2026-12-28', 7), 'Europe/Athens').length, 1);
+});
+
+test('What\'s new: only commits that touch hub/ or HUB.md, "night: " dropped, newest first, capped', () => {
+  const rec = (sha, ct, s, ...files) => `\x1e${sha}\x1f${ct}\x1f${s}\n\n${files.join('\n')}\n`;
+  const log = rec('aaaaaaa', 300, 'night: Coming up: deadlines stay on screen', 'hub/public/app.js', 'HUB.md')
+    + rec('bbbbbbb', 200, 'Update dependencies and skills', 'agents-skills/x/SKILL.md', 'hub-not/x')
+    + rec('ccccccc', 100, 'Docs: night: stays in the middle', 'HUB.md')
+    + rec('ddddddd', 50, 'night: empty commit');
+  assert.deepEqual(whatsNew(log), [
+    { sha: 'aaaaaaa', title: 'Coming up: deadlines stay on screen', at: 300_000 },
+    { sha: 'ccccccc', title: 'Docs: night: stays in the middle', at: 100_000 }]);
+  assert.deepEqual(whatsNew(log, 1).map(c => c.sha), ['aaaaaaa']);
+  assert.deepEqual(whatsNew(''), []);
+  assert.equal(whatsNew(Array.from({ length: 40 }, (_, i) => rec(`a${i}`.padEnd(7, '0'), i, `n${i}`, 'hub/x')).join('')).length, 30);
+});
+
+test('GET /changes: an invalid since is refused before git sees it; a missing or unknown one gives no changes', { timeout: 30_000 }, async t => {
+  for (const ok of ['0e2a266', 'a'.repeat(40)]) assert.ok(SHA.test(ok), ok);
+  for (const bad of ['', 'abc', '--all', 'HEAD~10', '0E2A266', '0e2a266..HEAD', 'a'.repeat(41), '0e2a266 --output=x']) assert.ok(!SHA.test(bad), bad);
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-changes-'));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const repo = path.join(import.meta.dirname, '..');
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state') }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const get = q => fetch(`${base}changes${q}`).then(async r => [r.status, await r.json()]);
+  const [s1, bad] = await get('?since=--all');
+  assert.equal(s1, 400); assert.match(bad.error, /sha/);
+  const head = spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  for (const q of ['', '?since=deadbeefdeadbeef', `?since=${head}`]) {
+    const [st, r] = await get(q);
+    assert.equal(st, 200, q); assert.ok(head.startsWith(r.head), q); assert.deepEqual(r.changes, [], q);
+  }
 });

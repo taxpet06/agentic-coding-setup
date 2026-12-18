@@ -1445,6 +1445,20 @@ async function nightApi(req, res, [b, c]) {
 const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
 const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => `${f}:${fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
 let pullWanted = false;
+// What's new: one git call per since value, kept until the code on disk moves (a pull), so the app's start-up never waits on git twice
+let newsFor = null; const newsCache = new Map();
+function newsSince(since) {
+  const v = codeVersion();
+  if (v !== newsFor || newsCache.size > 100) { newsFor = v; newsCache.clear(); }
+  if (!newsCache.has(since)) newsCache.set(since, (async () => {
+    const head = (await git(HUB_DIR, ['rev-parse', '--short', 'HEAD'])).trim();
+    // a fresh device, a sha this repo doesn't have, or a rewritten branch: nothing, never a wall of history
+    if (!since || !(await git(HUB_DIR, ['merge-base', '--is-ancestor', since, 'HEAD']).then(() => true, () => false))) return { head, changes: [] };
+    // shortcut: looks at the newest 500 commits only; plenty for a device that was away a few weeks
+    return { head, changes: lib.whatsNew(await git(HUB_DIR, ['log', '--max-count=500', '--format=%x1e%h%x1f%ct%x1f%s', '--name-only', `${since}..HEAD`])) };
+  })().catch(e => { newsCache.delete(since); throw e; }));
+  return newsCache.get(since);
+}
 
 // ---------- HTTP ----------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -1641,6 +1655,11 @@ async function local(req, res, parts) {
     } catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
   if (a === 'commands' && m === 'GET') return json(res, 200, commands());
+  if (a === 'changes' && !b && m === 'GET') { // What's new: the app's commits since this device last looked
+    const since = new URL(req.url, 'http://x').searchParams.get('since') ?? '';
+    if (since && !lib.SHA.test(since)) throw new HttpError(400, 'since must be a commit sha.');
+    return json(res, 200, await newsSince(since));
+  }
   if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing }); // pending: self-update (end of file) is waiting to restart
   if (a === 'update' && m === 'POST') { // pull the hub repo now; asked on this machine (hub push), pass the word to the other hubs
     pullWanted = true;

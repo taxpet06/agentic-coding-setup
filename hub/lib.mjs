@@ -776,3 +776,11 @@ export function whisperCommand(env, which) {
   }
   return null;
 }
+
+// What's new: `git log --format=%x1e%h%x1f%ct%x1f%s --name-only` → the commits that changed the app (hub/ or HUB.md), newest first.
+// Dependency bumps and skill copies don't count; a night's "night: " prefix is dropped.
+export const SHA = /^[0-9a-f]{7,40}$/;
+export function whatsNew(log, max = 30) {
+  return log.split('\x1e').map(r => r.trim().split('\n')).filter(([head, ...files]) => head && files.some(f => f === 'HUB.md' || f.startsWith('hub/')))
+    .slice(0, max).map(([head]) => { const [sha, ct, ...s] = head.split('\x1f'); return { sha, title: s.join('\x1f').replace(/^night: /, ''), at: Number(ct) * 1000 }; });
+}
