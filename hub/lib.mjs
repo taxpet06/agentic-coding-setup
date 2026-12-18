@@ -346,6 +346,20 @@ export function mergeProjects(perDevice) {
   }
   return [...byKey.values()].sort((a, b) => a.name.split('/').pop().localeCompare(b.name.split('/').pop(), undefined, { sensitivity: 'base', numeric: true }));
 }
+// which project graphs the memory step merges into everything.json: not the home folder (mostly plugin code, it buried
+// the notes) and nothing over 50 MB (a query loads the whole file). sizeOf(graph) → bytes, or undefined if it isn't there
+export const MEMORY_GRAPH_MAX = 50e6;
+export function memoryGraphs(rows, home, sizeOf) {
+  const keep = [], skip = [];
+  for (const r of rows) {
+    if (!r.graph || r.graph === '-') continue;
+    const size = path.resolve(r.path) === path.resolve(home) ? null : sizeOf(r.graph);
+    const why = size === null ? 'the home folder, not a project' : size === undefined ? 'its graph is not built yet'
+      : size > MEMORY_GRAPH_MAX ? `its graph is ${Math.round(size / 1e6)} MB (limit ${MEMORY_GRAPH_MAX / 1e6} MB)` : '';
+    if (why) skip.push({ name: r.name, graph: r.graph, why }); else keep.push(r.graph);
+  }
+  return { keep, skip };
+}
 // phone push subscriptions shared between hubs: each keeps the VAPID keys it was made with, so any hub can send to it
 export function mergeSubs(mine, incoming, gone = []) {
   const known = new Set(mine.map(s => s.endpoint)), dead = new Set(gone);

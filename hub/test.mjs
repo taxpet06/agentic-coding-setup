@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -851,6 +851,22 @@ test('night summaries: the For you list comes out of the text as items', () => {
   assert.equal(many.items.length, 5, 'at most 5');
   assert.equal(many.items[4].action, 'step 5');
   assert.equal(forYouFrom('a\nFor you:\n- b\n\nP.S. kept').text, 'a\nP.S. kept', 'text after the list stays');
+});
+
+test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {
+  const sizes = { '/h/a/g.json': 10e6, '/h/b/g.json': 200e6, '/h/g.json': 1e6 };
+  const rows = [
+    { name: 'home', path: '/h/', graph: '/h/g.json' },
+    { name: 'a', path: '/h/a', graph: '/h/a/g.json' },
+    { name: 'big', path: '/h/b', graph: '/h/b/g.json' },
+    { name: 'none', path: '/h/c', graph: '-' },
+    { name: 'parsed', path: '/h/d', graph: null },
+    { name: 'gone', path: '/h/e', graph: '/h/e/g.json' },
+  ];
+  const { keep, skip } = memoryGraphs(rows, '/h', g => sizes[g]);
+  assert.deepEqual(keep, ['/h/a/g.json'], 'a normal project is kept');
+  assert.deepEqual(skip.map(x => x.name), ['home', 'big', 'gone'], "the home folder, the 200 MB graph and a missing file are skipped; '-' rows are not mentioned");
+  assert.match(skip[1].why, /200 MB/);
 });
 
 test('parseNotes / dropLine: the Memory screen reads notes.md by section and drops exactly one line', () => {

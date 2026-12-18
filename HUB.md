@@ -37,7 +37,7 @@ The **Night** tab. Pick the machine at the top (the one with a green dot works a
 3. Hunt bugs and slow spots in the Hub app, with screenshots at phone and desktop size compared against the night before.
 4. Look for new tools: Claude Code and Codex releases, skills, plugins, MCP servers, repos. A shortlist with a verdict each; nothing installed.
 5. Check every project: sync problems, dependency audits, tests run in throwaway worktrees, and where you left off.
-6. Remember what it learned: notes on your preferences, decisions, people and open ends from the day's threads (`~/.claude/hub/memory/notes.md`, private, never in a repo), turned into a graph and merged with every project's graph (`~/.claude/hub/memory/everything.json`). Every Claude and Codex thread is told about it, so agents check it before asking you again.
+6. Remember what it learned: notes on your preferences, decisions, people and open ends from the day's threads (`~/.claude/hub/memory/notes.md`, private, never in a repo), turned into a graph (`~/.claude/hub/memory/graphify-out/graph.json`) and merged with each project's graph (`~/.claude/hub/memory/everything.json`). The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on your notes; `.night/memory.md` names what was left out. Every Claude and Codex thread is told to ask the notes graph before asking you again, and the merged one only for questions that also need project code.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
 
 Steps 2 to 7 are listed under **Every night → Built in**, each with a switch: turn one off to skip it until you turn it back on.
