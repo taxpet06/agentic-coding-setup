@@ -25,5 +25,5 @@ sync_dir ~/.claude/skills "$R/claude/skills"
 sync_dir ~/.agents/skills "$R/agents-skills"
 cp ~/.codex/AGENTS.md ~/.codex/config.toml ~/.codex/hooks.json "$R/codex/"
 mirror ~/.codex/rules "$R/codex/rules"
-mirror ~/.codex/skills "$R/codex/skills"
+sync_dir ~/.codex/skills "$R/codex/skills"   # GSD installs its Codex skills here too
 echo "captured. review with: git -C $R status && git -C $R diff --stat"

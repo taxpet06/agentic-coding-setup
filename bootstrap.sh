@@ -93,7 +93,8 @@ claude plugin install ponytail@ponytail 2>&1 | tail -1
 claude plugin update ponytail@ponytail 2>&1 | tail -1
 
 step "GSD (skills, agents, hooks for Claude + Codex)"
-have npx && npx -y get-shit-done-cc@latest --claude --codex --global
+GSD_PKG=@opengsd/gsd-core@1.25.0   # pinned (was get-shit-done-cc@latest, archived) so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
+have npx && npx -y --package="$GSD_PKG" -- gsd-core --claude --codex --global
 
 step "MCP servers (user scope; claude-personal/school copy these on launch)"
 claude mcp get dali-os >/dev/null 2>&1 || claude mcp add --scope user --transport http dali-os https://os.dali.dartmouth.edu/mcp
