@@ -979,3 +979,56 @@ n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
   r = await post(no.base, 'fake audio');
   assert.deepEqual([r.status, await r.json()], [501, { error: 'no-whisper' }]);
 });
+
+test('hub push: rebase conflicts only in graphify-out/ take the remote graph and push; any other conflict aborts as before', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-graphsync-'));
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const home = path.join(T, 'home'); fs.mkdirSync(home);
+  const id = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const env = { ...process.env, ...id, HOME: home, USERPROFILE: home, HUB_PUSH_ONLY: '.', HUB_DIR: T, HUB_NTFY_TOPIC: '' };
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const write = (dir, files) => { for (const [f, s] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); } };
+  const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const hubFile = f => { try { return fs.readFileSync(path.join(home, '.claude', 'hub', f), 'utf8'); } catch { return ''; } };
+  const hubPush = dir => spawnSync(process.execPath, [new URL('./cli.mjs', import.meta.url).pathname, 'push', dir], { encoding: 'utf8', env, timeout: 60_000 });
+  const graph = n => ({ 'graphify-out/graph.json': `{"built":"${n}"}\n`, 'graphify-out/GRAPH_REPORT.md': `# report ${n}\n` });
+  // a shared remote; the other machine pushed its rebuilt graph, this machine rebuilt its own since the last sync
+  const machines = (name, other, mine) => {
+    const remote = path.join(T, `${name}.git`), a = path.join(T, `${name}-other`), b = path.join(T, `${name}-mine`);
+    git(T, 'init', '-q', '--bare', '-b', 'main', remote);
+    git(T, 'clone', '-q', remote, a); git(a, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    write(a, { 'a.js': 'one\n', ...graph('base') }); git(a, 'add', '-A'); git(a, 'commit', '-qm', 'base'); git(a, 'push', '-q', '-u', 'origin', 'main');
+    git(T, 'clone', '-q', remote, b);
+    write(a, other); git(a, 'commit', '-qam', 'auto-sync from TAXMAN'); git(a, 'push', '-q');
+    mine(b);
+    return { remote, b, base: git(b, 'rev-parse', 'origin/main'), theirs: git(a, 'rev-parse', 'HEAD') };
+  };
+
+  // two local commits that each clash on the graph (two rebase stops), plus a real code change that must still go out
+  const g = machines('graph', graph('taxman'), b => {
+    write(b, graph('mine-1')); git(b, 'commit', '-qam', 'local graph');
+    write(b, { ...graph('mine-2'), 'b.js': 'new code\n' }); // left uncommitted: hub push commits it
+  });
+  let r = hubPush(g.b);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(hubFile('failed'), '', 'no failure recorded');
+  assert.equal(git(g.b, 'rev-parse', 'HEAD'), git(g.remote, 'rev-parse', 'main'), 'pushed');
+  assert.equal(git(g.b, 'rev-list', '--count', '--merges', 'main'), '0', 'history is linear');
+  assert.equal(git(g.b, 'merge-base', '--is-ancestor', g.theirs, 'HEAD'), '', 'built on top of the other machine');
+  assert.deepEqual([read(g.b, 'graphify-out/graph.json'), read(g.b, 'graphify-out/GRAPH_REPORT.md')], Object.values(graph('taxman')), 'remote graph kept');
+  assert.equal(git(g.remote, 'show', 'main:b.js'), 'new code');
+  assert.equal(git(g.b, 'status', '--porcelain'), '');
+  assert.match(hubFile('agent.log'), /graph-mine: settled rebase conflicts in graphify-out\/ by taking the remote copy/);
+
+  // a.js clashes next to the graph: today's behaviour, untouched
+  const c = machines('code', { 'a.js': 'theirs\n', ...graph('taxman') }, b => write(b, { 'a.js': 'mine\n', ...graph('mine') }));
+  r = hubPush(c.b);
+  assert.match(hubFile('failed'), /code-mine: pull conflicts with remote, resolve by hand\n$/);
+  assert.equal(git(c.remote, 'rev-parse', 'main'), c.theirs, 'nothing pushed');
+  assert.equal(git(c.b, 'rev-parse', 'HEAD^'), c.base, 'local commit still sits on the old base');
+  assert.equal(git(c.b, 'status', '--porcelain'), '', 'no rebase or conflict left behind');
+  assert.deepEqual([read(c.b, 'a.js'), read(c.b, 'graphify-out/graph.json')], ['mine\n', '{"built":"mine"}\n']);
+  assert.ok(!fs.existsSync(path.join(c.b, '.git', 'rebase-merge')) && !fs.existsSync(path.join(c.b, '.git', 'rebase-apply')));
+});

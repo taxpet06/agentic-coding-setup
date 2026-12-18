@@ -128,7 +128,17 @@ async function pushOne(r) {
     if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
     if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
-  if (!git(r, ['pull', '-q', '--rebase', '--autostash'], 120_000).ok) { git(r, ['rebase', '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
+  let pulled = git(r, ['pull', '-q', '--rebase', '--autostash'], 120_000).ok, graphRounds = 0;
+  // graphify-out/ is generated and tracked, and every machine rebuilds it: settle those clashes with the remote's copy
+  // (in a rebase "ours" is the remote side); the next `graphify update` catches the graph up with our code
+  for (; !pulled && graphRounds < 20; graphRounds++) {
+    const clash = git(r, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
+    if (!clash.length || !clash.every(f => /(^|\/)graphify-out\//.test(f))) break;
+    if (!git(r, ['checkout', '--ours', '--', ...clash]).ok || !git(r, ['add', '--', ...clash]).ok) break;
+    pulled = git(r, ['-c', 'core.editor=true', 'rebase', '--continue'], 120_000).ok;
+  }
+  if (!pulled) { git(r, ['rebase', '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
+  if (graphRounds) fs.appendFileSync(path.join(H, 'agent.log'), `${new Date().toISOString()} ${r}: settled rebase conflicts in graphify-out/ by taking the remote copy (${graphRounds} round${graphRounds > 1 ? 's' : ''})\n`);
   const ahead = Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0;
   if (ahead && !git(r, ['push', '-q'], 120_000).ok) return fail(`${r}: push rejected`);
   // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
