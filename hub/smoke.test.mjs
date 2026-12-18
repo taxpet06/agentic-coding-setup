@@ -19,6 +19,18 @@ test('every file index.html links to exists', () => {
   for (const r of refs) assert.ok(fs.existsSync(path.join(PUBLIC, r)), `index.html links to ${r}, which isn't in hub/public`);
 });
 
+const themes = [...read('app.js').match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]);
+
+test('every theme was added fully: a THEMES row in app.js, a TOPS entry in index.html, its own block in app.css', () => {
+  const tops = new Function(`${html.match(/const TOPS = \{[^\n]*\};/)[0]} return TOPS;`)(), css = read('app.css');
+  assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in app.js (got ${themes})`);
+  for (const k of themes.filter(k => k !== 'dark')) { // dark is the plain :root, with no data-theme and the default top colour
+    assert.ok(tops[k], `theme ${k} has no TOPS entry in index.html (its top-edge colour)`);
+    const [t, shade] = k.split('-'), sel = `:root[data-theme="${t}"]${shade ? `[data-shade="${shade}"]` : ''} {`; // a "-dark" key is a shade, as hubTheme sets it
+    assert.ok(css.includes(sel), `theme ${k} has no ${sel} block in app.css (its tokens)`);
+  }
+});
+
 // modules: index.html's <script type="module"> and everything they import; every other public/*.js is a classic script (sw.js)
 const modules = new Map(); // file -> [[names, from]]
 (function walk(f) {
@@ -48,7 +60,6 @@ test('modules parse, and every name they import exists', async () => {
 });
 
 // ---------- browser pass ----------
-const themes = [...read('app.js').match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]);
 const SIZES = [[390, 844], [1280, 800]];
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
@@ -107,6 +118,11 @@ test('the app starts in every theme at phone and desktop size, with no page erro
         else if (!r.started) bad.push('app.js never finished starting (window.hubStarted unset)');
         else if (!r.kids) bad.push('the screen is empty (#app has no children)');
         if (r.wide > r.screen) bad.push(`the page is ${r.wide}px wide on a ${r.screen}px screen`);
+        if (hash === '#/settings' && r.started) { // one swatch per theme in the Theme list, each read from app.css (empty --sw-bg means its tokens weren't found)
+          const s = ab('eval', `[...document.querySelectorAll('[aria-label="Theme"] > .row:not(:first-child) > .swatch')].map(e => e.style.getPropertyValue('--sw-bg'))`).data.result;
+          if (s.length !== themes.length) bad.push(`Settings shows ${s.length} theme swatches for ${themes.length} themes`);
+          else if (s.some(v => !v)) bad.push(`a theme swatch has no colours (${s.map((v, i) => `${themes[i]}: ${v || 'none'}`).join(', ')})`);
+        }
         if (bad.length) failures.push(`${where}: ${bad.join('; ')}`);
         if (!r.started) { // it can't start here, so the other screens would only repeat this
           if (theme === themes[0] && w === SIZES[0][0]) { failures.push('(stopped early: the app doesn\'t start at all)'); break sizes; }

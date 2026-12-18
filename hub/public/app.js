@@ -2055,7 +2055,8 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-// a new theme: a row here, its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"]
+// a new theme: a row here, its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"].
+// Nothing else: its Settings swatch is read from those tokens (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks all three places
 const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'],
   dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'],
   'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
@@ -2080,33 +2081,64 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 });
 // the browser tab icon wears this theme's logo: the #i-hub mark with its --logo-* values filled in, plus the gradients and filters it points at
 // shortcut: browser tabs only; an installed app's home-screen/taskbar icon comes from icon-180.png and the manifest, read once at install
+// the #i-hub mark's markup with the --logo-* values of a computed style filled in
+const logoMark = (logo, css) => logo.innerHTML.replace(/var\((--logo-[a-z]+)(?:,\s*([^)]+))?\)/g, (_, v, fb) => css.getPropertyValue(v).trim() || fb || 'none');
 function paintFavicon() {
   const logo = document.getElementById('i-hub'), css = getComputedStyle(document.documentElement);
   if (!logo || !css.getPropertyValue('--logo-tile')) return; // no stylesheet: keep icon.svg
   const defs = [...logo.parentNode.children].filter(n => n.localName !== 'symbol').map(n => n.outerHTML).join('');
-  const mark = logo.innerHTML.replace(/var\((--logo-[a-z]+)(?:,\s*([^)]+))?\)/g, (_, v, fb) => css.getPropertyValue(v).trim() || fb || 'none');
+  const mark = logoMark(logo, css);
   document.querySelector('link[rel="icon"]').href = 'data:image/svg+xml,' + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs>${defs}</defs>${mark}</svg>`);
 }
 paintFavicon();
+// each theme's page, panel, accent and logo, read from app.css itself: every theme is put on <html> in turn and read back in one
+// synchronous pass (the browser can't paint in between), with transitions held off so nothing animates when the real theme returns.
+// Once per session; a theme without tokens gets an empty tile (the neutral look in .swatch)
+let swatchCache = null;
+function themeSwatches() {
+  if (swatchCache) return swatchCache;
+  const root = document.documentElement, { theme, shade } = root.dataset, logo = document.getElementById('i-hub');
+  const hold = document.head.appendChild(h('style', {}, '*, *::before, *::after { transition: none !important; }'));
+  const put = (t, s) => { t ? root.dataset.theme = t : delete root.dataset.theme; s ? root.dataset.shade = s : delete root.dataset.shade; };
+  swatchCache = {};
+  for (const k of Object.keys(THEMES)) {
+    const [t, s] = TOPS[k] ? k.split('-') : []; // the same mapping hubTheme uses
+    put(t, s);
+    const css = getComputedStyle(root), v = n => css.getPropertyValue(n).trim();
+    swatchCache[k] = { bg: v('--bg'), panel: v('--panel'), accent: v('--accent'), mark: logo && v('--logo-tile') ? logoMark(logo, css) : '' };
+  }
+  put(theme, shade);
+  getComputedStyle(root).getPropertyValue('--bg'); // settle on the real theme before transitions come back
+  hold.remove();
+  return swatchCache;
+}
+const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', style: { '--sw-bg': sw.bg || null, '--sw-panel': sw.panel || null, '--sw-accent': sw.accent || null },
+  html: sw.mark ? `<i></i><svg viewBox="0 0 256 256">${sw.mark}</svg>` : '<i></i>' });
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
 function settings() {
+  // themes this device hasn't listed before are marked New until Settings closes; the very first visit marks none
+  let seen = null; try { seen = JSON.parse(store.get('hub.themesSeen', 'null')); } catch {}
+  const fresh = new Set(Array.isArray(seen) ? Object.keys(THEMES).filter(k => !seen.includes(k)) : []);
+  store.set('hub.themesSeen', JSON.stringify(Object.keys(THEMES)));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MOTION = { system: ['Match this device', reduced ? 'This device asks for less motion, so animations are kept quiet' : 'Full animations; quieter if the device asks for less motion'],
     full: ['Full motion', 'Every animation, whatever the device setting says'] };
-  const choice = (label, key, def, options, set, after) => {
+  // lead: an optional k => element shown before a row's name (the theme swatches)
+  const choice = (label, key, def, options, set, after, lead) => {
     const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': label });
     const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
-      onclick: () => { set(k); paint(); after?.(); } }, h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick')))); };
+      onclick: () => { set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick')))); };
     paint();
     return [h('h2', { class: 'section' }, label), group];
   };
-  const served = h('p', { class: 'hint foot num' }), theme = h('div');
+  const sw = themeSwatches(), served = h('p', { class: 'hint foot num' }), theme = h('div');
   const paintTheme = () => { // the sidebar stays up: repaint its account colours
     const [l, d] = themePair(), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
-    theme.replaceChildren(...choice('Theme', 'hub.theme', 'auto', { auto: ['Match this device', `${THEMES[l]?.[0] ?? l} in light mode, ${THEMES[d]?.[0] ?? d} in dark mode`], ...THEMES }, setTheme, after),
-      ...store.get('hub.theme', 'auto') === 'auto' ? [...choice('In light mode', 'hub.themeLight', l, THEMES, k => side('hub.themeLight', k), after),
-        ...choice('In dark mode', 'hub.themeDark', d, THEMES, k => side('hub.themeDark', k), after)] : []);
+    const lead = k => k === 'auto' ? h('span', { class: 'swatch pair', 'aria-hidden': 'true' }, swatch(sw[l]), swatch(sw[d])) : swatch(sw[k]); // Match this device: its light and dark halves
+    theme.replaceChildren(...choice('Theme', 'hub.theme', 'auto', { auto: ['Match this device', `${THEMES[l]?.[0] ?? l} in light mode, ${THEMES[d]?.[0] ?? d} in dark mode`], ...THEMES }, setTheme, after, lead),
+      ...store.get('hub.theme', 'auto') === 'auto' ? [...choice('In light mode', 'hub.themeLight', l, THEMES, k => side('hub.themeLight', k), after, lead),
+        ...choice('In dark mode', 'hub.themeDark', d, THEMES, k => side('hub.themeDark', k), after, lead)] : []);
   };
   paintTheme();
   mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
