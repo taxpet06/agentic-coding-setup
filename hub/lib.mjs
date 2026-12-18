@@ -35,6 +35,29 @@ export function prefsFrom(text, max = 1500) {
   }
   return out;
 }
+// the memory notes by section for the Memory screen: the four headings the memory step writes always come back (empty when
+// missing), then any other heading in file order. Each bullet: its text, and the date and 8-character thread prefix of its tag
+export const NOTE_SECTIONS = ['Preferences', 'Decisions', 'People and projects', 'Open threads'];
+export function parseNotes(text) {
+  const out = NOTE_SECTIONS.map(heading => ({ heading, lines: [] }));
+  let cur = null;
+  for (const raw of String(text ?? '').split('\n')) {
+    const hd = /^## (.+?)\s*$/.exec(raw);
+    if (hd) { cur = out.find(s => s.heading === hd[1]) ?? out[out.push({ heading: hd[1], lines: [] }) - 1]; continue; }
+    if (!cur || !raw.startsWith('- ')) continue;
+    const m = /^- (.*?)\s*\((\d{4}-\d\d-\d\d) ([^()]*)\)\s*$/.exec(raw);
+    const ref = m && /^[0-9a-f]{8}/i.exec(m[3].trim())?.[0].toLowerCase();
+    cur.lines.push({ text: (m ? m[1] : raw.slice(2)).trim(), date: m?.[2] ?? null, ref: ref ?? null, raw });
+  }
+  return out;
+}
+// notes.md without that one bullet (the first copy only); every other byte stays. null: it isn't there any more
+export function dropLine(text, raw) {
+  const lines = String(text ?? '').split('\n'), i = typeof raw === 'string' && raw.startsWith('- ') ? lines.indexOf(raw) : -1;
+  if (i < 0) return null;
+  lines.splice(i, 1);
+  return lines.join('\n');
+}
 // one comma-joined value: --disallowedTools takes several, so a bare list would swallow the next flag's value
 export const nightDeny = (t, deny) => t.night ? ['--disallowedTools', deny.join(',')] : [];
 export const codexSandbox =mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';

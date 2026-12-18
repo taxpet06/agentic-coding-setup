@@ -957,6 +957,10 @@ details.nstep > summary:active { background: var(--press); }
 h3.sub { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 16px 4px 6px; }
 h3.sub .num { font-weight: 400; color: var(--text-3); }
 .row .meta.wrap { white-space: normal; }
+/* Memory screen: a note wraps in full; Pick up sits under it, its label lined up with the text */
+.mem-t { overflow-wrap: anywhere; }
+.row.mem .act { margin: 4px 0 -6px -8px; }
+.row.mem > .btn.sm { flex: none; }
 button.row { cursor: pointer; font: inherit; }
 button.row:disabled { cursor: default; }
 button.row > svg.i.sm { color: var(--text-3); flex: none; }

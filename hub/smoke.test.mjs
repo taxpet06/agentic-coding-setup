@@ -76,7 +76,7 @@ test('the app starts in every theme at phone and desktop size, with no page erro
     await new Promise(r => setTimeout(r, 100));
   }
   const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self)?.id;
-  const screens = ['#/', '#/threads', '#/projects', `#/d/${encodeURIComponent(self)}/night`, '#/settings'];
+  const screens = ['#/', '#/threads', '#/projects', `#/d/${encodeURIComponent(self)}/night`, '#/settings', '#/memory'];
   // page errors since the last look (and forget them, so each check only sees its own)
   const errors = () => ab('batch', 'errors', 'errors --clear')[0].result.errors.map(e => e.text.split('\n')[0]);
   // wait for the screen to draw (rendered children in #app, or the boot-failure screen), then measure

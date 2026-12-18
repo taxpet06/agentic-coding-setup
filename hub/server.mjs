@@ -1572,6 +1572,27 @@ async function local(req, res, parts) {
     return json(res, 202, { ok: true });
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
+  // the Memory screen: notes.md by section, each line's source thread when it's still here; DELETE drops one line, nothing else
+  if (a === 'memory' && !b && m === 'GET') {
+    const text = await fsp.readFile(MEMORY_NOTES, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
+    const all = [...threads.values()];
+    return json(res, 200, { sections: lib.parseNotes(text).map(s => ({ ...s, lines: s.lines.map(l => {
+      const t = l.ref && all.find(x => x.id.startsWith(l.ref));
+      return t ? { ...l, thread: { id: t.id, title: t.title } } : l;
+    }) })) });
+  }
+  if (a === 'memory' && !b && m === 'DELETE') {
+    const raw = str((await body(req)).raw, 20_000);
+    if (!raw) throw new HttpError(400, 'Which line?');
+    const st = await fsp.stat(MEMORY_NOTES).catch(() => null);
+    const next = st && lib.dropLine(await fsp.readFile(MEMORY_NOTES, 'utf8'), raw);
+    if (next == null) throw new HttpError(409, 'That line isn’t there any more. The night shift may have rewritten it.');
+    const tmp = `${MEMORY_NOTES}.${process.pid}.tmp`;
+    await fsp.writeFile(tmp, next, { mode: st.mode & 0o777 });
+    await fsp.rename(tmp, MEMORY_NOTES);
+    prefs.at = 0; // the next turn reads the new Preferences
+    return json(res, 200, { ok: true });
+  }
   if (a === 'threads' && !b && m === 'GET') return tagged(req, res, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough

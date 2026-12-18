@@ -2015,8 +2015,53 @@ function settings() {
   paintTheme();
   mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
     theme,
-    ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion), served));
+    ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion),
+    h('h2', { class: 'section' }, 'Memory'), h('div', { class: 'group' }, h('a', { class: 'row', href: '#/memory' },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, 'What the hub remembers'), h('div', { class: 'meta wrap' }, 'Your preferences, decisions and open threads, as agents read them')), icon('chev', 'chev'))),
+    served));
   api('info').then(i => { served.textContent = `This app: served by ${i.id}${i.code ? `, code ${i.code.sha}` : ''}`; }).catch(() => {});
+}
+
+// ---------- memory: the notes the night shift keeps in notes.md, one machine at a time ----------
+async function memoryScreen() {
+  let closed = false, on = [], pick = null, data = null, arming = null; // arming: the raw line whose delete waits for a second tap
+  onCleanup(() => { closed = true; });
+  const sub = h('p', { class: 'subtitle' }, 'Agents act on these notes. Drop a line that’s wrong or out of date.');
+  const chips = h('div', { class: 'mfilter', role: 'group', 'aria-label': 'Machine', hidden: true });
+  const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  mount(h('main', { class: 'screen' }, bar({ back: { href: '#/settings', label: 'Settings' }, mid: 'Memory' }), h('h1', { class: 'title' }, 'What the hub remembers'), sub, chips, content));
+  const pickUp = l => {
+    if (l.thread) { location.hash = `#/d/${encodeURIComponent(pick)}/t/${l.thread.id}`; return; }
+    saved.set(`${pick}/new`, `Let's pick this up: ${l.text}`);
+    location.hash = `#/d/${encodeURIComponent(pick)}?new`;
+  };
+  async function drop(l) {
+    try { await api(`${dev(pick)}memory`, { method: 'DELETE', body: { raw: l.raw } }); toast('Line removed'); }
+    catch (e) { toast(e.message); }
+    arming = null; load();
+  }
+  function paint() {
+    chips.hidden = on.length < 2;
+    chips.replaceChildren(...on.map(m => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(m === pick), onclick: () => { pick = m; data = null; arming = null; load(); } },
+      h('span', { class: 'dot on', 'aria-hidden': 'true' }), m)));
+    if (!data) return;
+    content.replaceChildren(...data.sections.flatMap(s => [h('h2', { class: 'section' }, s.heading), h('div', { class: 'group' }, s.lines.length ? s.lines.map(l => h('div', { class: 'row top mem' },
+      h('div', { class: 'body' }, h('div', { class: 'mem-t' }, l.text),
+        l.date || l.thread ? h('div', { class: 'meta' }, [l.date, l.thread?.title].filter(Boolean).join(' · ')) : null,
+        s.heading === 'Open threads' ? h('button', { class: 'act', type: 'button', onclick: () => pickUp(l) }, icon(l.thread ? 'chat' : 'plus', 'sm'), 'Pick up') : null),
+      arming === l.raw ? h('button', { class: 'btn sm danger', type: 'button', onclick: () => drop(l) }, 'Delete')
+        : h('button', { class: 'qb', type: 'button', 'aria-label': `Delete: ${l.text}`, onclick: () => { arming = l.raw; paint(); setTimeout(() => { if (arming === l.raw) { arming = null; paint(); } }, 4000); } }, icon('x', 'sm'))))
+      : h('p', { class: 'list-note' }, 'Nothing here yet.'))]));
+  }
+  async function load() {
+    try {
+      if (!on.length) { const ds = await api('devices'); on = ds.filter(x => x.hub).map(x => x.id); pick ??= on.includes(navDev()) ? navDev() : ds.find(x => x.self)?.id ?? on[0]; }
+      const m = pick, d = await api(`${dev(m)}memory`);
+      if (closed || m !== pick) return;
+      data = d; paint();
+    } catch (e) { if (!closed) content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${pick} is offline.` : e.message)); }
+  }
+  paint(); load();
 }
 
 // ---------- navigation: the Hub logo (top bar on a phone, sidebar on desktop) opens every section as bubbles around it ----------
@@ -2231,7 +2276,7 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[0] === 'memory' ? 'settings' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3], params.get('turn'));
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
@@ -2242,6 +2287,7 @@ function route() {
   if (parts[0] === 'threads') return allThreads();
   if (parts[0] === 'projects') return allProjects();
   if (parts[0] === 'settings') return settings();
+  if (parts[0] === 'memory') return memoryScreen();
   return home();
 }
 // screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps

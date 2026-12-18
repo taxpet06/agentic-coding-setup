@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -851,4 +851,28 @@ test('night summaries: the For you list comes out of the text as items', () => {
   assert.equal(many.items.length, 5, 'at most 5');
   assert.equal(many.items[4].action, 'step 5');
   assert.equal(forYouFrom('a\nFor you:\n- b\n\nP.S. kept').text, 'a\nP.S. kept', 'text after the list stays');
+});
+
+test('parseNotes / dropLine: the Memory screen reads notes.md by section and drops exactly one line', () => {
+  // made-up notes only: the real notes.md is private
+  const notes = '# Memory\n\n## Preferences\n- Likes short answers (2026-12-01 ab12cd34)\n- Tea over coffee (2026-12-02 Claude auto-memory)\n\n## Open threads\n- Finish the bird feeder (2026-12-03 0f0f0f0f-1111-2222-3333-444444444444)\n- Plain line, no tag\n- Finish the bird feeder (2026-12-03 0f0f0f0f-1111-2222-3333-444444444444)\n\n## Extra\n- Something else (2026-12-04 deadbeef)\n';
+  const s = parseNotes(notes);
+  assert.deepEqual(s.map(x => x.heading), ['Preferences', 'Decisions', 'People and projects', 'Open threads', 'Extra'], 'missing sections come back empty, extras follow');
+  assert.deepEqual(s[0].lines[0], { text: 'Likes short answers', date: '2026-12-01', ref: 'ab12cd34', raw: '- Likes short answers (2026-12-01 ab12cd34)' });
+  assert.deepEqual(s[0].lines[1], { text: 'Tea over coffee', date: '2026-12-02', ref: null, raw: '- Tea over coffee (2026-12-02 Claude auto-memory)' });
+  assert.equal(s[3].lines[0].ref, '0f0f0f0f', 'a full thread id gives its 8-character prefix');
+  assert.deepEqual(s[3].lines[1], { text: 'Plain line, no tag', date: null, ref: null, raw: '- Plain line, no tag' });
+  assert.equal(s[1].lines.length, 0);
+  assert.deepEqual(parseNotes('').map(x => x.lines.length), [0, 0, 0, 0], 'no file: four empty sections');
+
+  const dup = s[3].lines[0].raw, once = dropLine(notes, dup);
+  assert.equal(once.split(dup).length - 1, 1, 'a line that appears twice is dropped once');
+  assert.equal(once, notes.replace(`${dup}\n`, ''), 'everything else byte-for-byte');
+  assert.equal(dropLine(notes, '- Plain line, no tag'), notes.replace('- Plain line, no tag\n', ''));
+  assert.equal(dropLine(once, dup).includes(dup), false);
+  assert.equal(dropLine(notes, '- Not in the file'), null, 'gone: null, so the server answers 409');
+  assert.equal(dropLine(notes, '## Preferences'), null, 'only bullets, never a heading');
+  assert.equal(dropLine(notes, ''), null);
+  const crlf = notes.replace(/\n/g, '\r\n'), r = parseNotes(crlf)[0].lines[0];
+  assert.equal(r.text, 'Likes short answers'); assert.equal(dropLine(crlf, r.raw), crlf.replace(`${r.raw}\n`, ''), 'Windows line ends survive too');
 });
