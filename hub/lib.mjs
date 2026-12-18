@@ -451,6 +451,9 @@ export function reviewPrompt(r, trees, drop, hubDir) {
 }
 // a night step's closing 'For you:' list (things only the owner can do): pulled out of the summary so it isn't shown twice.
 // Lenient: '**For you:**', '## For you', any case, '-' or '*' bullets; a ' [repo: <path>|none]' tag per line; up to 5.
+// A real deadline: ' (due YYYY-MM-DD)' (or '(Due: …)'), before or after the repo tag, becomes item.due.
+const DUE_TAG = /\s*\(due:?\s*(\d{4}-\d{2}-\d{2})\)/i;
+const realDay = d => { const t = Date.parse(`${d}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d; };
 export function forYouFrom(summary) {
   const lines = String(summary ?? '').split('\n');
   const at = lines.findLastIndex(l => /^\s*(#+\s*)?(\*\*|__)?for you:?(\*\*|__)?:?\s*$/i.test(l));
@@ -458,8 +461,10 @@ export function forYouFrom(summary) {
   let end = at + 1;
   while (end < lines.length && /^\s*([-*]\s|$)/.test(lines[end])) end++; // the list runs until the first line that isn't a bullet
   const items = lines.slice(at + 1, end).map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean).slice(0, 5).map(l => {
+    const d = l.match(DUE_TAG), due = d && realDay(d[1]) ? d[1] : null;
+    if (d) l = l.slice(0, d.index) + l.slice(d.index + d[0].length);
     const m = l.match(/\s*\[repo:\s*([^\]]*)\]\s*$/i), repo = m?.[1].trim();
-    return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null };
+    return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null, ...(due ? { due } : {}) };
   }).filter(x => x.action);
   return { text: [...lines.slice(0, at), ...lines.slice(end)].join('\n').trim(), items };
 }
@@ -481,6 +486,35 @@ export function declinedNote(list, tz = 'UTC', now = Date.now()) {
   if (!live.length) return '';
   const day = ms => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
   return `The owner said not now to these; don't raise them again in For you or your report until the date given:\n${live.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (until ${day(x.until)})`).join('\n')}`;
+}
+// 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
+// [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
+// punctuation) is one item, keeping its earliest due date. Gone 7 days after its due date, or 7 days after it was done.
+const DAY = 86_400_000;
+const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
+export function upcomingAdd(list, items, from = {}) {
+  const out = (Array.isArray(list) ? list : []).map(x => ({ ...x }));
+  for (const x of items ?? []) {
+    if (!x?.due || !String(x.action ?? '').trim()) continue;
+    const id = upcomingId(x.action), have = out.find(y => y.id === id);
+    if (!have) out.push({ id, action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [] });
+    else if (x.due < have.due) have.due = x.due;
+  }
+  return out;
+}
+export function upcomingLive(list, now = Date.now(), tz = 'UTC') {
+  const today = dayKey(now, tz);
+  return (Array.isArray(list) ? list : []).filter(x => x?.id && x.due && addDays(x.due, 7) >= today && !(x.done && now - (x.doneAt ?? now) > 7 * DAY))
+    .sort((a, b) => a.due.localeCompare(b.due) || a.action.localeCompare(b.action));
+}
+// reminders owed now: at 9:00 in the owner's zone (or later that day, if the hub was off) two days before and on the
+// due day; each is recorded as '<due>:2' / '<due>:0' in remindedAt, so a restart or a second tick never sends it again
+export function upcomingReminders(list, now = Date.now(), tz = 'UTC') {
+  const p = zoneParts(now, tz), today = dayKey(now, tz);
+  if (p.hour < 9) return [];
+  return upcomingLive(list, now, tz).filter(x => !x.done).flatMap(x => [[2, addDays(x.due, -2)], [0, x.due]]
+    .filter(([n, day]) => day === today && !(x.remindedAt ?? []).includes(`${x.due}:${n}`)).map(([n]) => ({ id: x.id, slot: `${x.due}:${n}`, days: n, action: x.action })));
 }
 // a thread title from its first message: whole words up to n chars, '…' when cut; a hard cut when the last space is too early (one long word or URL)
 export function titleOf(text, n = 80) {

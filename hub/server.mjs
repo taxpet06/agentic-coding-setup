@@ -949,6 +949,10 @@ const saveNight = () => writeJSON(NIGHTF, night);
 // For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
 const DECLINEDF = path.join(NIGHT, 'declined.json');
 const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
+// 'Coming up': For-you items with a due date, kept across nights until done (lib.upcomingAdd). Only this hub holds them;
+// the app asks every hub and shows them together.
+const UPCOMINGF = path.join(STATE, 'upcoming.json');
+const upcoming = () => lib.upcomingLive(readJSON(UPCOMINGF, []), Date.now(), nightZone());
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
@@ -1005,8 +1009,9 @@ You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work onl
 Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
+When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 For you:
-- <one plain-words action> [repo: <absolute repo path or none>]]${(d => d ? `\n\n${d}` : '')(lib.declinedNote(declined(), r.tz))}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${(d => d ? `\n\n${d}` : '')(lib.declinedNote(declined(), r.tz))}
 
 ${body}`;
 }
@@ -1116,6 +1121,7 @@ async function finishStep(r, step) {
   const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const fy = lib.forYouFrom(said); // before the cut: the list sits at the very end
   step.summary = fy.text.slice(0, 8000); step.forYou = fy.items;
+  if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
   step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
   step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
   if (dir) {
@@ -1178,6 +1184,16 @@ async function nightTick(now = Date.now()) {
     else if (next.start) startNight(w.key, w.wakeAt, now);
   } catch (e) { log('night', e); }
   finally { nightBusy = false; stayAwake(tonight?.status === 'running' && ours(tonight)); } // also starts it again after a restart mid-night
+}
+// Coming up's reminders: one push at 9:00 (the night's zone) two days before and on the due day (lib.upcomingReminders).
+// Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
+function remindUpcoming(now = Date.now()) {
+  if (!MAIN_HUB || !push.subs.length || !fs.existsSync(UPCOMINGF)) return;
+  const list = lib.upcomingLive(readJSON(UPCOMINGF, []), now, nightZone()), due = lib.upcomingReminders(list, now, nightZone());
+  if (!due.length) return;
+  for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
+  writeJSON(UPCOMINGF, list);
+  for (const x of due) notify({ title: x.days ? 'Due in 2 days' : 'Due today', body: x.action, tag: `upcoming-${x.id}-${x.days}`, url: '/#/threads' }).catch(() => {});
 }
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
@@ -1632,6 +1648,15 @@ async function local(req, res, parts) {
     return json(res, 202, { ok: true });
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
+  if (a === 'upcoming' && !b && m === 'GET') return json(res, 200, upcoming());
+  if (a === 'upcoming' && b && m === 'POST') { // the tick: done on every device at once
+    const done = (await body(req)).done;
+    if (typeof done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
+    const list = upcoming(), x = list.find(y => y.id === b);
+    if (!x) throw new HttpError(404, 'No such item.');
+    Object.assign(x, { done, doneAt: done ? Date.now() : null }); writeJSON(UPCOMINGF, list);
+    return json(res, 200, list);
+  }
   // the Memory screen: notes.md by section, each line's source thread when it's still here; DELETE drops one line, nothing else
   if (a === 'memory' && !b && m === 'GET') {
     const text = await fsp.readFile(MEMORY_NOTES, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
@@ -1868,7 +1893,7 @@ const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(cl
 let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
-setInterval(nightTick, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);

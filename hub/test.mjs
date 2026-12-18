@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1062,4 +1062,38 @@ test('night audit skips test suites in copied third-party skills', async () => {
   // server.mjs starts the hub on import, so read the prompt text instead
   const audit = fs.readFileSync(path.join(import.meta.dirname, 'server.mjs'), 'utf8').match(/^  audit: \{[\s\S]*?\n  memory: /m)?.[0] || '';
   assert.match(audit, /Skip test suites inside copied third-party skills \(agents-skills\/, codex\/skills\//);
+});
+
+test('For-you due tags: parsed into item.due and stripped, lenient, and absent when there is none', () => {
+  const { items } = forYouFrom('Done.\n\nFor you:\n- Take the Snowflake coding test (due 2026-12-29) [repo: none]\n- Finish the Amazon application [repo: /home/x/jobs] (Due: 2027-01-05)\n- Fix the bounced IKEA email\n- Bad date (due 2026-02-30)');
+  assert.deepEqual(items[0], { action: 'Take the Snowflake coding test', repo: null, due: '2026-12-29' });
+  assert.deepEqual(items[1], { action: 'Finish the Amazon application', repo: '/home/x/jobs', due: '2027-01-05' });
+  assert.deepEqual(items[2], { action: 'Fix the bounced IKEA email', repo: null });
+  assert.equal('due' in items[3], false);
+});
+
+test('Coming up: same action merges (earliest due), expiry after 7 days, reminders 2 days before and on the day, never twice', () => {
+  let list = upcomingAdd([], [{ action: 'Take the Snowflake test', due: '2026-12-29', repo: null }, { action: 'No date' }], { from: 'Email check', night: '2026-12-18' });
+  list = upcomingAdd(list, [{ action: 'take the  Snowflake test.', due: '2026-12-28' }], { night: '2026-12-19' });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, upcomingId('Take the Snowflake test'));
+  assert.deepEqual([list[0].due, list[0].night, list[0].done], ['2026-12-28', '2026-12-18', false]);
+  list = upcomingAdd(list, [{ action: 'Take the Snowflake test', due: '2027-01-02' }]);
+  assert.equal(list[0].due, '2026-12-28'); // a later date never moves it back
+  const at = (d, h) => Date.parse(`${d}T${String(h).padStart(2, '0')}:00:00Z`);
+  assert.equal(upcomingLive(list, at('2027-01-04', 12)).length, 1);
+  assert.equal(upcomingLive(list, at('2027-01-05', 12)).length, 0); // 8 days past due
+  const done = [{ ...list[0], due: '2027-03-01', done: true, doneAt: at('2026-12-20', 0) }];
+  assert.equal(upcomingLive(done, at('2026-12-26', 0)).length, 1);
+  assert.equal(upcomingLive(done, at('2026-12-28', 0)).length, 0);
+  assert.deepEqual(upcomingReminders(list, at('2026-12-26', 8)), []); // before 9:00
+  const r = upcomingReminders(list, at('2026-12-26', 9));
+  assert.deepEqual(r.map(x => [x.slot, x.days]), [['2026-12-28:2', 2]]);
+  list[0].remindedAt = [r[0].slot];
+  assert.deepEqual(upcomingReminders(list, at('2026-12-26', 15)), []);
+  assert.deepEqual(upcomingReminders(list, at('2026-12-27', 10)), []);
+  assert.deepEqual(upcomingReminders(list, at('2026-12-28', 9)).map(x => x.slot), ['2026-12-28:0']);
+  assert.deepEqual(upcomingReminders([{ ...list[0], done: true, doneAt: at('2026-12-27', 0) }], at('2026-12-28', 9)), []);
+  // 9:00 in the owner's zone, not UTC: 07:00 UTC is 09:00 in Athens
+  assert.equal(upcomingReminders(list, at('2026-12-28', 7), 'Europe/Athens').length, 1);
 });

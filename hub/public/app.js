@@ -712,7 +712,38 @@ async function allThreads() {
     list && paint();
   });
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, tb.el, content));
+  const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, coming, tb.el, content));
+  // Coming up: dated For-you items each hub keeps (/api/upcoming), shared by every device. Asked once a minute, not every 5 s.
+  // A tick dims the row (untick to undo); done ones leave on the next load.
+  let upList = [], upAll = false, loads = 0;
+  async function loadComing() {
+    const per = await Promise.all(on.map(d => api(`${dev(d)}upcoming`).then(l => l.map(x => ({ ...x, device: d })), () => []))); // an older hub: none
+    if (closed) return;
+    upList = per.flat().filter(x => !x.done).sort((a, b) => a.due.localeCompare(b.due));
+    paintComing();
+  }
+  function paintComing() {
+    coming.hidden = !upList.length;
+    if (!upList.length) return coming.replaceChildren();
+    const today = Date.parse(new Date().toLocaleDateString('en-CA')); // this device's date, as YYYY-MM-DD
+    const row = x => {
+      const n = Math.round((Date.parse(x.due) - today) / 86_400_000);
+      const when = n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+      return h('div', { class: `row top${x.done ? ' dim' : ''}` },
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
+          const done = e.target.checked, el = e.target.closest('.row');
+          el.classList.toggle('dim', done);
+          try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; }
+          catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
+        } })),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta num${n < 0 ? ' warn' : ''}` }, when)),
+        h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
+    };
+    const shown = upAll ? upList : upList.slice(0, 3);
+    coming.replaceChildren(h('h2', { class: 'section' }, 'Coming up'), h('div', { class: 'group foryou' }, shown.map(row),
+      upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null));
+  }
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const mine = list.filter(t => !m || t.device === m);
@@ -733,6 +764,7 @@ async function allThreads() {
       const [l, o] = await Promise.all([api('all/threads'), onlineHubs()]);
       if (closed) return;
       list = l; tb.paintChips(on = o); paint();
+      if (!(loads++ % 12)) loadComing();
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, () => renaming() || load());
