@@ -1002,6 +1002,19 @@ button.row-main:disabled { cursor: default; }
 .note-pick:active { background-image: linear-gradient(var(--press), var(--press)); }
 @media (hover: hover) { .note-pick:hover { background-image: linear-gradient(var(--press), var(--press)); } }
 
+/* the new-thread form's shortcuts: chips under the box that fill it (app.js shortcuts); the x shows on hover, touch removes by long-press */
+.shortcuts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: -4px; }
+.sc-chips { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.sc { position: relative; min-width: 0; max-width: 100%; display: flex; }
+.sc .chip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.sc-x { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--panel);
+  background: var(--text-2); color: var(--panel); opacity: 0; transition: opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1); }
+.sc-x:focus-visible { opacity: 1; }
+@media (hover: none) { .sc-x:not(:focus-visible) { pointer-events: none; } } /* touch: a tap near the corner is the chip's */
+@media (hover: hover) { .sc:hover .sc-x { opacity: 1; } .sc-x:hover { background: var(--text); } }
+.sc-save { justify-self: start; min-height: 44px; margin: -8px 0; padding: 0 2px; background: none; border: 0; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+@media (hover: hover) { .sc-save:hover { color: var(--text); } }
+
 /* ---------- settings ---------- */
 .row[role="radio"] .tick { color: var(--text); }
 .row[aria-checked="false"] .tick { visibility: hidden; }

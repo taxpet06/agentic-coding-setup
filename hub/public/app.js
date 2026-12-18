@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, placeholderAt } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -1121,6 +1121,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   const proj = picker({ label: 'Project', placeholder: 'Search projects', value: project ?? '', options: [...base, ...more], onPick: v => {
     if (v === '\u0000new') location.hash = `#/d/${encodeURIComponent(id)}/new-project`;
     else if (v.startsWith('\u0001')) { const [, d, name] = v.split('\u0001'); saved.set(`${d}/new`, text.value); saved.set(dkey, ''); location.hash = `#/d/${encodeURIComponent(d)}?new=${encodeURIComponent(name)}`; }
+    else sc.load(projects.find(p => p.name === v)?.path);
   } });
   // projects this machine doesn't have: picking one moves the draft to the machine that does
   let allProjects = null;
@@ -1153,6 +1154,8 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   text.value = saved.get(dkey);
   queueMicrotask(() => att.bind(text, f));
   text.addEventListener('input', () => saved.set(dkey, text.value));
+  const sc = shortcuts(id, text);
+  sc.load(projects.find(p => p.name === project)?.path);
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
   const mic = dictation(text);
@@ -1172,11 +1175,44 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   } },
   machField,
   pickField('Project', proj),
-  text, att.strip, att.input, opts,
+  text, sc.el, att.strip, att.input, opts,
   h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
     h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send));
   text.addEventListener('keydown', e => sendKey(e, f));
   return f;
+}
+
+// a project's saved starters as chips under the new-thread box. A tap only fills the box, with the first <placeholder> selected
+// so typing replaces it; long-press (touch) or the hover x (desktop) removes one, with Undo. GET/POST /api/shortcuts
+function shortcuts(id, box) {
+  let at = null, list = [];
+  const chips = h('div', { class: 'sc-chips', role: 'group', 'aria-label': 'Shortcuts' });
+  const save = h('button', { type: 'button', class: 'sc-save', onclick: () => edit({ text: box.value }).then(() => toast('Saved as a shortcut')) }, 'Save as shortcut');
+  const el = h('div', { class: 'shortcuts' }, chips, save);
+  const edit = body => api(`${dev(id)}shortcuts`, { method: 'POST', body: { project: at, ...body } }).then(r => { list = r; paint(); }, e => toast(e.message));
+  const remove = s => edit({ text: s.text, remove: true }).then(() => toast('Shortcut removed', { label: 'Undo', onclick: () => edit({ text: s.text }) }));
+  const fill = s => {
+    box.value = s.text; box.dispatchEvent(new Event('input')); box.focus();
+    const r = placeholderAt(s.text) ?? [s.text.length, s.text.length];
+    box.setSelectionRange(...r);
+  };
+  const chip = s => {
+    let timer = 0, held = false;
+    const b = h('button', { type: 'button', class: 'chip', title: s.text, onclick: () => held ? (held = false) : fill(s), oncontextmenu: e => e.preventDefault() }, s.text.split('\n')[0]);
+    const stop = () => clearTimeout(timer);
+    b.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') { held = false; timer = setTimeout(() => { held = true; navigator.vibrate?.(10); remove(s); }, 550); } });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+    return h('span', { class: 'sc' }, b, h('button', { type: 'button', class: 'sc-x', 'aria-label': `Remove shortcut: ${s.text}`, title: 'Remove', onclick: () => remove(s) }, icon('x', 'xs')));
+  };
+  const paint = () => {
+    chips.replaceChildren(...list.map(chip));
+    chips.hidden = !list.length;
+    save.hidden = !at || !box.value.trim() || list.some(s => s.text === box.value.trim());
+    el.hidden = chips.hidden && save.hidden;
+  };
+  box.addEventListener('input', paint);
+  const load = p => { at = p ?? null; list = []; paint(); if (at) api(`${dev(id)}shortcuts?project=${encodeURIComponent(at)}`).then(r => { if (at === p) { list = r; paint(); } }).catch(() => {}); }; // an older hub: none
+  return { el, load };
 }
 
 // ---------- dictation: a mic button that types what you say into the box ----------

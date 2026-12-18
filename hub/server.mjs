@@ -953,6 +953,13 @@ const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
 const upcoming = () => lib.upcomingLive(readJSON(UPCOMINGF, []), Date.now(), nightZone());
+// the new-thread form's shortcuts: { <project path>: [{ text }] }, private to this machine (lib.editShortcuts).
+// A file that doesn't parse is an error, not {}, so a save can't wipe everyone's shortcuts.
+const SHORTCUTSF = path.join(STATE, 'shortcuts.json');
+function shortcutsFile() {
+  try { return JSON.parse(fs.readFileSync(SHORTCUTSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'shortcuts.json isn’t valid JSON; fix or delete it.'); }
+}
+const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
@@ -1703,6 +1710,20 @@ async function local(req, res, parts) {
     return json(res, 200, { ok: true });
   }
   if (a === 'threads' && !b && m === 'GET') return tagged(req, res, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
+  if (a === 'shortcuts' && !b && m === 'GET') {
+    const p = new URL(req.url, 'http://x').searchParams.get('project');
+    if (!isProjectPath(p)) throw new HttpError(404, `No such project on ${me.id}.`);
+    return json(res, 200, shortcutsFile()[p] ?? []);
+  }
+  if (a === 'shortcuts' && !b && m === 'POST') {
+    const q = await body(req);
+    if (!isProjectPath(q.project)) throw new HttpError(404, `No such project on ${me.id}.`);
+    const all = shortcutsFile(), r = lib.editShortcuts(all[q.project] ?? [], q.text, !!q.remove);
+    if (r.error) throw new HttpError(400, r.error);
+    if (r.list.length) all[q.project] = r.list; else delete all[q.project];
+    writeJSON(SHORTCUTSF, all, 0o600);
+    return json(res, 200, r.list);
+  }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
     const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);

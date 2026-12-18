@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, placeholderAt } from './public/status.js';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -724,6 +724,26 @@ test('recent notes: distinct ignoring surrounding whitespace, newest thread firs
   assert.deepEqual(recentNotes(threads, 1).map(x => x.text), ['Hints only, no full solutions']);
   assert.deepEqual(recentNotes(Array.from({ length: 9 }, (_, i) => ({ updatedAt: i, notes: `n${i}` }))).map(x => x.text), ['n8', 'n7', 'n6', 'n5', 'n4']);
   assert.deepEqual(recentNotes([]), []);
+});
+
+test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove', () => {
+  const one = editShortcuts([], '  I submitted <company>, <role>, <city>. Update the tracker.\n');
+  assert.deepEqual(one, { list: [{ text: 'I submitted <company>, <role>, <city>. Update the tracker.' }] }, 'trimmed');
+  assert.equal(editShortcuts(one.list, 'I submitted <company>, <role>, <city>. Update the tracker.').list, one.list, 'a duplicate changes nothing');
+  for (const bad of ['', '   ', 'x'.repeat(501), null, 42]) assert.ok(editShortcuts([], bad).error, `refused: ${String(bad).slice(0, 9)}`);
+  assert.ok(editShortcuts([], 'x'.repeat(500)).list);
+  const full = Array.from({ length: SHORTCUTS_MAX }, (_, i) => ({ text: `s${i}` }));
+  assert.match(editShortcuts(full, 'one more').error, /6 shortcuts/);
+  assert.equal(editShortcuts(full, 's3').list, full, 'a duplicate of a full list is still fine');
+  assert.deepEqual(editShortcuts(full, ' s2 ', true).list.map(x => x.text), ['s0', 's1', 's3', 's4', 's5']);
+  assert.equal(editShortcuts(full, 'not there', true).list.length, 6);
+});
+
+test('placeholderAt finds the first <placeholder>', () => {
+  assert.deepEqual(placeholderAt('I submitted <company>, <role>'), [12, 21]);
+  assert.deepEqual(placeholderAt('<link>'), [0, 6]);
+  assert.equal(placeholderAt('no placeholder, a < b > c\n<not\nthis>'), null);
+  assert.equal(placeholderAt('empty <> one'), null);
 });
 
 test('etagOf ignores now and nothing else', () => {

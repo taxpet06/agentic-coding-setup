@@ -34,3 +34,8 @@ export function looksLikeCode(text) {
 // one-tap follow-ups under a finished reply: only when the last turn is done (failed/interrupted have Retry/Continue), nothing typed, never on night threads
 export const NEXT_STEPS = [['Explain it simpler', 'Explain that again more simply, step by step, as if I’m new to this.'], ['Check it again', 'Check again that everything works now, and tell me plainly if anything is still wrong.'], ['Keep going', 'Keep going from where you stopped.']];
 export const showNextSteps = (t, typed) => !!t && !typed && !t.night && stateOf(t) === 'done';
+// where a shortcut's first <placeholder> is, as [start, end] for setSelectionRange (null: none), so typing replaces it
+export function placeholderAt(text) {
+  const m = /<[^<>\s][^<>\n]*>/.exec(text); // "a < b" isn't one
+  return m ? [m.index, m.index + m[0].length] : null;
+}

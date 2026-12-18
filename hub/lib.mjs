@@ -744,6 +744,18 @@ export function recentNotes(threads, n = 5) {
   }
   return [...seen.values()].slice(0, n);
 }
+// a project's saved starters (the new-thread form's shortcuts) after adding or removing one: { list } or { error } in plain words.
+// Same text twice is kept once; a full project refuses rather than dropping an old one.
+export const SHORTCUTS_MAX = 6;
+export function editShortcuts(list, text, remove = false) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t || t.length > 500) return { error: 'A shortcut is 1 to 500 characters.' };
+  const rest = list.filter(x => x.text !== t);
+  if (remove) return { list: rest };
+  if (rest.length < list.length) return { list };
+  if (list.length >= SHORTCUTS_MAX) return { error: `${SHORTCUTS_MAX} shortcuts is the most for one project. Remove one first.` };
+  return { list: [...list, { text: t }] };
+}
 // an ETag for a JSON reply that ignores its clock (an object's top-level `now`, any `serverNow`, e.g. in each thread summary):
 // the clock moves every poll, the data rarely does
 export const etagOf = v => `"${createHash('sha1').update(JSON.stringify(Array.isArray(v) ? v : { ...v, now: 0 }, (k, x) => k === 'serverNow' ? undefined : x)).digest('base64url')}"`;
