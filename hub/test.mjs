@@ -876,3 +876,90 @@ test('parseNotes / dropLine: the Memory screen reads notes.md by section and dro
   const crlf = notes.replace(/\n/g, '\r\n'), r = parseNotes(crlf)[0].lines[0];
   assert.equal(r.text, 'Likes short answers'); assert.equal(dropLine(crlf, r.raw), crlf.replace(`${r.raw}\n`, ''), 'Windows line ends survive too');
 });
+
+test('dictation engine: HUB_WHISPER_CMD, then whisper.cpp (with a model), faster-whisper, whisper-ctranslate2, whisper; none → null', async () => {
+  const { whisperCommand } = await import('./lib.mjs');
+  const on = (...names) => n => (names.includes(n) ? `/bin/${n}` : null);
+  const all = on('my-stt', 'whisper-cli', 'faster-whisper', 'whisper-ctranslate2', 'whisper');
+  assert.deepEqual(whisperCommand({ HUB_WHISPER_CMD: 'my-stt --lang en "{file}"' }, all), { name: 'my-stt', cmd: '/bin/my-stt', args: ['--lang', 'en', '{file}'], out: 'stdout' });
+  assert.deepEqual(whisperCommand({ HUB_WHISPER_CMD: '/opt/x/stt -q' }, on()).args, ['-q', '{file}'], 'absolute path, {file} added at the end');
+  assert.equal(whisperCommand({ HUB_WHISPER_CMD: 'gone' }, on('whisper')).name, 'whisper', 'an override that is not installed falls through');
+  assert.equal(whisperCommand({}, all).name, 'faster-whisper', 'whisper.cpp is skipped without a model file');
+  const cpp = whisperCommand({ HUB_WHISPER_MODEL: '/m/ggml-base.bin' }, all);
+  assert.deepEqual([cpp.name, cpp.args.slice(0, 4), cpp.out], ['whisper-cli', ['-m', '/m/ggml-base.bin', '-f', '{file}'], 'stdout']);
+  assert.equal(whisperCommand({}, on('whisper-ctranslate2', 'whisper')).name, 'whisper-ctranslate2');
+  const w = whisperCommand({}, on('whisper'));
+  assert.deepEqual([w.cmd, w.out, w.args.includes('txt'), w.args.includes('{dir}')], ['/bin/whisper', 'txt', true, true]);
+  assert.equal(whisperCommand({}, on()), null);
+});
+
+test('dictation recorder: records until tapped, sends the audio, puts the text at the cursor; cancel drops it', async () => {
+  const { createRecorder } = await import('./public/dictate.js');
+  const tracks = [];
+  class Rec { static isTypeSupported = t => t === 'audio/ogg'; constructor(s, o) { this.mimeType = o.mimeType; Rec.last = this; }
+    start() { this.state = 'recording'; } stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob(['abc']) }); this.onstop(); } }
+  const getUserMedia = async () => ({ getTracks: () => [{ stop() { tracks.push('stopped'); } }] });
+  const sent = [], states = [], busy = [], errors = [];
+  let reply = 'the camera';
+  const upload = async b => { sent.push([b.type, await b.text()]); return reply; };
+  const field = { value: 'fix  jitter', selectionEnd: 4, setSelectionRange(a) { this.selectionEnd = a; } };
+  const r = createRecorder(field, { Recorder: Rec, getUserMedia, upload, onState: s => states.push(s), onBusy: b => busy.push(b), onError: e => errors.push(e) });
+  await r.start();
+  assert.equal(r.listening, true); assert.equal(Rec.last.state, 'recording');
+  r.stop(); await new Promise(res => setTimeout(res));
+  assert.deepEqual(sent, [['audio/ogg', 'abc']]);
+  assert.equal(field.value, 'fix the camera jitter'); assert.equal(field.selectionEnd, 14);
+  assert.deepEqual(states, [true, false]); assert.deepEqual(busy, [true, false]); assert.deepEqual(tracks, ['stopped']);
+  reply = '';
+  await r.start(); r.stop(); await new Promise(res => setTimeout(res));
+  assert.match(errors[0], /catch anything/);
+  await r.start(); r.cancel(); await new Promise(res => setTimeout(res));
+  assert.equal(sent.length, 2, 'a cancelled recording is never sent');
+  const denied = createRecorder({ value: '' }, { Recorder: Rec, getUserMedia: async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); }, onError: e => errors.push(e) });
+  await denied.start();
+  assert.equal(denied.listening, false); assert.match(errors[1], /microphone/);
+});
+
+test('POST /transcribe runs the local Whisper, returns its text and cleans up; 501 without one, 413 when too big, 429 when busy', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-whisper-'));
+  const bin = path.join(T, 'bin'); fs.mkdirSync(bin);
+  // fake openai-whisper: <file> ... --output_dir <dir> → <dir>/<file name>.txt; "slow" audio takes a second
+  fs.writeFileSync(path.join(bin, 'whisper'), `#!/bin/sh
+f="$1"; while [ $# -gt 0 ]; do [ "$1" = --output_dir ] && d="$2"; shift; done
+cp "$f" "${T}/got"; grep -q slow "$f" && sleep 1
+n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
+`, { mode: 0o755 });
+  const hubs = [];
+  t.after(() => { for (const h of hubs) h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  async function hub(name, withWhisper) {
+    const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    const state = path.join(T, name), home = path.join(T, `${name}-home`); fs.mkdirSync(home);
+    // a throwaway HOME too: the hub adds ~/.local/bin (where pipx puts a real whisper) to its PATH
+    const env = { ...process.env, HOME: home, HUB_PORT: String(port), HUB_STATE: state, PATH: [withWhisper && bin, path.dirname(process.execPath), '/usr/bin', '/bin'].filter(Boolean).join(path.delimiter) };
+    delete env.HUB_WHISPER_CMD; delete env.HUB_WHISPER_MODEL;
+    const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env, stdio: 'ignore' }); hubs.push(h);
+    const base = `http://127.0.0.1:${port}/api/`;
+    for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, `${name} hub did not start`); await new Promise(r => setTimeout(r, 100)); }
+    return { base, state };
+  }
+  const post = (base, data, type = 'audio/webm;codecs=opus') => fetch(`${base}transcribe`, { method: 'POST', headers: { 'content-type': type }, body: data });
+  const [yes, no] = await Promise.all([hub('with', true), hub('without', false)]);
+  const me = (await fetch(`${yes.base}info`).then(r => r.json()));
+  assert.equal(me.transcribe, true);
+  let r = await post(`${yes.base}d/${encodeURIComponent(me.id)}/`, 'fake audio');
+  assert.deepEqual([r.status, await r.json()], [200, { text: 'hello from the fake' }]);
+  assert.equal(fs.readFileSync(path.join(T, 'got'), 'utf8'), 'fake audio');
+  assert.deepEqual(fs.readdirSync(yes.state).filter(f => f.startsWith('transcribe-')), [], 'temp files are gone');
+  const [a, b] = await Promise.all([post(yes.base, 'slow audio'), new Promise(res => setTimeout(res, 300)).then(() => post(yes.base, 'more'))]);
+  assert.deepEqual([a.status, b.status], [200, 429]);
+  r = await post(yes.base, Buffer.alloc(25_000_001));
+  assert.equal(r.status, 413);
+  r = await post(yes.base, 'x', 'text/plain');
+  assert.equal(r.status, 415);
+  assert.deepEqual(fs.readdirSync(yes.state).filter(f => f.startsWith('transcribe-')), []);
+  assert.equal((await fetch(`${no.base}info`).then(r => r.json())).transcribe, false);
+  r = await post(no.base, 'fake audio');
+  assert.deepEqual([r.status, await r.json()], [501, { error: 'no-whisper' }]);
+});

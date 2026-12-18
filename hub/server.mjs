@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, widenPath, childOpts, killTree, alive, background, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
+import { WIN, command, which, widenPath, childOpts, killTree, alive, background, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 import { Marked } from './public/vendor/marked.js';
@@ -897,7 +897,7 @@ async function info() {
     running: running.size, threads: threads.size,
     runningThreads: [...running.keys()].map(id => threads.get(id)).filter(Boolean).map(summary), // for the machine card
     projects: projects().length, remoteControl: await remoteControl(),
-    pushSubs: push.subs.length, night: nightBrief(), now: Date.now() };
+    pushSubs: push.subs.length, night: nightBrief(), transcribe: !!whisper(), now: Date.now() };
 }
 // a peer that is online but runs no hub only answers by timing out (0.6 s for a phone, see probeTimeout): so requests get the last list
 // at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
@@ -1428,11 +1428,58 @@ function tagged(req, res, v) {
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
   res.writeHead(200, headers); res.end(JSON.stringify(v));
 }
-async function body(req, max = 1_000_000) {
+async function bytes(req, max) {
   const chunks = []; let n = 0;
   for await (const c of req) { n += c.length; if (n > max) throw new HttpError(413, 'Request too large'); chunks.push(c); }
-  if (!chunks.length) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Body is not JSON'); }
+  return Buffer.concat(chunks);
+}
+async function body(req, max = 1_000_000) {
+  const b = await bytes(req, max);
+  if (!b.length) return {};
+  try { return JSON.parse(b.toString('utf8')); } catch { throw new HttpError(400, 'Body is not JSON'); }
+}
+
+// ---------- dictation where the browser has no speech recognition: its recording, transcribed by a local Whisper ----------
+// The audio stays on this machine. One at a time: Whisper on a CPU takes every core it can get.
+function whisper() { return lib.whisperCommand(process.env, which); }
+const AUDIO_EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
+let transcribing = false;
+function runTo(cmd, args, opts) {
+  return new Promise((ok, fail) => {
+    const p = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000, ...opts });
+    let out = '', err = '';
+    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err = (err + d).slice(-2000));
+    p.on('error', fail);
+    p.on('close', (code, sig) => code === 0 ? ok(out) : fail(new Error(sig ? 'it took over 5 minutes' : err.trim().split('\n').at(-1) || `exit ${code}`)));
+  });
+}
+async function transcribe(req, res) {
+  const ext = AUDIO_EXT[(req.headers['content-type'] ?? '').split(';')[0].trim()];
+  if (!ext) throw new HttpError(415, 'Send webm, ogg or mp4 audio.');
+  if (Number(req.headers['content-length']) > 25_000_000) throw new HttpError(413, 'Request too large');
+  const w = whisper();
+  if (!w) return json(res, 501, { error: 'no-whisper' });
+  if (transcribing) return json(res, 429, { error: 'Another recording is being transcribed. Try again in a moment.' });
+  transcribing = true;
+  let dir, text;
+  try {
+    const audio = await bytes(req, 25_000_000); // the browser stops recording at 5 minutes; this is the hard cap
+    dir = await fsp.mkdtemp(path.join(STATE, 'transcribe-'));
+    let file = path.join(dir, `audio.${ext}`);
+    await fsp.writeFile(file, audio);
+    // shortcut: whisper.cpp reads wav/mp3/flac only, so it gets ffmpeg's wav when ffmpeg is there and the raw file otherwise
+    if (w.name === 'whisper-cli' && which('ffmpeg')) {
+      await runTo(which('ffmpeg'), ['-loglevel', 'error', '-i', file, '-ar', '16000', '-ac', '1', path.join(dir, 'audio.wav')]);
+      file = path.join(dir, 'audio.wav');
+    }
+    const out = await runTo(w.cmd, w.args.map(a => a.replaceAll('{file}', file).replaceAll('{dir}', dir)), { cwd: dir })
+      .catch(e => { throw new HttpError(500, `Transcription failed: ${e.message}`); });
+    text = w.out === 'txt' ? await fsp.readFile(path.join(dir, `${path.parse(file).name}.txt`), 'utf8').catch(() => '') : out;
+  } finally {
+    if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    transcribing = false;
+  }
+  return json(res, 200, { text: text.replace(/\s+/g, ' ').trim() }); // whisper breaks lines per segment
 }
 const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v : null);
 
@@ -1441,6 +1488,7 @@ async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
   if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
+  if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
   if (a === 'projects' && m === 'GET') return json(res, 200, projects());
   if (a === 'sync' && !b && m === 'GET') return json(res, 200, await syncStates());
   if (a === 'sync' && b === 'push' && m === 'POST') { const where = str((await body(req)).path, 4096); if (!where) throw new HttpError(400, 'Which project?'); return json(res, 200, await pushNow(where)); }
@@ -1744,7 +1792,7 @@ const server = http.createServer(async (req, res) => {
       const origin = req.headers.origin;
       if (origin && origin !== 'null' && new URL(origin).host !== req.headers.host) return json(res, 403, { error: 'Cross-site request refused.' });
       if (req.headers['content-length'] !== '0' && req.headers['transfer-encoding'] == null && Number(req.headers['content-length'] ?? 0) > 0 &&
-        !(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'Send JSON.' });
+        !/^(application\/json|audio\/)/.test(req.headers['content-type'] ?? '')) return json(res, 415, { error: 'Send JSON.' }); // audio/*: not a type a cross-site form can send
     }
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname.startsWith('/preview/')) return await servePreview(res, pathname);

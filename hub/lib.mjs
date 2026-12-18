@@ -686,3 +686,26 @@ export function previewFile(key, rest, run, hubDir, exists) {
   const f = path.resolve(root, rel);
   return { file: f.startsWith(root + path.sep) ? f : null };
 }
+
+// Dictation's hub-side engine: the first speech-to-text command on this machine. which(name) → path or null.
+// Returns { name, cmd, args, out } or null. args hold {file} (the audio) and {dir} (where it writes); out 'stdout' means
+// the text is what the command prints, 'txt' that it writes {dir}/<audio name>.txt (openai-whisper's way).
+// HUB_WHISPER_CMD: a whole command line with {file} (added at the end when missing) that prints the text.
+// HUB_WHISPER_MODEL: a model file for whisper.cpp (required there), a model name for the others (default base).
+export const WHISPER_INSTALL = 'pipx install whisper-ctranslate2';
+export function whisperCommand(env, which) {
+  const line = env.HUB_WHISPER_CMD?.trim();
+  if (line) {
+    const [name, ...args] = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(m => m[1] ?? m[2] ?? m[3]);
+    const cmd = path.isAbsolute(name) ? name : which(name);
+    if (cmd) return { name, cmd, args: args.includes('{file}') ? args : [...args, '{file}'], out: 'stdout' };
+  }
+  const model = env.HUB_WHISPER_MODEL?.trim();
+  let cmd = model && which('whisper-cli');
+  if (cmd) return { name: 'whisper-cli', cmd, args: ['-m', model, '-f', '{file}', '-nt', '-np'], out: 'stdout' };
+  // faster-whisper's own pip package has no command; these two (and whisper-ctranslate2, built on it) take openai-whisper's flags
+  for (const name of ['faster-whisper', 'whisper-ctranslate2', 'whisper']) {
+    if ((cmd = which(name))) return { name, cmd, args: ['{file}', '--model', model || 'base', '--output_format', 'txt', '--output_dir', '{dir}', '--verbose', 'False'], out: 'txt' };
+  }
+  return null;
+}

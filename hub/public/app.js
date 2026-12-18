@@ -2,7 +2,7 @@ import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
 import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS } from './status.js';
-import { createDictation, speechSupported } from './dictate.js';
+import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
 // ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
@@ -1136,13 +1136,19 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
 }
 
 // ---------- dictation: a mic button that types what you say into the box ----------
+// The browser's own speech recognition where it works; elsewhere (Helium, Firefox) a recording the hub's local Whisper transcribes.
+let hubTranscribes = null; // promise: does the hub serving this page have a Whisper (its /api/info says)
 function dictation(field, { placeholder = field.placeholder, onText = () => {} } = {}) {
-  const btn = h('button', { class: 'attach mic', type: 'button', 'aria-label': 'Dictate', 'aria-pressed': 'false', title: 'Dictate', hidden: !speechSupported() }, icon('mic'));
-  const d = createDictation(field, {
+  const speech = speechSupported();
+  const btn = h('button', { class: 'attach mic', type: 'button', 'aria-label': 'Dictate', 'aria-pressed': 'false', title: 'Dictate', hidden: !speech }, icon('mic'));
+  if (!speech && recorderSupported()) (hubTranscribes ??= api('info').then(i => !!i.transcribe, () => false)).then(ok => { btn.hidden = !ok; });
+  const opts = {
     onText: () => { field.dispatchEvent(new Event('input')); onText(); }, // the field's own input handler saves the draft and resizes
-    onState: on => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop dictation' : 'Dictate'); field.placeholder = on ? 'Listening…' : placeholder; },
+    onState: on => { btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop dictation' : 'Dictate'); field.placeholder = on ? (speech ? 'Listening…' : 'Recording…') : placeholder; },
+    onBusy: b => { btn.disabled = b; btn.setAttribute('aria-busy', String(b)); btn.replaceChildren(b ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Transcribing' }) : icon('mic')); field.placeholder = b ? 'Transcribing…' : placeholder; },
     onError: toast,
-  });
+  };
+  const d = speech ? createDictation(field, opts) : createRecorder(field, opts);
   btn.addEventListener('click', () => (d.listening ? d.stop() : d.start()));
   field.addEventListener('input', e => { if (e.isTrusted && d.listening) d.stop(); }); // typing takes over from the mic
   const away = () => document.visibilityState === 'hidden' && d.stop();

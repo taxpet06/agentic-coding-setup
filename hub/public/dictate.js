@@ -1,7 +1,7 @@
 // Dictation: the browser's own speech recognition typed into a text box.
 // One utterance per recognition session, restarted until stopped: continuous mode repeats or drops words on iOS and
 // Android, and every engine ends sessions on its own after silence or a network blip anyway.
-// shortcut: needs the Web Speech API (Safari, Chrome, Edge; not Firefox); a hub-side Whisper fallback is the upgrade if it's ever missing where it's needed.
+// Where there is no Web Speech API (Firefox, Helium) createRecorder records instead and the hub's local Whisper transcribes.
 const MESSAGES = {
   'not-allowed': 'Hub can’t use the microphone. Allow it for this site in your browser or Settings, then try again.',
   'service-not-allowed': 'Dictation is turned off on this device. On iPhone: Settings → General → Keyboard → Enable Dictation.',
@@ -65,5 +65,74 @@ export function createDictation(field, { onText = () => {}, onState = () => {}, 
     },
     stop: () => finish(),
     cancel: () => finish(null, false),
+  };
+}
+
+// ---------- no speech recognition here: record, let the hub's Whisper transcribe, put the text at the cursor ----------
+const MAX_MS = 5 * 60_000; // the hub takes at most 5 minutes (and 25 MB)
+export const recorderSupported = (w = globalThis) => !!(w.MediaRecorder && w.navigator?.mediaDevices?.getUserMedia) && w.isSecureContext !== false;
+
+export async function transcribe(blob, url = '/api/transcribe') {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': blob.type || 'audio/webm' }, body: blob });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) return j.text ?? '';
+  throw new Error(r.status === 501 ? 'This hub has no Whisper to transcribe with. Run hub doctor on it to see how to add one.'
+    : r.status === 413 ? 'That recording is too long. Keep it under 5 minutes.' : j.error || `Transcription failed (${r.status}).`);
+}
+
+// Same callbacks as createDictation, plus onBusy(transcribing). Tap to start, tap to stop: stop sends the audio.
+export function createRecorder(field, { onText = () => {}, onState = () => {}, onBusy = () => {}, onError = () => {}, upload = transcribe,
+  Recorder = globalThis.MediaRecorder, getUserMedia = c => globalThis.navigator.mediaDevices.getUserMedia(c) } = {}) {
+  let rec = null, on = false, busy = false, run = 0, cap = 0;
+  const setBusy = b => { if (busy !== b) onBusy(busy = b); };
+  function insert(text) {
+    const v = field.value, i = Math.min(field.selectionEnd ?? v.length, v.length), a = v.slice(0, i), b = v.slice(i);
+    const pre = a && !/\s$/.test(a) ? ' ' : '', post = b && !/^\s/.test(b) ? ' ' : '';
+    field.value = a + pre + text + post + b;
+    const end = i + pre.length + text.length;
+    field.setSelectionRange?.(end, end);
+    onText();
+  }
+  async function send(blob, mine) {
+    try {
+      const text = (await upload(blob)).trim();
+      if (mine !== run) return; // cancelled meanwhile
+      if (text) insert(text); else onError('Didn’t catch anything. Try again.');
+    } catch (err) { if (mine === run) onError(err.message); }
+    finally { if (mine === run) setBusy(false); }
+  }
+  async function start() {
+    if (on || busy) return;
+    on = true; onState(true);
+    const mine = ++run;
+    let stream;
+    try { stream = await getUserMedia({ audio: true }); } catch (err) {
+      if (mine !== run) return;
+      on = false; onState(false);
+      return onError(err.name === 'NotAllowedError' ? MESSAGES['not-allowed'] : err.name === 'NotFoundError' ? MESSAGES['audio-capture'] : `Dictation couldn’t start: ${err.message}`);
+    }
+    if (mine !== run) return stream.getTracks().forEach(t => t.stop()); // stopped while the permission prompt was up
+    const type = ['audio/webm', 'audio/ogg', 'audio/mp4'].find(t => Recorder.isTypeSupported?.(t));
+    const r = rec = new Recorder(stream, type ? { mimeType: type } : {}), chunks = [];
+    r.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+    r.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (mine === run) send(new Blob(chunks, { type: r.mimeType || type }), mine); };
+    try { r.start(); } catch (err) { stream.getTracks().forEach(t => t.stop()); rec = null; on = false; onState(false); return onError(`Dictation couldn’t start: ${err.message}`); }
+    cap = setTimeout(() => finish(true), MAX_MS);
+  }
+  // keep: transcribe what was recorded (a tap on the mic); otherwise drop it (sending, leaving)
+  function finish(keep) {
+    if (!keep) { run++; setBusy(false); }
+    if (!on) return;
+    on = false; clearTimeout(cap); onState(false);
+    const r = rec; rec = null;
+    if (!r) return void run++; // still waiting for the microphone: nothing recorded
+    if (keep) setBusy(true);
+    try { r.stop(); } catch {}
+  }
+  return {
+    get listening() { return on; },
+    start,
+    stop: () => finish(true),
+    cancel: () => finish(false),
   };
 }
