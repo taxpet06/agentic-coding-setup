@@ -28,6 +28,14 @@ const THREADS = path.join(STATE, 'threads');
 const HUB_DIR = process.env.HUB_DIR || path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(import.meta.dirname, 'public');
 const PERMISSION_MODE = process.env.HUB_PERMISSION_MODE || 'auto';
+// auto mode can approve a call without asking, so night threads (nobody awake) can't send, share, delete or spend credits at all; reads stay allowed
+const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
+  Gmail: 'send_message forward reply create_draft update_draft trash_message trash_thread mark_message_spam mark_thread_spam delete_label',
+  Google_Drive: 'share_file trash_file create_file update_file copy_file',
+  Google_Calendar: 'create_event update_event delete_event respond_to_event',
+  Notion: 'notion-create-pages notion-update-page notion-delete-pages notion-move-pages notion-create-comment notion-spawn-session notion-send-message-to-session',
+  Claude_Docs: 'batch create update delete',
+}).flatMap(([server, tools]) => tools.split(' ').map(x => `mcp__claude_ai_${server}__${x}`))];
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
@@ -434,7 +442,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       // 2.1.348+ -p restores a damaged .claude.json from its newest backup instead of exiting; older versions ignore it
       CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1',
     };
-    args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE];
+    args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE, ...lib.nightDeny(t, NIGHT_DENY)];
     if (resumeId) args.push('--resume', resumeId);
     const model = t.model || process.env.HUB_CLAUDE_MODEL;
     if (model) args.push('--model', model);

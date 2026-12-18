@@ -23,6 +23,8 @@ export function withNotes(text, notes, family) {
   const line = `Standing instructions from the user for this conversation: ${n}`;
   return family === 'codex' ? `[${line}]\n${text}` : `${text}\n\n${line}`;
 }
+// one comma-joined value: --disallowedTools takes several, so a bare list would swallow the next flag's value
+export const nightDeny = (t, deny) => t.night ? ['--disallowedTools', deny.join(',')] : [];
 export const codexSandbox =mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
 // Codex's sandbox refusing the work: the first matching line of `text`, or null. `context` (the agent's own words)
 // lets a bare "Operation not permitted" count when the agent blames the sandbox for it.

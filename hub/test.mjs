@@ -186,6 +186,14 @@ test('contextFor hands over only what the agent has not seen', () => {
   assert.ok(contextFor([{ role: 'user', text: 'x'.repeat(100_000) }], 0).length < 30_000, 'bounded');
 });
 
+test('night threads deny risky connector tools in one value; day threads get nothing', async () => {
+  const { nightDeny } = await import('./lib.mjs');
+  const deny = ['mcp__claude_ai_Higgsfield', 'mcp__claude_ai_Gmail__send_message'];
+  assert.deepEqual(nightDeny({ night: true }, deny), ['--disallowedTools', 'mcp__claude_ai_Higgsfield,mcp__claude_ai_Gmail__send_message']);
+  assert.deepEqual(nightDeny({}, deny), []);
+  assert.deepEqual(nightDeny({ night: false }, deny), []);
+});
+
 test('modes map to a Codex sandbox; a rewound session gets its own recap intro', async () => {
   const { codexSandbox, MODES, REWOUND } = await import('./lib.mjs');
   assert.deepEqual(MODES.map(codexSandbox), ['workspace-write', 'workspace-write', 'workspace-write', 'read-only', 'danger-full-access']);
