@@ -612,8 +612,9 @@ export function recentNotes(threads, n = 5) {
   }
   return [...seen.values()].slice(0, n);
 }
-// an ETag for a JSON reply that ignores its `now` field (the clock moves every poll; the data rarely does)
-export const etagOf = v => `"${createHash('sha1').update(JSON.stringify({ ...v, now: 0 })).digest('base64url')}"`;
+// an ETag for a JSON reply that ignores its clock (an object's top-level `now`, any `serverNow`, e.g. in each thread summary):
+// the clock moves every poll, the data rarely does
+export const etagOf = v => `"${createHash('sha1').update(JSON.stringify(Array.isArray(v) ? v : { ...v, now: 0 }, (k, x) => k === 'serverNow' ? undefined : x)).digest('base64url')}"`;
 
 // a night's key: STATE/night/<key>/, its branch night/<key> and its preview /preview/<key>/
 export const NIGHT_KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;

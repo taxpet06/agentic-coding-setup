@@ -1279,10 +1279,7 @@ async function nightApi(req, res, [b, c]) {
     const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
       builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), now: Date.now() };
-    // polled every 5 s with a ~200 KB report: unchanged → 304 and the browser reuses its copy (its stale `now` is ignored by syncClock)
-    const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
-    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
-    res.writeHead(200, headers); return res.end(JSON.stringify(v));
+    return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
   if (b === 'settings' && m === 'PUT') {
@@ -1398,6 +1395,12 @@ let pullWanted = false;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const json = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
+// for replies the app polls: unchanged → 304 and the browser reuses its copy (its stale clock is ignored by syncClock)
+function tagged(req, res, v) {
+  const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+  res.writeHead(200, headers); res.end(JSON.stringify(v));
+}
 async function body(req, max = 1_000_000) {
   const chunks = []; let n = 0;
   for await (const c of req) { n += c.length; if (n > max) throw new HttpError(413, 'Request too large'); chunks.push(c); }
@@ -1542,7 +1545,7 @@ async function local(req, res, parts) {
     return json(res, 202, { ok: true });
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
-  if (a === 'threads' && !b && m === 'GET') return json(res, 200, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
+  if (a === 'threads' && !b && m === 'GET') return tagged(req, res, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
     const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
@@ -1703,7 +1706,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projects)));
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
-      return json(res, 200, all.sort((x, y) => y.updatedAt - x.updatedAt));
+      return tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
     }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));

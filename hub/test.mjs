@@ -725,6 +725,14 @@ test('etagOf ignores now and nothing else', () => {
   assert.match(etagOf(v), /^"[\w-]+"$/);
 });
 
+test('etagOf: thread lists that differ only in serverNow match; a status change does not', () => {
+  const list = now => [{ id: 'a', status: 'idle', updatedAt: 5, serverNow: now }, { id: 'b', status: 'running', updatedAt: 4, serverNow: now }];
+  assert.equal(etagOf(list(1)), etagOf(list(2)));
+  const changed = list(2); changed[1].status = 'idle';
+  assert.notEqual(etagOf(list(1)), etagOf(changed));
+  assert.notEqual(etagOf([]), etagOf({})); // an empty list isn't an empty object
+});
+
 test('hub doctor --json prints every check as { label, ok } and exits 0', async () => {
   const { execFile } = await import('node:child_process');
   const out = await new Promise((ok, no) => execFile(process.execPath, [new URL('./cli.mjs', import.meta.url).pathname, 'doctor', '--json'], { timeout: 60_000 }, (e, so) => (e ? no(e) : ok(so))));
