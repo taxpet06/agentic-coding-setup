@@ -112,5 +112,31 @@ test('the app starts in every theme at phone and desktop size, with no page erro
       }
     }
   }
+
+  // Match this device: the theme follows the system's light/dark mode at first paint and live, theme-color included
+  ab('set', 'viewport', '390', '844');
+  const shown = () => ab('eval', `({ key: themeKey(), meta: document.querySelector('meta[name="theme-color"]').content,
+    top: (TOPS[themeKey()] ?? ['#0b0b0c'])[0], icon: document.querySelector('link[rel="icon"]').href, kids: document.getElementById('app')?.children.length ?? 0 })`).data.result;
+  const expect = (where, want) => {
+    const r = shown(), errs = errors();
+    if (r.key !== want) failures.push(`Match this device ${where}: showing ${r.key}, wanted ${want}`);
+    if (r.meta !== r.top) failures.push(`Match this device ${where}: theme-color is ${r.meta}, the page top is ${r.top}`);
+    if (!r.kids) failures.push(`Match this device ${where}: the screen is empty`);
+    if (errs.length) failures.push(`Match this device ${where}: page errors: ${errs.join(' | ')}`);
+    return r;
+  };
+  for (const [scheme, stored, want] of [['light', null, 'light'], ['dark', null, 'dark'], ['light', ['sumi', 'sumi-dark'], 'sumi'], ['dark', ['sumi', 'sumi-dark'], 'sumi-dark']]) {
+    ab('set', 'media', scheme);
+    ab('eval', `['hub.theme', 'hub.themeLight', 'hub.themeDark'].forEach(k => localStorage.removeItem(k));
+      ${stored ? `localStorage.setItem('hub.theme', 'auto'); localStorage.setItem('hub.themeLight', '${stored[0]}'); localStorage.setItem('hub.themeDark', '${stored[1]}');` : ''}
+      location.hash = '#/settings'; 1`);
+    ab('reload'); look(null, 5000);
+    const where = `in ${scheme} mode${stored ? ` with ${stored}` : ' on a new device'}`, before = expect(where, want);
+    if (!stored) continue;
+    const other = scheme === 'light' ? 'dark' : 'light'; // flip the system without reloading
+    ab('set', 'media', other); ab('wait', '300');
+    const after = expect(`${where}, switched live to ${other} mode`, stored[other === 'light' ? 0 : 1]);
+    if (after.icon === before.icon) failures.push(`Match this device ${where}: the tab icon didn't change on the live switch`);
+  }
   assert.equal(failures.length, 0, `The app is broken:\n${failures.join('\n')}`);
 });

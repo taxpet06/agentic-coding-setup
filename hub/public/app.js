@@ -1968,7 +1968,20 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   orrery: ['Orrery', 'Brass rings over a midnight star chart'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-function setTheme(k) { store.set('hub.theme', k); hubTheme(k); paintFavicon(); }
+// Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark' };
+// its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
+function themePair() {
+  const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
+  return [store.get('hub.themeLight', l), store.get('hub.themeDark', TWINS[l])];
+}
+function setTheme(k) {
+  if (k === 'auto') { const [l, d] = themePair(); store.set('hub.themeLight', l); store.set('hub.themeDark', d); }
+  store.set('hub.theme', k); hubTheme(k); paintFavicon();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (store.get('hub.theme', 'auto') === 'auto') { hubTheme('auto'); paintFavicon(); paintSide(false); }
+});
 // the browser tab icon wears this theme's logo: the #i-hub mark with its --logo-* values filled in, plus the gradients and filters it points at
 // shortcut: browser tabs only; an installed app's home-screen/taskbar icon comes from icon-180.png and the manifest, read once at install
 function paintFavicon() {
@@ -1992,9 +2005,16 @@ function settings() {
     paint();
     return [h('h2', { class: 'section' }, label), group];
   };
-  const served = h('p', { class: 'hint foot num' });
+  const served = h('p', { class: 'hint foot num' }), theme = h('div');
+  const paintTheme = () => { // the sidebar stays up: repaint its account colours
+    const [l, d] = themePair(), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
+    theme.replaceChildren(...choice('Theme', 'hub.theme', 'auto', { auto: ['Match this device', `${THEMES[l]?.[0] ?? l} in light mode, ${THEMES[d]?.[0] ?? d} in dark mode`], ...THEMES }, setTheme, after),
+      ...store.get('hub.theme', 'auto') === 'auto' ? [...choice('In light mode', 'hub.themeLight', l, THEMES, k => side('hub.themeLight', k), after),
+        ...choice('In dark mode', 'hub.themeDark', d, THEMES, k => side('hub.themeDark', k), after)] : []);
+  };
+  paintTheme();
   mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
-    ...choice('Theme', 'hub.theme', 'dark', THEMES, setTheme, () => paintSide(false)), // the sidebar stays up: repaint its account colours
+    theme,
     ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion), served));
   api('info').then(i => { served.textContent = `This app: served by ${i.id}${i.code ? `, code ${i.code.sha}` : ''}`; }).catch(() => {});
 }

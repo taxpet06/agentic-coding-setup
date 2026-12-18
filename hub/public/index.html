@@ -25,15 +25,22 @@ function hubStrip(scrolled) {
   document.querySelector('meta[name="theme-color"]').content = c;
   document.documentElement.style.setProperty('--strip', c);
 }
+// "auto" (Match this device, the default for a new device) is this device's light-mode or dark-mode theme, chosen in Settings
+function hubPick(k) {
+  if (k !== 'auto') return k;
+  const d = matchMedia('(prefers-color-scheme: dark)').matches, def = d ? 'dark' : 'light';
+  try { return localStorage.getItem(d ? 'hub.themeDark' : 'hub.themeLight') ?? def; } catch { return def; }
+}
 function hubTheme(k) {
   const root = document.documentElement;
+  k = hubPick(k);
   const [theme, shade] = TOPS[k] ? k.split('-') : [];
   theme ? root.dataset.theme = theme : delete root.dataset.theme;
   shade ? root.dataset.shade = shade : delete root.dataset.shade;
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = TOPS[k]?.[1] ?? 'black-translucent';
   hubStrip(false);
 }
-try { hubTheme(localStorage.getItem('hub.theme')); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
+try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
 <link rel="stylesheet" href="app.css">
 <script>/* start-up safety net: if app.js fails to load, or hasn't drawn its first screen (window.hubStarted) after 8 s,
    show what went wrong and a way out instead of a blank page. Colours fall back to plain dark ones if app.css didn't load. */
