@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom, forYouFrom } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -836,4 +836,19 @@ test('prefsFrom: only the Preferences bullets from the memory notes, source tags
   assert.equal(prefsFrom('## Decisions\n- Use tabs (2026-01-04 ef567890)\n'), '', 'no Preferences section');
   assert.equal(prefsFrom('## Preferences\n\n## Decisions\n- x\n'), '', 'empty section');
   assert.equal(prefsFrom(undefined), '');
+});
+
+test('night summaries: the For you list comes out of the text as items', () => {
+  const plain = forYouFrom('Did things.\n\nFor you:\n- Push the 3 Recruiting commits [repo: /home/p/recruiting]\n- Do the Snowflake test by Dec 29 [repo: none]');
+  assert.equal(plain.text, 'Did things.');
+  assert.deepEqual(plain.items, [{ action: 'Push the 3 Recruiting commits', repo: '/home/p/recruiting' }, { action: 'Do the Snowflake test by Dec 29', repo: null }]);
+  const bold = forYouFrom('Done.\n**FOR YOU:**\n* Finish the Amazon application\n* Log in to Gmail [Repo: NONE]');
+  assert.deepEqual(bold.items, [{ action: 'Finish the Amazon application', repo: null }, { action: 'Log in to Gmail', repo: null }], 'bold heading, any case, * bullets, missing tag');
+  assert.equal(bold.text, 'Done.');
+  assert.deepEqual(forYouFrom('Nothing for you here: all done.'), { text: 'Nothing for you here: all done.', items: [] });
+  assert.deepEqual(forYouFrom(''), { text: '', items: [] });
+  const many = forYouFrom(`x\nFor you:\n${[1, 2, 3, 4, 5, 6, 7].map(i => `- step ${i}`).join('\n')}`);
+  assert.equal(many.items.length, 5, 'at most 5');
+  assert.equal(many.items[4].action, 'step 5');
+  assert.equal(forYouFrom('a\nFor you:\n- b\n\nP.S. kept').text, 'a\nP.S. kept', 'text after the list stays');
 });

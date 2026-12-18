@@ -580,6 +580,23 @@ function nightScreen(id, params) {
         s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
     return d;
   }
+  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the ticks stay on this device
+  function forYou(r) {
+    const items = r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: s.title, k: `${s.id}:${i}` })));
+    if (!items.length) return [];
+    const tickKey = `hub.forYou.${r.key}`;
+    const ticked = new Set((() => { try { return JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
+    const row = x => h('div', { class: `row top${ticked.has(x.k) ? ' dim' : ''}` },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ticked.has(x.k), 'aria-label': `Done: ${x.action}`, onchange: e => {
+        e.target.checked ? ticked.add(x.k) : ticked.delete(x.k);
+        try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {}
+        e.target.closest('.row').classList.toggle('dim', e.target.checked);
+      } })),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, x.from)),
+      h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'));
+    return [h('h2', { class: 'section' }, 'For you'), h('div', { class: 'group foryou' }, items.map(row))];
+  }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
     const live = r.status === 'running', done = r.steps.filter(s => s.status === 'done').length;
@@ -606,6 +623,7 @@ function nightScreen(id, params) {
     } }) : null;
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
+      ...forYou(r),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },

@@ -999,7 +999,10 @@ function stepPrompt(r, step, dir, repo) {
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy). The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
-Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.]
+Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
+If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
+For you:
+- <one plain-words action> [repo: <absolute repo path or none>]]
 
 ${body}`;
 }
@@ -1106,7 +1109,9 @@ async function finishStep(r, step) {
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
-  step.summary = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text?.slice(0, 8000) ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const fy = lib.forYouFrom(said); // before the cut: the list sits at the very end
+  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items;
   step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
   step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
   if (dir) {
@@ -1216,6 +1221,7 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
+  const forYou = r.steps.flatMap(s => (s.forYou ?? []).map(x => ({ ...x, from: s.title })));
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
 h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
@@ -1227,6 +1233,7 @@ pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
+${forYou.length ? `<section class="step"><h2>For you</h2><ul>${forYou.map(x => `<li>${esc(x.action)} <span class="meta">(${esc(x.from)}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`).join('')}</ul></section>` : ''}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');

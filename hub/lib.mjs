@@ -412,6 +412,20 @@ export function reviewPrompt(r, trees, drop, hubDir) {
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
 }
+// a night step's closing 'For you:' list (things only the owner can do): pulled out of the summary so it isn't shown twice.
+// Lenient: '**For you:**', '## For you', any case, '-' or '*' bullets; a ' [repo: <path>|none]' tag per line; up to 5.
+export function forYouFrom(summary) {
+  const lines = String(summary ?? '').split('\n');
+  const at = lines.findLastIndex(l => /^\s*(#+\s*)?(\*\*|__)?for you:?(\*\*|__)?:?\s*$/i.test(l));
+  if (at < 0) return { text: String(summary ?? ''), items: [] };
+  let end = at + 1;
+  while (end < lines.length && /^\s*([-*]\s|$)/.test(lines[end])) end++; // the list runs until the first line that isn't a bullet
+  const items = lines.slice(at + 1, end).map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean).slice(0, 5).map(l => {
+    const m = l.match(/\s*\[repo:\s*([^\]]*)\]\s*$/i), repo = m?.[1].trim();
+    return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null };
+  }).filter(x => x.action);
+  return { text: [...lines.slice(0, at), ...lines.slice(end)].join('\n').trim(), items };
+}
 // a thread title from its first message: whole words up to n chars, '…' when cut; a hard cut when the last space is too early (one long word or URL)
 export function titleOf(text, n = 80) {
   const s = String(text ?? '').replace(/\s+/g, ' ').trim();
