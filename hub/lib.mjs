@@ -398,6 +398,13 @@ export function reviewPrompt(r, trees, drop, hubDir) {
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
 }
+// a thread title from its first message: whole words up to n chars, '…' when cut; a hard cut when the last space is too early (one long word or URL)
+export function titleOf(text, n = 80) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= n) return s;
+  const head = s.slice(0, n), sp = head.lastIndexOf(' ');
+  return (sp > n / 2 ? head.slice(0, sp) : head.slice(0, n - 1)).trimEnd() + '…';
+}
 // what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
 export function builtTitles(tasks, max = 60, chars = 4000) {
   const out = [], have = new Set();

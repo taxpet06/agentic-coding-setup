@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -805,4 +805,16 @@ test('a night preview serves only files inside that night’s hub worktree’s h
   assert.deepEqual(at('2026-12-18', '', null), { gone: true }, 'unknown night');
   assert.deepEqual(at('2026-12-17', '', { trees: { '/other/repo': '/n/work/other' } }), { gone: true }, 'no hub worktree that night');
   assert.deepEqual(at('2026-12-17', '', run, () => false), { gone: true }, 'worktree removed after the merge');
+});
+
+test('thread titles cut at a word boundary with an ellipsis, and only when too long', () => {
+  assert.equal(titleOf('  Fix the   login bug '), 'Fix the login bug', 'short text unchanged, spaces collapsed');
+  assert.equal(titleOf('x'.repeat(80)), 'x'.repeat(80), 'exactly 80 is not cut');
+  const long = titleOf('Night · Check my personal email (gmail and outlook) for anything I should review today and draft replies');
+  assert.equal(long, 'Night · Check my personal email (gmail and outlook) for anything I should…');
+  assert.ok(long.length <= 80);
+  const word = titleOf('y'.repeat(120));
+  assert.equal(word, 'y'.repeat(79) + '…', 'one 120-char word still gets cut');
+  assert.equal(titleOf('see ' + 'z'.repeat(120)), 'see ' + 'z'.repeat(75) + '…', 'a space too early does not leave a stub title');
+  assert.equal(titleOf(undefined), '');
 });

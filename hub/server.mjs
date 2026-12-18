@@ -1072,7 +1072,7 @@ async function startStep(r, step, p) {
   Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base: step.base ?? await gitHead(dir) });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
-  const t = newThread(`Night · ${step.title}`.slice(0, 80), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
+  const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
   step.threadId = t.id; saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
@@ -1559,7 +1559,7 @@ async function local(req, res, parts) {
       project = projects().find(x => x.name === p.project);
       if (!project) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
     }
-    const t = newThread((text ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
+    const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
       project ? { name: project.name, path: project.path } : null);
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
@@ -1608,7 +1608,7 @@ async function local(req, res, parts) {
     const removed = t.turns.splice(i); // kept on disk, not shown
     fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
-    if (i === 0 && !t.renamed) t.title = text.replace(/\s+/g, ' ').slice(0, 80);
+    if (i === 0 && !t.renamed) t.title = lib.titleOf(text);
     enqueue(t, { ...p, text }, { front: true, images: orig.images ?? [], files: orig.files ?? [] });
     return json(res, 202, summary(t));
   }
