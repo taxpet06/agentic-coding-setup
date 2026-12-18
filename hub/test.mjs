@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, prefsFrom } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -825,4 +825,15 @@ test('thread titles cut at a word boundary with an ellipsis, and only when too l
   assert.equal(word, 'y'.repeat(79) + '…', 'one 120-char word still gets cut');
   assert.equal(titleOf('see ' + 'z'.repeat(120)), 'see ' + 'z'.repeat(75) + '…', 'a space too early does not leave a stub title');
   assert.equal(titleOf(undefined), '');
+});
+
+test('prefsFrom: only the Preferences bullets from the memory notes, source tags dropped, cut at whole lines', () => {
+  const notes = '# Memory\n\n## Preferences\n- Likes short answers (2026-01-02 abcd1234)\n- Tea over coffee (2026-01-03 Made up source)\n\n## Decisions\n- Use tabs (2026-01-04 ef567890)\n';
+  assert.equal(prefsFrom(notes), '- Likes short answers\n- Tea over coffee', 'Preferences only, tags stripped');
+  assert.ok(!prefsFrom(notes).includes('tabs'), 'stops at the next heading');
+  assert.equal(prefsFrom(notes, 30), '- Likes short answers', 'the second line would pass 30 characters, so it is left out whole');
+  assert.equal(prefsFrom(notes, 5), '');
+  assert.equal(prefsFrom('## Decisions\n- Use tabs (2026-01-04 ef567890)\n'), '', 'no Preferences section');
+  assert.equal(prefsFrom('## Preferences\n\n## Decisions\n- x\n'), '', 'empty section');
+  assert.equal(prefsFrom(undefined), '');
 });

@@ -81,7 +81,19 @@ const hubNoteReady = wslNote().then(n => { if (n) HUB_NOTE += `\n\n${n}`; });
 // the owner's preferences and decisions, kept by the night shift's memory step (private: never in a repo)
 const MEMORY = path.join(STATE, 'memory'), MEMORY_GRAPH = path.join(MEMORY, 'everything.json');
 fs.mkdirSync(MEMORY, { recursive: true }); // Codex refuses a writable root that doesn't exist
-const memoryNote = () => fs.existsSync(MEMORY_GRAPH) ? `\n\nWhat the owner prefers and has decided, from past conversations, is in ${path.join(MEMORY, 'notes.md')}. One graph of it and every project is ${MEMORY_GRAPH}: \`graphify query "<question>" --graph ${MEMORY_GRAPH}\`. Check it before asking the owner something they may have answered before.` : '';
+// the Preferences themselves go with every turn (agents rarely open the file): re-read at most once a minute, and only if it changed
+const MEMORY_NOTES = path.join(MEMORY, 'notes.md');
+let prefs = { at: 0, mtime: 0, text: '' };
+function memoryPrefs() {
+  if (Date.now() - prefs.at < 60_000) return prefs.text;
+  prefs.at = Date.now();
+  try {
+    const mtime = fs.statSync(MEMORY_NOTES).mtimeMs;
+    if (mtime !== prefs.mtime) prefs = { at: prefs.at, mtime, text: lib.prefsFrom(fs.readFileSync(MEMORY_NOTES, 'utf8')) };
+  } catch { prefs.text = ''; prefs.mtime = 0; } // no notes.md yet, or unreadable: no preferences
+  return prefs.text;
+}
+const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nWhat the owner prefers and has decided, from past conversations, is in ${path.join(MEMORY, 'notes.md')}. One graph of it and every project is ${MEMORY_GRAPH}: \`graphify query "<question>" --graph ${MEMORY_GRAPH}\`. Check it before asking the owner something they may have answered before.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });

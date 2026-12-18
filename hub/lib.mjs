@@ -23,6 +23,18 @@ export function withNotes(text, notes, family) {
   const line = `Standing instructions from the user for this conversation: ${n}`;
   return family === 'codex' ? `[${line}]\n${text}` : `${text}\n\n${line}`;
 }
+// the bullets under "## Preferences" in the memory step's notes.md, source tags "(YYYY-MM-DD threadid)" dropped,
+// cut at whole lines to at most `max` characters; '' when there are none
+export function prefsFrom(text, max = 1500) {
+  const sec = String(text ?? '').split(/^## Preferences[ \t]*$/m)[1]?.split(/^## /m)[0] ?? '';
+  let out = '';
+  for (const l of sec.split('\n').filter(l => l.startsWith('- '))) {
+    const line = l.replace(/\s*\(\d{4}-\d\d-\d\d [^()]*\)\s*$/, '').trimEnd();
+    if ((out ? out.length + 1 : 0) + line.length > max) break;
+    out += (out ? '\n' : '') + line;
+  }
+  return out;
+}
 // one comma-joined value: --disallowedTools takes several, so a bare list would swallow the next flag's value
 export const nightDeny = (t, deny) => t.night ? ['--disallowedTools', deny.join(',')] : [];
 export const codexSandbox =mode => mode === 'plan' ? 'read-only' : mode === 'bypassPermissions' ? 'danger-full-access' : 'workspace-write';
