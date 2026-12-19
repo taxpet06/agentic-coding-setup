@@ -47,7 +47,7 @@ else
 fi
 have npm && { have codex || npm i -g @openai/codex; npm i -g defuddle vercel; }
 [ -z "$WIN" ] && for b in codex defuddle vercel; do [ -x "$(npm prefix -g 2>/dev/null)/bin/$b" ] && ln -sfn "$(npm prefix -g)/bin/$b" ~/.local/bin/$b; done   # (Windows: npm's global dir is already on PATH)
-have uv && uv tool install 'graphifyy[pdf]' >/dev/null 2>&1 || true   # [pdf] = pypdf, needed to extract PDF text
+have uv && uv tool install --upgrade 'graphifyy[pdf]' >/dev/null 2>&1 || true   # [pdf] = pypdf, needed to extract PDF text; --upgrade: plain install skips an older copy
 
 step "claude shared config -> ~/.claude (existing files backed up once)"
 mkdir -p ~/.claude/skills ~/.local/bin ~/.agents/skills
@@ -64,6 +64,8 @@ copy_tree() {   # cp -a $1/. $2/, but on Windows skip the link placeholders (the
 }
 copy_tree "$R/claude/skills" ~/.claude/skills
 copy_tree "$R/agents-skills" ~/.agents/skills
+# the repo's graphify skill copy can lag the tool just upgraded above; refresh it to match (./capture.sh then saves the new copy)
+have graphify && [ "$(graphify --version 2>/dev/null | awk '{print $2}')" != "$(cat ~/.claude/skills/graphify/.graphify_version 2>/dev/null)" ] && { graphify install >/dev/null 2>&1 || echo "WARN graphify install failed: run it by hand"; }
 rm -f ~/.local/bin/claude-profile   # the old bash wrapper
 for p in personal school; do rm -f ~/.local/bin/claude-$p; launcher claude-$p hub/claude-profile.mjs $p; done
 
@@ -79,6 +81,17 @@ skill_pack() {   # $1 = github owner/repo, $2 = dir under ~/.agents
 }
 skill_pack artemnovitckii/claude-animation-skills claude-animation-skills   # /graph, /map-route, /stick-figure ...
 skill_pack Jeffallan/claude-skills fullstack-dev-skills                      # 67 language/framework experts
+pinned_skill() {   # $1 = github owner/repo, $2 = dir under ~/.agents, $3 = full commit sha, $4 = skill folder in that repo, $5 = skill name
+  local A=~/.agents/$2 n=$5
+  [ -d $A/.git ] || git init -q $A
+  git -C $A cat-file -e "$3^{commit}" 2>/dev/null || git -C $A fetch -q --depth 1 https://github.com/$1.git "$3"
+  git -C $A -c advice.detachedHead=false checkout -q --force "$3" || { echo "WARN $n: couldn't check out $1 at $3"; return 0; }
+  for t in ~/.agents/skills/$n ~/.claude/skills/$n; do [ -L "$t" ] || rm -rf "$t"; done   # a copied folder from before it was cloned
+  if [ -n "$WIN" ]; then for t in ~/.agents/skills/$n ~/.claude/skills/$n; do rm -rf "$t"; cp -r "$A/$4" "$t"; done
+  else ln -sfn "$A/$4" ~/.agents/skills/$n; ln -sfn ../../.agents/skills/$n ~/.claude/skills/$n; fi
+}
+TASTE_SKILL=8c8be5a24a8a75e803079bdc9424bafc6dd89e0b   # taste-skill 2.6.0+ (Dec 17); pinned so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
+pinned_skill Leonxlnx/taste-skill taste-skill "$TASTE_SKILL" skills/taste-skill design-taste-frontend   # /design-taste-frontend, ~120 MB with its sample photos
 # Windows: claude/skills/<n> are links to ../../.agents/skills/<n>; copy that folder in their place
 [ -n "$WIN" ] && for l in $LINKS; do case $l in claude/skills/*) n=${l##*/}
   [ -d ~/.agents/skills/$n ] && { rm -rf ~/.claude/skills/$n; cp -r ~/.agents/skills/$n ~/.claude/skills/$n; } ;; esac; done
@@ -115,7 +128,10 @@ step "project hub (see HUB.md): index repos, let hub sessions work anywhere unde
 rm -f ~/.local/bin/hub; launcher hub hub/cli.mjs
 have npm && (cd "$R/hub" && npm ci --omit=dev --no-fund --no-audit 2>&1 | tail -1)   # Hub app agent deps (web-push)
 # restart a running agent on the pulled code
-{ systemctl --user is-active -q hub-agent 2>/dev/null || [ -f ~/.claude/hub/agent.pid ]; } && ~/.local/bin/hub app >/dev/null
+# (not when the hub runs this itself, HUB_BOOTSTRAP=1: that would kill this script; the hub restarts onto new code on its own)
+[ -z "${HUB_BOOTSTRAP:-}" ] && { systemctl --user is-active -q hub-agent 2>/dev/null || [ -f ~/.claude/hub/agent.pid ]; } && ~/.local/bin/hub app >/dev/null
+# run by hand: the hub takes this setup as applied (it re-reads a missing setup.json as "applied now"), clearing a failed or Windows line
+[ -z "${HUB_BOOTSTRAP:-}" ] && rm -f ~/.claude/hub/setup.json
 [ -z "$WIN" ] && ! have tmux && echo "  optional: tmux makes 'hub serve' attachable (sudo apt install tmux)"
 # gitignored, machine-specific: phone sessions started in this repo may touch any repo in \$HOME
 H=$HOME; [ -n "$WIN" ] && H=$(cygpath -m "$HOME")

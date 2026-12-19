@@ -368,6 +368,9 @@ function emit(id, ev) {
 }
 function addItem(t, turn, item) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
+// a new name reaches every open screen at once (header and lists), without redrawing the conversation;
+// not saveThread: a rename isn't activity, so it doesn't count as an update
+function writeTitle(t) { writeJSON(path.join(THREADS, `${t.id}.json`), t); emit(t.id, { type: 'title', title: t.title }); publishStatus(); }
 function setTurn(t, turn) { saveThread(t); emit(t.id, { type: 'turn', turn: { ...turn, items: undefined }, thread: summary(t) }); }
 
 // ---------- projects ----------
@@ -397,6 +400,23 @@ function syncStates() {
   syncCache = { at: Date.now(), data };
   return data;
 }
+// are each GitHub project's Actions runs on its default branch failing? `gh run list`, one repo at a time in the background,
+// cached 15 minutes; the projects list serves whatever is cached and never waits on gh. No gh, or not logged in: skipped quietly
+const ciCache = new Map(); // path → { at, ci: lib.ciSummary(...) }
+let ghOk = null; // { at, ok }: `gh auth status`, checked again every hour
+async function refreshCi() {
+  if (!ghOk || Date.now() - ghOk.at > 3_600_000) ghOk = { at: Date.now(), ok: await run('gh', ['auth', 'status'], { timeout: 10_000 }).then(() => true, () => false) };
+  if (!ghOk.ok) return;
+  for (const p of projects().filter(x => /github\.com[:/]/i.test(x.origin ?? ''))) {
+    if (Date.now() - (ciCache.get(p.path)?.at ?? 0) < 15 * 60_000) continue;
+    const opts = { cwd: p.path, timeout: 15_000 };
+    const branch = (await run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], opts).then(r => r.stdout.trim().replace(/^origin\//, ''), () => ''))
+      || await run('gh', ['repo', 'view', '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'], opts).then(r => r.stdout.trim(), () => '');
+    const runs = branch && await run('gh', ['run', 'list', '--branch', branch, '--limit', '10', '--json', 'conclusion,status,workflowName,createdAt,url'], opts).then(r => JSON.parse(r.stdout), () => null);
+    ciCache.set(p.path, { at: Date.now(), ci: runs ? lib.ciSummary(runs) : ciCache.get(p.path)?.ci ?? null }); // a failed call keeps the last answer
+  }
+}
+const projectsWithCi = () => projects().map(p => ciCache.get(p.path)?.ci ? { ...p, ci: ciCache.get(p.path).ci } : p);
 // "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
@@ -423,6 +443,8 @@ const newThread = (title, project, extra = {}) => {
 
 // ---------- running a turn ----------
 const running = new Map(); // threadId -> { child, stopped }
+let applying = false; // when ./bootstrap.sh started (same setup, end of file): no turn starts meanwhile
+const SETUPF = path.join(STATE, 'setup.json'), BOOTLOG = path.join(STATE, 'bootstrap.log'); // up here: /api/info answers before the end of the file has run
 let pushing = 0; // hub push runs after a turn; a self-restart waits for it (systemd would kill it mid-rebase)
 
 function claudeResume(t, profile, cwd) {
@@ -680,12 +702,22 @@ function saveAttachments(t, list) {
 }
 function queueChanged(t) { saveThread(t, true); emit(t.id, { type: 'queue', queue: t.queue }); }
 function drain(t) {
-  if (running.has(t.id) || !t.queue?.length) return queueChanged(t);
+  if (running.has(t.id) || !t.queue?.length || applying) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file); drained after
   const q = t.queue.shift();
   Object.assign(t, q.settings);
   queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
   startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach);
+}
+
+// the practice folder: plain copy of the template (CLAUDE.md doubles as Codex's AGENTS.md), then `hub project` like the Projects tab
+// (git, a private GitHub repo when gh is logged in, the index, a graph)
+const PRACTICE = path.join(HOME, 'leetcode');
+async function makePractice(t, turn) {
+  fs.cpSync(path.join(import.meta.dirname, 'templates', 'leetcode'), PRACTICE, { recursive: true });
+  fs.copyFileSync(path.join(PRACTICE, 'CLAUDE.md'), path.join(PRACTICE, 'AGENTS.md'));
+  const r = JSON.parse((await run(process.execPath, [HUB_CLI, 'project', PRACTICE, '--json'], { timeout: 300_000 })).stdout.trim().split('\n').at(-1));
+  addItem(t, turn, { kind: 'note', text: `Made your practice folder ~/leetcode: ${r.steps.join('; ')}` });
 }
 
 function startTurn(t, text, force, images = [], files = [], attach) {
@@ -694,9 +726,11 @@ function startTurn(t, text, force, images = [], files = [], attach) {
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
   t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
+  let practice = false; // LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
   if (t.auto && !t.project) {
-    const m = lib.matchProject(text, projects());
+    const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects());
     if (m) t.project = { name: m.name, path: m.path };
+    practice = m?.path === PRACTICE && !fs.existsSync(PRACTICE);
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now, lastOutputAt: now,
     model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null };
@@ -708,7 +742,7 @@ function startTurn(t, text, force, images = [], files = [], attach) {
   const job = { child: null, stopped: false };
   running.set(t.id, job);
   (async () => {
-    try { await runTurn(t, turn, force); }
+    try { if (practice) await makePractice(t, turn); await runTurn(t, turn, force); }
     catch (e) { turn.status = 'failed'; addItem(t, turn, { kind: 'note', tone: 'error', text: `Hub error: ${e.message}` }); log('turn crashed', e); }
     finally {
       running.delete(t.id);
@@ -734,8 +768,34 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       // quiet until it matters: with more queued, only a failure is worth a buzz
       if (!t.night && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
       try { drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
+      autoName(t, turn); // after the push and the buzz, never in their way
     }
   })();
+}
+
+// after a thread's first turn: a 2-5 word name from a cheap tool-less Haiku call on the account that just answered
+// (a little of its 5-hour window); never awaited, and any failure or a 20 s wait keeps the old title
+function autoName(t, turn) {
+  if (!lib.wantsAutoName(t, turn) || lib.familyOf(turn.provider) !== 'claude') return; // shortcut: Codex threads keep their first-message title; add a codex exec call if that matters
+  const c = command('claude');
+  if (!c || c.shell) return; // a cmd.exe fallback would drop the empty "" values below
+  const reply = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
+  const prompt = `Name this conversation in 2 to 5 plain words, sentence case, no quotes or full stop. First message: ${t.turns[0].text.slice(0, 600)}. First reply: ${reply.slice(0, 600)}.`;
+  const before = t.title;
+  // no user settings (their SessionStart hook would pull every repo), no MCP, no tools, no saved session, in a folder with no CLAUDE.md
+  const child = spawn(c.cmd, [...c.pre, '-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'],
+    { cwd: os.tmpdir(), env: { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(turn.provider), HUB_ROUTING: 'manual' }, ...childOpts, stdio: ['pipe', 'pipe', 'ignore'] });
+  let out = '';
+  const timer = setTimeout(() => killTree(child), 20_000);
+  child.stdin.on('error', () => {}); child.stdin.end(prompt);
+  child.stdout.on('data', d => { out += d; });
+  child.on('error', () => clearTimeout(timer));
+  child.on('close', code => {
+    clearTimeout(timer);
+    const title = code === 0 && lib.cleanTitle(out);
+    if (!title || threads.get(t.id) !== t || t.renamed || t.title !== before) return; // renamed, edited or archived meanwhile
+    t.title = title; writeTitle(t);
+  });
 }
 
 // ---------- git: what a turn changed, and whether it got pushed ----------
@@ -897,7 +957,7 @@ async function info() {
     running: running.size, threads: threads.size,
     runningThreads: [...running.keys()].map(id => threads.get(id)).filter(Boolean).map(summary), // for the machine card
     projects: projects().length, remoteControl: await remoteControl(),
-    pushSubs: push.subs.length, night: nightBrief(), transcribe: !!whisper(), now: Date.now() };
+    pushSubs: push.subs.length, night: nightBrief(), setup: setupBrief(), transcribe: !!whisper(), now: Date.now() };
 }
 // a peer that is online but runs no hub only answers by timing out (0.6 s for a phone, see probeTimeout): so requests get the last list
 // at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
@@ -941,7 +1001,7 @@ async function fanOut(what, mine) {
 const NIGHT = path.join(STATE, 'night');
 const NIGHTF = path.join(STATE, 'night.json');
 // tasks: one-off (done once, then gone from the list); recurring: run every night until removed or switched off
-const night = { tasks: [], recurring: [], ...readJSON(NIGHTF, {}) };
+const night = { tasks: [], recurring: [], refused: [], ...readJSON(NIGHTF, {}) }; // refused: what the owner turned down (lib.refusedAdd)
 night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off
 const nightZone = () => night.settings.tz || lib.localZone();
 const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
@@ -952,7 +1012,8 @@ const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
 // 'Coming up': For-you items with a due date, kept across nights until done (lib.upcomingAdd). Only this hub holds them;
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
-const upcoming = () => lib.upcomingLive(readJSON(UPCOMINGF, []), Date.now(), nightZone());
+// upcomingAdd(list, []) folds same-task pairs saved before similar wording merged
+const upcoming = () => lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), Date.now(), nightZone());
 // the new-thread form's shortcuts: { <project path>: [{ text }] }, private to this machine (lib.editShortcuts).
 // A file that doesn't parse is an error, not {}, so a save can't wipe everyone's shortcuts.
 const SHORTCUTSF = path.join(STATE, 'shortcuts.json');
@@ -979,6 +1040,7 @@ const STEPS = {
   upkeep: { title: 'Update dependencies and skills', desc: 'Newer packages and skills, on the night branch; nothing installed on the machine', prompt: () => `Keep the setup current.
 1. hub/: run \`npm outdated\`. Update dependencies to the newest versions that don't break anything (with npm, so package-lock.json follows), then \`npm ci\` and \`npm test\` in hub/. Undo any update that breaks a test.
 2. Skills and plugins: this repo holds the setup (claude/skills, agents-skills, codex/skills; README.md and mcp.md list the plugins and MCP servers). For each one with a known upstream (a git repo, a marketplace, npx skills, the pinned airtable-mcp-server and @opengsd/gsd-core versions in bootstrap.sh), check for a newer version and update the copy in this repo where the source is clear. Install nothing new, and don't change ~/.claude, ~/.agents or ~/.codex directly: the owner applies these with ./bootstrap.sh after merging.
+   Pinned skill packs (TASTE_SKILL in bootstrap.sh) are bumped by changing their commit in bootstrap.sh after reading their changelog, never by copying their files into this repo.
 3. Note newer versions of the claude, codex, graphify and agent-browser CLIs without upgrading them.
 Write .night/upkeep.md: every update (name, old → new, changelog link), and what you left alone and why.` },
   bugs: { title: 'Hunt bugs and slow spots', desc: 'Every screen at phone and desktop size, compared with the night before; fixes what it’s sure of', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
@@ -992,7 +1054,7 @@ Attach the screenshots that show a bug or a fix (before and after). Put what you
 Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
 Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
   audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, and where you left off', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
-1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed.
+1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed. Also list the projects whose recent GitHub Actions runs on the default branch keep failing (\`gh run list --branch <default branch> --limit 10\` in each GitHub repo), with the workflow name and since when.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 Skip test suites inside copied third-party skills (agents-skills/, codex/skills/, and any folder named in bootstrap.sh's skill sources); only run the project's own suites (for this repo: hub's \`npm test\`).
@@ -1004,7 +1066,7 @@ Write .night/audit.md and attach it.` },
 3. Build its graph with graphify (use the graphify skill) on ${MEMORY}, so it lands in ${path.join(MEMORY, 'graphify-out', 'graph.json')}.
 ${(({ keep, skip }) => `4. Merge it with these project graphs, and only these: \`graphify merge-graphs ${path.join(MEMORY, 'graphify-out', 'graph.json')}${keep.map(g => ` ${JSON.stringify(g)}`).join('')} --out ${MEMORY_GRAPH}\`. Check that one query works on it.${skip.length ? `\nLeft out of the merge (don't add them back): ${skip.map(x => `${x.name} (${x.why})`).join('; ')}. Say so in one line each in .night/memory.md.` : ''}`)(lib.memoryGraphs(projects(), HOME, g => { try { return fs.statSync(g).size; } catch {} }))}
 Write .night/memory.md: what you added, changed and dropped in notes.md (no secrets), and how many projects went into the merged graph.` },
-  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}
+  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
 function stepPrompt(r, step, dir, repo) {
@@ -1196,7 +1258,7 @@ async function nightTick(now = Date.now()) {
 // Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
 function remindUpcoming(now = Date.now()) {
   if (!MAIN_HUB || !push.subs.length || !fs.existsSync(UPCOMINGF)) return;
-  const list = lib.upcomingLive(readJSON(UPCOMINGF, []), now, nightZone()), due = lib.upcomingReminders(list, now, nightZone());
+  const list = lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), now, nightZone()), due = lib.upcomingReminders(list, now, nightZone());
   if (!due.length) return;
   for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
   writeJSON(UPCOMINGF, list);
@@ -1417,7 +1479,10 @@ async function nightApi(req, res, [b, c]) {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
-    night.tasks = night.tasks.filter(t => t !== task); saveNight();
+    night.tasks = night.tasks.filter(t => t !== task);
+    // an agent's idea deleted by hand is turned down (the owner's own tasks are just a change of mind, e.g. Do it tonight's undo)
+    if (task.source === 'agent') night.refused = lib.refusedAdd(night.refused, [{ title: task.title, night: task.from ?? null, date: lib.dayKey(Date.now(), nightZone()) }]);
+    saveNight();
     if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === c && s.status === 'queued')); saveRun(tonight); }
     return json(res, 200, { ok: true });
   }
@@ -1448,6 +1513,9 @@ async function nightApi(req, res, [b, c]) {
     const mains = await Promise.all(trees.map(([, d]) => git(d, ['rev-parse', '--path-format=absolute', '--git-common-dir']).then(s => path.dirname(s.trim()), () => null)));
     t.alsoPush = [...new Set(mains)].filter(p => p && p !== HUB_DIR);
     try { enqueue(t, { text }); } catch (e) { threads.delete(t.id); throw e; }
+    // Up next tasks switched off at Review and merge, so the ideas step stops proposing them (built-in and recurring steps aren't proposals)
+    const out = lib.droppedSteps(r, q.drop).filter(s => s.taskId);
+    if (out.length) { night.refused = lib.refusedAdd(night.refused, out.map(s => ({ title: s.title, night: key, date: lib.dayKey(Date.now(), nightZone()) }))); saveNight(); }
     return json(res, 201, summary(t));
   }
   throw new HttpError(404, 'Not found');
@@ -1543,7 +1611,7 @@ async function local(req, res, parts) {
   if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
-  if (a === 'projects' && m === 'GET') return json(res, 200, projects());
+  if (a === 'projects' && m === 'GET') return json(res, 200, projectsWithCi());
   if (a === 'sync' && !b && m === 'GET') return json(res, 200, await syncStates());
   if (a === 'sync' && b === 'push' && m === 'POST') { const where = str((await body(req)).path, 4096); if (!where) throw new HttpError(400, 'Which project?'); return json(res, 200, await pushNow(where)); }
   if (a === 'doctor' && !b && m === 'GET') { // read-only: `hub doctor` only looks
@@ -1738,7 +1806,7 @@ async function local(req, res, parts) {
       if (!project) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
     }
     const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
-      project ? { name: project.name, path: project.path } : null);
+      project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text) }); // autoTitle: autoName may replace it
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
   }
@@ -1749,7 +1817,7 @@ async function local(req, res, parts) {
     const title = str((await body(req)).title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
     if (!title) throw new HttpError(400, 'A thread needs a name.');
     t.title = title; t.renamed = true;
-    writeJSON(path.join(THREADS, `${t.id}.json`), t); publishStatus(); // not saveThread: a rename isn't activity, so it doesn't count as an update emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
+    writeTitle(t);
     return json(res, 200, summary(t));
   }
   if (t && !c && m === 'DELETE') {
@@ -1786,7 +1854,7 @@ async function local(req, res, parts) {
     const removed = t.turns.splice(i); // kept on disk, not shown
     fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
-    if (i === 0 && !t.renamed) t.title = lib.titleOf(text);
+    if (i === 0 && !t.renamed) { t.title = lib.titleOf(text); t.autoTitle = true; }
     enqueue(t, { ...p, text }, { front: true, images: orig.images ?? [], files: orig.files ?? [] });
     return json(res, 202, summary(t));
   }
@@ -1881,7 +1949,7 @@ const server = http.createServer(async (req, res) => {
     if (!pathname.startsWith('/api/')) return await serveStatic(req, res, pathname);
     const parts = pathname.slice(5).split('/').filter(Boolean);
     if (parts[0] === 'devices' && req.method === 'GET') return json(res, 200, await devices(new URL(req.url, 'http://x').searchParams.has('fresh')));
-    if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projects)));
+    if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projectsWithCi)));
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
       return tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
@@ -1938,6 +2006,8 @@ const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(cl
 let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
+let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
+setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
 setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
@@ -1989,7 +2059,7 @@ const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mti
 let installing = false, failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (installing || now === bornStamp || !steady || running.size || pushing) return;
+  if (installing || applying || now === bornStamp || !steady || running.size || pushing) return; // applying: a restart would cut ./bootstrap.sh off
   const lock = lockStamp();
   if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
     if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
@@ -2013,3 +2083,41 @@ setInterval(async () => {
   if (!SYSTEMD) background([path.join(import.meta.dirname, 'server.mjs')], null, { cwd: process.cwd(), env: process.env });
   setTimeout(() => process.exit(SYSTEMD ? 75 : 0), 300);
 }, 10_000).unref();
+
+// ---------- same setup ----------
+// When the setup files at HEAD change (a merge pulled onto this machine), run ./bootstrap.sh once by itself, while no turn,
+// push, npm ci or night shift is running (lib.setupDue). setup.json holds the fingerprint last tried and how it went
+// (a failed one isn't retried until the setup changes again); bootstrap.log the whole output. Messages wait in their queue meanwhile.
+const BOOTSTRAP = process.env.HUB_BOOTSTRAP_SCRIPT || './bootstrap.sh'; // tests point it at a fake script
+const setupFingerprint = async () => (await git(HUB_DIR, ['ls-tree', 'HEAD', '--', 'bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md']))
+  .split('\n').filter(Boolean).map(l => l.split(/\s+/)[2]).join(' ') || null; // ls-tree skips paths that don't exist
+// the Machines line: { state: ok | running | failed | manual, at, tail (failed only) }
+function setupBrief() {
+  if (applying) return { state: 'running', at: applying };
+  const s = readJSON(SETUPF, null);
+  return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, ...(s.ok ? {} : { tail: s.tail }) };
+}
+async function setupTick() {
+  if (applying) return;
+  let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
+  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing), night: tonight?.status === 'running', win: WIN });
+  if (!due) return;
+  if (due !== 'run') { writeJSON(SETUPF, { applied: current, at: Date.now(), ok: due === 'record', ...(due === 'manual' ? { manual: true } : {}) }); return publishStatus(); }
+  applying = Date.now(); publishStatus();
+  log('setup files changed; running ./bootstrap.sh (log: bootstrap.log)');
+  const fd = fs.openSync(BOOTLOG, 'w');
+  // stdin closed: bootstrap's sudo step skips itself; HUB_BOOTSTRAP=1: it doesn't restart this hub under itself
+  const ok = await new Promise(done => {
+    const child = spawn('bash', [BOOTSTRAP], { cwd: HUB_DIR, env: { ...process.env, HUB_BOOTSTRAP: '1' }, stdio: ['ignore', fd, fd], ...childOpts });
+    const timer = setTimeout(() => { fs.writeSync(fd, '\n[hub] stopped after 15 minutes\n'); killTree(child); }, 15 * 60_000);
+    child.on('error', e => { fs.writeSync(fd, `\n[hub] ${e.message}\n`); clearTimeout(timer); done(false); });
+    child.on('exit', code => { clearTimeout(timer); done(code === 0); });
+  });
+  fs.closeSync(fd);
+  const tail = fs.readFileSync(BOOTLOG, 'utf8').trimEnd().split('\n').slice(-30).join('\n');
+  writeJSON(SETUPF, { applied: current, at: Date.now(), ok, tail });
+  log(`./bootstrap.sh ${ok ? 'done' : 'failed; see bootstrap.log'}`);
+  applying = false; publishStatus();
+  for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } // messages sent meanwhile
+}
+setTimeout(setupTick, 30_000).unref(); setInterval(setupTick, 60_000).unref();

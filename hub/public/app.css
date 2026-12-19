@@ -139,6 +139,7 @@ a.row:active, button.row:active { background: var(--press); }
 .row .body { flex: 1; min-width: 0; }
 .row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .meta { color: var(--text-2); font-size: 14px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .meta .proj { display: inline-block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; } /* a long project name gives way, not the account and age after it */
 .row .chev { color: var(--text-3); }
 .row.top { align-items: flex-start; }
 .row.top > .dot { margin-top: 8px; }
@@ -261,6 +262,9 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 .prose strong { font-weight: 650; }
 .prose del { color: var(--text-3); }
 .prose a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+/* a file path in a reply: keeps its code look, underlined in the theme's accent; padding widens the tap area without moving the line */
+.prose a.pathlink { color: inherit; text-decoration: underline 1.5px var(--accent); text-underline-offset: 3px; padding: 5px 1px; border-radius: 6px; overflow-wrap: anywhere; -webkit-tap-highlight-color: transparent; }
+.prose a.pathlink:is(:hover, :active) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .prose blockquote { margin: 0 0 10px; padding: 2px 0 2px 14px; color: var(--text-2); box-shadow: inset 2px 0 0 var(--seam-strong); }
 .prose hr { border: 0; height: 1px; background: var(--seam-strong); margin: 18px 0; }
 .prose img { max-width: 100%; height: auto; border-radius: 10px; }
@@ -556,6 +560,7 @@ body.wide .msg-user:not(.code) { max-width: 72%; }
 body.wide .screen.thread .bar a.navbtn[aria-label^="Back"] { visibility: hidden; }
 body.wide .screen.thread { max-width: none; }
 body.wide .screen.thread .turns { max-width: 760px; margin: 0 auto; }
+.turns > .earlier { display: flex; margin: 4px auto 16px; } /* "Show earlier messages" above a long thread's last turns */
 /* with a mouse, message actions wait for hover instead of sitting under every message */
 @media (hover: hover) and (pointer: fine) {
   .turn > .acts, .msg-user-wrap .acts { display: flex; opacity: 0; transition: opacity 160ms var(--ease); }
@@ -617,6 +622,7 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 .code-view code { display: block; min-width: max-content; }
 .code-view span { display: block; padding: 0 16px 0 calc(var(--gw) + 26px); position: relative; white-space: pre; }
 .code-view span::before { counter-increment: ln; content: counter(ln); position: absolute; left: 12px; width: var(--gw); text-align: right; color: var(--text-3); user-select: none; }
+.code-view span.hit { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); } /* the line a path:line link pointed at */
 .viewer.wrap .code-view code { min-width: 0; }
 .viewer.wrap .code-view span { white-space: pre-wrap; overflow-wrap: anywhere; }
 body.wide .code-view { margin: 0; border-radius: 12px; }
@@ -717,6 +723,20 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .cmds .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 10px 10px 6px; position: sticky; top: 0; background: var(--panel); }
 /* the one-tap follow-ups above the message box: one line that scrolls sideways on a narrow phone */
 .next-steps { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.composer .note.doubt { margin: 0; padding: 0 4px; font-size: 13px; }
+.pickbar { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.pickbar > .num { flex: none; padding: 0 6px 0 4px; color: var(--text-2); font-size: 13.5px; }
+/* picking rows of a reply: whole rows are the tap targets; a picked one gets a quiet wash and a thin bar in the theme's accent */
+.turn.picking > .acts { opacity: 1; }
+.act[aria-pressed="true"] { background: var(--press); color: var(--text); }
+.turn.picking .pickable { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 160ms var(--ease); }
+.turn.picking li.pickable { margin: 2px 0 2px -8px; padding: 6px 8px; border-radius: 8px; }
+.turn.picking .pickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.turn.picking .pickable[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.turn.picking li.pickable[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.turn.picking tr.pickable[aria-selected="true"] > td:first-child { box-shadow: inset 3px 0 0 var(--accent), inset 0 1px 0 var(--seam); }
+@media (hover: hover) and (pointer: fine) { .turn.picking .pickable:not([aria-selected="true"]):hover { background: var(--press); } }
+@media (pointer: coarse) { .turn.picking li.pickable { min-height: 44px; padding-block: 10px; } .turn.picking tr.pickable > td { height: 44px; } }
 .chip { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 15px; font-weight: 500; }
 .chip:active { background: var(--housing-2); }
 .chip:disabled { color: var(--text-3); cursor: default; }
@@ -812,6 +832,8 @@ svg.st-ic { width: 15px; height: 15px; stroke-width: 2; }
 .band { justify-content: center; min-height: 38px; padding-block: 0; }
 .band .what { display: inline-flex; align-items: center; align-self: center; gap: 8px; min-width: 0; max-width: 100%; font-size: 13.5px; line-height: 20px; color: var(--text); white-space: nowrap; }
 .band .what b { font-weight: 650; color: inherit; }
+.band .what a { color: var(--link); font-weight: 600; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.band .what:has(> a) { flex-wrap: wrap; justify-content: center; row-gap: 0; padding-block: 6px; } /* the link drops under the sentence on a phone */
 .band .what .spin { width: 13px; height: 13px; }
 .band .clock { flex: none; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); }
 .band .band-meta { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); } /* a block, not flex: flex drops the spaces around ' · ' */
@@ -882,9 +904,14 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .ren:active { background: var(--press); transform: scale(0.94); }
 @media (hover: hover) { .ren:hover { color: var(--text); background: var(--press); } }
 .trow { display: flex; align-items: center; }
-.trow > a.row { flex: 1; min-width: 0; }
+.trow > .row { flex: 1; min-width: 0; }
+.ren:disabled { opacity: 0.35; pointer-events: none; } /* the theme in use and the fallback can't be hidden */
+.ren.on { color: var(--accent); } /* a hidden theme, listed again by Show hidden */
+.trow:has(> .ren.on) > .row :is(.name, .meta) { color: var(--text-3); }
 .row-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -10px; padding: 0 6px 4px; }
 .row-acts > .act { color: var(--text-2); font-size: 14px; }
+.row-acts > a.act { text-decoration: none; }
+.row-acts > .act.bad { color: var(--bad); }
 .row .meta.warn { color: var(--warn); }
 .row .meta .warn, .side-t .m .warn { color: var(--warn); } /* No output for N min */
 .row .meta.bad { color: var(--bad); }
@@ -919,6 +946,9 @@ input[type="time"] { min-width: 0; }
 .mcard .setup.row, .mcard .setup > summary.row { min-height: 0; padding: 0 14px 12px 35px; margin-top: -4px; font-size: 15px; }
 .mcard .setup .name { font-weight: 500; }
 .mcard details.setup > summary .name { color: var(--warn); }
+.mcard details.setup.bad > summary .name { color: var(--bad); }
+.mcard .setup .checks > pre.term { max-height: 200px; }
+.mcard .setup .checks > pre.term + .acts-row { margin: 10px 0 0; }
 .mcard .setup .checks { padding: 0 14px 14px 35px; }
 .mcard .setup .checks > .row { padding-left: 0; padding-right: 0; }
 .mcard .setup .acts-row { margin: 4px 0 0 21px; }
@@ -1488,6 +1518,9 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --r-row: 10px;
   --r-ctl: 7px;
 }
+/* Settings > Texture: the same grain, its alpha row scaled 0.6x and 1.6x */
+:root[data-theme="sumi"][data-grain="subtle"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .25 0 0 0 0 .18 .3 0 0 0 -.12'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="sumi"][data-grain="strong"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .25 0 0 0 0 .18 .8 0 0 0 -.32'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
 :root[data-theme="sumi"] body { background: #f3eee3; }
 /* the sheet: paper grain, two ink-wash ridges in mist, a vermilion sun setting behind the far one */
 :root[data-theme="sumi"] body::before {
@@ -1569,6 +1602,9 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --logo-core: #161411;
   --orbit-link: rgba(236, 229, 214, 0.3);
 }
+/* Settings > Texture: the same grain, its alpha row scaled 0.6x and 1.6x */
+:root[data-theme="sumi"][data-shade="dark"][data-grain="subtle"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .9 0 0 0 0 .84 .132 0 0 0 -.054'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="sumi"][data-shade="dark"][data-grain="strong"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .9 0 0 0 0 .84 .352 0 0 0 -.144'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
 :root[data-theme="sumi"][data-shade="dark"] body { background: #161411; }
 :root[data-theme="sumi"][data-shade="dark"] body::before {
   background:
@@ -1666,3 +1702,164 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="orrery"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
 :root[data-theme="orrery"] .orbit-node[aria-current="page"] .bub { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 6px rgba(237, 240, 247, 0.1), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
 :root[data-theme="orrery"] .orbit-core { box-shadow: 0 0 0 1px var(--seam-strong), 0 14px 30px -8px rgba(0, 0, 0, 0.8); }
+
+/* ================= Riso theme (Settings, per device) =================
+   A two-ink risograph print: blue-black and fluorescent pink on cream newsprint. Toner grain on the paper, a pink halftone
+   sphere and a blue halftone hill printed as real screens (the dots grow with the tone), titles with a pink pass that slipped
+   off register, flat ink buttons with a pink offset block. Pink is decoration only (logo, titles, the current section);
+   a brighter process blue keeps the "running now" job. */
+:root[data-theme="riso"] {
+  color-scheme: light;
+  --bg: #f3efe6;
+  --housing: #ece7dc;
+  --housing-2: #e2dccf;
+  --led: #fbf8f1;
+  --panel: #fbf8f1;
+  --panel-2: #e9e5da;
+  --seam: rgba(28, 37, 84, 0.11);
+  --seam-strong: rgba(28, 37, 84, 0.22);
+  --text: #1c2554;
+  --text-2: #4a5280;
+  --text-3: #5f668e;
+  --press: rgba(28, 37, 84, 0.06);
+  --user: #e4e5ef; /* the blue ink screened to a pale tint */
+  --code-bg: #eeeadf;
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0b6bd6;
+  --ok: #1d8a4e;
+  --bad: #d12f3a;
+  --warn: #9e6a00;
+  --accent: #1c2554;
+  --on-accent: #fbf8f1;
+  --link: #2a4bc0;
+  --ink: #2343b0;
+  --pink: #ff48b0;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .15 0 0 0 0 .33 .42 0 0 0 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --logo-tile: #fbf8f1;
+  --logo-ring: rgba(28, 37, 84, 0.16);
+  --logo-arms: #2343b0;
+  --logo-core: #ff48b0;
+  --logo-press: url(#hub-riso);
+  --orbit-link: rgba(35, 67, 176, 0.3);
+  --orbit-flow: var(--pink);
+  --orbit-ring: rgba(255, 72, 176, 0.8);
+}
+/* Settings > Texture: the same grain, its alpha row scaled 0.6x and 1.6x */
+:root[data-theme="riso"][data-grain="subtle"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .15 0 0 0 0 .33 .252 0 0 0 -.12'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="riso"][data-grain="strong"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .15 0 0 0 0 .33 .672 0 0 0 -.32'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="riso"] body { background: #f3efe6; }
+/* the print: toner grain over the whole sheet, the blue hill along the foot (kept well below the top strip, index.html TOPS) */
+:root[data-theme="riso"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    var(--grain) 0 0 / 240px 240px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 240'%3E%3Cdefs%3E%3Cpattern id='p' width='10' height='10' patternUnits='userSpaceOnUse'%3E%3Ccircle cx='5' cy='5' r='6.6' fill='url(%23c)'/%3E%3C/pattern%3E%3CradialGradient id='c'%3E%3Cstop offset='0' stop-color='%232343b0'/%3E%3Cstop offset='1' stop-color='%232343b0' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cfilter id='h'%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='22' intercept='-7.2'/%3E%3C/feComponentTransfer%3E%3C/filter%3E %3CradialGradient id='t' gradientUnits='userSpaceOnUse' cx='0' cy='240' r='1000'%3E%3Cstop offset='0' stop-color='%23ddd'/%3E%3Cstop offset='.5' stop-color='%23777'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/radialGradient%3E %3Cmask id='m'%3E%3Cpath d='M0 240V88C150 52 290 122 460 100S760 34 960 80 1120 120 1200 96V240Z' fill='url(%23t)'/%3E%3C/mask%3E%3C/defs%3E %3Cg filter='url(%23h)'%3E%3Crect width='1200' height='240' fill='url(%23p)' mask='url(%23m)'/%3E%3C/g%3E%3C/svg%3E") var(--side, 0px) 100% / max(100%, 1000px) auto no-repeat, /* on desktop the hill starts at the sidebar edge */
+    #f3efe6;
+}
+/* the pink pass: a halftone sphere that drifts a few pixels, like a drum slipping off register (the one moving thing) */
+:root[data-theme="riso"] body::after {
+  content: ""; position: fixed; top: calc(var(--top) + 84px); right: max(-150px, -24vw); width: min(440px, 80vw); aspect-ratio: 1; z-index: -1; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'%3E%3Cdefs%3E%3Cpattern id='p' width='10' height='10' patternUnits='userSpaceOnUse'%3E%3Ccircle cx='5' cy='5' r='6.6' fill='url(%23c)'/%3E%3C/pattern%3E%3CradialGradient id='c'%3E%3Cstop offset='0' stop-color='%23ff48b0'/%3E%3Cstop offset='1' stop-color='%23ff48b0' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cfilter id='h'%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='22' intercept='-7.2'/%3E%3C/feComponentTransfer%3E%3C/filter%3E %3CradialGradient id='t' cx='.5' cy='.5' r='.5' fx='.32' fy='.28'%3E%3Cstop offset='0' stop-color='%23444'/%3E%3Cstop offset='.3' stop-color='%23999'/%3E%3Cstop offset='1' stop-color='%23fff'/%3E%3C/radialGradient%3E %3Cmask id='m'%3E%3Ccircle cx='200' cy='200' r='198' fill='url(%23t)'/%3E%3C/mask%3E%3C/defs%3E %3Cg filter='url(%23h)'%3E%3Crect width='400' height='400' fill='url(%23p)' mask='url(%23m)'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  opacity: 0.6;
+  animation: riso-slip 16s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) { :root[data-theme="riso"]:not([data-motion="full"]) body::after { animation: none; } }
+@keyframes riso-slip { to { translate: -14px 9px; } }
+:root[data-theme="riso"] * { scrollbar-color: rgba(28, 37, 84, 0.25) transparent; }
+:root[data-theme="riso"] ::selection { background: rgba(255, 72, 176, 0.28); }
+/* reading: a conversation gets the bare sheet, no print behind the text */
+:root[data-theme="riso"] body:has(.screen.has-composer)::before { background: var(--grain) 0 0 / 240px 240px, #f3efe6; }
+:root[data-theme="riso"] body:has(.screen.has-composer)::after { content: none; }
+
+/* surfaces: paper cards with an ink hairline (the line is the edge, no shadow) */
+:root[data-theme="riso"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="riso"] .composer .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--text); }
+:root[data-theme="riso"] .bar.scrolled { border-bottom-color: var(--seam-strong); }
+:root[data-theme="riso"] .bar, :root[data-theme="riso"] body.wide #side { background-image: var(--grain); background-size: 240px 240px; }
+:root[data-theme="riso"] .bar:not(.scrolled) { background: none; }
+:root[data-theme="riso"] .side-t.on { box-shadow: inset 2px 0 0 var(--pink); }
+
+/* type: heavy titles with the pink pass printed a hair down and right; sections in the blue ink */
+:root[data-theme="riso"] :is(h1.title:not(.file-title), .brand) { font-weight: 800; letter-spacing: -0.03em; text-shadow: 2px 2px 0 rgba(255, 72, 176, 0.6); }
+:root[data-theme="riso"] .brand { text-shadow: 1.5px 1.5px 0 rgba(255, 72, 176, 0.6); }
+:root[data-theme="riso"] h2.section { color: var(--ink); font-weight: 700; }
+
+/* controls: flat ink for what acts (with its pink block, pressed flat on tap), ruled paper for the rest */
+:root[data-theme="riso"] .btn:not(.quiet, .danger, [aria-pressed="true"]) { box-shadow: 3px 3px 0 var(--pink); transition: transform 120ms var(--ease), box-shadow 120ms var(--ease), opacity 120ms; }
+:root[data-theme="riso"] .btn:not(.quiet, .danger, [aria-pressed="true"]):active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--pink); }
+:root[data-theme="riso"] :where(.btn.quiet, .chip, .note-pick, .jump) { background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="riso"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+:root[data-theme="riso"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: var(--on-accent); }
+:root[data-theme="riso"] .btn[aria-pressed="true"] { background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--text); }
+:root[data-theme="riso"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="riso"] .composer .box textarea { background: none; }
+:root[data-theme="riso"] .switch:not(:checked) { background: rgba(28, 37, 84, 0.14); }
+:root[data-theme="riso"] .switch::after { background: #fffdf8; box-shadow: 0 0 0 0.5px rgba(28, 37, 84, 0.25), 0 1px 3px rgba(28, 37, 84, 0.35); }
+:root[data-theme="riso"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+
+/* sections menu: paper discs on blue threads over a cream veil; the current one is printed in pink */
+:root[data-theme="riso"] .orbit-veil { background: rgba(243, 239, 230, 0.92); }
+:root[data-theme="riso"] .orbit-node .bub { background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong), 3px 3px 0 rgba(35, 67, 176, 0.18); }
+:root[data-theme="riso"] .orbit-node[aria-current="page"] .bub { background: var(--pink); color: var(--text); box-shadow: 3px 3px 0 var(--ink); }
+:root[data-theme="riso"] .orbit-node .lbl { color: var(--text); font-weight: 600; text-shadow: 0 0 6px #f3efe6, 0 0 2px #f3efe6; }
+:root[data-theme="riso"] .orbit-node:focus-visible .bub { outline-color: var(--text); }
+:root[data-theme="riso"] .orbit-core { box-shadow: 4px 4px 0 var(--pink); }
+
+/* ================= Riso dark: the same print on navy stock =================
+   Cream ink on deep blue-black paper, the blue pass lifted to a bright cornflower so it still reads, the fluoro pink untouched
+   (it glows on dark stock, so the sphere is printed lighter). Same off-register titles, pink button blocks and logo. */
+:root[data-theme="riso"][data-shade="dark"] {
+  color-scheme: dark;
+  --bg: #13162c;
+  --housing: #181b34;
+  --housing-2: #20243f;
+  --led: #1b1f3a;
+  --panel: #1b1f3a;
+  --panel-2: #252a48;
+  --seam: rgba(236, 232, 220, 0.1);
+  --seam-strong: rgba(236, 232, 220, 0.2);
+  --text: #ece8dc;
+  --text-2: #b4b6cc;
+  --text-3: #9497b3;
+  --press: rgba(236, 232, 220, 0.06);
+  --user: #242b55; /* the blue ink screened over the navy */
+  --code-bg: #181b34;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --live: #6fa0ff;
+  --ok: #5fb27a;
+  --bad: #e2604f;
+  --warn: #d9a441;
+  --accent: #ece8dc;
+  --on-accent: #13162c;
+  --link: #8fa8ff;
+  --ink: #7d95ff;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .91 0 0 0 0 .86 .22 0 0 0 -.09'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  --logo-tile: #1b1f3a;
+  --logo-ring: rgba(236, 232, 220, 0.18);
+  --logo-arms: #7d95ff;
+  --orbit-link: rgba(125, 149, 255, 0.35);
+}
+/* Settings > Texture: the same grain, its alpha row scaled 0.6x and 1.6x */
+:root[data-theme="riso"][data-shade="dark"][data-grain="subtle"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .91 0 0 0 0 .86 .132 0 0 0 -.054'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="riso"][data-shade="dark"][data-grain="strong"] { --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .93 0 0 0 0 .91 0 0 0 0 .86 .352 0 0 0 -.144'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); }
+:root[data-theme="riso"][data-shade="dark"] body { background: #13162c; }
+:root[data-theme="riso"][data-shade="dark"] body::before {
+  background:
+    var(--grain) 0 0 / 240px 240px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 240'%3E%3Cdefs%3E%3Cpattern id='p' width='10' height='10' patternUnits='userSpaceOnUse'%3E%3Ccircle cx='5' cy='5' r='6.6' fill='url(%23c)'/%3E%3C/pattern%3E%3CradialGradient id='c'%3E%3Cstop offset='0' stop-color='%233a4fb4'/%3E%3Cstop offset='1' stop-color='%235f7cf0' stop-opacity='0'/%3E%3C/radialGradient%3E%3Cfilter id='h'%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='22' intercept='-7.2'/%3E%3C/feComponentTransfer%3E%3C/filter%3E %3CradialGradient id='t' gradientUnits='userSpaceOnUse' cx='0' cy='240' r='1000'%3E%3Cstop offset='0' stop-color='%23ddd'/%3E%3Cstop offset='.5' stop-color='%23777'/%3E%3Cstop offset='1' stop-color='%23000'/%3E%3C/radialGradient%3E %3Cmask id='m'%3E%3Cpath d='M0 240V88C150 52 290 122 460 100S760 34 960 80 1120 120 1200 96V240Z' fill='url(%23t)'/%3E%3C/mask%3E%3C/defs%3E %3Cg filter='url(%23h)'%3E%3Crect width='1200' height='240' fill='url(%23p)' mask='url(%23m)'/%3E%3C/g%3E%3C/svg%3E") var(--side, 0px) 100% / max(100%, 1000px) auto no-repeat,
+    #13162c;
+}
+:root[data-theme="riso"][data-shade="dark"] body::after { opacity: 0.42; }
+:root[data-theme="riso"][data-shade="dark"] body:has(.screen.has-composer)::before { background: var(--grain) 0 0 / 240px 240px, #13162c; }
+:root[data-theme="riso"][data-shade="dark"] * { scrollbar-color: rgba(236, 232, 220, 0.25) transparent; }
+:root[data-theme="riso"][data-shade="dark"] ::selection { background: rgba(255, 72, 176, 0.34); }
+:root[data-theme="riso"][data-shade="dark"] .switch:not(:checked) { background: rgba(236, 232, 220, 0.16); }
+:root[data-theme="riso"][data-shade="dark"] .switch::after { background: #ece8dc; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+:root[data-theme="riso"][data-shade="dark"] .orbit-veil { background: rgba(19, 22, 44, 0.92); }
+:root[data-theme="riso"][data-shade="dark"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 3px 3px 0 rgba(125, 149, 255, 0.22); }
+:root[data-theme="riso"][data-shade="dark"] .orbit-node[aria-current="page"] .bub { color: #13162c; }
+:root[data-theme="riso"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #13162c, 0 0 2px #13162c; }

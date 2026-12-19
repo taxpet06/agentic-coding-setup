@@ -119,7 +119,7 @@ test('the app starts in every theme at phone and desktop size, with no page erro
         else if (!r.kids) bad.push('the screen is empty (#app has no children)');
         if (r.wide > r.screen) bad.push(`the page is ${r.wide}px wide on a ${r.screen}px screen`);
         if (hash === '#/settings' && r.started) { // one swatch per theme in the Theme list, each read from app.css (empty --sw-bg means its tokens weren't found)
-          const s = ab('eval', `[...document.querySelectorAll('[aria-label="Theme"] > .row:not(:first-child) > .swatch')].map(e => e.style.getPropertyValue('--sw-bg'))`).data.result;
+          const s = ab('eval', `[...document.querySelectorAll('[aria-label="Theme"] .row > .swatch:not(.pair)')].map(e => e.style.getPropertyValue('--sw-bg'))`).data.result;
           if (s.length !== themes.length) bad.push(`Settings shows ${s.length} theme swatches for ${themes.length} themes`);
           else if (s.some(v => !v)) bad.push(`a theme swatch has no colours (${s.map((v, i) => `${themes[i]}: ${v || 'none'}`).join(', ')})`);
         }
@@ -131,6 +131,27 @@ test('the app starts in every theme at phone and desktop size, with no page erro
       }
     }
   }
+
+  // the 5-6 s polls don't rebuild an unchanged list: that threw away keyboard focus (and a tap in progress) every few seconds
+  for (const hash of ['#/threads', '#/']) {
+    look(hash, 3000);
+    const kept = ab('eval', `(async () => {
+      const el = document.querySelector('#app main .group:not(.foryou) :is(a, button), #app main .empty button');
+      if (!el) return 'nothing to focus';
+      el.focus(); await new Promise(r => setTimeout(r, 6500)); // past one poll on both screens
+      return document.activeElement === el && document.contains(el) ? 'kept' : 'lost';
+    })()`).data.result;
+    if (kept !== 'kept') failures.push(`${hash}: keyboard focus on a row was ${kept === 'lost' ? 'lost when the screen polled' : kept}`);
+  }
+
+  // a thread that's gone says so, not "Retrying…" forever (an HTTP error ends an EventSource for good; the screen retries itself)
+  look(`#/d/${encodeURIComponent(self)}/t/no-such-thread`, 3000);
+  const gone = ab('eval', `(async () => { const b = () => document.querySelector('.band')?.innerText ?? '';
+    for (let i = 0; i < 40 && !/archived/.test(b()); i++) await new Promise(r => setTimeout(r, 100)); return b(); })()`).data.result;
+  if (!/archived or deleted/.test(gone)) failures.push(`a missing thread shows "${gone}" instead of saying it was archived or deleted`);
+  const goneUi = ab('eval', `({ composer: !!document.querySelector('form.composer')?.checkVisibility(), back: document.querySelector('.band a')?.getAttribute('href') ?? null })`).data.result;
+  if (goneUi.composer) failures.push('a missing thread still shows the message box');
+  if (goneUi.back !== '#/threads') failures.push(`a missing thread has no "Back to threads" link in the band (got ${goneUi.back})`);
 
   // Match this device: the theme follows the system's light/dark mode at first paint and live, theme-color included
   ab('set', 'viewport', '390', '844');

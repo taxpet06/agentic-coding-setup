@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, placeholderAt } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, previewFile, titleOf, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, upcomingLive, upcomingReminders, whatsNew, SHA } from './lib.mjs';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -22,6 +22,24 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
 });
 
+test('hidden themes drop out of the picker, but never the one in use or the fallback', () => {
+  const keys = ['dark', 'light', 'aero', 'sumi', 'sumi-dark', 'orrery', 'riso'];
+  assert.deepEqual(visibleThemes(keys, [], ['auto']), keys, 'nothing hidden');
+  assert.deepEqual(visibleThemes(keys, ['orrery', 'riso'], ['aero']), ['dark', 'light', 'aero', 'sumi', 'sumi-dark']);
+  assert.deepEqual(visibleThemes(keys, ['orrery', 'aero'], ['orrery']), ['dark', 'light', 'sumi', 'sumi-dark', 'orrery', 'riso'], 'the theme in use stays, order kept');
+  assert.deepEqual(visibleThemes(keys, ['sumi', 'sumi-dark', 'riso'], ['auto', 'sumi', 'sumi-dark']), ['dark', 'light', 'aero', 'sumi', 'sumi-dark', 'orrery'], 'the light and dark picks stay');
+  assert.deepEqual(visibleThemes(keys, ['dark'], ['light']), keys, 'dark is the fallback');
+  assert.deepEqual(visibleThemes([...keys, 'brand-new'], ['orrery'], []), ['dark', 'light', 'aero', 'sumi', 'sumi-dark', 'riso', 'brand-new'], 'a new theme shows');
+  assert.deepEqual(visibleThemes(keys, 'sumi-dark', []), keys, 'a broken stored value hides nothing');
+});
+
+test('Save as notes names this thread\'s uploads folder', () => {
+  const p = saveNotesText('8cbc692b-f84f');
+  assert.ok(p.includes('~/.claude/hub/uploads/8cbc692b-f84f/'));
+  assert.ok(p.includes('~/notes/<YYYY-MM-DD>-<short-name>/'), 'the date and name are the agent\'s to fill');
+  assert.ok(!p.includes('undefined') && !p.includes('<thread id>'));
+});
+
 test('the one-tap follow-ups show only under a finished reply, with nothing typed, off night threads', () => {
   const done = { status: 'idle', turns: [{ role: 'user', text: 'hi' }, { status: 'done', items: [] }] };
   assert.equal(showNextSteps(done, false), true);
@@ -33,6 +51,20 @@ test('the one-tap follow-ups show only under a finished reply, with nothing type
   assert.equal(showNextSteps({ ...done, turns: [...done.turns, { role: 'user', text: 'again' }] }, false), false, 'just sent');
   assert.equal(showNextSteps({ status: 'idle', turns: [] }, false), false);
   assert.equal(showNextSteps(null, false), false);
+});
+
+test('Finish it flags replies that claim a fix nobody checked', () => {
+  assert.deepEqual(unchecked('Fixed the bug. Reload and it Should Work now.'), ['Says "reload and" without a check', 'Says "should work" without a check']);
+  for (const p of ['should be fixed', 'should now', 'not checked', 'not tested', "didn't test", 'didn’t test', 'untested', 'try again and'])
+    assert.equal(unchecked(`Done, ${p} it.`).length, 1, p);
+  assert.deepEqual(unchecked('The shoulder works; it was retested and it worked.'), [], 'whole words only');
+  assert.deepEqual(unchecked('Ran it:\n```\n# this should work\nreload and go\n```\nand `should now` passed.'), [], 'code blocks and inline code');
+  assert.deepEqual(unchecked('All checked.\nUnresolved: the Windows build is not tested.\n- **Unresolved:** should work on Mac'), [], 'Unresolved lines');
+  assert.deepEqual(unchecked('Done.\n\n## What I skipped\nThe mobile view, untested.\n\n## Next\nAll good.'), [], 'under a What I skipped heading');
+  assert.deepEqual(unchecked('| Check | Result |\n|---|---|\n| tests | pass |\n| phone | — |'), ['Leaves a table cell as "—"']);
+  assert.deepEqual(unchecked('| a | b |\n|---|:-:|\n| TBD | n/a |\n| ? | pending |'), ['Leaves a table cell as "TBD"', 'Leaves a table cell as "n/a"', 'Leaves a table cell as "?"'], 'at most 3');
+  assert.deepEqual(unchecked('I ran npm test: 42 passed. Opened the page at 390x844, the chip shows.'), [], 'clean reply');
+  assert.deepEqual(unchecked(undefined), []);
 });
 
 test('Ask about this thread names the thread, its machine, its record, state and last account', () => {
@@ -99,6 +131,25 @@ test('matchProject: names in plain words', () => {
   assert.equal(m('look at the ascites data'), 'lab/2026_Ascites');
   assert.equal(m('add a new project for my final'), null, 'generic words never route');
   assert.equal(m('hello'), null);
+});
+
+test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () => {
+  for (const yes of [
+    'class Solution:\n    def reverseList(self, head: Optional[ListNode]) -> Optional[ListNode]:\n        prev = None',
+    'I am working on 121. Best Time to Buy and Sell Stock',
+    'stuck on 3. Longest Substring Without Repeating Characters, give me a nudge',
+    '167. Two Sum II - Input Array Is Sorted\nwhy is my pointer off by one?',
+    'can you give me a hint on this neetcode one',
+    'leetcode: my answer times out',
+  ]) assert.equal(looksLikeLeetCode(yes), true, yes);
+  for (const no of [
+    'Am I eligible for the Python developer internship at Stripe this summer? It says CPT is required and I am on an F-1.',
+    'Recruiting: 1. Apply to the Jane Street internship\n2. Email the recruiter back',
+    'Two things: 1. Update My Resume and send it, 2. book the call',
+    'The hub thread list breaks when I archive:\nclass Thread {\n  constructor() { this.turns = []; }\n}\nTypeError: Cannot read properties of undefined (reading \'at\')',
+    'Fix the bug at hub/server.mjs:720. It still routes to the hub repo.',
+    '', null,
+  ]) assert.equal(looksLikeLeetCode(no), false, String(no));
 });
 
 test('limitResetFrom', () => {
@@ -374,6 +425,18 @@ test('night shift: window, budget, spend, ideas', async () => {
   const sched = { status: 'reported', wakeAt: t('2026-12-17', '09:00') };
   assert.deepEqual(nightNext(sched, t('2026-12-17', '04:00'), nightWindow(t('2026-12-17', '04:00'), '01:00', '09:00'), true, true), { notify: false, start: false });
   assert.deepEqual(nightNext(sched, t('2026-12-17', '08:45'), nightWindow(t('2026-12-17', '08:45'), '01:00', '09:00'), true, true), { notify: true, start: false });
+
+  const { setupDue } = await import('./lib.mjs');
+  const idle = { applied: 'a1 b1', current: 'a1 b1', busy: false, night: false, win: false };
+  assert.equal(setupDue(idle), null, 'same setup: nothing to run');
+  assert.equal(setupDue({ ...idle, applied: undefined }), 'record', 'first start: the hand-run bootstrap counts as applied');
+  assert.equal(setupDue({ ...idle, current: 'a2 b1' }), 'run', 'new setup on an idle machine');
+  assert.equal(setupDue({ ...idle, current: 'a2 b1', busy: true }), null, 'a turn or push is running: wait');
+  assert.equal(setupDue({ ...idle, current: 'a2 b1', night: true }), null, 'night shift running: wait');
+  assert.equal(setupDue({ ...idle, current: 'a2 b1', win: true }), 'manual', 'Windows: say so, never run it');
+  assert.equal(setupDue({ ...idle, applied: 'a2 b1', current: 'a2 b1' }), null, 'failed for this setup already (applied = tried): no retry');
+  assert.equal(setupDue({ ...idle, applied: 'a2 b1', current: 'a3 b1' }), 'run', 'a newer setup after a failure runs');
+  assert.equal(setupDue({ ...idle, current: null }), null, 'no fingerprint (git failed): nothing');
 
   const before = usageSnap({ a: { utilization: 0.4, resetsAt: 5, weekly: { utilization: 0.1, resetsAt: 9 } } });
   assert.deepEqual(usageSpent(before, usageSnap({ a: { utilization: 0.55, resetsAt: 5, weekly: { utilization: 0.13, resetsAt: 9 } } })), { a: { five: 15, week: 3 } });
@@ -739,11 +802,37 @@ test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove
   assert.equal(editShortcuts(full, 'not there', true).list.length, 6);
 });
 
+test('filePathIn turns a path in a reply into an absolute path and line', () => {
+  const base = '/home/p/agentic-coding-setup';
+  assert.deepEqual(filePathIn('/home/p/Recruiting/resume.pdf', base), { path: '/home/p/Recruiting/resume.pdf', line: null });
+  assert.deepEqual(filePathIn('~/Recruiting/resume_v14.pdf', base), { path: '/home/p/Recruiting/resume_v14.pdf', line: null });
+  assert.deepEqual(filePathIn('C:\\Users\\P\\notes.txt', base), { path: 'C:\\Users\\P\\notes.txt', line: null });
+  assert.deepEqual(filePathIn('.night/ideas.json', base), { path: '/home/p/agentic-coding-setup/.night/ideas.json', line: null });
+  assert.deepEqual(filePathIn('a/../b/c.md', 'C:\\Users\\P\\proj'), { path: 'C:\\Users\\P\\proj\\b\\c.md', line: null });
+  assert.deepEqual(filePathIn('hub/server.mjs:1586', base), { path: '/home/p/agentic-coding-setup/hub/server.mjs', line: 1586 });
+  assert.deepEqual(filePathIn('/home/p/My Docs/a.py:3:7', base), { path: '/home/p/My Docs/a.py', line: 3 });
+  for (const no of ['https://example.com/a/b.js', 'server', 'src/*.js', '/compact', 'and/or', '1/2.5', 'hub/server.mjs'.replace('.mjs', '')]) assert.equal(filePathIn(no, base), null, no);
+  assert.equal(filePathIn('hub/server.mjs', null), null); // no project to resolve against
+  assert.deepEqual('See ~/a/b.pdf. Or /etc/hosts, not http://x.com/a/b.'.match(PATH_IN_TEXT), ['~/a/b.pdf', '/etc/hosts']);
+});
 test('placeholderAt finds the first <placeholder>', () => {
   assert.deepEqual(placeholderAt('I submitted <company>, <role>'), [12, 21]);
   assert.deepEqual(placeholderAt('<link>'), [0, 6]);
   assert.equal(placeholderAt('no placeholder, a < b > c\n<not\nthis>'), null);
   assert.equal(placeholderAt('empty <> one'), null);
+});
+
+test('rowLabel names a picked row by its number and next cells; pickedLine writes the message line', () => {
+  assert.equal(rowLabel(['9', 'Snowflake', 'Developer Platform Intern', 'Open'], 4), '#9 Snowflake (Developer Platform Intern)');
+  assert.equal(rowLabel(['#13.', 'Stripe'], 2), '#13 Stripe');
+  assert.equal(rowLabel(['Dynatrace', 'SWE Intern', 'Closed'], 3), '#3 Dynatrace (SWE Intern)'); // no number: its position
+  assert.equal(rowLabel(['7', '', ' — ', 'Datadog', '', 'Data Intern'], 7), '#7 Datadog (Data Intern)'); // empty cells skipped
+  assert.equal(rowLabel(['', '', ''], 5), '#5');
+  assert.equal(rowLabel(['2', '[**Snowflake**](https://careers.snowflake.com/x)', '`SWE`'], 1), '#2 Snowflake (SWE)'); // a markdown link: its text
+  const long = rowLabel(['1', 'A very long company name that goes on and on and on forever', 'An equally long role title that does not stop at all here'], 1);
+  assert.ok(long.length <= 60, long); assert.match(long, /^#1 A very long company name .*…/);
+  assert.equal(pickedLine('Done', ['#9 Snowflake (Intern)', '#13 Stripe']), 'Done: #9 Snowflake (Intern), #13 Stripe');
+  assert.equal(pickedLine('Ask', ['#9 Snowflake (Intern)']), 'About #9 Snowflake (Intern): ');
 });
 
 test('etagOf ignores now and nothing else', () => {
@@ -793,6 +882,26 @@ test('the ideas step hears what the backlog already holds: newest first, deduped
   assert.ok(builtTitles(long).join('; ').length <= 4000);
   assert.equal(builtTitles(long)[0].slice(0, 2), '99');
   assert.deepEqual(builtTitles([]), []);
+});
+
+test('what the owner turned down at Review and merge: deduped, newest first, capped, and told to the ideas step only when there is any', () => {
+  const r = { steps: [{ id: 'a', taskId: 't1', title: 'Dark mode', commit: { commits: 2 } }, { id: 'b', title: 'No change', commit: { commits: 0 } }] };
+  assert.deepEqual(droppedSteps(r, ['a', 'b', 'zzz', 7]).map(s => s.id), ['a'], 'only this run\'s steps that made commits');
+  let list = refusedAdd([], [{ title: ' Dark   mode ', night: '2026-12-18', date: '2026-12-19' }], 1);
+  assert.deepEqual(list, [{ title: 'Dark mode', night: '2026-12-18', date: '2026-12-19', at: 1 }]);
+  list = refusedAdd(list, [{ title: 'Sounds' }, { title: 'dark MODE' }, { title: '' }, null], 2);
+  assert.deepEqual(list.map(x => [x.title, x.at]), [['Sounds', 2], ['dark MODE', 2]], 'newest first, one per title in any case, blanks dropped');
+  assert.deepEqual(refusedAdd({ not: 'a list' }, [{ title: 'x' }], 3).map(x => x.title), ['x']);
+  const many = Array.from({ length: 50 }, (_, i) => ({ title: `idea ${i}` }));
+  list = refusedAdd([], many, 4);
+  assert.equal(list.length, REFUSED_MAX);
+  assert.equal(refusedAdd(list, [{ title: 'newest' }], 5)[0].title, 'newest');
+  assert.equal(refusedAdd(list, [{ title: 'newest' }], 5).at(-1).title, 'idea 38', 'the oldest falls off');
+  assert.equal(refusedNote([]), '', 'nothing to say: no sentence');
+  assert.equal(refusedNote(undefined), '');
+  const note = refusedNote(refusedAdd([], [{ title: 'Sounds' }, { title: 'Dark mode' }], 1));
+  assert.match(note, /^\nThe owner turned these down at Review and merge \(don't propose them again or anything close to them, unless you can say clearly what is different\): Sounds; Dark mode\.$/);
+  assert.ok(refusedNote(refusedAdd([], Array.from({ length: 40 }, (_, i) => ({ title: `${i}`.padEnd(120, 'x') })), 1)).length < 1500, 'long titles stay under ~1500 chars');
 });
 
 test('Review and merge lists the steps the owner left out, with their commit ranges, and ignores anything else', () => {
@@ -845,6 +954,33 @@ test('thread titles cut at a word boundary with an ellipsis, and only when too l
   assert.equal(word, 'y'.repeat(79) + '…', 'one 120-char word still gets cut');
   assert.equal(titleOf('see ' + 'z'.repeat(120)), 'see ' + 'z'.repeat(75) + '…', 'a space too early does not leave a stub title');
   assert.equal(titleOf(undefined), '');
+});
+
+test('cleanTitle: a model answer becomes a short title, or null to keep the old one', () => {
+  assert.equal(cleanTitle('Hermes VPS and Hermes Agent setup\n'), 'Hermes VPS and Hermes Agent setup');
+  assert.equal(cleanTitle('"Convert Hedges CV to PDF."'), 'Convert Hedges CV to PDF');
+  assert.equal(cleanTitle('**Title:** Cloudflare   application prep'), 'Cloudflare application prep', 'markdown, label and spaces go');
+  assert.equal(cleanTitle("'Owner's night shift'"), "Owner's night shift", 'outer quotes go, an apostrophe stays');
+  assert.equal(cleanTitle('App themes\nThis covers the colours'), 'App themes', 'first line only');
+  assert.equal(cleanTitle('iPhone backup fix'), 'iPhone backup fix', 'a word starting with i is fine');
+  assert.equal(cleanTitle('Hermes agent setup'), 'Hermes agent setup', 'Here… check is a whole word');
+  for (const bad of ['', '  ', '...', 'Sure! Here is a name', 'Here is a title: x', 'I would call it Cloudflare', "I'm not sure", 'x'.repeat(61), null, undefined])
+    assert.equal(cleanTitle(bad), null, JSON.stringify(bad));
+});
+
+test('wantsAutoName: only a done first turn of an unnamed, auto-titled, non-night thread with a long first message', () => {
+  const mk = (extra = {}, text = 'look into hermes vps and hermes agent please') => {
+    const turn = { role: 'assistant', status: 'done' };
+    return [{ autoTitle: true, renamed: false, turns: [{ role: 'user', text }, turn], ...extra }, turn];
+  };
+  assert.equal(wantsAutoName(...mk()), true);
+  assert.equal(wantsAutoName(...mk({ renamed: true })), false, 'owner named it');
+  assert.equal(wantsAutoName(...mk({ autoTitle: false })), false, 'title did not come from the first message');
+  assert.equal(wantsAutoName(...mk({ night: '2026-12-19' })), false, 'night thread');
+  assert.equal(wantsAutoName(...mk({}, 'fix the login bug')), false, 'under 6 words: already short');
+  const [t, turn] = mk(); turn.status = 'failed'; assert.equal(wantsAutoName(t, turn), false, 'failed turn');
+  const [t2, turn2] = mk(); t2.turns.push({ role: 'user', text: 'more' }, { role: 'assistant', status: 'done' });
+  assert.equal(wantsAutoName(t2, t2.turns[3]), false, 'not the first turn');
 });
 
 test('tonightTask: Do it tonight turns the composer text (or carry on) into an Up next task that points back at the thread', () => {
@@ -1107,7 +1243,7 @@ test('For-you due tags: parsed into item.due and stripped, lenient, and absent w
   assert.equal('due' in items[3], false);
 });
 
-test('Coming up: same action merges (earliest due), expiry after 7 days, reminders 2 days before and on the day, never twice', () => {
+test('Coming up: same or similar action merges (earliest due, longer text), expiry after 7 days, reminders 2 days before and on the day, never twice', () => {
   let list = upcomingAdd([], [{ action: 'Take the Snowflake test', due: '2026-12-29', repo: null }, { action: 'No date' }], { from: 'Email check', night: '2026-12-18' });
   list = upcomingAdd(list, [{ action: 'take the  Snowflake test.', due: '2026-12-28' }], { night: '2026-12-19' });
   assert.equal(list.length, 1);
@@ -1131,6 +1267,28 @@ test('Coming up: same action merges (earliest due), expiry after 7 days, reminde
   assert.deepEqual(upcomingReminders([{ ...list[0], done: true, doneAt: at('2026-12-27', 0) }], at('2026-12-28', 9)), []);
   // 9:00 in the owner's zone, not UTC: 07:00 UTC is 09:00 in Athens
   assert.equal(upcomingReminders(list, at('2026-12-28', 7), 'Europe/Athens').length, 1);
+  // the same task in other words, same day and repo: one item, longer text, first id kept, reminders kept
+  const terse = 'Do the Snowflake coding test, and the voice interview too';
+  const full = 'Do the Snowflake HackerRank coding test and the Chakra voice interview; the links are in your Dec 15 emails from HackerRank';
+  let two = upcomingAdd([], [{ action: terse, due: '2026-12-29' }]);
+  two[0].remindedAt = ['2026-12-29:2'];
+  two = upcomingAdd(two, [{ action: full, due: '2026-12-29' }]);
+  assert.equal(two.length, 1);
+  assert.deepEqual([two[0].id, two[0].action, two[0].remindedAt], [upcomingId(terse), full, ['2026-12-29:2']]);
+  assert.equal(upcomingAdd(two, [{ action: terse, due: '2026-12-29' }]).length, 1); // the short wording again changes nothing
+  assert.equal(upcomingAdd(two, [{ action: full, due: '2026-12-27' }])[0].due, '2026-12-27'); // exact text, earlier date
+  // a pair saved before this existed folds on the next add
+  const old = [upcomingAdd([], [{ action: full, due: '2026-12-29' }])[0], upcomingAdd([], [{ action: terse, due: '2026-12-29' }])[0]];
+  const folded = upcomingAdd(old, [{ action: 'Move anything you still need out of Arc', due: '2026-12-22' }]);
+  assert.deepEqual(folded.map(x => x.action), [full, 'Move anything you still need out of Arc']);
+  // unrelated items on the same day, a similar one in another repo or on another day, and a done one stay apart
+  const day = upcomingAdd([], [{ action: 'Pay the electricity bill', due: '2027-01-05' }, { action: 'Book the dentist appointment', due: '2027-01-05' },
+    { action: 'Send the Amazon cover letter', due: '2027-01-05' }, { action: 'Send the rent payment', due: '2027-01-05' }]);
+  assert.equal(day.length, 4);
+  assert.equal(upcomingAdd(two, [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
+  assert.equal(upcomingAdd(two, [{ action: terse.replace('too', 'again'), due: '2026-12-30' }]).length, 2);
+  assert.equal(upcomingAdd([{ ...two[0], done: true }], [{ action: terse.replace('too', 'again'), due: '2026-12-29' }]).length, 2);
+  assert.equal(similarAction('', ''), false);
 });
 
 test('What\'s new: only commits that touch hub/ or HUB.md, "night: " dropped, newest first, capped', () => {
@@ -1166,5 +1324,44 @@ test('GET /changes: an invalid since is refused before git sees it; a missing or
   for (const q of ['', '?since=deadbeefdeadbeef', `?since=${head}`]) {
     const [st, r] = await get(q);
     assert.equal(st, 200, q); assert.ok(head.startsWith(r.head), q); assert.deepEqual(r.changes, [], q);
+  }
+});
+
+test('ciSummary: the current streak of failed GitHub runs, newest first', async () => {
+  const { ciSummary } = await import('./lib.mjs');
+  const r = (conclusion, day, status = 'completed') => ({ conclusion, status, workflowName: 'sync', createdAt: `2026-12-${day}T10:00:00Z`, url: `https://x/${day}` });
+  assert.equal(ciSummary([]), null);
+  assert.equal(ciSummary(undefined), null);
+  assert.equal(ciSummary([r('success', 19), r('success', 18)]), null, 'all green');
+  assert.deepEqual(ciSummary([r('failure', 19), r('timed_out', 18), r('startup_failure', 17), r('success', 16), r('failure', 15)]),
+    { failing: 3, since: '2026-12-17T10:00:00Z', workflow: 'sync', url: 'https://x/19' }, 'a streak of 3, the older failure is behind a success');
+  assert.equal(ciSummary([r('success', 19), r('failure', 18), r('failure', 17)]), null, 'a newer success ends the streak');
+  assert.equal(ciSummary([r('', 19, 'in_progress'), r('', 18, 'queued')]), null, 'only runs still going');
+  assert.deepEqual(ciSummary([r('', 19, 'in_progress'), r('failure', 18)]), { failing: 1, since: '2026-12-18T10:00:00Z', workflow: 'sync', url: 'https://x/18' }, 'a run in progress is skipped');
+});
+
+test('mergeProjects: clones on several machines report one failing-runs line', () => {
+  const ci = n => ({ failing: n, since: 'x', workflow: 'w', url: 'u' });
+  const [row] = mergeProjects([{ device: 'a', online: true, data: [{ name: 'p', path: '/a/p', origin: 'git@github.com:o/p.git', ci: ci(2) }] },
+    { device: 'b', online: true, data: [{ name: 'p', path: '/b/p', origin: 'https://github.com/o/p', ci: ci(3) }] }]);
+  assert.equal(row.copies.length, 2);
+  assert.equal(row.ci.failing, 3);
+});
+
+test('Texture: every theme that draws --grain also has a subtle and a strong one, scaled only in the alpha row', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('./public/app.css', import.meta.url), 'utf8');
+  const rows = sel => [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain: url\([^)]*?values='([^']*)'/gm)].filter(m => m[1] === sel).map(m => m[2].split(' ').map(Number));
+  const bases = [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain:/gm)].map(m => m[1]).filter(s => !s.includes('data-grain'));
+  assert.ok(bases.length >= 3, 'sumi, sumi dark and riso draw grain');
+  for (const base of bases) {
+    const [normal] = rows(base);
+    for (const [k, lo, hi] of [['subtle', 0.4, 0.8], ['strong', 1.3, 1.8]]) {
+      const [v] = rows(`${base}[data-grain="${k}"]`);
+      assert.ok(v, `${base} has a ${k} grain`);
+      assert.deepEqual(v.slice(0, 15), normal.slice(0, 15), `${base} ${k}: the colour rows stay as they are`);
+      const f = v[15] / normal[15];
+      assert.ok(f > lo && f < hi && Math.abs(v[19] / normal[19] - f) < 0.01, `${base} ${k}: alpha row scaled evenly (${f})`);
+    }
   }
 });

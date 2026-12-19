@@ -5,7 +5,8 @@ R="$(cd "$(dirname "$0")" && pwd)"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN= ;; esac
 cp ~/.claude/CLAUDE.md ~/.claude/settings.json "$R/claude/"
 if [ -z "$WIN" ]; then
-  sync_dir() { rsync -a --delete --exclude='gsd-*' --exclude=synced "$1/" "$2/"; }   # gsd-* come from the installer
+  # gsd-* come from the installer; design-taste-frontend is cloned by bootstrap.sh (a real folder until it has run)
+  sync_dir() { rsync -a --delete --exclude='gsd-*' --exclude=synced --exclude=/design-taste-frontend "$1/" "$2/"; }
   mirror() { rsync -a --delete "$1/" "$2/"; }
 else
   # Windows (Git Bash has no rsync): the live skills are copies of what the repo keeps as links, checked out here as

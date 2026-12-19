@@ -288,6 +288,7 @@ async function project(dir, { local = false } = {}) {
   if (!local && !hasOrigin) {
     const gh = command('gh');
     if (!gh) steps.push('GitHub CLI (gh) not installed: kept it local');
+    else if (!run(gh.cmd, [...gh.pre, 'auth', 'status'], { timeout: 20_000, shell: gh.shell }).ok) steps.push('GitHub CLI (gh) not logged in: kept it local');
     else {
       const repo = path.basename(p).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'project';
       const r = run(gh.cmd, [...gh.pre, 'repo', 'create', repo, '--private', '--source', p, '--remote', 'origin', '--push'], { timeout: 120_000, shell: gh.shell });

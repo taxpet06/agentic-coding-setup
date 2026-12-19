@@ -119,7 +119,7 @@ Failures land in `~/.claude/hub/failed` and are shown at the start of the next s
 | `capture.sh` | Copies this machine's live Claude and Codex setup back into the repo. |
 | `hub/` | The Hub: `server.mjs` (agent and API), `lib.mjs` (pure logic), `cli.mjs` (`hub` command), `mcp.mjs` (approvals and file relay), `public/` (the app), tests. |
 | `bin/` | `hub` shim and Tailscale helpers. |
-| `claude/`, `codex/`, `agents-skills/` | Shared configuration, hooks, rules and skills. |
+| `claude/`, `codex/`, `agents-skills/` | Shared configuration, hooks, rules and skills. Big third-party skill packs aren't stored here: `bootstrap.sh` clones them into `~/.agents/` and links them in (the repo keeps only the links). `claude-animation-skills` and `fullstack-dev-skills` follow their latest version; `design-taste-frontend` (taste-skill) is cloned at the commit pinned in `TASTE_SKILL`. |
 | `HUB.md` | Full operator guide: multi-machine setup, accounts, threads, night shift, safety model. |
 | `DESIGN.md`, `PRODUCT.md` | The app's design system and product brief. |
 | `mcp.md` | MCP server and OAuth notes. |

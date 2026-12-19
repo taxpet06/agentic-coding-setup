@@ -17,7 +17,7 @@
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
-const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'], orrery: ['#070a12', 'black-translucent'] };
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'], orrery: ['#070a12', 'black-translucent'], riso: ['#f3efe6', 'default'], 'riso-dark': ['#13162c', 'black-translucent'] };
 // a "-dark" key is a shade of its theme: data-theme carries the theme (all its rules apply), data-shade="dark" re-lights it
 const themeKey = () => { const r = document.documentElement.dataset; return r.theme ? r.theme + (r.shade ? `-${r.shade}` : '') : 'dark'; };
 function hubStrip(scrolled) {
@@ -40,7 +40,7 @@ function hubTheme(k) {
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = TOPS[k]?.[1] ?? 'black-translucent';
   hubStrip(false);
 }
-try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; } catch {}</script>
+try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; const g = localStorage.getItem('hub.grain'); if (g === 'subtle' || g === 'strong') document.documentElement.dataset.grain = g; } catch {}</script>
 <link rel="stylesheet" href="app.css">
 <script>/* start-up safety net: if app.js fails to load, or hasn't drawn its first screen (window.hubStarted) after 8 s,
    show what went wrong and a way out instead of a blank page. Colours fall back to plain dark ones if app.css didn't load. */
@@ -69,8 +69,10 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
     document.body.replaceChildren(box);
   }
   // capture phase also sees the module <script> failing to load (that error doesn't bubble); img errors etc. are ignored
-  addEventListener('error', e => e.target?.src?.endsWith?.('/app.js') ? hubFail(`app.js didn't load (${e.target.src}). Check your connection, then reload.`) : e.message && (why ||= e.message), true);
-  addEventListener('unhandledrejection', e => why ||= String(e.reason?.message ?? e.reason));
+  // the session's last 5 errors, read only by "Report a problem with this screen"
+  const recent = window.hubErrors = [], keep = m => { recent.push(m); if (recent.length > 5) recent.shift(); why ||= m; };
+  addEventListener('error', e => e.target?.src?.endsWith?.('/app.js') ? hubFail(`app.js didn't load (${e.target.src}). Check your connection, then reload.`) : e.message && keep(e.message), true);
+  addEventListener('unhandledrejection', e => keep(String(e.reason?.message ?? e.reason)));
   setTimeout(() => hubFail(why || "It didn't finish loading within 8 seconds."), 8000);
 })();</script>
 <script type="module" src="app.js"></script>
@@ -96,6 +98,8 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
     <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M4.5 4.5l15 15"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.8-4.8L6.5 19.5"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.7v5.3c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6.2z"/><path d="M12 8.5v4M12 15.6v.1"/></symbol>
@@ -116,7 +120,7 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
       <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>
       <rect x="2" y="2" width="252" height="252" rx="54" style="fill: none; stroke: var(--logo-ring); stroke-width: 4"/>
       <rect x="21" y="21" width="214" height="214" rx="36" style="fill: none; stroke: var(--logo-frame, none); stroke-width: 7"/>
-      <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><g transform="translate(128 128) rotate(-22)"><ellipse style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5" rx="44" ry="13"/></g><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/><g transform="translate(128 128) rotate(-22)"><path style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5; stroke-linecap: round" d="M-44 0A44 13 0 0 0 44 0"/><circle style="fill: var(--logo-moon, none)" cx="41" cy="4.7" r="7.5"/></g></g>
+      <g transform="translate(128 128) scale(0.84) translate(-128 -128)"><path style="fill: var(--logo-arms); filter: var(--logo-press, none)" d="M73 44H73A23 23 0 0 1 96 67V87.01A52 52 0 0 0 96 168.99V189A23 23 0 0 1 73 212H73A23 23 0 0 1 50 189V67A23 23 0 0 1 73 44ZM183 44H183A23 23 0 0 1 206 67V189A23 23 0 0 1 183 212H183A23 23 0 0 1 160 189V168.99A52 52 0 0 0 160 87.01V67A23 23 0 0 1 183 44Z"/><g transform="translate(128 128) rotate(-22)"><ellipse style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5" rx="44" ry="13"/></g><circle style="fill: var(--logo-core)" cx="128" cy="128" r="28"/><g transform="translate(128 128) rotate(-22)"><path style="fill: none; stroke: var(--logo-orbit, none); stroke-width: 4.5; stroke-linecap: round" d="M-44 0A44 13 0 0 0 44 0"/><circle style="fill: var(--logo-moon, none)" cx="41" cy="4.7" r="7.5"/></g></g>
       </g>
       <path style="fill: var(--logo-gloss, none)" d="M0 56A56 56 0 0 1 56 0H200A56 56 0 0 1 256 56V118C186 142 70 142 0 118Z"/>
     </symbol>
@@ -134,6 +138,13 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
       <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves="2" seed="11" result="grain"/>
       <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  18 0 0 0 -13" result="specks"/>
       <feComposite in="inked" in2="specks" operator="out"/>
+    </filter>
+    <!-- Riso: the pillars printed twice, blue over a fluoro-pink pass that slipped off register; multiply, so where the inks overlap they go indigo -->
+    <filter id="hub-riso" x="-5%" y="-5%" width="115%" height="115%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="9" dy="7" result="slip"/>
+      <feFlood flood-color="#ff48b0"/>
+      <feComposite in2="slip" operator="in" result="pink"/>
+      <feBlend in="SourceGraphic" in2="pink" mode="multiply"/>
     </filter>
     <radialGradient id="hub-orb" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#e6ffc4"/><stop offset=".45" stop-color="#6fd84a"/><stop offset="1" stop-color="#2a9a1c"/></radialGradient>
   </defs>

@@ -137,3 +137,19 @@ test('a private copy of the hub (HUB_STATE set) never starts a night shift on sc
   assert.equal(out.match(/night shift: not starting/g).length, 1, 'said once');
   assert.doesNotMatch(out, /night shift \S+ started|stay awake/);
 });
+
+test('Report a problem with this screen types every fact under an empty first line, and at most 5 short errors', async () => {
+  const { reportText } = await import('./public/status.js');
+  const base = { hash: '#/d/dell-wsl/t/abc', theme: 'sumi-dark', dark: true, auto: true, w: 390, h: 844, dpr: 3, wide: false, standalone: true, ua: 'Helium/1', version: '4fe92af', machine: 'dell-wsl' };
+  const t = reportText(base);
+  assert.ok(t.startsWith('\n---\nScreen: #/d/dell-wsl/t/abc\n'));
+  for (const line of ['Theme: sumi-dark (dark, following the device)', 'Window: 390x844, device pixel ratio 3, phone layout', 'Installed app: yes', 'Browser: Helium/1', 'App version: 4fe92af', 'Machine serving the app: dell-wsl', 'Recent errors: none'])
+    assert.ok(t.includes(`\n${line}\n`), line);
+  assert.match(t, /Reproduce it first: .*attach_file\.\n---$/);
+  assert.match(reportText({ ...base, dark: false, auto: false, wide: true, standalone: false }), /Theme: sumi-dark \(light\)\nWindow: .* desktop layout\nInstalled app: no/);
+  const errs = reportText({ ...base, errors: ['e1', 'e2', 'e3', 'e4', 'e5', 'e6\nsecond line', 'x'.repeat(500)] }).split('Recent errors:\n')[1].split('\nReproduce')[0].split('\n');
+  assert.deepEqual(errs.slice(0, 4), ['- e3', '- e4', '- e5', '- e6 second line']);
+  assert.equal(errs.length, 5);
+  assert.equal(errs[4].length, 202);
+  assert.ok(errs[4].endsWith('…'));
+});

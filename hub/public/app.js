@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, placeholderAt } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, reportText, looksLikeLeetCode, saveNotesText, visibleThemes } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -28,7 +28,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -64,6 +64,18 @@ function prose(src, cls = 'prose') {
     pre.replaceWith(h('div', { class: 'code' }, pre.cloneNode(true), b));
   }
   return el;
+}
+
+// rows of a reply the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
+// cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
+function pickRows(turnEl) {
+  const out = [];
+  for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
+    const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
+    if (rows.length >= 3) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
+      cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(c => c.textContent).join('')] : [...r.cells].map(c => c.textContent) }));
+  }
+  return out;
 }
 
 // drafts survive leaving a screen, reloading, or closing the app
@@ -146,6 +158,18 @@ function onMachineStatus(id, refresh) {
 let cleanups = [];
 const onCleanup = f => cleanups.push(f);
 function every(ms, f) { const t = setInterval(() => document.visibilityState === 'visible' && f(), ms); onCleanup(() => clearInterval(t)); }
+// a poll repaints only when its data moved (or every 30 s, so "5m ago" moves): a rebuild throws away keyboard focus,
+// hover and a tap in progress. Clocks (now, serverNow) don't count; reset() after drawing an error over the list
+function sameAsLast() {
+  let last = '', at = 0;
+  const same = v => {
+    const s = JSON.stringify(v, (k, x) => k === 'now' || k === 'serverNow' ? undefined : x);
+    if (s === last && Date.now() - at < 30_000) return true;
+    last = s; at = Date.now(); return false;
+  };
+  same.reset = () => { last = ''; };
+  return same;
+}
 function mount(...nodes) { app.replaceChildren(...nodes); }
 function toast(text, act) { // act: { label, onclick }, one button in the toast (Undo), which stays longer to reach it
   document.querySelector('.toast')?.remove();
@@ -216,11 +240,15 @@ async function home() {
         api(`${dev(d.id)}doctor`).then(r => { setup.set(d.id, r); if (!closed && devicesCache) paint(devicesCache); }).catch(() => {});
       }
       const behind = behindHubs(hubs.filter(d => d.hub).map(d => ({ id: d.id, code: d.info?.code })));
-      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => d.hub && setup.get(d.id) ? h('div', { class: 'mcard' }, deviceRow(d, behind.has(d.id)), setupLine(d.id, setup.get(d.id), setupOpen)) : deviceRow(d, behind.has(d.id)))));
+      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => {
+        const failed = d.hub && d.info?.setup?.state === 'failed' ? bootstrapFailed(d.id, d.info.setup, setupOpen) : null;
+        return d.hub && (setup.get(d.id) || failed) ? h('div', { class: 'mcard' }, deviceRow(d, behind.has(d.id)), failed, setup.get(d.id) ? setupLine(d.id, setup.get(d.id), setupOpen) : null) : deviceRow(d, behind.has(d.id));
+      })));
       const rest = ds.filter(d => !d.hub && !d.lastInfo);
       others.replaceChildren(h('p', { class: 'hint foot' }, 'To add a machine, run ', h('code', {}, 'hub app'), ' on it.',
         rest.length ? ` ${rest.length} other ${rest.length === 1 ? 'device' : 'devices'} on your tailnet ${rest.length === 1 ? 'isn’t' : 'aren’t'} running it.` : ''));
   }
+  const same = sameAsLast();
   async function load(fresh) {
     const revision = statusRevision;
     try {
@@ -228,8 +256,8 @@ async function home() {
       if (closed || revision !== statusRevision) return;
       devicesCache = ds; for (const d of ds) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); paintNav();
       if (!watching && selfId()) { watching = true; watchMachine(selfId()); }
-      paint(ds);
-    } catch (e) { if (!closed && revision === statusRevision) list.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+      if (!same(ds) || fresh) paint(ds);
+    } catch (e) { if (!closed && revision === statusRevision) { same.reset(); list.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); } }
   }
   onMachineStatus(null, () => { if (devicesCache) paint(devicesCache); });
   load(); every(6000, () => load());
@@ -246,6 +274,7 @@ function deviceRow(d, behind) {
       h('div', { class: 'meta num' }, meta),
       d.hub && info?.code ? h('div', { class: `meta num${behind ? ' warn' : ''}`, title: behind ? 'Behind the newest machine. It pulls on its own every 5 minutes and restarts once no turn is running.' : null },
         codeLine(info.code), behind ? ' · behind' : null) : null,
+      d.hub ? bootstrapLine(info?.setup) : null,
       info && d.hub ? meters(info) : null,
       d.hub && info?.runningThreads?.length ? h('div', { class: 'running-list' }, info.runningThreads.map(t =>
         h('a', { class: `run-item${stateClass(t)}`, href: `#/d/${encodeURIComponent(d.id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) }, onclick: e => e.stopPropagation() },
@@ -258,6 +287,32 @@ async function askInHubRepo(id, text) {
   const [projects, i] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), infoOf(id)?.hubDir ? infoOf(id) : api(`${dev(id)}info`).catch(() => ({}))]);
   saved.set(`${id}/new`, text);
   location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
+}
+// ./bootstrap.sh, run by the hub itself when a merge changes the setup files (server.mjs 'same setup'): quiet when applied,
+// a line while it runs or on Windows (Git Bash needed), and a fold with its last lines when it failed (bootstrapFailed)
+function bootstrapLine(s) {
+  if (s?.state === 'ok') return h('div', { class: 'meta num' }, `Setup applied ${since(s.at)}`);
+  if (s?.state === 'running') return h('div', { class: 'meta' }, 'Applying the new setup…');
+  if (s?.state === 'manual') return h('div', { class: 'meta wrap warn' }, 'New setup: run ', h('code', {}, './bootstrap.sh'), ' in Git Bash');
+  return null;
+}
+// Report a problem with this screen: the new-thread form on the machine serving the app, with this screen's facts typed under an empty first line
+async function reportProblem(hash = location.hash) {
+  const i = await api('info');
+  await askInHubRepo(i.id, reportText({ hash, theme: themeKey(), dark: getComputedStyle(document.documentElement).colorScheme === 'dark', auto: store.get('hub.theme', 'auto') === 'auto',
+    w: innerWidth, h: innerHeight, dpr: devicePixelRatio, wide: document.body.classList.contains('wide'), standalone, ua: navigator.userAgent, version: i.code?.sha, machine: i.id, errors: window.hubErrors ?? [] }));
+}
+const BOOTSTRAP_FIX = 'Run ./bootstrap.sh in the hub repo on this machine, read its output, and fix what it flags';
+function bootstrapFailed(id, s, open) {
+  const key = `${id}\nbootstrap`, tail = s.tail ? h('pre', { class: 'term' }, s.tail) : null;
+  const end = () => tail && requestAnimationFrame(() => { tail.scrollTop = tail.scrollHeight; }); // the error is at the bottom
+  const d = h('details', { class: 'nstep setup bad', open: open.has(key), ontoggle: () => { if (d.open) { open.add(key); end(); } else open.delete(key); } },
+    h('summary', { class: 'row' }, h('span', { class: 'dot bad', 'aria-hidden': 'true' }),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, 'Setup update failed'), h('div', { class: 'meta num' }, `./bootstrap.sh · ${since(s.at)}`)), icon('chev', 'chev')),
+    h('div', { class: 'checks' }, tail,
+      h('div', { class: 'acts-row' }, h('button', { class: 'btn sm', type: 'button', onclick: () => askInHubRepo(id, BOOTSTRAP_FIX) }, 'Fix with an agent'))));
+  if (d.open) end(); // redrawn already open (every poll that changed something)
+  return d;
 }
 // `hub doctor` on one machine, under its card: Setup OK, or the problems with their fixes (the Night tab's check rows)
 const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Updating agent tools (claude, codex, graphify, agent-browser) is fine without asking. Ask me before anything that needs a password or a login.';
@@ -341,7 +396,9 @@ async function device(id, params) {
     // projects used by recent threads lead the picker
     const recent = [...new Set((threads ?? []).map(t => t.project?.name).filter(Boolean))].slice(0, 5);
     composerSlot.replaceChildren(newThreadForm(id, projects ?? [], project, () => { saved.set(`${id}/new`, ''); composerSlot.replaceChildren(); }, recent));
-    if (focus) composerSlot.querySelector('textarea')?.focus();
+    const box = composerSlot.querySelector('textarea');
+    if (box?.value.startsWith('\n')) box.setSelectionRange(0, 0); // a report: the cursor goes on the empty first line
+    if (focus) box?.focus();
   }
   function paint() {
     if (!info) return;
@@ -377,6 +434,7 @@ async function device(id, params) {
         ...(info.remoteControl ? [h('p', { class: 'hint', style: { 'margin-top': '10px' } }, 'Remote Control is running too: Claude app → Code → hub, for interactive approvals.')] : [])); // (replaceChildren would print a null)
     }
   }
+  const same = sameAsLast();
   async function load() {
     const revision = statusRevision;
     try {
@@ -386,9 +444,10 @@ async function device(id, params) {
       noteInfo(id, info);
       plus.disabled = false;
       if (!projects) projects = await api(`${dev(id)}projects`);
-      if (tab !== 'projects' || !content.querySelector('input[type="search"]')) paint();
+      if ((tab !== 'projects' || !content.querySelector('input[type="search"]')) && !same([info, threads, projects])) paint();
     } catch (e) {
       if (revision !== statusRevision) return;
+      same.reset();
       const d = devicesCache?.find(x => x.id === id);
       content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline. Its threads come back when it does.` : e.message));
       if (d?.lastSeen) sub.textContent = `offline · seen ${since(Date.parse(d.lastSeen))}`;
@@ -751,25 +810,37 @@ async function allThreads() {
     const mine = list.filter(t => !m || t.device === m);
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
     const inMsgs = found?.key === searchKey() ? found.hits : null;
+    const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
         h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
-      : s ? [hits.length || !inMsgs?.length ? (hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
+      : s ? [hits.length || !inMsgs?.length ? (hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true, many))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
         ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), h('div', { class: 'group' }, inMsgs.map(x => msgRow(x, s)))] : [])].filter(Boolean)
-      : [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(mine, (t, f) => threadRow(t.device, t, f, true)))]));
+      : [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(mine, (t, f) => threadRow(t.device, t, f, true, many)))]));
     refreshElapsed();
   }
+  const same = sameAsLast();
   async function load() {
     try {
       const [l, o] = await Promise.all([api('all/threads'), onlineHubs()]);
       if (closed) return;
-      list = l; tb.paintChips(on = o); paint();
+      list = l; on = o;
+      if (!same([l, o])) { tb.paintChips(o); paint(); }
       if (!(loads++ % 12)) loadComing();
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, () => renaming() || load());
+}
+// a project's GitHub Actions runs keep failing (lib.ciSummary, from its hub): the red line opens the newest failed run,
+// and Fix with an agent opens a new thread in that project with the ask typed in
+function ciActs(ci, c) {
+  const day = new Date(ci.since).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const ask = `The GitHub Actions workflow ${ci.workflow} has failed ${ci.failing} times in a row since ${day} (${ci.url}). Find out why (gh run view --log-failed), explain it in plain words, and fix it if the fix is inside this repo. If it needs me (a secret, a setting on GitHub, a decision), say exactly what to do.`;
+  return [
+    h('a', { class: 'act bad', href: ci.url, target: '_blank', rel: 'noopener' }, icon('alert', 'sm'), `GitHub runs failing ×${ci.failing} since ${day}`),
+    h('button', { class: 'act', type: 'button', onclick: () => { saved.set(`${c.device}/new`, ask); location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; } }, 'Fix with an agent')];
 }
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
@@ -809,7 +880,8 @@ async function allProjects() {
         } catch (err) { pushErr[k] = err.message; }
         busy.delete(k); if (!closed) paint();
       }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']));
-      const line = pushes.length ? h('div', {}, row, h('div', { class: 'row-acts' }, pushes)) : row; // a wrapper, so no seam between the row and its action
+      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes];
+      const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
     const where = m ? [m] : on;
@@ -822,13 +894,15 @@ async function allProjects() {
         await load(); toast(`Rescanned ${where.length === 1 ? where[0] : `${where.length} machines`}`); b.disabled = false;
       } }, icon('refresh', 'sm'), m ? `Rescan ${m}` : 'Rescan every machine'));
   }
+  const same = sameAsLast();
   async function load() {
     try {
       const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
       if (closed) return;
-      list = l; tb.paintChips(on = o); paint();
+      list = l; on = o;
+      if (!same([l, o, sync])) { tb.paintChips(o); paint(); }
       // after the list paints: each machine's push state (its hub caches it for a minute)
-      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed) paint(); }, () => {}));
+      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed && !same([list, on, sync])) paint(); }, () => {}));
     } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(15000, load);
@@ -910,7 +984,8 @@ function folder(key, list, row, current, name = key) {
   d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
   return d;
 }
-function threadRow(id, t, inFolder = false, where = false) {
+const projTag = name => h('span', { class: 'proj' }, short(name)); // the part of a row's meta line that gives way on a phone
+function threadRow(id, t, inFolder = false, where = false, machine = where) {
   const live = t.waiting || t.status === 'running';
   const name = h('div', { class: 'name' }, t.title);
   const link = h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
@@ -918,7 +993,7 @@ function threadRow(id, t, inFolder = false, where = false) {
     h('div', { class: 'body' },
       live ? stateBadge(t, false, id) : null,
       name,
-      h('div', { class: 'meta num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, where ? onMachine(id) : null, inFolder ? null : short(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
+      h('div', { class: 'meta num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, machine ? onMachine(id) : null, inFolder ? null : projTag(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     where ? null : icon('chev', 'chev'));
   // the all-machines list: a pencil renames the thread right here
   return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name)) : link;
@@ -932,7 +1007,7 @@ function msgRow(x, q) {
   return h('a', { class: 'row', href: `#/d/${encodeURIComponent(x.device)}/t/${x.thread.id}?turn=${encodeURIComponent(x.turnId)}` },
     leadMark(x.thread),
     h('div', { class: 'body' }, h('div', { class: 'name' }, x.thread.title),
-      h('div', { class: 'meta num' }, ...joinDots([onMachine(x.device), short(x.thread.project?.name), ago(x.thread.updatedAt)])),
+      h('div', { class: 'meta num' }, ...joinDots([onMachine(x.device), projTag(x.thread.project?.name), ago(x.thread.updatedAt)])),
       h('div', { class: 'meta snip' }, parts.map((p, i) => i % 2 ? h('mark', {}, p) : p))),
     icon('chev', 'chev'));
 }
@@ -1434,7 +1509,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     paintCmds(true); input.focus();
   } }, icon('slash'));
   const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
-  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Do it tonight', null]];
+  const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
   async function doTonight() {
@@ -1455,13 +1530,15 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const codex = t?.provider === 'codex';
     const hits = list.filter(c => c.name.toLowerCase().includes(q) && !(codex && c.kind === 'builtin')).sort((a, b) => b.name.startsWith(q) - a.name.startsWith(q)).slice(0, 60);
     cmdsEl.replaceChildren(
-      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project' }[label],
+      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.filter(([label]) => label !== 'Save as notes' || showNextSteps(t)).map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Report a problem with this screen': 'A new thread in the hub repo, with this screen, theme, window size, browser and recent errors already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project', 'Save as notes': 'A dated notes folder with a plain summary, the exact numbers and every file you attached here' }[label],
         onclick: async () => {
           closeCmds();
           try {
             if (cmd) await sendText(cmd);
             else if (label === 'Ask about this thread') await askAbout();
+            else if (label === 'Report a problem with this screen') await reportProblem();
             else if (label === 'Do it tonight') await doTonight();
+            else if (label === 'Save as notes') await sendText(saveNotesText(tid));
             else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
           } catch (e) { toast(e.message); }
         } }, label)))]),
@@ -1489,6 +1566,21 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const dupText = h('span', {}, '');
   const dupBar = h('div', { class: 'editing', role: 'status', hidden: true }, dupText,
     h('button', { type: 'button', class: 'btn sm quiet', onclick: () => submit(true) }, 'Send again'));
+  // LeetCode typed in a thread that isn't the practice one: offer to move it (Send still sends here, the note never blocks)
+  let lcDone = false;
+  const lcBar = h('div', { class: 'editing', role: 'status', hidden: true }, h('span', {}, 'Looks like LeetCode. Send it to your practice thread?'),
+    h('button', { type: 'button', class: 'btn sm quiet', onclick: () => { lcDone = true; lcBar.hidden = true; moveToPractice().catch(e => toast(e.message)); } }, 'Move it'),
+    h('button', { type: 'button', class: 'btn sm quiet', onclick: () => { lcDone = true; lcBar.hidden = true; submit(false); } }, 'Send here'));
+  const paintLc = () => { lcBar.hidden = lcDone || !!editing || t?.project?.name === 'leetcode' || !looksLikeLeetCode(input.value); };
+  // the newest ~/leetcode thread on this machine with the text in its box, else the new-thread form there (Auto routes LeetCode to it)
+  async function moveToPractice() {
+    const text = input.value, [list, projs] = await Promise.all([api(`${dev(id)}threads`), api(`${dev(id)}projects`).catch(() => [])]);
+    const home = list.filter(x => x.project?.name === 'leetcode' && x.id !== tid).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (att.count()) toast('Attachments stay here; add them again there');
+    input.value = ''; saved.set(dkey, ''); grow(); paintSend();
+    saved.set(`${id}/${home?.id ?? 'new'}`, text);
+    location.hash = `#/d/${encodeURIComponent(id)}${home ? `/t/${home.id}` : `?new=${projs.some(p => p.name === 'leetcode') ? 'leetcode' : ''}`}`;
+  }
   async function submit(again) {
     if (busy) return;
     mic.cancel(); // what's in the box is what gets sent
@@ -1499,14 +1591,57 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else try {
       await sendText(text, { images: att.take(), ...(again ? { again: true } : {}) });
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
+      if (picking) endPick();
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
     busy = false; send.disabled = false; paintSend();
   }
   // one tap fills the box and sends it the Send button's way, so the duplicate guard and the queue still apply
   const nextEl = h('div', { class: 'next-steps', role: 'group', 'aria-label': 'Quick follow-ups', hidden: true },
     NEXT_STEPS.map(([label, text]) => h('button', { class: 'chip', type: 'button', title: text, onclick: () => { input.value = text; grow(); submit(false); } }, label)));
+  // the last reply claims something nobody checked: name it under the reply, and one tap asks the agent to check it (a Stop hook could loop and burn usage)
+  let doubts = [];
+  const doubtEl = h('p', { class: 'note doubt', role: 'status', hidden: true });
+  const finishBtn = h('button', { class: 'chip', type: 'button', hidden: true, onclick: () => {
+    input.value = `Your last reply said: ${doubts.join('; ')}. Check these now with your tools and report what you saw; if something truly can't be checked, say why and what it needs.`; grow(); submit(false);
+  } }, 'Finish it');
+  nextEl.prepend(finishBtn);
+  // picking rows of the last reply (a table or numbered list): each button adds a line naming the picked rows to the box, unsent, so several groups go in one message
+  let picking = null; // id of the turn whose rows are tappable
+  const picked = new Set(); // positions in pickRows of that turn
+  const pickCount = h('span', { class: 'num' });
+  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount,
+    ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => usePicks(v) }, v)));
+  function paintPick() { pickCount.textContent = `${picked.size} picked`; pickBar.hidden = !picked.size; paintSend(); }
+  function endPick() {
+    const was = t?.turns.find(x => x.id === picking);
+    picking = null; picked.clear();
+    if (was) drawTurn(was);
+    paintPick();
+  }
+  function togglePick(turn) {
+    if (picking === turn.id) endPick(); else { endPick(); picking = turn.id; drawTurn(turn); }
+    turnsEl.querySelector(`[data-id="${CSS.escape(turn.id)}"] .act[aria-pressed]`)?.focus({ preventScroll: true });
+  }
+  function usePicks(verb) {
+    const box = turnsEl.querySelector(`[data-id="${CSS.escape(picking)}"]`);
+    const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
+    input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
+    if (!editing) saved.set(dkey, input.value);
+    picked.clear(); box?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false'));
+    grow(); paintPick();
+    if (verb === 'Ask') { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+  function markPickable(el) {
+    el.classList.add('picking');
+    pickRows(el).forEach((r, i) => {
+      const flip = () => { picked.has(i) ? picked.delete(i) : picked.add(i); r.el.setAttribute('aria-selected', String(picked.has(i))); paintPick(); };
+      r.el.classList.add('pickable'); r.el.tabIndex = 0; r.el.setAttribute('aria-selected', String(picked.has(i)));
+      r.el.addEventListener('click', e => { if (!e.target.closest('a')) flip(); }); // a link in the row still opens
+      r.el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === r.el) { e.preventDefault(); flip(); } });
+    });
+  }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, nextEl, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -1544,10 +1679,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     stop.hidden = !running || !!editing; if (!running) stop.disabled = false;
     send.hidden = running && !has && !editing;
     send.disabled = busy || !has;
+    paintLc();
     send.setAttribute('aria-busy', String(busy));
     send.setAttribute('aria-label', editing ? 'Send edited message' : running ? 'Queue message' : 'Send');
     input.placeholder = editing ? 'Edit your message' : running ? 'Queue a follow-up…' : 'Follow up…';
-    nextEl.hidden = busy || !!editing || !showNextSteps(t, has);
+    if (picking && (t?.status !== 'idle' || t.turns.at(-1)?.id !== picking)) return endPick(); // a new turn started: the old reply's rows are done
+    nextEl.hidden = busy || !!editing || !pickBar.hidden || !showNextSteps(t, has);
+    doubts = nextEl.hidden ? [] : unchecked(t.turns.at(-1).items?.findLast(i => i.kind === 'text')?.text);
+    doubtEl.textContent = doubts.join(' · '); doubtEl.hidden = finishBtn.hidden = !doubts.length;
   }
   function paintQueue() {
     const q = t?.queue ?? [];
@@ -1611,7 +1750,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       if (it.kind === 'tool') { if (!HIDDEN.has(it.name)) (group ??= []).push(it); return; }
       flush(false);
       const at = el.childElementCount;
-      if (it.kind === 'text') el.append(prose(it.text));
+      if (it.kind === 'text') el.append(linkPaths(prose(it.text)));
       else if (it.kind === 'seam') el.append(h('div', { class: 'seam', role: 'note' }, h('span', { class: 'lab' },
         h('span', { class: 'dot from', style: { '--cf': acctColor(it.from) } }), '→', h('span', { class: 'dot to', style: { '--ct': acctColor(it.to) } }),
         ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
@@ -1635,8 +1774,33 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       } }, 'Continue') : null));
     const text = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
+    const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
+    if (canPick && picking === turn.id) markPickable(el);
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,
-      isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null));
+      isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
+      canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null));
+    return el;
+  }
+  // file paths in a reply open the file viewer on this machine: inline `code` that is a path, and bare absolute paths in the text.
+  // Relative ones resolve against the thread's project (no project: the hub repo, where Auto threads run)
+  function linkPaths(el) {
+    const hubDir = infoOf(id)?.hubDir, base = t.project?.path ?? hubDir, home = homeOf(base) ?? homeOf(hubDir) ?? undefined;
+    const link = (f, kid) => h('a', { class: 'pathlink', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}${f.line ? `&line=${f.line}` : ''}&back=${encodeURIComponent(location.hash)}`, title: f.path }, kid);
+    for (const c of el.querySelectorAll('code')) {
+      const f = !c.closest('pre, a') && filePathIn(c.textContent, base, home);
+      if (f) c.replaceWith(link(f, c.cloneNode(true)));
+    }
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('code, a, pre') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    const texts = []; while (walk.nextNode()) if (walk.currentNode.data.search(PATH_IN_TEXT) > -1) texts.push(walk.currentNode);
+    for (const n of texts) {
+      const parts = []; let from = 0;
+      for (const m of n.data.matchAll(PATH_IN_TEXT)) {
+        const f = filePathIn(m[0], base, home);
+        if (!f) continue;
+        parts.push(n.data.slice(from, m.index), link(f, m[0])); from = m.index + m[0].length;
+      }
+      if (parts.length) n.replaceWith(...parts, n.data.slice(from));
+    }
     return el;
   }
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
@@ -1741,34 +1905,68 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   function drawTurn(turn) {
     const old = turnsEl.querySelector(`[data-id="${turn.id}"]`);
+    if (!old && t.turns.indexOf(turn) < startOf()) return; // still behind "Show earlier messages": drawn when that's tapped
     const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
     const fresh = markNew(renderTurn(turn));
     // keep whatever the reader opened or closed; new groups take their own default
     fresh.querySelectorAll('details').forEach((d, i) => { if (i < keepOpen.length) d.open = keepOpen[i]; });
     stick(() => (old ? old.replaceWith(fresh) : turnsEl.append(fresh)));
   }
+  // a long thread opens on its last few turns (drawing all of a 58-turn thread blocks a phone for hundreds of ms); older ones wait behind a button
+  const FIRST = 12;
+  let from = null; // id of the oldest turn on screen
+  const startOf = () => { const i = t.turns.findIndex(x => x.id === from); return i < 0 ? Math.max(0, t.turns.length - FIRST) : i; };
+  const earlier = h('button', { class: 'btn quiet earlier', type: 'button', onclick: () => {
+    const first = turnsEl.querySelector('[data-id]'), top = first.getBoundingClientRect().top;
+    primed = false; // old turns just appear, like a first paint
+    earlier.replaceWith(...t.turns.slice(0, startOf()).map(x => markNew(renderTurn(x))));
+    primed = true;
+    from = t.turns[0].id;
+    scrollBy(0, first.getBoundingClientRect().top - top); // keep the reader on the turn they were looking at
+  } }, 'Show earlier messages');
   const whereText = () => `${t.project?.name ?? (t.auto ? 'Auto project' : 'hub')} · ${id}`;
   function paintAll() {
     titleEl.textContent = t.title;
     where.textContent = whereText();
-    const hit = jumpTo && t.turns.some(x => x.id === jumpTo);
+    const at = jumpTo ? t.turns.findIndex(x => x.id === jumpTo) : -1, hit = at >= 0;
     if (hit) follow = false; // once: land on the message, not the bottom
+    const start = hit ? Math.min(at, startOf()) : startOf(); // a search hit older than the window: draw from it onward
+    from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
-    stick(() => turnsEl.replaceChildren(...t.turns.map(x => markNew(renderTurn(x)))));
+    stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     paintOpts(); paintQueue(); paintBand();
   }
 
-  const es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
-  onCleanup(() => es.close());
-  es.onmessage = e => {
+  let es, retry = 0, left = false;
+  onCleanup(() => { left = true; clearTimeout(retry); es.close(); });
+  const connect = () => {
+    es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
+    es.onmessage = onEvent;
+    es.onopen = () => { connection.hidden = true; };
+    es.onerror = () => {
+      connection.hidden = false;
+      if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…';
+      if (left || es.readyState !== EventSource.CLOSED) return; // a dropped connection: the browser retries by itself
+      // an HTTP error ends the stream for good (a 502 while the hub restarts, a 503 while its machine is off, a 404 once
+      // the thread is archived or deleted): try again in a few seconds, unless the thread is gone
+      api(`${dev(id)}threads`).then(l => l.some(x => x.id === tid), () => true).then(here => {
+        if (left) return;
+        if (here) { retry = setTimeout(connect, 3000); return; }
+        connection.hidden = form.hidden = archive.hidden = true; // nothing to send to or archive
+        bandWhat.replaceChildren('This thread was archived or deleted.', h('a', { href: '#/threads' }, 'Back to threads'));
+      });
+    };
+  };
+  const onEvent = e => {
     const ev = JSON.parse(e.data);
     syncClock(id, ev.thread?.serverNow);
     connection.hidden = true;
     if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
     if (!t) return;
+    if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
@@ -1789,8 +1987,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
-  es.onopen = () => { connection.hidden = true; };
-  es.onerror = () => { connection.hidden = false; if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…'; };
+  connect();
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
@@ -1901,6 +2098,7 @@ function csvRows(text, sep) { // quoted fields, doubled quotes, newlines inside 
 }
 function fileView(id, params) {
   const p = params.get('path') ?? '', shown = params.get('from') || p; // a chat attachment opens its kept copy but shows where it came from
+  const line = +params.get('line') || 0; // a path:line link from a reply lands on that line
   const raw = (extra = '') => `/api/${dev(id)}fs/raw?path=${encodeURIComponent(p)}${extra}`;
   const body = h('div', { class: 'viewer' }, h('div', { class: 'skel' }));
   const sub = h('p', { class: 'subtitle fpath' }, h('bdi', {}, shown));
@@ -1945,7 +2143,7 @@ function fileView(id, params) {
     if (f.kind === 'binary') return body.replaceChildren(h('div', { class: 'note-card' }, icon('file', 'sm'), h('div', {}, h('b', {}, 'No preview for this file'), h('p', {}, `${f.ext ? `.${f.ext} file, ` : ''}${size(f.size)}. Download it to open it in another app.`))));
     const code = () => {
       const lines = f.text.split('\n'); if (lines.at(-1) === '') lines.pop();
-      return h('pre', { class: 'code-view', style: { '--gw': `${String(lines.length).length + 1}ch` } }, h('code', {}, lines.map(l => h('span', {}, l || '​'))));
+      return h('pre', { class: 'code-view', style: { '--gw': `${String(lines.length).length + 1}ch` } }, h('code', {}, lines.map((l, i) => h('span', i === line - 1 ? { class: 'hit' } : {}, l || '​'))));
     };
     const more = f.truncated ? h('p', { class: 'note' }, `Showing the first ${size(1_000_000)} of ${size(f.size)}. Download for the rest.`) : null;
     wrapBtn.hidden = false;
@@ -1956,13 +2154,14 @@ function fileView(id, params) {
         return h('div', { class: 'prose' }, h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, (rows[0] ?? []).map(c => h('th', {}, c)))),
           h('tbody', {}, rows.slice(1, 500).map(r => h('tr', {}, r.map(c => h('td', {}, c))))))), rows.length > 500 ? h('p', { class: 'note' }, 'First 500 rows.') : null);
       })();
-      let src = false;
-      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; };
+      let src = !!line;
+      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; toLine(); };
       srcBtn.onclick = () => { src = !src; show(); };
       return show();
     }
-    body.replaceChildren(...[code(), more].filter(Boolean));
+    body.replaceChildren(...[code(), more].filter(Boolean)); toLine();
   }
+  const toLine = () => body.querySelector('.hit')?.scrollIntoView({ block: 'center' });
   load();
 }
 
@@ -2062,11 +2261,13 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
   sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
   'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
-  orrery: ['Orrery', 'Hairline orbits around a warm sun, on midnight ink'] };
+  orrery: ['Orrery', 'Hairline orbits around a warm sun, on midnight ink'],
+  riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
+  'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
@@ -2115,6 +2316,9 @@ function themeSwatches() {
 }
 const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', style: { '--sw-bg': sw.bg || null, '--sw-panel': sw.panel || null, '--sw-accent': sw.accent || null },
   html: sw.mark ? `<i></i><svg viewBox="0 0 256 256">${sw.mark}</svg>` : '<i></i>' });
+// Texture: how strong the paper grain is on themes that draw one (any theme whose app.css sets --grain); Normal leaves data-grain off
+const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
+function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
 function settings() {
   // themes this device hasn't listed before are marked New until Settings closes; the very first visit marks none
@@ -2124,21 +2328,37 @@ function settings() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const MOTION = { system: ['Match this device', reduced ? 'This device asks for less motion, so animations are kept quiet' : 'Full animations; quieter if the device asks for less motion'],
     full: ['Full motion', 'Every animation, whatever the device setting says'] };
-  // lead: an optional k => element shown before a row's name (the theme swatches)
-  const choice = (label, key, def, options, set, after, lead) => {
+  // lead: an optional k => element shown before a row's name (the theme swatches); trail: k => a button after the row (Hide), and end: a last row
+  const choice = (label, key, def, options, set, after, lead, trail, end) => {
     const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': label });
-    const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
-      onclick: () => { set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick')))); };
+    const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => { const row = h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
+      onclick: () => { set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick'));
+      return trail ? h('div', { class: 'trow' }, row, trail(k)) : row; }), ...end ? [end] : []); };
     paint();
     return [h('h2', { class: 'section' }, label), group];
   };
   const sw = themeSwatches(), served = h('p', { class: 'hint foot num' }), theme = h('div');
+  let reveal = false; // Show hidden: the hidden themes are listed again, each with a Show button, until Settings closes
   const paintTheme = () => { // the sidebar stays up: repaint its account colours
-    const [l, d] = themePair(), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
+    const [l, d] = themePair(), cur = store.get('hub.theme', 'auto'), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
     const lead = k => k === 'auto' ? h('span', { class: 'swatch pair', 'aria-hidden': 'true' }, swatch(sw[l]), swatch(sw[d])) : swatch(sw[k]); // Match this device: its light and dark halves
-    theme.replaceChildren(...choice('Theme', 'hub.theme', 'auto', { auto: ['Match this device', `${THEMES[l]?.[0] ?? l} in light mode, ${THEMES[d]?.[0] ?? d} in dark mode`], ...THEMES }, setTheme, after, lead),
-      ...store.get('hub.theme', 'auto') === 'auto' ? [...choice('In light mode', 'hub.themeLight', l, THEMES, k => side('hub.themeLight', k), after, lead),
-        ...choice('In dark mode', 'hub.themeDark', d, THEMES, k => side('hub.themeDark', k), after, lead)] : []);
+    // hidden per device; the theme in use and the light/dark picks always stay listed, so their Hide is off
+    let hidden = []; try { hidden = JSON.parse(store.get('hub.themesHidden', '[]')); } catch {}
+    const keep = [cur, l, d], keys = Object.keys(THEMES), shown = visibleThemes(keys, hidden, keep), out = keys.filter(k => !shown.includes(k));
+    store.set('hub.themesHidden', JSON.stringify(out)); // a theme picked while shown is no longer hidden; gone themes drop out
+    if (!out.length) reveal = false;
+    const only = ks => Object.fromEntries(ks.map(k => [k, THEMES[k]]));
+    const hide = (k, on) => { store.set('hub.themesHidden', JSON.stringify(on ? [...out, k] : out.filter(x => x !== k))); paintTheme(); };
+    const trail = k => k === 'auto' ? h('span', { class: 'ren', 'aria-hidden': 'true' }) // keeps the ticks in line
+      : out.includes(k) ? h('button', { class: 'ren on', type: 'button', 'aria-label': `Show ${THEMES[k][0]} again`, title: 'Show again', onclick: () => hide(k, false) }, icon('eye'))
+      : h('button', { class: 'ren', type: 'button', 'aria-label': `Hide ${THEMES[k][0]}`, disabled: k === 'dark' || keep.includes(k),
+        title: k === 'dark' ? 'Default dark is the fallback, so it stays' : keep.includes(k) ? 'In use, so it stays' : 'Hide on this device', onclick: () => hide(k, true) }, icon('eye-off'));
+    const more = out.length ? h('button', { class: 'row', type: 'button', 'aria-expanded': String(reveal), onclick: () => { reveal = !reveal; paintTheme(); } },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, `Show hidden (${out.length})`), h('div', { class: 'meta wrap' }, reveal ? 'Tap the eye on a theme to list it again' : 'Hidden on this device only')), icon('chev', reveal ? 'chev down' : 'chev')) : null;
+    theme.replaceChildren(...choice('Theme', 'hub.theme', 'auto', { auto: ['Match this device', `${THEMES[l]?.[0] ?? l} in light mode, ${THEMES[d]?.[0] ?? d} in dark mode`], ...only(reveal ? keys : shown) }, setTheme, after, lead, trail, more),
+      ...cur === 'auto' ? [...choice('In light mode', 'hub.themeLight', l, only(shown), k => side('hub.themeLight', k), after, lead),
+        ...choice('In dark mode', 'hub.themeDark', d, only(shown), k => side('hub.themeDark', k), after, lead)] : [],
+      ...getComputedStyle(document.documentElement).getPropertyValue('--grain') ? choice('Texture', 'hub.grain', 'normal', GRAIN, setGrain) : []);
   };
   paintTheme();
   mount(h('main', { class: 'screen' }, bar({ mid: 'Settings' }), h('h1', { class: 'title' }, 'Settings'), h('p', { class: 'subtitle' }, 'Saved on this device only.'),
@@ -2146,6 +2366,8 @@ function settings() {
     ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion),
     h('h2', { class: 'section' }, 'Memory'), h('div', { class: 'group' }, h('a', { class: 'row', href: '#/memory' },
       h('div', { class: 'body' }, h('div', { class: 'name' }, 'What the hub remembers'), h('div', { class: 'meta wrap' }, 'Your preferences, decisions and open threads, as agents read them')), icon('chev', 'chev'))),
+    h('h2', { class: 'section' }, 'Help'), h('div', { class: 'group' }, h('button', { class: 'row', type: 'button', onclick: () => reportProblem(lastScreen != null ? `${lastScreen || "#/"} (the screen open before Settings)` : location.hash).catch(e => toast(e.message)) },
+      h('div', { class: 'body' }, h('div', { class: 'name' }, 'Report a problem with this screen'), h('div', { class: 'meta wrap' }, 'A new thread with the screen, theme, window size, browser and recent errors typed in. Nothing is sent until you tap Start.')), icon('chev', 'chev'))),
     served));
   api('info').then(i => { served.textContent = `This app: served by ${i.id}${i.code ? `, code ${i.code.sha}` : ''}`; }).catch(() => {});
 }
@@ -2411,7 +2633,9 @@ function paintNews(el, r, all = false) {
 }
 
 // ---------- router ----------
+let lastScreen = null; // the screen before Settings, which Settings' Report a problem describes
 function route() {
+  if (!/^#\/(settings|memory)/.test(location.hash)) lastScreen = location.hash;
   for (const f of cleanups) f();
   cleanups = [];
   const [path, query] = location.hash.replace(/^#/, '').split('?');

@@ -114,6 +114,9 @@ export function matchProject(text, projects) {
   return keep[0]?.p ?? null;
 }
 
+// pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
+export { looksLikeLeetCode } from './public/status.js';
+
 export const LIMIT_RE = /usage limit|rate limit|limit reached|hit your (usage )?limit|out of (credits|usage)|quota|\b429\b/i;
 
 // When does a limit message say the account comes back? ms epoch, or null when it doesn't say.
@@ -339,6 +342,7 @@ export function mergeProjects(perDevice) {
       const key = repoKey(p.origin) ?? `${device}:${p.path}`;
       if (!byKey.has(key)) byKey.set(key, { key, name: p.name, origin: p.origin, copies: [] });
       byKey.get(key).copies.push({ device, online: !!online && !stale, name: p.name, path: p.path, graph: p.graph });
+      if (p.ci && !(byKey.get(key).ci?.failing >= p.ci.failing)) byKey.get(key).ci = p.ci; // one line per project however many machines report it
     }
   for (const r of byKey.values()) { // named after a copy that's reachable, and reachable copies first
     r.copies.sort((a, b) => b.online - a.online);
@@ -424,6 +428,16 @@ export function nightNext(r, now, w, enabled, taken) {
   const start = !!enabled && w.inside && !taken && w.wakeAt - now > 45 * 60_000;
   return { notify: !!r && !r.notified && (start || !!r.manual || now >= r.wakeAt - 15 * 60_000), start };
 }
+// Same setup: what to do about ./bootstrap.sh now. applied = the setup fingerprint last tried (a failed one too, so it isn't
+// retried until the setup changes again), current = HEAD's. 'record': no file yet (bootstrap was run by hand to install the
+// hub), take current as applied; 'manual': Windows, say so; 'run': run it now; null: nothing to do, or wait for a quiet moment.
+export function setupDue({ applied, current, busy, night, win }) {
+  if (!current) return null;
+  if (applied == null) return 'record';
+  if (applied === current) return null;
+  if (win) return 'manual';
+  return busy || night ? null : 'run';
+}
 // usage readings → { account: { five: { u, at }, week: { u, at } } }, and what was spent between two of them
 // (percentage points per window; a window that rolled over in between counts from zero)
 export const usageSnap = accts => Object.fromEntries(Object.entries(accts).map(([p, a]) => [p, { five: { u: a.utilization ?? null, at: a.resetsAt ?? null }, week: { u: a.weekly?.utilization ?? null, at: a.weekly?.resetsAt ?? null } }]));
@@ -441,10 +455,13 @@ export function parseIdeas(text) {
 // (untrusted: only this run's steps that made commits count). A step's commits are base..head in its own worktree;
 // steps from before head was recorded are found by the subject line commitStep gives them.
 export const DROP_MAX = 100;
+export function droppedSteps(r, drop) {
+  const ids = new Set(Array.isArray(drop) ? drop.slice(0, DROP_MAX).filter(x => typeof x === 'string') : []);
+  return (r.steps ?? []).filter(s => ids.has(s.id) && s.commit?.commits > 0);
+}
 export function reviewPrompt(r, trees, drop, hubDir) {
   const text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
-  const ids = new Set(Array.isArray(drop) ? drop.slice(0, DROP_MAX).filter(x => typeof x === 'string') : []);
-  const out = (r.steps ?? []).filter(s => ids.has(s.id) && s.commit?.commits > 0);
+  const out = droppedSteps(r, drop);
   if (!out.length) return text;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
@@ -489,17 +506,31 @@ export function declinedNote(list, tz = 'UTC', now = Date.now()) {
 }
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
-// punctuation) is one item, keeping its earliest due date. Gone 7 days after its due date, or 7 days after it was done.
+// punctuation) is one item, keeping its earliest due date; so are two open items on the same day and repo with similar
+// wording (similarAction), keeping the longer text. Gone 7 days after its due date, or 7 days after it was done.
 const DAY = 86_400_000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
+// the same task worded differently: Jaccard >= 0.5 over lowercased 4+ letter words, or a terse version whose (3+) words
+// nearly all sit inside a detailed one ('Do the Snowflake coding test' vs '... HackerRank coding test ...; the links are in your emails')
+const sigWords = s => new Set(String(s ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+export function similarAction(a, b) {
+  const A = sigWords(a), B = sigWords(b), shared = [...A].filter(w => B.has(w)).length;
+  return shared / (A.size + B.size - shared) >= 0.5 || (shared >= 3 && shared >= 0.8 * Math.min(A.size, B.size));
+}
+// also folds duplicates already in the list, so a pair saved before similar-merging existed collapses on the next add
 export function upcomingAdd(list, items, from = {}) {
-  const out = (Array.isArray(list) ? list : []).map(x => ({ ...x }));
-  for (const x of items ?? []) {
-    if (!x?.due || !String(x.action ?? '').trim()) continue;
-    const id = upcomingId(x.action), have = out.find(y => y.id === id);
-    if (!have) out.push({ id, action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [] });
-    else if (x.due < have.due) have.due = x.due;
+  const fresh = (items ?? []).filter(x => x?.due && String(x.action ?? '').trim())
+    .map(x => ({ id: upcomingId(x.action), action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [] }));
+  const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [];
+  for (const x of [...(Array.isArray(list) ? list : []).filter(Boolean), ...fresh]) {
+    const have = out.find(y => ids(y).some(k => ids(x).includes(k))
+      || (!y.done && !x.done && y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action)));
+    if (!have) { out.push({ ...x }); continue; }
+    if (x.due < have.due) have.due = x.due;
+    // keeps its id (done/reminder clicks point at it) but takes the fuller wording
+    if (!ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
+    if (x.remindedAt?.length) have.remindedAt = [...new Set([...(have.remindedAt ?? []), ...x.remindedAt])];
   }
   return out;
 }
@@ -523,6 +554,19 @@ export function titleOf(text, n = 80) {
   const head = s.slice(0, n), sp = head.lastIndexOf(' ');
   return (sp > n / 2 ? head.slice(0, sp) : head.slice(0, n - 1)).trimEnd() + '…';
 }
+// a short name for a thread, asked of a cheap model after its first turn (server.mjs autoName): only when nobody named it,
+// it isn't a night thread, the first turn just finished fine, and the first message is long enough to need one
+export function wantsAutoName(t, turn) {
+  return !!t.autoTitle && !t.renamed && !t.night && turn?.status === 'done' && t.turns.length === 2 && t.turns[1] === turn
+    && String(t.turns[0].text ?? '').trim().split(/\s+/).length >= 6;
+}
+// that model's answer as a title: its first line without quotes, markdown or end punctuation; null (keep the old title) when it's empty, too long or chat
+export function cleanTitle(s) {
+  const t = String(s ?? '').trim().split('\n')[0].replace(/^\s*(?:[-*#>]+\s*)?(?:title|name)\s*:\s*/i, '').replace(/^[-*#>\s]+/, '')
+    .replace(/[*_`"“”]/g, '').replace(/^['‘’]+|['‘’]+$/g, '').replace(/\s+/g, ' ').trim().replace(/[\s.!?,;:…-]+$/, '');
+  if (!t || t.length > 60 || /^(i|i'm|i’m|sure|here|okay|ok|certainly|sorry|as an?)\b/i.test(t)) return null;
+  return t;
+}
 // 'Do it tonight' in a thread's / panel: the typed text (or "carry on") as an Up next task, pointing the night agent back at the thread.
 // project/path: the thread's, for the night machine to look up (null: the hub repo, as Night tasks do)
 export function tonightTask({ text, thread }) {
@@ -541,6 +585,24 @@ export function builtTitles(tasks, max = 60, chars = 4000) {
     out.push(title); have.add(k); len += title.length + 2; // + 2 for the '; ' that joins them
   }
   return out;
+}
+// what the owner turned down (night.json refused): Up next tasks switched off at Review and merge, and the agent's ideas
+// deleted from Up next by hand. [{title, night, date, at}], newest first, one per title (any case), REFUSED_MAX kept.
+export const REFUSED_MAX = 40;
+export function refusedAdd(list, entries, at = Date.now()) {
+  const fresh = (entries ?? []).map(e => ({ ...e, title: String(e?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120), at }));
+  const out = [], have = new Set();
+  for (const x of [...fresh, ...(Array.isArray(list) ? list : [])]) {
+    const k = typeof x?.title === 'string' ? x.title.trim().toLowerCase() : '';
+    if (!k || have.has(k)) continue;
+    have.add(k); out.push(x);
+  }
+  return out.slice(0, REFUSED_MAX);
+}
+// the ideas step's sentence about them ('' when there are none); the titles stay under 1300 chars so the whole is under ~1500
+export function refusedNote(list) {
+  const t = builtTitles(Array.isArray(list) ? list.filter(Boolean) : [], REFUSED_MAX, 1300);
+  return t.length ? `\nThe owner turned these down at Review and merge (don't propose them again or anything close to them, unless you can say clearly what is different): ${t.join('; ')}.` : '';
 }
 
 // ---------- ready for tonight? (the Night tab's check) ----------
@@ -591,6 +653,19 @@ export function gitSync(text) {
   const [head = '', ...rest] = String(text).split('\n');
   const upstream = /\[gone\]/.test(head) ? null : head.match(/\.\.\.(\S+)/)?.[1] ?? null;
   return { changed: rest.filter(Boolean).length, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
+}
+// `gh run list --json conclusion,status,workflowName,createdAt,url` (newest first) → the current failing streak, or null.
+// A newer success ends it; runs still going (no conclusion yet) and cancelled/skipped ones don't count either way.
+const CI_FAIL = new Set(['failure', 'timed_out', 'startup_failure']);
+export function ciSummary(runs) {
+  let n = 0, last = null, newest = null;
+  for (const r of runs ?? []) {
+    if (r.status !== 'completed') continue;
+    if (r.conclusion === 'success') break;
+    if (!CI_FAIL.has(r.conclusion)) continue;
+    n++; last = r; newest ??= r;
+  }
+  return n ? { failing: n, since: last.createdAt, workflow: newest.workflowName, url: newest.url } : null;
 }
 // repos `hub push` commits and pushes (the owner's own); everything else is pull-only
 export const pushOnly = () => new RegExp(process.env.HUB_PUSH_ONLY || 'github\\.com[:/]taxpet06/');
