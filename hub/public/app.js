@@ -2441,7 +2441,8 @@ function logoButton() {
 
 // The logo flies to the middle, the sections spring out around it on swaying tendrils with light running along them, and drift.
 // Springs (not keyframes): a bouncy one out, a quick critically damped one back. Smoothness rules: nothing that moves is blurred
-// (no backdrop-filter or filter on the moving parts or the veil), no layout reads per frame, and a picked section opens only
+// (no backdrop-filter or filter on the moving parts or the veil), no scale set from JS (springs move things, CSS grows them: see
+// .orbit-hold in app.css, it's what made iPhone lag and blur), no layout reads per frame, and a picked section opens only
 // after the bubbles are back in, so building the new screen never lands mid-animation.
 let orbiting = false;
 function orbit(trigger) {
@@ -2452,11 +2453,12 @@ function orbit(trigger) {
   const mark = trigger.querySelector('.hub-logo'); // it flies from the logo itself, not the middle of the wider button
   let from = mark.getBoundingClientRect(), go = null; // go: the section picked, opened once the bubbles are back
   const links = h('svg', { class: 'orbit-links', 'aria-hidden': 'true' });
-  const core = h('button', { class: 'orbit-core', type: 'button', 'aria-label': 'Close sections', onclick: () => close() }, hubLogo());
+  const core = h('button', { class: 'orbit-core', type: 'button', 'aria-label': 'Close sections', style: { '--from': from.width / 88 }, onclick: () => close() }, hubLogo());
+  const hold = h('div', { class: 'orbit-hold' }, core); // JS moves the holder, CSS scales the logo inside (app.css: why)
   const ring = h('div', { class: 'orbit-ring', 'aria-hidden': 'true' });
   const veil = h('div', { class: 'orbit-veil', onclick: () => performance.now() - opened > 400 && close() }); // the click that hover-opened it isn't a close
   const nodes = NAV.map(([k, label, ic], i) => {
-    const a = h('a', { class: 'orbit-node', href: navHref(k, d), draggable: 'false', 'aria-current': k === navAt ? 'page' : null }, h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
+    const a = h('a', { class: 'orbit-node', style: { '--i': i, '--r': NAV.length - 1 - i }, href: navHref(k, d), draggable: 'false', 'aria-current': k === navAt ? 'page' : null }, h('span', { class: 'bub' }, icon(ic)), h('span', { class: 'lbl' }, label));
     const link = h('path'), flow = h('path', { class: 'flow' });
     links.append(link, flow);
     // ox/oy: how far it's been dragged from its place, vx/vy: its speed; held: the pointer while it's being dragged
@@ -2484,7 +2486,7 @@ function orbit(trigger) {
     a.addEventListener('pointerup', drop); a.addEventListener('pointercancel', drop);
     return n;
   });
-  const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key }, veil, links, ring, ...nodes.map(n => n.a), core);
+  const box = h('div', { class: 'orbit', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Sections', onkeydown: key }, veil, links, ring, ...nodes.map(n => n.a), hold);
   let target = 1, changed = opened, last = opened, refocus = true;
   const q = { p: 0, v: 0 }; // the logo: 0 at its button, 1 in the middle
   // the page under it stays put without touching its overflow (that relayouts the whole page mid-animation)
@@ -2504,8 +2506,7 @@ function orbit(trigger) {
     const fx = from.left + from.width / 2, fy = from.top + from.height / 2;
     spring(q, target, dt);
     const k = Math.max(0, q.p), x0 = fx + (cx - fx) * k, y0 = fy + (cy - fy) * k;
-    const scale = (from.width + (88 - from.width) * k) / 88 * (1 + (still ? 0 : 0.035 * Math.sin(now / 650)) * k);
-    core.style.transform = ring.style.transform = `translate(${x0}px, ${y0}px) translate(-50%, -50%) scale(${scale})`;
+    hold.style.transform = ring.style.transform = `translate(${x0}px, ${y0}px) translate(-50%, -50%)`; // no scale from JS: see .orbit-hold in app.css
     ring.style.opacity = k;
     const sway = still ? 0 : 0.07 * Math.sin(now / 2600), wob = still ? 0 : 6;
     let settled = rest(q, target);
@@ -2525,9 +2526,10 @@ function orbit(trigger) {
       const nx = bx + n.ox, ny = by + n.oy;
       const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
       n.cx = px; n.cy = py;
-      // jelly: stretched along the way it's moving, squashed across it
+      // jelly: stretched along the way it's moving, squashed across it.
+      // shortcut: this scale is set per frame, so a dragged bubble is redrawn each frame on iOS; fine for one bubble under a finger, move it to CSS if drags stutter
       const sp = still ? 0 : Math.hypot(n.vx, n.vy), st = Math.min(0.2, sp / 5000), dir = Math.atan2(n.vy, n.vx);
-      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%) scale(${Math.max(0, 0.25 + 0.75 * n.p)})` +
+      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)` +
         (st > 0.005 ? ` rotate(${dir}rad) scale(${1 + st}, ${1 - st * 0.6}) rotate(${-dir}rad)` : '');
       n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
       const bend = (still ? 0 : 16 * Math.sin(now / 1300 + n.ph)) * Math.min(1, Math.max(0, n.p));
@@ -2546,6 +2548,7 @@ function orbit(trigger) {
     target = 0; changed = performance.now(); refocus = back;
     box.classList.remove('on');
     from = mark.isConnected ? mark.getBoundingClientRect() : from; // once, not per frame
+    core.style.setProperty('--from', from.width / 88);
   }
   function finish() {
     box.remove();
