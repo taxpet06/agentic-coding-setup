@@ -1365,3 +1365,16 @@ test('Texture: every theme that draws --grain also has a subtle and a strong one
     }
   }
 });
+
+test('writeJSON still saves when Windows refuses the rename because another program has the file open', async () => {
+  const fs = (await import('node:fs')).default, os = (await import('node:os')).default, path = (await import('node:path')).default;
+  const { writeJSON } = await import('./platform.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-wj-')), f = path.join(dir, 't.json'), rename = fs.renameSync;
+  fs.writeFileSync(f, '{"old":true}');
+  // what Windows does while e.g. Python's open() holds the target: the rename onto it fails with EPERM
+  fs.renameSync = () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); };
+  try { writeJSON(f, { new: true }); } finally { fs.renameSync = rename; }
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { new: true });
+  assert.deepEqual(fs.readdirSync(dir), ['t.json'], 'no .tmp file is left behind');
+  fs.rmSync(dir, { recursive: true });
+});

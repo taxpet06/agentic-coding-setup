@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, which, widenPath, childOpts, killTree, alive, background, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
+import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 import { Marked } from './public/vendor/marked.js';
@@ -112,7 +112,6 @@ const bornStamp = codeStamp();
 
 // ---------- small helpers ----------
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const writeJSON = (f, v, mode = 0o644) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(v, null, 1), { mode }); fs.renameSync(t, f); };
 const log = (...a) => {
   const line = [new Date().toISOString(), ...a.map(x => (x instanceof Error ? x.stack : typeof x === 'string' ? x : JSON.stringify(x)))].join(' ');
   console.log(line);
@@ -321,7 +320,11 @@ const saveTimers = new Map();
 function saveThread(t, now = false) {
   t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
-  const w = () => { saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); };
+  const w = () => {
+    saveTimers.delete(t.id);
+    try { writeJSON(path.join(THREADS, `${t.id}.json`), t); }
+    catch (e) { log('thread save failed; trying again in 5 s', t.id, e.message); if (!saveTimers.has(t.id)) saveTimers.set(t.id, setTimeout(w, 5000)); } // a throw here, on a timer, would take the whole hub down
+  };
   if (now) w(); else saveTimers.set(t.id, setTimeout(w, 300));
 }
 const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');

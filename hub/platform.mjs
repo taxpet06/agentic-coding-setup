@@ -63,6 +63,15 @@ export function killPid(pid) {
   if (WIN) spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
   else try { process.kill(pid, 'SIGTERM'); } catch {}
 }
+// write to a temp file, then rename it over the real one, so a crash never leaves half a file. Windows refuses that rename
+// while another program has the file open (Python's open() does): write it in place then, rather than throw and lose the save
+export function writeJSON(f, v, mode = 0o644) {
+  const t = `${f}.${process.pid}.tmp`, s = JSON.stringify(v, null, 1);
+  fs.writeFileSync(t, s, { mode });
+  try { fs.renameSync(t, f); } catch (e) {
+    try { if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; fs.writeFileSync(f, s, { mode }); } finally { fs.rmSync(t, { force: true }); }
+  }
+}
 export const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // run a node script in the background, outliving us (hooks return at once; the work carries on)
