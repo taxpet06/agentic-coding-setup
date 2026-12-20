@@ -1048,7 +1048,7 @@ const STEPS = {
 Write .night/upkeep.md: every update (name, old → new, changelog link), and what you left alone and why.` },
   bugs: { title: 'Hunt bugs and slow spots', desc: 'Every screen at phone and desktop size, compared with the night before; fixes what it’s sure of', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
 1. \`npm ci\` in hub/ if node_modules is missing, then \`npm test\`.
-2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
+2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state HUB_DIR=$PWD node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
 3. Go through every screen at phone size (390x844) and desktop size (1280x800): machines, threads, a thread, projects, accounts, files, night shift. Save screenshots to .night/shots/<screen>-<phone|desktop>.png.${prev ? ` Last night's are in ${prev}: compare them and call out anything that changed or broke.` : ''} Look for layout breaks, overflow, unreadable text, broken states and console errors.
 4. Look for slow spots: work done on every request or poll in hub/server.mjs, big repaints in hub/public/app.js, anything that grows without bound. Measure before and after any fix.
 5. Fix what you are confident about, with a test in hub/test.mjs where the logic is testable, and re-run \`npm test\`.
@@ -1566,7 +1566,12 @@ async function body(req, max = 1_000_000) {
 
 // ---------- dictation where the browser has no speech recognition: its recording, transcribed by a local Whisper ----------
 // The audio stays on this machine. One at a time: Whisper on a CPU takes every core it can get.
-function whisper() { return lib.whisperCommand(process.env, which); }
+// looked up at most once a minute: which() stats every PATH folder, ~40 ms on WSL with Windows folders on PATH, and /info is polled
+let whisperAt = 0, whisperCmd = null;
+function whisper() {
+  if (Date.now() - whisperAt > 60_000) { whisperCmd = lib.whisperCommand(process.env, which); whisperAt = Date.now(); }
+  return whisperCmd;
+}
 const AUDIO_EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
 let transcribing = false;
 function runTo(cmd, args, opts) {
@@ -2031,7 +2036,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
 // every 5 minutes, and at once when a hub that just pushed it says so (/api/update)
 let lastPull = Date.now();
 setInterval(async () => {
-  if (running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return;
+  if (!MAIN_HUB || running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
   pullWanted = false; lastPull = Date.now();
   try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); await readCode(); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
 }, 10_000).unref();
@@ -2101,7 +2106,7 @@ function setupBrief() {
   return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, ...(s.ok ? {} : { tail: s.tail }) };
 }
 async function setupTick() {
-  if (applying) return;
+  if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
   let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
   const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing), night: tonight?.status === 'running', win: WIN });
   if (!due) return;

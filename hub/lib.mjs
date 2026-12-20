@@ -506,14 +506,16 @@ export function declinedNote(list, tz = 'UTC', now = Date.now()) {
 }
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
-// punctuation) is one item, keeping its earliest due date; so are two open items on the same day and repo with similar
-// wording (similarAction), keeping the longer text. Gone 7 days after its due date, or 7 days after it was done.
+// punctuation) is one item, keeping its earliest due date; so are two items on the same day and repo with similar
+// wording (similarAction), keeping the longer text, done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
 const DAY = 86_400_000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
 // the same task worded differently: Jaccard >= 0.5 over lowercased 4+ letter words, or a terse version whose (3+) words
 // nearly all sit inside a detailed one ('Do the Snowflake coding test' vs '... HackerRank coding test ...; the links are in your emails')
-const sigWords = s => new Set(String(s ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+// filler that says nothing about which task it is ('your', 'from', 'with'...) doesn't count
+const FILLER = new Set(['your', 'from', 'with', 'that', 'this', 'take', 'make', 'have', 'into', 'about', 'there', 'their', 'them', 'then', 'when', 'will', 'also', 'just']);
+const sigWords = s => new Set((String(s ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter(w => !FILLER.has(w)));
 export function similarAction(a, b) {
   const A = sigWords(a), B = sigWords(b), shared = [...A].filter(w => B.has(w)).length;
   return shared / (A.size + B.size - shared) >= 0.5 || (shared >= 3 && shared >= 0.8 * Math.min(A.size, B.size));
@@ -525,11 +527,12 @@ export function upcomingAdd(list, items, from = {}) {
   const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [];
   for (const x of [...(Array.isArray(list) ? list : []).filter(Boolean), ...fresh]) {
     const have = out.find(y => ids(y).some(k => ids(x).includes(k))
-      || (!y.done && !x.done && y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action)));
+      || (y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action))); // done too: a night re-raising a ticked task in new words stays ticked
     if (!have) { out.push({ ...x }); continue; }
     if (x.due < have.due) have.due = x.due;
     // keeps its id (done/reminder clicks point at it) but takes the fuller wording
     if (!ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
+    if (x.done && !have.done) Object.assign(have, { done: true, doneAt: x.doneAt });
     if (x.remindedAt?.length) have.remindedAt = [...new Set([...(have.remindedAt ?? []), ...x.remindedAt])];
   }
   return out;

@@ -1287,7 +1287,14 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   assert.equal(day.length, 4);
   assert.equal(upcomingAdd(two, [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
   assert.equal(upcomingAdd(two, [{ action: terse.replace('too', 'again'), due: '2026-12-30' }]).length, 2);
-  assert.equal(upcomingAdd([{ ...two[0], done: true }], [{ action: terse.replace('too', 'again'), due: '2026-12-29' }]).length, 2);
+  // a night re-raising a task the owner ticked, in new words, on the same day: still one ticked item (2026-12-21's Arc pair)
+  const arc = upcomingAdd([{ ...upcomingAdd([], [{ action: 'Move anything you still need out of Arc', due: '2026-12-22' }])[0], done: true, doneAt: 5 }],
+    [{ action: 'Export or move anything you still need out of Arc', due: '2026-12-22' }]);
+  assert.deepEqual(arc.map(x => [x.done, x.doneAt]), [[true, 5]]);
+  // and the tick survives when the open copy came first in the file
+  assert.deepEqual(upcomingAdd([{ ...arc[0], done: false }, { ...arc[0], id: 'x', action: 'Move anything you still need out of Arc' }], []).map(x => x.done), [true]);
+  // filler words don't hide the same task: 2026-12-21's two Snowflake wordings
+  assert.equal(similarAction(full, 'Take the Snowflake HackerRank coding test, and do the 20-minute voice interview with it'), true);
   assert.equal(similarAction('', ''), false);
 });
 
