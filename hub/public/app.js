@@ -2263,7 +2263,8 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
   orrery: ['Orrery', 'Hairline orbits around a warm sun, on midnight ink'],
   riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
-  'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'] };
+  'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'],
+  borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode

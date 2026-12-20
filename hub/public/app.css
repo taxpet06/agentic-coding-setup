@@ -1876,3 +1876,94 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="riso"][data-shade="dark"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 3px 3px 0 rgba(125, 149, 255, 0.22); }
 :root[data-theme="riso"][data-shade="dark"] .orbit-node[aria-current="page"] .bub { color: #13162c; }
 :root[data-theme="riso"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #13162c, 0 0 2px #13162c; }
+
+/* ================= Borealis theme (Settings, per device) =================
+   Northern lights over a snowfield at night. A deep polar sky with a fine star field, a snowy ridge along the foot, and one
+   green-to-violet aurora curtain with light rays that slowly drifts and brightens (the theme's one moving thing, translate and
+   opacity only, so it stays on the compositor). Surfaces are dark ice with a frosted top edge; actions are snow-white with a
+   faint aurora glow under them. Aurora green and violet are decoration only; ice blue keeps the "running now" job. */
+:root[data-theme="borealis"] {
+  color-scheme: dark;
+  --bg: #060d16;
+  --housing: #09131f;
+  --housing-2: #12202f;
+  --led: #0c1724;
+  --panel: #0c1724;
+  --panel-2: #152536;
+  --seam: rgba(190, 230, 255, 0.08);
+  --seam-strong: rgba(190, 230, 255, 0.16);
+  --text: #eaf4f8;
+  --text-2: #a2b5c2;
+  --text-3: #8497a5;
+  --press: rgba(190, 230, 255, 0.06);
+  --user: #13263a;
+  --code-bg: #08121d;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --live: #7cc4ff;
+  --ok: #4fd98e;
+  --bad: #ff6b6b;
+  --warn: #ffd25e;
+  --accent: #eaf4f8;
+  --on-accent: #060d16;
+  --link: #9ccfff;
+  --glow: rgba(60, 242, 166, 0.5);
+  --logo-tile: url(#hub-bore-sky);
+  --logo-ring: rgba(170, 255, 225, 0.22);
+  --logo-arms: url(#hub-bore-ice);
+  --logo-core: url(#hub-bore-star);
+  --orbit-link: rgba(150, 245, 210, 0.22);
+  --orbit-flow: #8ff5cf;
+  --orbit-ring: rgba(143, 245, 207, 0.7);
+}
+:root[data-theme="borealis"] body { background: #060d16; }
+/* the sky: stars, a faint violet high glow, the ridge along the foot (on desktop from the sidebar edge); the top edge is exactly the window-controls colour (index.html TOPS) */
+:root[data-theme="borealis"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, #060d16 0 44px, rgba(6, 13, 22, 0) 110px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 220' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='f' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%231a3a4c'/%3E%3Cstop offset='1' stop-color='%230c1a2a'/%3E%3C/linearGradient%3E%3ClinearGradient id='n' gradientUnits='userSpaceOnUse' x1='0' y1='130' x2='0' y2='220'%3E%3Cstop offset='0' stop-color='%233d6283'/%3E%3Cstop offset='.35' stop-color='%231c3650'/%3E%3Cstop offset='1' stop-color='%230c1a2a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 120 160 70 260 104 420 40 560 98 700 62 860 112 1000 54 1200 100V220H0Z' fill='url(%23f)'/%3E%3Cpath d='M0 170C180 132 330 176 520 146S860 120 1040 150 1200 140 1200 140V220H0Z' fill='url(%23n)'/%3E%3Cpath d='M0 170C180 132 330 176 520 146S860 120 1040 150 1200 140 1200 140' fill='none' stroke='%23d6ecf8' stroke-opacity='.45' stroke-width='2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") var(--side, 0px) 100% / max(100%, 900px) min(26vh, 220px) no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cg fill='%23eaf6ff'%3E%3Ccircle cx='378' cy='126' r='1.4' fill-opacity='0.9'/%3E%3Ccircle cx='254' cy='41' r='0.9' fill-opacity='0.9'/%3E%3Ccircle cx='205' cy='281' r='1.1' fill-opacity='0.5'/%3E%3Ccircle cx='220' cy='281' r='1.1' fill-opacity='0.9'/%3E%3Ccircle cx='183' cy='349' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='77' cy='42' r='0.9' fill-opacity='0.5'/%3E%3Ccircle cx='118' cy='337' r='0.9' fill-opacity='0.35'/%3E%3Ccircle cx='248' cy='301' r='0.9' fill-opacity='0.7'/%3E%3Ccircle cx='144' cy='2' r='0.9' fill-opacity='0.9'/%3E%3Ccircle cx='273' cy='189' r='1.1' fill-opacity='0.5'/%3E%3Ccircle cx='353' cy='263' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='399' cy='348' r='1.4' fill-opacity='0.9'/%3E%3Ccircle cx='204' cy='201' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='324' cy='205' r='0.7' fill-opacity='0.5'/%3E%3Ccircle cx='34' cy='106' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='56' cy='174' r='0.7' fill-opacity='0.35'/%3E%3Ccircle cx='0' cy='290' r='0.9' fill-opacity='0.35'/%3E%3Ccircle cx='186' cy='314' r='0.7' fill-opacity='0.35'/%3E%3Ccircle cx='106' cy='314' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='324' cy='129' r='1.1' fill-opacity='0.7'/%3E%3Ccircle cx='242' cy='62' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='238' cy='245' r='1.4' fill-opacity='0.7'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 400px 400px,
+    radial-gradient(ellipse 70% 45% at 70% 22%, rgba(122, 92, 255, 0.14), rgba(122, 92, 255, 0) 70%),
+    linear-gradient(180deg, #060d16, #0a1a2b 70%, #0b1d30);
+}
+/* the curtain: wider than the screen so it can drift sideways; brightens and dims as it goes */
+:root[data-theme="borealis"] body::after {
+  content: ""; position: fixed; bottom: min(14vh, 120px); left: calc(var(--side, 0px) - 10vw); width: calc(130vw - var(--side, 0px)); height: min(62vh, 540px); z-index: -1; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 520' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='c' gradientUnits='userSpaceOnUse' x1='0' y1='400' x2='0' y2='40'%3E%3Cstop offset='0' stop-color='%233cf2a6' stop-opacity='0'/%3E%3Cstop offset='.14' stop-color='%233cf2a6' stop-opacity='.75'/%3E%3Cstop offset='.5' stop-color='%2322c8c0' stop-opacity='.35'/%3E%3Cstop offset='.85' stop-color='%238a5cff' stop-opacity='.18'/%3E%3Cstop offset='1' stop-color='%238a5cff' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='r' gradientUnits='userSpaceOnUse' x1='0' y1='380' x2='0' y2='60'%3E%3Cstop offset='0' stop-color='%23c8ffe8' stop-opacity='.55'/%3E%3Cstop offset='.5' stop-color='%235fe8c8' stop-opacity='.2'/%3E%3Cstop offset='1' stop-color='%239a6bff' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cfilter id='b' x='-5%25' y='-20%25' width='110%25' height='140%25'%3E%3CfeGaussianBlur stdDeviation='14'/%3E%3C/filter%3E%3Cfilter id='s' x='-50%25' y='-5%25' width='200%25' height='110%25'%3E%3CfeGaussianBlur stdDeviation='4'/%3E%3C/filter%3E%3C/defs%3E%3Cpath d='M0 351 L40 361 L80 362 L120 357 L160 352 L200 351 L240 356 L280 367 L320 379 L360 387 L400 385 L440 372 L480 350 L520 325 L560 304 L600 291 L640 288 L680 293 L720 300 L760 306 L800 305 L840 298 L880 288 L920 281 L960 281 L1000 292 L1040 312 L1080 337 L1120 360 L1160 376 L1200 381 V0 H0Z' fill='url(%23c)' filter='url(%23b)'/%3E%3Cg stroke='url(%23r)' stroke-width='9' stroke-linecap='round' filter='url(%23s)'%3E%3Cpath d='M14 350v-202' stroke-opacity='.5'/%3E%3Cpath d='M40 355v-221' stroke-opacity='.35'/%3E%3Cpath d='M66 357v-138' stroke-opacity='.35'/%3E%3Cpath d='M92 355v-213' stroke-opacity='.35'/%3E%3Cpath d='M118 351v-249' stroke-opacity='.5'/%3E%3Cpath d='M144 348v-129' stroke-opacity='.35'/%3E%3Cpath d='M170 345v-231' stroke-opacity='.8'/%3E%3Cpath d='M196 344v-137' stroke-opacity='.5'/%3E%3Cpath d='M222 347v-143' stroke-opacity='.8'/%3E%3Cpath d='M248 352v-135' stroke-opacity='.35'/%3E%3Cpath d='M274 360v-177' stroke-opacity='.35'/%3E%3Cpath d='M300 368v-221' stroke-opacity='.35'/%3E%3Cpath d='M326 375v-176' stroke-opacity='.35'/%3E%3Cpath d='M352 380v-154' stroke-opacity='.65'/%3E%3Cpath d='M378 381v-227' stroke-opacity='.5'/%3E%3Cpath d='M404 378v-150' stroke-opacity='.65'/%3E%3Cpath d='M430 370v-166' stroke-opacity='.35'/%3E%3Cpath d='M456 358v-168' stroke-opacity='.65'/%3E%3Cpath d='M482 343v-144' stroke-opacity='.35'/%3E%3Cpath d='M508 327v-135' stroke-opacity='.5'/%3E%3Cpath d='M534 311v-247' stroke-opacity='.8'/%3E%3Cpath d='M560 298v-200' stroke-opacity='.8'/%3E%3Cpath d='M586 288v-236' stroke-opacity='.65'/%3E%3Cpath d='M612 283v-196' stroke-opacity='.5'/%3E%3Cpath d='M638 282v-166' stroke-opacity='.5'/%3E%3Cpath d='M664 284v-140' stroke-opacity='.65'/%3E%3Cpath d='M690 288v-246' stroke-opacity='.65'/%3E%3Cpath d='M716 294v-234' stroke-opacity='.65'/%3E%3Cpath d='M742 298v-138' stroke-opacity='.35'/%3E%3Cpath d='M768 300v-227' stroke-opacity='.5'/%3E%3Cpath d='M794 300v-207' stroke-opacity='.5'/%3E%3Cpath d='M820 296v-245' stroke-opacity='.8'/%3E%3Cpath d='M846 291v-130' stroke-opacity='.35'/%3E%3Cpath d='M872 284v-200' stroke-opacity='.65'/%3E%3Cpath d='M898 278v-209' stroke-opacity='.8'/%3E%3Cpath d='M924 275v-236' stroke-opacity='.35'/%3E%3Cpath d='M950 274v-143' stroke-opacity='.65'/%3E%3Cpath d='M976 278v-241' stroke-opacity='.35'/%3E%3Cpath d='M1002 287v-135' stroke-opacity='.65'/%3E%3Cpath d='M1028 299v-234' stroke-opacity='.65'/%3E%3Cpath d='M1054 314v-218' stroke-opacity='.65'/%3E%3Cpath d='M1080 331v-125' stroke-opacity='.8'/%3E%3Cpath d='M1106 346v-210' stroke-opacity='.5'/%3E%3Cpath d='M1132 359v-149' stroke-opacity='.8'/%3E%3Cpath d='M1158 369v-135' stroke-opacity='.5'/%3E%3Cpath d='M1184 374v-193' stroke-opacity='.5'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  opacity: 0.6;
+  animation: borealis-drift 26s ease-in-out infinite alternate;
+}
+@keyframes borealis-drift { 50% { opacity: 0.85; } to { translate: 8vw 0; opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="borealis"]:not([data-motion="full"]) body::after { animation: none; } }
+:root[data-theme="borealis"] * { scrollbar-color: rgba(190, 230, 255, 0.2) transparent; }
+:root[data-theme="borealis"] ::selection { background: rgba(60, 242, 166, 0.28); }
+/* reading: a conversation is plain night sky with its stars, nothing moving behind the text */
+:root[data-theme="borealis"] body:has(.screen.has-composer)::before { background: linear-gradient(180deg, #060d16 0 44px, rgba(6, 13, 22, 0) 110px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cg fill='%23eaf6ff'%3E%3Ccircle cx='378' cy='126' r='1.4' fill-opacity='0.9'/%3E%3Ccircle cx='254' cy='41' r='0.9' fill-opacity='0.9'/%3E%3Ccircle cx='205' cy='281' r='1.1' fill-opacity='0.5'/%3E%3Ccircle cx='220' cy='281' r='1.1' fill-opacity='0.9'/%3E%3Ccircle cx='183' cy='349' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='77' cy='42' r='0.9' fill-opacity='0.5'/%3E%3Ccircle cx='118' cy='337' r='0.9' fill-opacity='0.35'/%3E%3Ccircle cx='248' cy='301' r='0.9' fill-opacity='0.7'/%3E%3Ccircle cx='144' cy='2' r='0.9' fill-opacity='0.9'/%3E%3Ccircle cx='273' cy='189' r='1.1' fill-opacity='0.5'/%3E%3Ccircle cx='353' cy='263' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='399' cy='348' r='1.4' fill-opacity='0.9'/%3E%3Ccircle cx='204' cy='201' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='324' cy='205' r='0.7' fill-opacity='0.5'/%3E%3Ccircle cx='34' cy='106' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='56' cy='174' r='0.7' fill-opacity='0.35'/%3E%3Ccircle cx='0' cy='290' r='0.9' fill-opacity='0.35'/%3E%3Ccircle cx='186' cy='314' r='0.7' fill-opacity='0.35'/%3E%3Ccircle cx='106' cy='314' r='1.4' fill-opacity='0.5'/%3E%3Ccircle cx='324' cy='129' r='1.1' fill-opacity='0.7'/%3E%3Ccircle cx='242' cy='62' r='0.7' fill-opacity='0.9'/%3E%3Ccircle cx='238' cy='245' r='1.4' fill-opacity='0.7'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 400px 400px, #060d16; }
+:root[data-theme="borealis"] body:has(.screen.has-composer)::after { content: none; }
+
+/* surfaces: dark ice with a hairline edge and a frosted highlight along the top (no drop shadow) */
+:root[data-theme="borealis"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 1px 0 rgba(220, 245, 255, 0.09), inset 0 0 0 1px var(--seam); }
+:root[data-theme="borealis"] .composer .box:focus-within { box-shadow: inset 0 1px 0 rgba(220, 245, 255, 0.09), inset 0 0 0 1px rgba(143, 245, 207, 0.45); }
+:root[data-theme="borealis"] .bar.scrolled { background: var(--bg); border-bottom-color: var(--seam-strong); }
+:root[data-theme="borealis"] .bar:not(.scrolled) { background: none; }
+:root[data-theme="borealis"] body.wide #side { background: var(--housing); border-right-color: var(--seam); } /* solid: the curtain drifts in under it */
+:root[data-theme="borealis"] .side-t.on { box-shadow: inset 2px 0 0 #8ff5cf; }
+:root[data-theme="borealis"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 1px 0 rgba(220, 245, 255, 0.07), inset 0 0 0 1px var(--seam); }
+:root[data-theme="borealis"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="borealis"] .composer .box textarea { background: none; }
+:root[data-theme="borealis"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam); }
+
+/* type: page titles carry a faint aurora light, as if lit from above */
+:root[data-theme="borealis"] :is(h1.title:not(.file-title), .brand) { text-shadow: 0 0 22px rgba(60, 242, 166, 0.22); }
+
+/* controls: snow-white actions with the aurora glowing under them */
+:root[data-theme="borealis"] .btn:not(.quiet, .danger, [aria-pressed="true"]):not(:disabled) { box-shadow: 0 8px 22px -10px var(--glow), inset 0 -1px 0 rgba(6, 13, 22, 0.12); }
+:root[data-theme="borealis"] .switch:checked { background: linear-gradient(90deg, #2fd39e, #22c8c0); }
+
+/* sections menu: ice discs on faint green threads over a deep night veil; the current one is lit by the aurora */
+:root[data-theme="borealis"] .orbit-veil { background: rgba(4, 9, 15, 0.88); }
+:root[data-theme="borealis"] .orbit-node .bub { box-shadow: inset 0 1px 0 rgba(220, 245, 255, 0.12), inset 0 0 0 1px var(--seam-strong), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
+:root[data-theme="borealis"] .orbit-node[aria-current="page"] .bub { background: linear-gradient(160deg, #8ff5cf, #3cd6b0 55%, #7a6bff); color: #060d16; box-shadow: 0 0 0 6px rgba(143, 245, 207, 0.12), 0 10px 26px -6px rgba(60, 242, 166, 0.45); }
+:root[data-theme="borealis"] .orbit-core { box-shadow: 0 0 0 1px var(--seam-strong), 0 14px 32px -8px rgba(60, 242, 166, 0.35); }
