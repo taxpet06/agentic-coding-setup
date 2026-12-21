@@ -1175,6 +1175,19 @@ test('dictation engine: HUB_WHISPER_CMD, then whisper.cpp (with a model), faster
   assert.equal(whisperCommand({}, on()), null);
 });
 
+test('whisper install line: uv when it is on PATH, else pipx, else how to get uv (curl, or PowerShell on Windows)', async t => {
+  const { whisperInstall } = await import('./lib.mjs');
+  const { which } = await import('./platform.mjs');
+  const fs = await import('node:fs'), os = await import('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-uv-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ext = process.platform === 'win32' ? '.exe' : '', on = n => fs.writeFileSync(path.join(dir, n + ext), '', { mode: 0o755 });
+  const find = n => which(n, dir);
+  assert.match(whisperInstall(find, false), /^install uv first \(curl -LsSf https:\/\/astral\.sh\/uv\/install\.sh \| sh\).*then uv tool install whisper-ctranslate2$/);
+  assert.match(whisperInstall(find, true), /irm https:\/\/astral\.sh\/uv\/install\.ps1 \| iex/);
+  on('pipx'); assert.equal(whisperInstall(find, false), 'pipx install whisper-ctranslate2');
+  on('uv'); assert.equal(whisperInstall(find, false), 'uv tool install whisper-ctranslate2', 'uv wins over pipx');
+});
+
 test('dictation recorder: records until tapped, sends the audio, puts the text at the cursor; cancel drops it', async () => {
   const { createRecorder } = await import('./public/dictate.js');
   const tracks = [];
@@ -1218,7 +1231,7 @@ n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
   async function hub(name, withWhisper) {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const state = path.join(T, name), home = path.join(T, `${name}-home`); fs.mkdirSync(home);
-    // a throwaway HOME too: the hub adds ~/.local/bin (where pipx puts a real whisper) to its PATH
+    // a throwaway HOME too: the hub adds ~/.local/bin (where uv tool and pipx put a real whisper) to its PATH
     const env = { ...process.env, HOME: home, HUB_PORT: String(port), HUB_STATE: state, PATH: [withWhisper && bin, path.dirname(process.execPath), '/usr/bin', '/bin'].filter(Boolean).join(path.delimiter) };
     delete env.HUB_WHISPER_CMD; delete env.HUB_WHISPER_MODEL;
     const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env, stdio: 'ignore' }); hubs.push(h);

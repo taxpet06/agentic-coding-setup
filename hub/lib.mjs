@@ -887,7 +887,6 @@ export function previewFile(key, rest, run, hubDir, exists) {
 // the text is what the command prints, 'txt' that it writes {dir}/<audio name>.txt (openai-whisper's way).
 // HUB_WHISPER_CMD: a whole command line with {file} (added at the end when missing) that prints the text.
 // HUB_WHISPER_MODEL: a model file for whisper.cpp (required there), a model name for the others (default base).
-export const WHISPER_INSTALL = 'pipx install whisper-ctranslate2';
 export function whisperCommand(env, which) {
   const line = env.HUB_WHISPER_CMD?.trim();
   if (line) {
@@ -903,6 +902,14 @@ export function whisperCommand(env, which) {
     if ((cmd = which(name))) return { name, cmd, args: ['{file}', '--model', model || 'base', '--output_format', 'txt', '--output_dir', '{dir}', '--verbose', 'False'], out: 'txt' };
   }
   return null;
+}
+
+// The install line for a local Whisper: uv where it is, else pipx (which(name) finds uv.exe/pipx.exe on Windows), else get uv first
+export function whisperInstall(which, win) {
+  if (which('uv')) return 'uv tool install whisper-ctranslate2';
+  if (which('pipx')) return 'pipx install whisper-ctranslate2';
+  const uv = win ? 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"' : 'curl -LsSf https://astral.sh/uv/install.sh | sh';
+  return `install uv first (${uv}), open a new terminal, then uv tool install whisper-ctranslate2`;
 }
 
 // What's new: `git log --format=%x1e%h%x1f%ct%x1f%s --name-only` → the commits that changed the app (hub/ or HUB.md), newest first.

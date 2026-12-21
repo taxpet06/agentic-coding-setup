@@ -18,7 +18,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, WHISPER_INSTALL } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -399,7 +399,7 @@ const DOCTOR = [
   ['Dictation', () => { const w = whisperCommand(process.env, which);
     return w ? res(true, `the app transcribes recordings with ${w.name} where the browser has no speech recognition`)
       : res('warn', `no local Whisper, so browsers without speech recognition (Helium, Firefox) get no mic${which('whisper-cli') ? ' (whisper-cli needs HUB_WHISPER_MODEL=<model file>)' : ''}`,
-        `${WHISPER_INSTALL}, then reload the app`); }],
+        `${whisperInstall(which, WIN)}, then reload the app`); }],
   ['Agent tools', async () => {
     const ver = c => { const x = command(c); return x && run(x.cmd, [...x.pre, '--version'], { timeout: 10_000, shell: x.shell }).out.match(/\d+\.\d+\.\d+/)?.[0]; };
     const installed = Object.fromEntries(Object.keys(TOOL_SRC).map(t => [t, ver(t)]).filter(([, v]) => v)); // not installed: other checks cover it
