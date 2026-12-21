@@ -132,7 +132,21 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus } from './public/status.js';
+import { replyStatus } from './public/status.js';
+// "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
+// queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
+export const UNTIL_DONE_TURNS = 5;
+export const UNTIL_DONE_NOTE = 'This is a long job: do all of it, not a sample. End your reply with exactly one last line: STATUS: DONE when everything is finished, STATUS: BLOCKED: <why> when you can\'t go on without the owner, or STATUS: MORE when work is left.';
+export const KEEP_GOING = 'Keep going from where you stopped. Don\'t redo finished work.';
+// 'continue' when turns are left and the reply's last line says MORE, or it has no STATUS line and its to-do list
+// (the turn's latest TodoWrite) still has open items; anything else is 'stop'
+export function untilDoneNext(replyText, todos, left) {
+  if (!(left > 0)) return 'stop';
+  const s = replyStatus(replyText);
+  if (s) return s.word === 'MORE' ? 'continue' : 'stop';
+  return (todos ?? []).some(x => x.status !== 'completed') ? 'continue' : 'stop';
+}
 
 export const LIMIT_RE = /usage limit|rate limit|limit reached|hit your (usage )?limit|out of (credits|usage)|quota|\b429\b/i;
 

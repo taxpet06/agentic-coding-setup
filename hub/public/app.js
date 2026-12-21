@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount, replyStatus } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -1090,7 +1090,9 @@ function settingSelects(t, id) {
   // standing instructions that ride along with every turn of the thread (server caps them at 2000)
   const notes = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'e.g. hints only, no full solutions; talk like a person', 'aria-label': 'Notes for the agent' });
   notes.value = t?.notes ?? '';
-  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes };
+  // off by default; the thread screen saves it at once, the new-thread form sends it with the first message
+  const untilDone = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!t?.untilDone?.on, 'aria-label': 'Until it’s done' });
+  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes, untilDone };
 }
 function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
   if (value) sel.dataset.want = value;
@@ -1102,16 +1104,17 @@ function settingsLine(prov, set, id) {
   const claudeModel = field('Model', set.model), codexModel = field('Model', set.codexModel);
   const recent = recentNotes(set.notes, id);
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), h('div', { class: 'notes-f' }, field('Notes for the agent', set.notes), recent.el)));
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), h('div', { class: 'notes-f' }, field('Notes for the agent', set.notes), recent.el),
+      h('label', { class: 'until-f' }, h('span', { class: 'body' }, h('span', { class: 'name' }, 'Until it’s done'), h('span', { class: 'hint' }, 'Keeps going by itself, up to 5 more turns')), set.untilDone)));
   const paint = () => {
     const cx = isCodex(prov.value); // a Codex account runs Codex's models; Auto and Claude accounts run Claude's
     claudeModel.hidden = cx; codexModel.hidden = !cx;
     const model = cx ? (set.codexModel.selectedOptions[0]?.value ? set.codexModel.selectedOptions[0].textContent : 'Default model') : MODELS[set.model.value] ?? 'Default model';
-    sum.textContent = [set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
+    sum.textContent = [set.untilDone.checked ? 'Until done' : null, set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
       MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · ');
     recent.paint(); // rows matching the box hide, however the box changed
   };
-  for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
+  for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing, set.untilDone]) x.addEventListener('change', paint);
   set.notes.addEventListener('input', paint);
   opts.addEventListener('toggle', () => { if (opts.open) recent.load(); });
   paint();
@@ -1260,7 +1263,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     send.disabled = true;
     try {
       const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, images: att.take() } });
+        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, untilDone: set.untilDone.checked, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -1509,6 +1512,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
   const { opts, paint: paintOpts } = settingsLine(prov, set, id);
+  // "Until it's done" is saved at once, and the hub switches it off by itself (Stop, your own message, the job ending), so it always shows the record
+  const untilRow = set.untilDone.closest('.until-f');
+  set.untilDone.addEventListener('change', async () => {
+    const on = set.untilDone.checked;
+    try { const r = await api(`${dev(id)}threads/${tid}`, { method: 'PATCH', body: { untilDone: on } }); if (t) { t.untilDone = r.untilDone; paintBand(); } }
+    catch (e) { toast(e.message); set.untilDone.checked = !on; paintOpts(); }
+  });
   // opened straight from a link or notification: get this machine's accounts and Codex models for the pickers
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); if (t) paintAll(); }).catch(() => {}); // redraw: names and colours
   const queueEl = h('div', { class: 'queue', hidden: true });
@@ -1735,7 +1745,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       running ? elapsed(id, t.id, view.startedAt ?? last?.startedAt) : null,
       provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
       view.quiet ? h('span', { class: 'band-quiet num' }, `No output for ${view.quiet} min`) : null,
-      t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
+      t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null,
+      t.untilDone?.on ? h('span', { class: 'deck num' }, `Until done · ${t.untilDone.left} left`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
   }
@@ -1763,11 +1774,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const running = turn.status === 'running';
     let group = null;
     const flush = liveGroup => { if (group) el.append(stepGroup(group, liveGroup)); group = null; };
+    const said = x => turn.untilDone ? replyStatus(x)?.rest ?? x : x; // "Until it's done": the STATUS line stays in the record, off the screen
     turn.items.forEach((it, idx) => {
       if (it.kind === 'tool') { if (!HIDDEN.has(it.name)) (group ??= []).push(it); return; }
       flush(false);
       const at = el.childElementCount;
-      if (it.kind === 'text') el.append(linkPaths(prose(it.text)));
+      if (it.kind === 'text') { if (said(it.text)) el.append(linkPaths(prose(said(it.text)))); }
       else if (it.kind === 'seam') el.append(h('div', { class: 'seam', role: 'note' }, h('span', { class: 'lab' },
         h('span', { class: 'dot from', style: { '--cf': acctColor(it.from) } }), '→', h('span', { class: 'dot to', style: { '--ct': acctColor(it.to) } }),
         ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
@@ -1789,7 +1801,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
-    const text = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
+    const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
     if (canPick && picking === turn.id) markPickable(el);
@@ -1963,6 +1975,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
     paintOpts(); paintQueue(); paintBand();
   }
 
@@ -1998,6 +2011,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
+    if (ev.type === 'untilDone') { t.untilDone = ev.untilDone; set.untilDone.checked = !!ev.untilDone.on; paintOpts(); paintBand(); return; }
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
       if (turn) {

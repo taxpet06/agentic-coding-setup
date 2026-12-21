@@ -1088,6 +1088,12 @@ button.row-main:disabled { cursor: default; }
 .notes-f { grid-column: 1 / -1; }
 .notes-f, .note-picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .note-picks > span { font-size: 13px; color: var(--text-2); padding: 2px 0 0 2px; }
+/* "Until it's done": a label and its hint on the left, the switch on the right, across the whole settings grid */
+.until-f { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 4px 2px 0; cursor: pointer; }
+.until-f[hidden] { display: none; }
+.until-f .body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.until-f .name { font-size: 15px; color: var(--text); }
+.until-f .hint { font-size: 13px; color: var(--text-2); }
 .note-pick { min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-ctl); background: var(--panel-2); color: var(--text); font-size: 15px; text-align: left;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-pick:active { background-image: linear-gradient(var(--press), var(--press)); }

@@ -53,6 +53,14 @@ export const NEXT_STEPS = [['Explain it simpler', 'Explain that again more simpl
 export const SAVE_NOTES = 'Save this conversation as notes. Make a folder ~/notes/<YYYY-MM-DD>-<short-name>/ on this machine (or the project\'s notes/ folder if this thread has a project and the owner keeps notes there). Write notes.md in plain words: what the question was, what we found, every exact number and date, what is still open, and what to do next. Copy every image and file the owner attached in this thread from ~/.claude/hub/uploads/<thread id>/ into the folder with readable names. Don\'t invent anything that isn\'t in the thread. Tell me the folder path at the end.';
 export const saveNotesText = id => SAVE_NOTES.replace('<thread id>', id);
 export const showNextSteps = (t, typed) => !!t && !typed && !t.night && stateOf(t) === 'done';
+// "Until it's done": the reply's last non-empty line, when it is the STATUS line the agent was asked for (bold or code marks allowed).
+// → { word: 'DONE' | 'MORE' | 'BLOCKED', line, rest: the reply without it } or null. The app hides that line; the record keeps it
+const STATUS_RE = /^[\s*_`>]*STATUS:\s*(DONE|MORE|BLOCKED)\b[^\n]*$/i;
+export function replyStatus(text) {
+  const lines = String(text ?? '').replace(/\s+$/, '').split('\n');
+  const m = lines.at(-1).match(STATUS_RE);
+  return m ? { word: m[1].toUpperCase(), line: lines.at(-1).replace(/[*_`]/g, '').trim(), rest: lines.slice(0, -1).join('\n').replace(/\s+$/, '') } : null;
+}
 // a finished reply that claims a fix nobody checked ("should work", "reload and…", a table cell left as "—"): up to 3 reasons for the Finish it chip.
 // Code, inline code, "Unresolved:" lines and anything under a "What I skipped"-style heading are already honest, so they don't count.
 const CLAIMS = ['should work', 'should be fixed', 'should now', 'not checked', 'not tested', 'didn\'t test', 'untested', 'reload and', 'try again and'];

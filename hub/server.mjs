@@ -94,6 +94,8 @@ function memoryPrefs() {
 }
 const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
+// the thread's own notes, plus the long-job line while "Until it's done" is on (never at night: that has its own steps)
+const standing = (text, t, family) => lib.withNotes(lib.withNotes(text, t.notes, family), t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', family);
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
@@ -532,7 +534,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', lib.withNotes(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t.notes, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -654,9 +656,9 @@ async function runTurn(t, turn, force) {
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
     await hubNoteReady;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
-    const hint = family !== 'codex' ? '' : lib.withNotes((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
+    const hint = family !== 'codex' ? '' : standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
-      + `[${hubNote(t, cwd)}]\n\n`, t.notes, 'codex');
+      + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
     const slash = family !== 'codex' && userTurn.text.startsWith('/'); // a command only runs as the first thing in the prompt
     const imgs = family === 'codex' ? images : [];
@@ -704,7 +706,7 @@ function parseSettings(p) {
 
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
-function enqueue(t, p, { front = false, images, files, check = false } = {}) {
+function enqueue(t, p, { front = false, images, files, check = false, auto = false } = {}) {
   if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
@@ -723,7 +725,15 @@ function enqueue(t, p, { front = false, images, files, check = false } = {}) {
   files ??= [];
   const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}) };
   if (front) t.queue.unshift(q); else t.queue.push(q);
+  // the owner stepping in once the loop has gone on by itself ends it (the message that starts the job keeps it on)
+  if (!auto && t.untilDone?.on && t.untilDone.left < lib.UNTIL_DONE_TURNS) setUntilDone(t, false);
   drain(t);
+}
+// "Until it's done": { on, left } on the thread record; on starts a fresh 5, off keeps the count for the record. Every open screen hears at once
+function setUntilDone(t, on, left = on ? lib.UNTIL_DONE_TURNS : t.untilDone?.left ?? 0) {
+  t.untilDone = { on, left };
+  saveThread(t, true);
+  emit(t.id, { type: 'untilDone', untilDone: t.untilDone });
 }
 // attachments arrive as base64 from the app (already downscaled there); they live in STATE/uploads/<thread>/
 // attachments arrive as base64 from the app: images (already downscaled there) and any other file, kept under its own name.
@@ -783,7 +793,7 @@ function startTurn(t, text, force, images = [], files = [], attach) {
     practice = m?.path === PRACTICE && !fs.existsSync(PRACTICE);
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now, lastOutputAt: now,
-    model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null };
+    model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, ...(t.untilDone?.on ? { untilDone: true } : {}) };
   t.turns.push(turn);
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}${via ? `, from the word “${via}”` : ''}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
@@ -812,12 +822,24 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       // a review thread merges night branches in other repos too: push those after, one at a time
       pushed.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
       if (card) pushed.then(() => pushState(where)).then(st => { Object.assign(card, st); patchItem(t, turn, card); }).catch(() => {});
-      const last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
+      let last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
       const proj = (t.project?.name ?? 'hub').split('/').pop();
-      const verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
+      let verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
+      // "Until it's done": a finished turn with work left (and nothing the owner queued) goes on by itself, without a buzz;
+      // any other ending switches it off and notifies as usual, BLOCKED as "needs you" with its reason
+      let keepGoing = false;
+      if (t.untilDone?.on && !t.night) {
+        const reply = turn.items.findLast(i => i.kind === 'text')?.text ?? '';
+        const todos = turn.items.findLast(i => i.kind === 'tool' && i.name === 'TodoWrite' && i.view?.todos)?.view.todos;
+        keepGoing = turn.status === 'done' && !t.queue?.length && lib.untilDoneNext(reply, todos, t.untilDone.left) === 'continue';
+        const st = lib.replyStatus(reply);
+        if (turn.status === 'done' && st?.word === 'BLOCKED') { verb = 'needs you'; last = st.line; }
+        if (keepGoing) setUntilDone(t, true, t.untilDone.left - 1);
+        else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
+      }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
-      try { drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }
   })();
@@ -971,6 +993,7 @@ async function syncSubs() { // catch up on phones that signed up while this mach
   for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
 async function notify(payload) {
+  log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
   payload = { ...payload, badge: lib.unreadCount([...threads.values()].map(summary)) }; // the app icon's number (sw.js)
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
@@ -1982,6 +2005,7 @@ async function local(req, res, parts) {
     }
     const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
       project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text) }); // autoTitle: autoName may replace it
+    if (p.untilDone === true) t.untilDone = { on: true, left: lib.UNTIL_DONE_TURNS }; // switched on in the new-thread form
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
   }
@@ -1989,7 +2013,13 @@ async function local(req, res, parts) {
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
   if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
   if (t && !c && m === 'PATCH') { // rename; a name you gave survives editing the first message
-    const title = str((await body(req)).title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
+    const p = await body(req);
+    if (typeof p.untilDone === 'boolean') { // the "Until it's done" switch, saved at once (not with the next message)
+      if (t.night) throw new HttpError(400, 'Night threads already work until the morning.');
+      if (p.untilDone !== !!t.untilDone?.on) setUntilDone(t, p.untilDone);
+      return json(res, 200, { untilDone: t.untilDone });
+    }
+    const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
     if (!title) throw new HttpError(400, 'A thread needs a name.');
     t.title = title; t.renamed = true;
     writeTitle(t);
@@ -2053,7 +2083,7 @@ async function local(req, res, parts) {
   if (t && c === 'fork' && m === 'POST') { // a new thread with this one's history; its first turn gets a recap
     const f = { ...structuredClone(t), id: crypto.randomUUID(), title: `${t.title} (fork)`.slice(0, 80), createdAt: Date.now(), updatedAt: Date.now(),
       status: 'idle', queue: [], sessions: { claude: null, codex: null }, forked: true };
-    delete f.rewound;
+    delete f.rewound; delete f.untilDone; // a fork starts with the switch off
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
@@ -2063,6 +2093,7 @@ async function local(req, res, parts) {
   if (t && c === 'stop' && m === 'POST') {
     const job = running.get(t.id);
     if (job) { job.stopped = true; if (job.child) killTree(job.child); }
+    if (t.untilDone?.on) setUntilDone(t, false); // Stop means stop: no "keep going" after it
     return json(res, 200, { ok: true });
   }
   if (t && c === 'events' && m === 'GET') {

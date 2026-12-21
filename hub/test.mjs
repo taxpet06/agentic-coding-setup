@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1763,4 +1763,81 @@ test('mergeProjects: a project on several machines shows the newest status line'
   const [row] = mergeProjects([{ device: 'a', online: true, data: [{ name: 'p', path: '/a/p', origin: 'git@github.com:o/p.git', status: { text: 'old', at: 1 } }] },
     { device: 'b', online: true, data: [{ name: 'p', path: '/b/p', origin: 'https://github.com/o/p', status: { text: 'new', at: 2 } }] }]);
   assert.deepEqual(row.status, { text: 'new', at: 2 });
+});
+
+test('Until it’s done: the reply’s last line decides, then the to-do list; never past the cap', () => {
+  const open = [{ text: 'page 3', status: 'in_progress' }, { text: 'page 4', status: 'pending' }], closed = [{ text: 'all', status: 'completed' }];
+  assert.equal(untilDoneNext('Translated pages 1-40.\nSTATUS: DONE', open, 5), 'stop', 'DONE wins over open todos');
+  assert.equal(untilDoneNext('Stuck.\nSTATUS: BLOCKED: the PDF is password protected', open, 5), 'stop');
+  assert.equal(untilDoneNext('Did 40 of 296.\nSTATUS: MORE', [], 3), 'continue');
+  assert.equal(untilDoneNext('Did 40 of 296.\n**STATUS: MORE**\n\n', null, 1), 'continue', 'bold marks and trailing blank lines');
+  assert.equal(untilDoneNext('Did 40 of 296.\nSTATUS: MORE', open, 0), 'stop', 'out of turns');
+  assert.equal(untilDoneNext('Did 40 of 296.', open, 2), 'continue', 'no STATUS line, open todos');
+  assert.equal(untilDoneNext('Did 40 of 296.', closed, 2), 'stop', 'no STATUS line, every todo finished');
+  assert.equal(untilDoneNext('Did 40 of 296.', undefined, 2), 'stop', 'no STATUS line, no todos');
+  assert.equal(untilDoneNext('STATUS: MORE\nThen I noticed it was all done.', undefined, 2), 'stop', 'a STATUS line that is not the last line does not count');
+  assert.equal(untilDoneNext('STATUS: DONE\nOne more thing.', open, 2), 'continue', '…so the open todos decide');
+  assert.deepEqual(replyStatus('All 296 pages.\n\n`STATUS: DONE`'), { word: 'DONE', line: 'STATUS: DONE', rest: 'All 296 pages.' });
+  assert.equal(replyStatus('STATUS: BLOCKED: need the key').rest, '', 'a reply that is only the line');
+  assert.equal(replyStatus('the status: more or less fine'), null);
+});
+
+test('Until it’s done: a fake agent that says MORE twice then DONE gets exactly 3 turns and 1 notification; BLOCKED notifies as needs you; Stop switches it off', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-untildone-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}'); // a used profile: the hub's one account
+  // fake claude: logged in; each -p run counts itself, keeps the system prompt it got, says MORE twice then DONE (BLOCKED when asked to)
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+in=$(cat)
+n=$(( $(cat "${T}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${T}/count"
+prev=; for a in "$@"; do [ "$prev" = --append-system-prompt ] && printf '%s' "$a" > "${T}/prompt-$n"; prev="$a"; done
+if echo "$in" | grep -q BLOCKME; then s='BLOCKED: need the PDF password'; elif [ $n -lt 3 ]; then s=MORE; else s=DONE; fi
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Did part %s.\\\\nSTATUS: %s"}]}}\\n' $n "$s"
+printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"}\\n' $n "$s"
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual((await fetch(`${base}info`).then(r => r.json())).ready, ['personal']);
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const settle = async (id, turns) => { // the thread is idle with this many turns
+    for (let i = 0; ; i++) {
+      const th = await call(`threads/${id}`);
+      if (th.status === 'idle' && th.turns.length === turns && !th.queue?.length) return th;
+      assert.ok(i < 300, `thread stuck: ${th.status}, ${th.turns.length} turns`); await new Promise(r => setTimeout(r, 100));
+    }
+  };
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  const made = await call('threads', 'POST', { text: 'Translate the whole book', untilDone: true });
+  let th = await settle(made.id, 6);
+  assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '3', 'exactly 3 turns');
+  assert.deepEqual(th.turns.filter(x => x.role === 'user').map(x => x.text), ['Translate the whole book', KEEP_GOING, KEEP_GOING]);
+  assert.deepEqual(th.turns.filter(x => x.role === 'assistant').map(x => [x.status, x.untilDone]), [['done', true], ['done', true], ['done', true]]);
+  assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
+  for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(notes(), ['hub · done'], 'one notification, for the last turn');
+  // switched on again: a fresh 5; BLOCKED ends it with a "needs you" buzz
+  assert.deepEqual(await call(`threads/${made.id}`, 'PATCH', { untilDone: true }), { untilDone: { on: true, left: 5 } });
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'BLOCKME next chapter' });
+  th = await settle(made.id, 8);
+  assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '4');
+  assert.deepEqual(th.untilDone, { on: false, left: 5 });
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(notes(), ['hub · done', 'hub · needs you']);
+  // Stop switches it off; with it off a turn's instructions don't carry the line
+  await call(`threads/${made.id}`, 'PATCH', { untilDone: true });
+  await call(`threads/${made.id}/stop`, 'POST');
+  assert.deepEqual((await call(`threads/${made.id}`)).untilDone, { on: false, left: 5 });
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'one more' });
+  await settle(made.id, 10);
+  assert.ok(!fs.readFileSync(path.join(T, 'prompt-5'), 'utf8').includes(UNTIL_DONE_NOTE));
 });
