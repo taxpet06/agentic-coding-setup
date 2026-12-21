@@ -640,6 +640,17 @@ body.wide .code-view { margin: 0; border-radius: 12px; }
 .img-view.actual { cursor: zoom-out; }
 .img-view.actual img { max-width: none; max-height: none; }
 .pdf-view { width: 100%; height: calc(100dvh - var(--composer-h, 120px) - 200px); min-height: 420px; border: 0; border-radius: 12px; background: var(--panel); }
+/* a PDF as page pictures: the tools row stays under the bar so the page count and Go to page are always in reach. No touch-action: pinch-zoom is the browser's */
+.fs-tools.paged { position: sticky; top: var(--bar-h, calc(var(--top) + 57px)); z-index: 4; margin: 0 -16px 12px; padding: 6px 16px;
+  background: color-mix(in srgb, var(--bg) 97%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-bottom: 1px solid var(--seam); }
+body.wide .fs-tools.paged { margin-left: -28px; margin-right: -28px; padding-left: 28px; padding-right: 28px; }
+.pdf-go { display: flex; align-items: center; gap: 6px; }
+.pdf-go .cmt-page { width: 5.5em; min-height: 36px; padding-block: 6px; }
+.pdf-pages { display: grid; gap: 14px; }
+.pdf-page { margin: 0; scroll-margin-top: calc(var(--bar-h, 57px) + 64px); }
+.pdf-page img { display: block; width: 100%; height: auto; background: #fff; border-radius: 4px; }
+.pdf-page figcaption { margin-top: 6px; text-align: center; font-size: 13px; color: var(--text-3); }
+.pdf-miss { display: grid; place-items: center; aspect-ratio: 8.5 / 11; border-radius: 4px; background: var(--panel); color: var(--text-2); font-size: 14px; }
 .note-card { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 14px; background: var(--panel); border-radius: var(--r-row); }
 .note-card p { margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
 .note-card svg.i { color: var(--warn); margin-top: 2px; }

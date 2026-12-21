@@ -981,3 +981,25 @@ export function mdDoc(file, read, reveal = false) {
   title ||= path.basename(file);
   return { title, html: `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>\n<style>${REPORT_CSS}</style>\n${md.parser(tokens)}` };
 }
+
+// The PDF page viewer (phones): ?page=N&w=W → { page, width }, or null for a bad page. The width is the viewer's width × pixel ratio,
+// clamped to 400..2400 so a page is sharp on a phone and nobody can ask for a 50 000 px render.
+export function pdfPageArgs(page, w) {
+  const n = Number(page), x = Math.round(Number(w || NaN)); // no width (null, empty): the default, not 0
+  if (!/^\d+$/.test(String(page ?? '')) || n < 1 || n > 100_000) return null;
+  return { page: n, width: Number.isFinite(x) ? Math.min(2400, Math.max(400, x)) : 1200 };
+}
+// pdfinfo's output → { pages, width, height } (the first page's size in points, so the app can hold each page's place before it loads)
+export function pdfInfo(out) {
+  const s = /^Page size:\s*([\d.]+) x ([\d.]+)/m.exec(out);
+  return { pages: Number(/^Pages:\s*(\d+)/m.exec(out)?.[1]) || 0, width: s ? Math.round(+s[1]) : 612, height: s ? Math.round(+s[2]) : 792 };
+}
+// how to get poppler-utils (pdfinfo, pdftoppm) on this machine, for hub doctor
+export function popplerInstall(which, platform) {
+  if (platform === 'win32') return 'winget install oschwartz10612.Poppler, then open a new terminal';
+  if (platform === 'darwin') return 'brew install poppler';
+  if (which('apt-get')) return 'sudo apt install poppler-utils';
+  if (which('dnf')) return 'sudo dnf install poppler-utils';
+  if (which('pacman')) return 'sudo pacman -S poppler';
+  return 'install poppler-utils with your package manager';
+}

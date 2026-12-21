@@ -2147,6 +2147,14 @@ function fileView(id, params) {
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
   const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
   const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
+  // a PDF as a column of page pictures (the default on a phone): page numbers, Go to page, and pinch-zoom that works on iPhone
+  const pagesBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Pages');
+  const goIn = h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', onkeydown: e => { if (e.key === 'Escape') closeGo(); } });
+  const goBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { goBtn.hidden = true; goForm.hidden = false; goIn.value = ''; goIn.focus(); } }, 'Go to page');
+  const goForm = h('form', { class: 'pdf-go', hidden: true, onsubmit: e => { e.preventDefault(); goTo(Number(goIn.value.trim())); } }, goIn, h('button', { class: 'btn sm', type: 'submit' }, 'Go'));
+  const closeGo = () => { goForm.hidden = true; goBtn.hidden = false; };
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  let atPage = 0, goTo = () => {};
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;
   let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
@@ -2161,7 +2169,7 @@ function fileView(id, params) {
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
-    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, pageBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
+    tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
   function paintTray() {
@@ -2171,7 +2179,7 @@ function fileView(id, params) {
       h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
   }
   function openNote(quote) { // quote null: a PDF page note
-    const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number' }) : null;
+    const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', value: atPage || null }) : null;
     const note = h('textarea', { rows: 2, placeholder: 'Your note', 'aria-label': 'Note' });
     const close = () => { cBox.replaceChildren(); paintTray(); };
     const add = () => {
@@ -2227,16 +2235,48 @@ function fileView(id, params) {
     saved.set(`${id}/new`, text);
     location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(own?.name ?? '')}`;
   }
+  async function pdfView(f) {
+    const meta = fmeta.textContent, url = n => `/api/${dev(id)}fs/pdfpage?path=${encodeURIComponent(p)}&page=${n}&w=${w}&v=${f.mtime}`;
+    let info, obs, w;
+    onCleanup(() => obs?.disconnect());
+    const show = paged => {
+      obs?.disconnect(); atPage = 0; fmeta.textContent = meta;
+      pagesBtn.setAttribute('aria-pressed', String(paged)); goBtn.hidden = !paged; goForm.hidden = true; tools.classList.toggle('paged', paged);
+      if (!paged) return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name }));
+      w = Math.round((body.clientWidth || innerWidth) * devicePixelRatio); // sharp text: one picture pixel per screen pixel (the server clamps it)
+      const figs = Array.from({ length: info.pages }, (_, i) => h('figure', { class: 'pdf-page', 'data-n': i + 1 },
+        // width/height hold each page's place before it loads, so lazy loading fetches only the pages near the screen
+        h('img', { src: url(i + 1), width: info.width, height: info.height, loading: 'lazy', decoding: 'async', alt: `Page ${i + 1}`,
+          onerror: e => e.currentTarget.replaceWith(h('div', { class: 'pdf-miss' }, 'This page couldn’t be drawn.')) }),
+        h('figcaption', { class: 'num' }, `Page ${i + 1}`)));
+      const mark = n => { atPage = n; fmeta.textContent = `Page ${n} of ${info.pages}`; };
+      obs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) mark(+e.target.dataset.n); }, { rootMargin: '-45% 0px -55% 0px' }); // the page across the middle of the screen
+      for (const x of figs) obs.observe(x);
+      goTo = n => {
+        if (!(Number.isInteger(n) && n >= 1 && n <= info.pages)) { toast(`Type a page from 1 to ${info.pages}`); return goIn.focus(); }
+        closeGo(); figs[n - 1].scrollIntoView({ block: 'start' }); mark(n);
+      };
+      mark(1);
+      body.replaceChildren(h('div', { class: 'pdf-pages' }, figs));
+    };
+    pageBtn.hidden = false;
+    pagesBtn.onclick = () => show(pagesBtn.getAttribute('aria-pressed') !== 'true');
+    // no poppler on that machine (501), or a PDF it can't read: the browser's own viewer, as before
+    const ask = api(`${dev(id)}fs/pdfinfo?path=${encodeURIComponent(p)}`).then(x => { info = x; return x.pages > 0; }, () => false);
+    if (wide.matches) { show(false); pagesBtn.hidden = !(await ask); return; } // desktop: the browser's viewer first, Pages one tap away
+    const ok = await ask;
+    pagesBtn.hidden = !ok; show(ok);
+  }
   async function load(reveal = false) {
     let f;
     try { f = await api(`${dev(id)}fs/read?path=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
     catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }
-    document.getElementById('fmeta').textContent = [size(f.size), f.mtime ? `changed ${since(f.mtime)}` : null].filter(Boolean).join(' · ');
+    fmeta.textContent = [size(f.size), f.mtime ? `changed ${since(f.mtime)}` : null].filter(Boolean).join(' · ');
     if (f.kind === 'secret') return body.replaceChildren(h('div', { class: 'note-card' }, icon('shield', 'sm'),
       h('div', {}, h('b', {}, 'This looks like a secret'), h('p', {}, 'Keys, tokens and .env files stay hidden until you ask. Anyone looking at your screen will see it.')),
       h('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, 'Reveal')));
     if (f.kind === 'image') return body.replaceChildren(h('button', { class: 'img-view', type: 'button', 'aria-label': 'Toggle actual size', onclick: e => e.currentTarget.classList.toggle('actual') }, h('img', { src: raw(reveal ? '&reveal=1' : ''), alt: f.name })));
-    if (f.kind === 'pdf') { pageBtn.hidden = false; return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name })); }
+    if (f.kind === 'pdf') return pdfView(f);
     if (f.kind === 'binary') return body.replaceChildren(h('div', { class: 'note-card' }, icon('file', 'sm'), h('div', {}, h('b', {}, 'No preview for this file'), h('p', {}, `${f.ext ? `.${f.ext} file, ` : ''}${size(f.size)}. Download it to open it in another app.`))));
     const code = () => {
       const lines = f.text.split('\n'); if (lines.at(-1) === '') lines.pop();

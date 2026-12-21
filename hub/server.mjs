@@ -1709,6 +1709,42 @@ async function local(req, res, parts) {
       return json(res, 200, { ...info, kind, text: buf.toString('utf8'), truncated: st.size > TEXT_CAP });
     } finally { await fh.close(); }
   }
+  // ---- a PDF as page pictures (the phone viewer: iPhone Safari's own PDF frame shows one page and scrolls badly) ----
+  if (a === 'fs' && (b === 'pdfinfo' || b === 'pdfpage') && m === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const f = path.resolve(str(q.get('path'), 4000) ?? '');
+    let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+    if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+    if (path.extname(f).toLowerCase() !== '.pdf') throw new HttpError(400, 'Only PDF files have pages');
+    if (SECRET_FILE.test(f) && q.get('reveal') !== '1') throw new HttpError(403, 'This looks like a secret. Reveal it first.');
+    const poppler = async (cmd, args) => {
+      try { return (await run(cmd, args, { timeout: 20_000, maxBuffer: 1 << 20 })).stdout; }
+      catch (e) {
+        if (e.code === 'ENOENT') throw new HttpError(501, `${cmd} isn't installed on ${me.id} (poppler-utils), so PDFs show in the simple viewer.`);
+        if (e.code === 99) throw new HttpError(404, 'This PDF has no such page.'); // pdftoppm: "Wrong page range given"
+        throw new HttpError(422, `${cmd} couldn't read this PDF: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+      }
+    };
+    if (b === 'pdfinfo') return json(res, 200, lib.pdfInfo(await poppler('pdfinfo', [f])));
+    const want = lib.pdfPageArgs(q.get('page'), q.get('w'));
+    if (!want) throw new HttpError(400, 'The page is a whole number from 1.');
+    // kept by path + mtime + page + width, so opening it again is instant; a changed PDF gets new keys
+    // shortcut: old pages stay in the temp folder until the OS clears it; add a sweep if it ever grows large
+    const dir = path.join(os.tmpdir(), 'hub-pdfpages');
+    const key = crypto.createHash('sha256').update(`${f}\0${st.mtimeMs}\0${want.page}\0${want.width}`).digest('hex').slice(0, 32);
+    const png = path.join(dir, `${key}.png`);
+    if (!fs.existsSync(png)) {
+      fs.mkdirSync(dir, { recursive: true });
+      const part = path.join(dir, `${key}-${process.pid}-${crypto.randomUUID()}`); // pdftoppm adds .png; renamed in whole, so a reader never sees half a file
+      try {
+        await poppler('pdftoppm', ['-png', '-f', String(want.page), '-l', String(want.page), '-scale-to-x', String(want.width), '-scale-to-y', '-1', '-singlefile', f, part]);
+        fs.renameSync(`${part}.png`, png);
+      } finally { fs.rmSync(`${part}.png`, { force: true }); }
+    }
+    const size = fs.statSync(png).size;
+    res.writeHead(200, { 'content-type': 'image/png', 'content-length': size, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' });
+    return fs.createReadStream(png).on('error', () => res.destroy()).pipe(res);
+  }
   if (a === 'fs' && b === 'pdf' && m === 'POST') {
     const p = await body(req), f = path.resolve(str(p.path, 4000) ?? '');
     if (!/\.(md|markdown)$/i.test(f)) throw new HttpError(400, 'Only markdown files turn into a PDF');

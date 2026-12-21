@@ -1538,3 +1538,54 @@ test('a markdown file becomes a printable page: heading is the title, no raw HTM
   assert.equal(read, false, 'a secret file is never opened');
   assert.equal(mdDoc(path.resolve('/home/me/.ssh/notes.md'), () => '# ok', true).title, 'ok', 'revealed: allowed');
 });
+
+test('pdfPageArgs: page is a whole number from 1, width clamped to 400..2400', async () => {
+  const { pdfPageArgs, pdfInfo, popplerInstall } = await import('./lib.mjs');
+  assert.deepEqual(pdfPageArgs('3', '1170'), { page: 3, width: 1170 });
+  assert.deepEqual(pdfPageArgs('1', '10'), { page: 1, width: 400 }, 'too narrow');
+  assert.deepEqual(pdfPageArgs('1', '99999'), { page: 1, width: 2400 }, 'too wide');
+  assert.deepEqual(pdfPageArgs('2', null), { page: 2, width: 1200 }, 'no width: a default');
+  assert.deepEqual(pdfPageArgs('2', 'abc'), { page: 2, width: 1200 });
+  for (const bad of [null, '', '0', '-1', '1.5', '1e3', 'x', ' 2', '100001']) assert.equal(pdfPageArgs(bad, '800'), null, String(bad));
+  assert.deepEqual(pdfInfo('Title: x\nPages:           29\nPage size:       595.276 x 841.89 pts (A4)\n'), { pages: 29, width: 595, height: 842 });
+  assert.deepEqual(pdfInfo('garbage'), { pages: 0, width: 612, height: 792 });
+  const has = (...l) => c => l.includes(c);
+  assert.equal(popplerInstall(has('apt-get'), 'linux'), 'sudo apt install poppler-utils');
+  assert.equal(popplerInstall(has(), 'darwin'), 'brew install poppler');
+  assert.match(popplerInstall(has(), 'win32'), /winget install oschwartz10612\.Poppler/);
+});
+
+// a hand-written PDF with n blank pages (xref offsets computed, so poppler reads it without repairing)
+function tinyPdf(n) {
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${Array.from({ length: n }, (_, i) => `${i + 3} 0 R`).join(' ')}] /Count ${n} >>`,
+    ...Array.from({ length: n }, () => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>')];
+  let s = '%PDF-1.4\n'; const at = [];
+  objs.forEach((o, i) => { at.push(s.length); s += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = s.length;
+  s += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return s;
+}
+
+test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { timeout: 30_000 }, async t => {
+  const { spawn, spawnSync } = await import('node:child_process');
+  if (spawnSync('pdftoppm', ['-v']).error) return t.skip('pdftoppm (poppler-utils) is not installed');
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pdfpage-')), state = path.join(T, 'state'), doc = path.join(T, 'two.pdf');
+  fs.mkdirSync(state); fs.writeFileSync(doc, tinyPdf(2));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/fs/`, q = `path=${encodeURIComponent(doc)}`;
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual(await (await fetch(`${base}pdfinfo?${q}`)).json(), { pages: 2, width: 200, height: 300 });
+  for (let i = 0; i < 2; i++) { // the second time comes from the cache
+    const r = await fetch(`${base}pdfpage?${q}&page=2&w=500`);
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+    const png = Buffer.from(await r.arrayBuffer());
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(png.readUInt32BE(16), 500, 'scaled to the asked width');
+  }
+  assert.equal((await fetch(`${base}pdfpage?${q}&page=3&w=500`)).status, 404, 'no page 3');
+  assert.equal((await fetch(`${base}pdfpage?${q}&page=0`)).status, 400);
+  assert.equal((await fetch(`${base}pdfinfo?path=${encodeURIComponent(path.join(T, 'state'))}`)).status, 400, 'a folder');
+});
