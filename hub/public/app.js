@@ -2747,6 +2747,11 @@ function orbit(trigger) {
       if (e.timeStamp - n.held.t > 80) n.vx = n.vy = 0; // held still before letting go: no fling
       const sp = Math.hypot(n.vx, n.vy); if (sp > 3000) { n.vx *= 3000 / sp; n.vy *= 3000 / sp; }
       n.held = null; a.classList.remove('held');
+      // jelly: as it flies home it stretches along the way and wobbles. One browser-run animation, not a scale per frame (DESIGN.md, Motion)
+      const st = Math.min(0.2, Math.max(Math.hypot(n.ox, n.oy) * 13, Math.hypot(n.vx, n.vy)) / 5000), dir = Math.atan2(-n.oy, -n.ox);
+      if (still || st < 0.02) return;
+      const j = (sx, sy) => ({ transform: `rotate(${dir}rad) scale(${sx}, ${sy}) rotate(${-dir}rad)`, easing: 'ease-in-out' });
+      a.firstChild.animate([j(1.12, 1.12), j(1 + st, 1 - st * 0.6), j(1, 1), j(1 + st / 2, 1 - st * 0.3), j(1, 1), j(1 + st / 6, 1 - st / 10), j(1, 1)], 700);
     };
     a.addEventListener('pointerup', drop); a.addEventListener('pointercancel', drop);
     return n;
@@ -2779,7 +2784,7 @@ function orbit(trigger) {
       if (now - changed > (target ? n.i * 40 : (nodes.length - 1 - n.i) * 10)) spring(n, target, dt); // staggered out, reversed back in
       const ang = -Math.PI / 2 + n.i * 2 * Math.PI / nodes.length + sway;
       const bx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), by = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
-      if (n.held) { // under the finger, exactly; the stretch fades once the finger stops
+      if (n.held) { // under the finger, exactly; the fling fades once the finger stops
         n.ox = n.held.x - n.held.gx - bx; n.oy = n.held.y - n.held.gy - by;
         if (now - n.held.t > 50) { n.vx *= 0.8; n.vy *= 0.8; }
       }
@@ -2791,11 +2796,7 @@ function orbit(trigger) {
       const nx = bx + n.ox, ny = by + n.oy;
       const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
       n.cx = px; n.cy = py;
-      // jelly: stretched along the way it's moving, squashed across it.
-      // shortcut: this scale is set per frame, so a dragged bubble is redrawn each frame on iOS; fine for one bubble under a finger, move it to CSS if drags stutter
-      const sp = still ? 0 : Math.hypot(n.vx, n.vy), st = Math.min(0.2, sp / 5000), dir = Math.atan2(n.vy, n.vx);
-      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)` +
-        (st > 0.005 ? ` rotate(${dir}rad) scale(${1 + st}, ${1 - st * 0.6}) rotate(${-dir}rad)` : '');
+      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)`; // the jelly is in drop(), not here
       n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
       const bend = (still ? 0 : 16 * Math.sin(now / 1300 + n.ph)) * Math.min(1, Math.max(0, n.p));
       const path = `M${x0} ${y0}Q${(x0 + px) / 2 - (py - y0) / len * bend} ${(y0 + py) / 2 + (px - x0) / len * bend} ${px} ${py}`;
