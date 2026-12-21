@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -892,6 +892,48 @@ test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_00
   assert.deepEqual(await r.json(), [{ name: 'cv.pdf', caption: null, size: 4, path: doc, at: 7, thread: 'x', title: 'CV', night: false }]);
 });
 
+test('findFiles: every word in the path, file-name matches first, then newest', () => {
+  const tips = { project: 'notes', rel: 'notes/resume-tips.md', mtime: 5, size: 1 };
+  const v14 = { project: 'cv', rel: 'resume/Resume_v14.pdf', mtime: 9, size: 1 };
+  const v13 = { project: 'cv', rel: 'resume/Resume_v13.pdf', mtime: 7, size: 1 };
+  const inDir = { project: 'cv', rel: 'resume/cover.txt', mtime: 99, size: 1 };
+  const all = [tips, v13, inDir, v14];
+  assert.deepEqual(findFiles(all, 'resume'), [v14, v13, tips, inDir], 'named first by newest; a folder-only match after, even when newer');
+  assert.deepEqual(findFiles(all, 'RES v14'), [v14], 'every word, any case');
+  assert.deepEqual(findFiles(all, 'resume cover'), [inDir], 'words can be in the folder');
+  for (const q of ['', ' ', 'r', ' r ', null]) assert.deepEqual(findFiles(all, q), [], JSON.stringify(q));
+  assert.equal(findFiles(all, 'resume', 2).length, 2);
+});
+
+test('GET /files/find: tracked and untracked files across projects, never ignored ones or the home folder', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn, execFileSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-find-')), state = path.join(T, 'state'), repo = path.join(T, 'cv');
+  fs.mkdirSync(state); fs.mkdirSync(path.join(repo, 'old'), { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'secret*\n');
+  fs.writeFileSync(path.join(repo, 'old', 'Resume_v13.pdf'), 'a');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  fs.writeFileSync(path.join(repo, 'Resume_v14.pdf'), 'bb'); // untracked
+  fs.writeFileSync(path.join(repo, 'secret-resume.txt'), 'x'); // ignored
+  fs.writeFileSync(path.join(T, 'home-resume.txt'), 'x'); // in the home-folder row only
+  fs.utimesSync(path.join(repo, 'old', 'Resume_v13.pdf'), 1000, 1000);
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `home\t${T}\t-\t-\ncv\t${repo}\t-\t-\nbroken\t${path.join(T, 'nope')}\t-\t-\n`);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const r = await fetch(`${base}files/find?q=resume`);
+  assert.equal(r.status, 200);
+  const found = await r.json();
+  assert.deepEqual(found.map(f => [f.project, f.rel, f.path, f.size]), [['cv', 'Resume_v14.pdf', path.join(repo, 'Resume_v14.pdf'), 2], ['cv', 'old/Resume_v13.pdf', path.join(repo, 'old', 'Resume_v13.pdf'), 1]]);
+  assert.equal(found[1].mtime, 1_000_000);
+  assert.equal((await fetch(`${base}files/find?q=r`)).status, 400);
+  assert.equal((await fetch(`${base}files/find?q=${'x'.repeat(101)}`)).status, 400);
+  assert.deepEqual(await (await fetch(`${base}files/find?q=nothing+like+this`)).json(), []);
+});
+
 test('POST /threads/<id>/seen marks a thread read for every device without reordering the list; unknown id is 404', { timeout: 30_000 }, async t => {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn } = await import('node:child_process');
@@ -901,7 +943,7 @@ test('POST /threads/<id>/seen marks a thread read for every device without reord
     { id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const [before] = await (await fetch(`${base}threads`)).json();

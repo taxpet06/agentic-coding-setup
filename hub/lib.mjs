@@ -832,6 +832,15 @@ export function searchThreads(threads, q, limit = 30) {
   }
   return hits;
 }
+// the Files tab's finder: entries { project, rel, mtime, size }; every word of q (any case) must be in rel.
+// Files whose own name holds every word come first, then the newest. Under 2 characters finds nothing.
+export function findFiles(entries, q, limit = 30) {
+  const s = String(q ?? '').trim().toLowerCase(), words = s.split(/\s+/);
+  if (s.length < 2) return [];
+  const has = t => words.every(w => t.includes(w));
+  return entries.flatMap(e => { const r = e.rel.toLowerCase(); return has(r) ? [{ e, named: has(r.slice(r.lastIndexOf('/') + 1)) }] : []; })
+    .sort((a, b) => b.named - a.named || (b.e.mtime ?? 0) - (a.e.mtime ?? 0)).slice(0, limit).map(x => x.e);
+}
 // notes the owner gave earlier threads, offered under the notes box: distinct (trimmed), newest thread first, with how many threads used each
 export function recentNotes(threads, n = 5) {
   const seen = new Map();

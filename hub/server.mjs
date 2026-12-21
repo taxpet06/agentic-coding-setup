@@ -418,6 +418,27 @@ async function refreshCi() {
     ciCache.set(p.path, { at: Date.now(), ci: runs ? lib.ciSummary(runs) : ciCache.get(p.path)?.ci ?? null }); // a failed call keeps the last answer
   }
 }
+// the Files tab's finder: each project's files from git (tracked + untracked, not ignored), cached a minute; a repo that fails gives none
+const lsCache = new Map(); // path → { at, list: Promise<string[]> }
+function lsFiles(dir) {
+  const c = lsCache.get(dir);
+  if (c && Date.now() - c.at < 60_000) return c.list;
+  const list = run('git', ['-C', dir, 'ls-files', '-co', '--exclude-standard', '-z'], { timeout: 5000, maxBuffer: 64 << 20, env: GIT_RO })
+    .then(r => r.stdout.split('\0').filter(x => x && !x.endsWith('/')), () => []);
+  lsCache.set(dir, { at: Date.now(), list });
+  return list;
+}
+async function findFiles(q) {
+  const home = path.resolve(HOME), seen = new Set(), all = [];
+  const per = await Promise.all(projects().filter(p => p.path && path.resolve(p.path) !== home).map(async p => ({ p, rels: await lsFiles(p.path) })));
+  for (const { p, rels } of per) for (const rel of rels) {
+    const abs = path.join(p.path, rel);
+    if (!seen.has(abs)) { seen.add(abs); all.push({ project: p.name, rel, path: abs }); } // a repo inside another project lists once
+  }
+  // shortcut: only the first 2000 matches (name matches first) get a stat, so the newest-first order is within those; raise it if a real search misses
+  const hits = await Promise.all(lib.findFiles(all, q, 2000).map(e => fsp.stat(e.path).then(st => st.isFile() ? { ...e, mtime: st.mtimeMs, size: st.size } : null, () => null)));
+  return lib.findFiles(hits.filter(Boolean), q);
+}
 // the project's own status line (.hub/status.txt, see HUB.md): only its first 4 KB are read, and it's plain text
 function statusOf(dir) {
   let fd;
@@ -1926,6 +1947,11 @@ async function local(req, res, parts) {
     const key = [...threads.values()].map(t => `${t.id}${t.updatedAt}${t.title}`).join();
     if (recentFilesCache.key !== key) Object.assign(recentFilesCache, { key, list: lib.recentFiles(threads.values(), fs.existsSync) });
     return tagged(req, res, recentFilesCache.list);
+  }
+  if (a === 'files' && b === 'find' && m === 'GET') { // the Files tab's finder, across this machine's projects
+    const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim();
+    if (q.length < 2 || q.length > 100) throw new HttpError(400, 'Type 2 to 100 characters.');
+    return json(res, 200, await findFiles(q));
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough

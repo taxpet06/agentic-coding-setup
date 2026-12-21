@@ -2025,6 +2025,45 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
 // ---------- folder browser: pick a folder for a new project, or explore files (read-only) ----------
+const kind = name => { const e = name.split('.').pop().toLowerCase(); return /^(png|jpe?g|gif|webp|svg|heic|avif)$/.test(e) ? 'image' : /^(js|mjs|ts|py|sh|json|log|txt|html|css)$/.test(e) ? 'term' : 'file'; };
+// the Files tab's finder: 3+ characters (250 ms after the last key) ask every machine shown for files in its projects (GET /files/find).
+// While it has a search, the rest of the tab (hide) steps aside; a file opens in the viewer, and back returns to the same search.
+function fileFinder(id, start, here, hide) {
+  let on = [id], timer = 0, closed = false;
+  onCleanup(() => { closed = true; clearTimeout(timer); });
+  const out = h('div', { hidden: true });
+  const key = () => { const s = tb.q.value.trim(); return s.length >= 3 ? `${tb.machine()}\n${s}` : null; };
+  const tb = toolbar('Find a file in your projects', on, () => {
+    clearTimeout(timer);
+    const k = key();
+    tb.el.lastChild.hidden = on.length < 2 || !tb.q.value.trim(); // machine chips only while searching: an empty box leaves the tab as it was
+    out.hidden = !k; for (const el of hide) el.hidden = !!k;
+    if (!k) return out.replaceChildren();
+    out.replaceChildren(h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+    timer = setTimeout(async () => {
+      const [m, s] = k.split('\n');
+      const per = await Promise.all((m ? [m] : on).map(d => api(`${dev(d)}files/find?q=${encodeURIComponent(s)}`).then(r => r.map(x => ({ ...x, device: d })), () => []))); // an older hub: none
+      if (closed || key() !== k) return; // typed on meanwhile
+      const words = s.toLowerCase().split(/\s+/), named = f => words.every(w => f.rel.slice(f.rel.lastIndexOf('/') + 1).toLowerCase().includes(w));
+      const hits = per.flat().sort((a, b) => named(b) - named(a) || b.mtime - a.mtime).slice(0, 30); // each machine's list is already in this order
+      const many = new Set(hits.map(f => f.device)).size > 1;
+      const back = encodeURIComponent(`#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(here())}&find=${encodeURIComponent(s)}`);
+      out.replaceChildren(hits.length ? h('div', { class: 'group' }, hits.map(f => {
+        const name = f.rel.slice(f.rel.lastIndexOf('/') + 1), dir = f.rel.slice(0, -name.length - 1);
+        return h('div', { class: 'row file rf' }, h('a', { class: 'rf-open', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${back}` }, icon(kind(name), 'sm'),
+          h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta num' }, ...joinDots([f.project, dir && h('bdi', {}, dir), many ? f.device : null, since(f.mtime)])))));
+      })) : h('p', { class: 'list-note' }, `No file in your projects matches “${s}”.`));
+    }, 250);
+  });
+  tb.el.lastChild.hidden = true;
+  onlineHubs().catch(() => []).then(o => {
+    if (closed) return;
+    if (o.length) { on = o; tb.paintChips(o); }
+    if (start) tb.q.value = start; // back from a file it opened
+    tb.q.dispatchEvent(new Event('input'));
+  });
+  return h('div', {}, tb.el, out);
+}
 // the Files tab's "Recent from your threads": every file an agent attached, so the owner doesn't have to remember which thread it was in.
 // Night files are hidden until asked for: night screenshots are most of them and would bury the owner's own documents.
 function recentFiles(id) {
@@ -2032,7 +2071,6 @@ function recentFiles(id) {
   const q = h('input', { type: 'search', placeholder: 'Search attached files', 'aria-label': 'Search attached files', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => { n = 20; paint(); } });
   const nightChip = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => { night = !night; nightChip.setAttribute('aria-pressed', String(night)); n = 20; paint(); } }, icon('moon', 'sm'), 'Night files');
   const out = h('div', {}, h('div', { class: 'skel' }));
-  const kind = name => { const e = name.split('.').pop().toLowerCase(); return /^(png|jpe?g|gif|webp|svg|heic|avif)$/.test(e) ? 'image' : /^(js|mjs|ts|py|sh|json|log|txt|html|css)$/.test(e) ? 'term' : 'file'; };
   function paint() {
     const s = q.value.trim().toLowerCase();
     const hits = list.filter(f => (night || !f.night) && (!s || `${f.name}\n${f.caption ?? ''}\n${f.title}`.toLowerCase().includes(s)));
@@ -2093,8 +2131,10 @@ function browse(id, params, mode) {
   const ghRow = h('label', { class: 'check' }, github, 'Private GitHub repo');
   const start = h('button', { class: 'btn', type: 'button', onclick: () => setup() }, 'Start project here');
   const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
+  const rest = files ? [starredFiles(id), recentFiles(id), crumbs, tools, h('div', { class: 'fs-filter' }, filter), list] : [];
+  const finder = files ? fileFinder(id, params.get('find') ?? '', () => cur, rest) : null;
   mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
-    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, files ? starredFiles(id) : null, files ? recentFiles(id) : null, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
+    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, ...(files ? [finder, ...rest] : [crumbs, tools, mkRow, list])), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
 
   async function go(p) {
@@ -2220,7 +2260,7 @@ function fileView(id, params) {
     ...locate(id, shown, p, 'btn quiet sm'),
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
-  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
+  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
     tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
