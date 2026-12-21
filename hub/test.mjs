@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -887,6 +887,20 @@ test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove
   assert.equal(editShortcuts(full, 's3').list, full, 'a duplicate of a full list is still fine');
   assert.deepEqual(editShortcuts(full, ' s2 ', true).list.map(x => x.text), ['s0', 's1', 's3', 's4', 's5']);
   assert.equal(editShortcuts(full, 'not there', true).list.length, 6);
+});
+
+test('editStars: newest first, same path kept once, at most 30, remove even when the file is gone', () => {
+  const one = editStars([], 'dell', '/home/p/Recruiting/resume_v14.pdf');
+  assert.deepEqual(one, { list: [{ device: 'dell', path: '/home/p/Recruiting/resume_v14.pdf', name: 'resume_v14.pdf' }] });
+  assert.equal(editStars([], 'win', 'C:\\Users\\P\\tracker.xlsx').list[0].name, 'tracker.xlsx');
+  assert.equal(editStars(one.list, 'dell', '/home/p/Recruiting/resume_v14.pdf').list, one.list, 'a duplicate changes nothing');
+  for (const bad of ['', null, 42]) assert.ok(editStars([], 'dell', bad).error);
+  assert.equal(editStars(one.list, 'dell', '/x/new.md').list[0].path, '/x/new.md', 'newest first');
+  const full = Array.from({ length: STARS_MAX }, (_, i) => ({ device: 'dell', path: `/f${i}`, name: `f${i}` }));
+  assert.match(editStars(full, 'dell', '/one-more').error, /30 starred/);
+  assert.equal(editStars(full, 'dell', '/f3').list, full, 'a duplicate of a full list is still fine');
+  assert.equal(editStars(full, 'dell', '/f3', true).list.length, 29);
+  assert.ok(editStars(full, 'dell', '/one-more', true).list.length === 30, 'removing what isn’t there changes nothing');
 });
 
 test('filePathIn turns a path in a reply into an absolute path and line', () => {

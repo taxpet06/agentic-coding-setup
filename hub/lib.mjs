@@ -921,6 +921,17 @@ export function editShortcuts(list, text, remove = false) {
   if (list.length >= SHORTCUTS_MAX) return { error: `${SHORTCUTS_MAX} shortcuts is the most for one project. Remove one first.` };
   return { list: [...list, { text: t }] };
 }
+// a machine's starred files after starring or unstarring one: { list } or { error } in plain words. Newest star first;
+// the same path twice is kept once; a full list refuses rather than dropping an old star.
+export const STARS_MAX = 30;
+export function editStars(list, device, file, remove = false) {
+  if (typeof file !== 'string' || !file) return { error: 'Which file?' };
+  const rest = list.filter(x => x.path !== file);
+  if (remove) return { list: rest };
+  if (rest.length < list.length) return { list };
+  if (list.length >= STARS_MAX) return { error: `${STARS_MAX} starred files is the most. Unstar one first.` };
+  return { list: [{ device, path: file, name: file.split(/[\\/]/).pop() }, ...list] };
+}
 // an ETag for a JSON reply that ignores its clock (an object's top-level `now`, any `serverNow`, e.g. in each thread summary):
 // the clock moves every poll, the data rarely does
 export const etagOf = v => `"${createHash('sha1').update(JSON.stringify(Array.isArray(v) ? v : { ...v, now: 0 }, (k, x) => k === 'serverNow' ? undefined : x)).digest('base64url')}"`;

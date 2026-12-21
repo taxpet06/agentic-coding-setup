@@ -618,7 +618,8 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 .rf-open:active { background: var(--press); }
 .rf a.btn { text-decoration: none; }
 .rf .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* long file names: two lines, so v13 and v14 can be told apart on a phone */
-.recent-files > h2.section:first-child { margin-top: 0; }
+.recent-files > h2.section:first-child, .starred-files > h2.section:first-child { margin-top: 0; }
+.starred-files { margin-bottom: 28px; }
 .side-link { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 0 8px; margin: -2px 0 4px; border-radius: 8px; color: var(--text-2); text-decoration: none; font-size: 14px; }
 .side-link.on { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--text); font-weight: 600; }
 @media (hover: hover) { .side-link:not(.on):hover { background: var(--press); } }
@@ -955,6 +956,12 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .row-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: -10px; padding: 0 6px 4px; }
 .row-acts > .act { color: var(--text-2); font-size: 14px; }
 .row-acts > a.act { text-decoration: none; }
+/* starred files: a filled star; on a project row, a small chip per file */
+.star[aria-pressed="true"] svg.i, svg.i.star-ic { fill: currentColor; color: var(--accent); }
+.row.dim svg.i.star-ic { color: var(--text-3); }
+.rf-open.gone:is(:hover, :active) { background: none; }
+.row-acts > a.act.starred { max-width: 100%; padding: 0 10px; border-radius: 999px; background: var(--panel-2); color: var(--text); }
+.act.starred span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-acts > .act.bad { color: var(--bad); }
 .row .meta.warn { color: var(--warn); }
 .row .meta .warn, .side-t .m .warn { color: var(--warn); } /* No output for N min */

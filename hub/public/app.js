@@ -845,6 +845,7 @@ function ciActs(ci, c) {
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
   let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
+  const stars = {}; // { device: [starred file] }, from each machine's /api/stars
   const sync = {}, pushErr = {}, busy = new Set(); // busy: pushes in flight; sync: { device: { path: state } } from each machine's /api/sync; pushErr: { 'device\npath': message }
   onCleanup(() => { closed = true; });
   const sub = h('p', { class: 'subtitle num' }, '');
@@ -853,6 +854,8 @@ async function allProjects() {
   const foot = h('div', { class: 'proj-foot' });
   mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, tb.el, rows, foot));
   const start = c => { location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; };
+  const inside = (f, d) => f.length > d.length + 1 && f.startsWith(d) && /[\\/]/.test(f[d.length]);
+  const starHome = (f, device) => list.flatMap(x => x.copies).filter(c => c.device === device && inside(f, c.path)).reduce((a, c) => a && a.path.length >= c.path.length ? a : c, null);
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const shown = list.map(r => ({ ...r, live: r.copies.filter(c => c.online && (!m || c.device === m)) })).filter(r => r.live.length)
@@ -881,7 +884,11 @@ async function allProjects() {
         } catch (err) { pushErr[k] = err.message; }
         busy.delete(k); if (!closed) paint();
       }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']));
-      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes];
+      // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
+      // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
+      const starred = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3)
+        .map(f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name)));
+      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...starred];
       const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
@@ -901,9 +908,10 @@ async function allProjects() {
       const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
       if (closed) return;
       list = l; on = o;
-      if (!same([l, o, sync])) { tb.paintChips(o); paint(); }
+      if (!same([l, o, sync, stars])) { tb.paintChips(o); paint(); }
       // after the list paints: each machine's push state (its hub caches it for a minute)
-      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed && !same([list, on, sync])) paint(); }, () => {}));
+      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed && !same([list, on, sync, stars])) paint(); }, () => {}));
+      o.forEach(d => api(`${dev(d)}stars`).then(st => { stars[d] = st; if (!closed && !same([list, on, sync, stars])) paint(); }, () => {}));
     } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(15000, load);
@@ -2027,6 +2035,23 @@ function recentFiles(id) {
   return h('section', { class: 'recent-files' }, h('h2', { class: 'section' }, 'Recent from your threads'),
     h('div', { class: 'toolbar' }, q, h('div', { class: 'mfilter' }, nightChip)), out, h('h2', { class: 'section' }, 'Browse folders'));
 }
+// the Files tab's "Starred": files the owner starred in the viewer, newest first. A star whose file moved or was deleted
+// stays, greyed, until it's removed, so it doesn't vanish without a word.
+function starredFiles(id) {
+  const out = h('div', {}, h('div', { class: 'skel' }));
+  const href = f => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`;
+  const dir = f => f.path.slice(0, -f.name.length - 1);
+  function paint(list) {
+    out.replaceChildren(list.length ? h('div', { class: 'group' }, list.map(f => f.gone
+      ? h('div', { class: 'row file rf dim' }, h('div', { class: 'rf-open gone' }, icon('star', 'sm star-ic'), h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, 'moved or deleted'))),
+        h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Remove ${f.name} from Starred`, onclick: e => { const b = e.currentTarget; b.disabled = true; api(`${dev(id)}stars`, { method: 'POST', body: { path: f.path, remove: true } }).then(load, err => { toast(err.message); b.disabled = false; }); } }, 'Remove'))
+      : h('div', { class: 'row file rf' }, h('a', { class: 'rf-open', href: href(f) }, icon('star', 'sm star-ic'), h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, h('bdi', {}, dir(f))))))))
+      : h('p', { class: 'list-note' }, 'Star a file in its viewer to keep it here.'));
+  }
+  const load = () => api(`${dev(id)}stars`).then(paint, e => out.replaceChildren(h('div', { class: 'error' }, e.message)));
+  load();
+  return h('section', { class: 'starred-files' }, h('h2', { class: 'section' }, 'Starred'), out);
+}
 function newProject(id, params) { return browse(id, params, 'project'); }
 function browse(id, params, mode) {
   const files = mode === 'files';
@@ -2055,7 +2080,7 @@ function browse(id, params, mode) {
   const start = h('button', { class: 'btn', type: 'button', onclick: () => setup() }, 'Start project here');
   const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
   mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
-    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, files ? recentFiles(id) : null, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
+    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, files ? starredFiles(id) : null, files ? recentFiles(id) : null, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
 
   async function go(p) {
@@ -2158,7 +2183,15 @@ function fileView(id, params) {
   const goBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { goBtn.hidden = true; goForm.hidden = false; goIn.value = ''; goIn.focus(); } }, 'Go to page');
   const goForm = h('form', { class: 'pdf-go', hidden: true, onsubmit: e => { e.preventDefault(); goTo(Number(goIn.value.trim())); } }, goIn, h('button', { class: 'btn sm', type: 'submit' }, 'Go'));
   const closeGo = () => { goForm.hidden = true; goBtn.hidden = false; };
-  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  // a star keeps this file one tap away (the Files tab's Starred, and its project's row); it flips at once and flips back if the hub says no
+  const starBtn = h('button', { class: 'btn quiet sm star', type: 'button', 'aria-pressed': 'false', onclick: async () => {
+    const on = starBtn.getAttribute('aria-pressed') !== 'true';
+    starBtn.setAttribute('aria-pressed', String(on));
+    try { await api(`${dev(id)}stars`, { method: 'POST', body: { path: p, remove: !on } }); toast(on ? 'Starred' : 'Unstarred'); }
+    catch (e) { starBtn.setAttribute('aria-pressed', String(!on)); toast(e.message); }
+  } }, icon('star', 'sm'), 'Star');
+  api(`${dev(id)}stars`).then(l => starBtn.setAttribute('aria-pressed', String(l.some(x => x.path === p))), () => {});
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
   let atPage = 0, goTo = () => {};
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;

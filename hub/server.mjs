@@ -1035,6 +1035,12 @@ const SHORTCUTSF = path.join(STATE, 'shortcuts.json');
 function shortcutsFile() {
   try { return JSON.parse(fs.readFileSync(SHORTCUTSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'shortcuts.json isn’t valid JSON; fix or delete it.'); }
 }
+// starred files on this machine: [{ device, path, name }], newest first, at most 30 (lib.editStars). Same rule as shortcuts:
+// a file that doesn't parse is an error, so a star can't wipe the rest.
+const STARSF = path.join(STATE, 'stars.json');
+function starsFile() {
+  try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
+}
 const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
@@ -1900,6 +1906,19 @@ async function local(req, res, parts) {
     if (r.error) throw new HttpError(400, r.error);
     if (r.list.length) all[q.project] = r.list; else delete all[q.project];
     writeJSON(SHORTCUTSF, all, 0o600);
+    return json(res, 200, r.list);
+  }
+  if (a === 'stars' && !b && m === 'GET') return json(res, 200, starsFile().map(x => fs.existsSync(x.path) ? x : { ...x, gone: true }));
+  if (a === 'stars' && !b && m === 'POST') {
+    const q = await body(req);
+    const f = path.resolve(str(q.path, 4000) ?? '');
+    if (!q.remove) { // the same checks as fs/raw; unstarring skips them, so a moved or deleted file can still be taken off
+      let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+      if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+    }
+    const r = lib.editStars(starsFile(), me.id, f, !!q.remove);
+    if (r.error) throw new HttpError(400, r.error);
+    writeJSON(STARSF, r.list, 0o600);
     return json(res, 200, r.list);
   }
   if (a === 'files' && b === 'recent' && m === 'GET') { // the Files tab; rebuilt only when a thread changed, so the tab opens at once
