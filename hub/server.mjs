@@ -439,15 +439,28 @@ async function findFiles(q) {
   const hits = await Promise.all(lib.findFiles(all, q, 2000).map(e => fsp.stat(e.path).then(st => st.isFile() ? { ...e, mtime: st.mtimeMs, size: st.size } : null, () => null)));
   return lib.findFiles(hits.filter(Boolean), q);
 }
-// the project's own status line (.hub/status.txt, see HUB.md): only its first 4 KB are read, and it's plain text
-function statusOf(dir) {
+// a project's own `.hub/<name>` file (see HUB.md): only its first 4 KB, as text, with its modified time; null when missing
+function hubFile(dir, name) {
   let fd;
   try {
-    fd = fs.openSync(path.join(dir, '.hub', 'status.txt'), 'r');
+    fd = fs.openSync(path.join(dir, '.hub', name), 'r');
     const st = fs.fstatSync(fd), buf = Buffer.alloc(Math.min(st.size, 4096));
-    const text = lib.statusLine(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
-    return text && { text, at: st.mtimeMs };
+    return { text: buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)), at: st.mtimeMs };
   } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+function statusOf(dir) {
+  const f = hubFile(dir, 'status.txt'), text = f && lib.statusLine(f.text);
+  return text ? { text, at: f.at } : null;
+}
+// its topic words (.hub/words.txt) for Auto routing, read again only when the file's modified time changes
+const wordsCache = new Map(); // path → { at, words }
+function withWords(p) {
+  let at = null;
+  try { at = fs.statSync(path.join(p.path, '.hub', 'words.txt')).mtimeMs; } catch {}
+  if (at === null) { wordsCache.delete(p.path); return p; }
+  let c = wordsCache.get(p.path);
+  if (c?.at !== at) { const f = hubFile(p.path, 'words.txt'); c = { at, words: f ? lib.topicWords(f.text) : [] }; wordsCache.set(p.path, c); }
+  return c.words.length ? { ...p, words: c.words } : p;
 }
 const projectsWithCi = () => projects().map(p => {
   const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
@@ -762,16 +775,17 @@ function startTurn(t, text, force, images = [], files = [], attach) {
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
   t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
-  let practice = false; // LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
+  let practice = false, via = null; // via: the topic word Auto routed on. LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
   if (t.auto && !t.project) {
-    const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects());
+    const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects().map(withWords));
     if (m) t.project = { name: m.name, path: m.path };
+    via = m?.word;
     practice = m?.path === PRACTICE && !fs.existsSync(PRACTICE);
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now, lastOutputAt: now,
     model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null };
   t.turns.push(turn);
-  if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
+  if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}${via ? `, from the word “${via}”` : ''}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
   saveThread(t, true);
   emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });

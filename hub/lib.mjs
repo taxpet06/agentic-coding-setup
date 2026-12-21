@@ -98,22 +98,37 @@ const STOP = new Set(('the and for with this that from into onto make add fix wa
   'like into over under more less very really thing stuff help write create delete remove move rename').split(' '));
 const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
 
-// projects: [{ name: 'Github/dali/3dbattlefield', path }]. Returns the project the text names, or null.
+// a project's `.hub/words.txt` → its topic words: commas or new lines between them, `#` lines skipped, lower-cased, at most 50.
+// An entry written in capitals only (AT, CV) keeps its case and later matches only in capitals, so "AT" never catches "look at".
+export function topicWords(text) {
+  const out = String(text ?? '').split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join(',').split(',')
+    .map(w => w.trim().replace(/\s+/g, ' ')).filter(w => /[\p{L}\p{N}]/u.test(w))
+    .map(w => (/\p{Ll}/u.test(w) ? w.toLowerCase() : w));
+  return [...new Set(out)].slice(0, 50);
+}
+const wordIn = (w, text) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'u')
+  .test(/\p{Ll}/u.test(w) ? text.toLowerCase() : text);
+
+// projects: [{ name: 'Github/dali/3dbattlefield', path, words? }]. Returns the project the text names, or null.
+// A project named in the text scores 10 a word, its topic words 1 each, so a name always beats topic words.
+// Picked on topic words alone, the result is a copy with `word`: the first one that matched.
 export function matchProject(text, projects) {
   const tokens = [...new Set(words(text))];
   const hitsOf = p => {
     const parts = (p.name.split('/').pop() || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const joined = parts.join('');
-    return new Set(tokens.filter(t => parts.includes(t) || (t.length >= 5 && joined.includes(t))));
+    const names = tokens.filter(t => parts.includes(t) || (t.length >= 5 && joined.includes(t)));
+    const topics = (p.words ?? []).filter(w => wordIn(w, String(text ?? '')));
+    return { hits: new Set([...names, ...topics.map(w => '#' + w)]), score: names.length * 10 + topics.length, word: !names.length && topics[0] };
   };
-  const m = projects.map(p => ({ p, hits: hitsOf(p) })).filter(x => x.hits.size);
+  const m = projects.map(p => ({ p, ...hitsOf(p) })).filter(x => x.hits.size);
   const sup = (a, b) => a.size > b.size && [...b].every(t => a.has(t));
   const inside = (c, a) => c.p.path.startsWith(a.p.path + '/');
   const keep = m.filter(x => !m.some(y => y !== x && (
     (inside(y, x) && sup(y.hits, x.hits)) ||   // a sub-repo the text names more precisely beats its parent
     (inside(x, y) && !sup(x.hits, y.hits)))));  // a sub-repo adding nothing over its parent loses to it
-  keep.sort((a, b) => b.hits.size - a.hits.size || a.p.path.length - b.p.path.length);
-  return keep[0]?.p ?? null;
+  keep.sort((a, b) => b.score - a.score || a.p.path.length - b.p.path.length);
+  return !keep[0] ? null : keep[0].word ? { ...keep[0].p, word: keep[0].word } : keep[0].p;
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)

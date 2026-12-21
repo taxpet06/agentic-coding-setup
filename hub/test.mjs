@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -149,6 +149,28 @@ test('matchProject: names in plain words', () => {
   assert.equal(m('look at the ascites data'), 'lab/2026_Ascites');
   assert.equal(m('add a new project for my final'), null, 'generic words never route');
   assert.equal(m('hello'), null);
+});
+
+test('topicWords: .hub/words.txt', () => {
+  assert.deepEqual(topicWords('# what Recruiting is about\nResume, CV,  cover   letter\n\nresume,\n#internship\nAT, ATs, Flex'), ['resume', 'CV', 'cover letter', 'AT', 'ats', 'flex']);
+  assert.equal(topicWords(Array.from({ length: 80 }, (_, i) => 'w' + i).join(',')).length, 50, 'at most 50');
+  assert.deepEqual(topicWords(''), []);
+  assert.deepEqual(topicWords(null), []);
+});
+
+test('matchProject: topic words', () => {
+  const W = [...P, { name: 'Github/Recruiting', path: '/home/u/Github/Recruiting', words: topicWords('resume, cv, cover letter, internship') },
+    { name: 'Github/drill', path: '/home/u/Github/drill-x', words: topicWords('AT, Italian program') }];
+  const m = t => matchProject(t, W);
+  assert.equal(m('what is the latest version of my resume').name, 'Github/Recruiting');
+  assert.equal(m('what is the latest version of my resume').word, 'resume', 'says which word picked it');
+  assert.equal(m('Draft a COVER  letter for Stripe').word, 'cover letter', 'phrases, any case and spacing');
+  assert.equal(m('in agentic-coding-setup, add my resume to the readme').name, 'agentic-coding-setup', 'a name beats topic words');
+  assert.equal(m('in agentic-coding-setup, add my resume to the readme').word, undefined);
+  assert.equal(m('I presume this works'), null, 'whole words only');
+  assert.equal(m('look at the weather'), null, 'a capitals-only word needs capitals');
+  assert.equal(m('who is the AT on Friday').name, 'Github/drill');
+  assert.equal(m('update the drill reimagined readme').name, 'Github/drill-coordination/drill-reimagined', 'names still route as before');
 });
 
 test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () => {
