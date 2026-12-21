@@ -1,9 +1,11 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1496,4 +1498,20 @@ test('testIntegrity: a night agent that weakens tests gets flagged; a normal cha
   assert.deepEqual(one('M\tsrc/a.js\nA\tsrc/a.test.js', normal), []);
   assert.equal(testIntegrity(Array.from({ length: 20 }, (_, i) => `D\ttests/t${i}.py`).join('\n'), '').length, 8, 'capped at 8');
   assert.deepEqual(testIntegrity('', ''), []);
+});
+
+test('a markdown file becomes a printable page: heading is the title, no raw HTML, pictures from its own folder, secrets refused', () => {
+  const dir = path.resolve('/notes/trip'), file = path.join(dir, 'plan.md');
+  const { title, html } = mdDoc(file, () => 'Intro line\n\n## The **real** plan\n\n<script>alert(1)</script>\n\nhi <img src=x onerror=alert(1)>\n\n![map](pics/map%201.png) ![web](https://example.com/a.png)\n\n# Later heading');
+  assert.equal(title, 'The real plan', 'first heading, markdown marks stripped');
+  assert.ok(html.includes('<title>The real plan</title>'));
+  assert.ok(!/<script|onerror/i.test(html), 'raw HTML dropped');
+  assert.ok(html.includes(`src="${pathToFileURL(path.join(dir, 'pics', 'map 1.png')).href}"`), 'relative picture points into the file\'s folder');
+  assert.ok(html.includes('src="https://example.com/a.png"'), 'web pictures untouched');
+  assert.ok(html.includes('max-width:760px'), 'the report\'s page style');
+  assert.equal(mdDoc(file, () => 'no heading here').title, 'plan.md');
+  let read = false;
+  assert.throws(() => mdDoc(path.resolve('/home/me/.ssh/notes.md'), () => { read = true; return ''; }), /secret/);
+  assert.equal(read, false, 'a secret file is never opened');
+  assert.equal(mdDoc(path.resolve('/home/me/.ssh/notes.md'), () => '# ok', true).title, 'ok', 'revealed: allowed');
 });

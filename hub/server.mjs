@@ -16,7 +16,6 @@ import * as lib from './lib.mjs';
 import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
-import { Marked } from './public/vendor/marked.js';
 
 const execFileP = promisify(execFile);
 // windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
@@ -71,7 +70,7 @@ function commands() {
 let HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents.';
 // file explorer: what can be shown in the app, and what counts as a secret (needs a deliberate Reveal)
 const VIEW_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', pdf: 'application/pdf' };
-const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
+const { SECRET_FILE, md, esc, REPORT_CSS } = lib;
 const TEXT_CAP = 1_000_000;
 const IMG = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const HUB_CLI = path.join(import.meta.dirname, 'cli.mjs');
@@ -1293,8 +1292,6 @@ function nightBrief() {
 }
 
 // the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
-const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML in the report
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 async function writeReport(r) {
   const dir = path.join(NIGHT, r.key), shots = path.join(dir, 'shots');
   fs.mkdirSync(shots, { recursive: true });
@@ -1321,13 +1318,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
   const skipped = r.steps.filter(s => s.status === 'skipped');
   const forYou = r.steps.flatMap(s => (s.forYou ?? []).map(x => ({ ...x, from: s.title })));
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
-<style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
-h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
-.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
-section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
-figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
-code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
-pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
+<style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
@@ -1343,6 +1334,31 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
   try { await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', path.join(dir, 'report.pdf')]); r.pdf = path.join(dir, 'report.pdf'); }
   catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
   finally { await abRun(['close']).catch(() => {}); }
+}
+
+// any markdown file as a PDF (the file viewer's PDF button): kept under uploads/pdf by path + mtime, so a second tap is instant
+const abMissing = () => `agent-browser isn't installed on ${me.id}, so it can't make PDFs. To add it, run: npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`;
+let printing = Promise.resolve(); // one print at a time: agent-browser drives one browser
+async function mdPdf(f, reveal) {
+  let doc;
+  try { doc = lib.mdDoc(f, () => fs.readFileSync(f, 'utf8'), reveal); } catch (e) { throw new HttpError(e.code === 403 ? 403 : 404, e.code === 403 ? e.message : `Can't open ${f}: ${e.code}`); }
+  const key = crypto.createHash('sha256').update(`${f}\0${fs.statSync(f).mtimeMs}`).digest('hex').slice(0, 20);
+  const out = path.join(UPLOADS, 'pdf', key, `${fileName(doc.title).slice(0, 80)}.pdf`);
+  if (fs.existsSync(out)) return out;
+  const ab = command('agent-browser');
+  if (!ab) throw new HttpError(503, abMissing());
+  const job = printing.then(async () => {
+    if (fs.existsSync(out)) return out; // the same file was queued twice
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const html = path.join(os.tmpdir(), `hub-pdf-${key}.html`);
+    fs.writeFileSync(html, doc.html);
+    const abRun = args => run(ab.cmd, [...ab.pre, '--session', 'hub-pdf', ...args], { timeout: 90_000, shell: ab.shell });
+    try { await abRun(['open', pathToFileURL(html).href]); await abRun(['pdf', out]); return out; }
+    catch (e) { log('pdf', String(e.stderr || e.message).trim()); throw new HttpError(500, 'Couldn’t print the PDF. agent-browser failed; the hub log has its error.'); }
+    finally { await abRun(['close']).catch(() => {}); fs.rmSync(html, { force: true }); }
+  });
+  printing = job.catch(() => {});
+  return job;
 }
 
 // Ready for tonight? What the hub already knows, as plain-word checks for the Night tab. Read-only: installs and changes nothing.
@@ -1692,6 +1708,11 @@ async function local(req, res, parts) {
       const kind = ext === 'md' || ext === 'markdown' ? 'markdown' : ext === 'csv' || ext === 'tsv' ? 'csv' : 'text';
       return json(res, 200, { ...info, kind, text: buf.toString('utf8'), truncated: st.size > TEXT_CAP });
     } finally { await fh.close(); }
+  }
+  if (a === 'fs' && b === 'pdf' && m === 'POST') {
+    const p = await body(req), f = path.resolve(str(p.path, 4000) ?? '');
+    if (!/\.(md|markdown)$/i.test(f)) throw new HttpError(400, 'Only markdown files turn into a PDF');
+    return json(res, 200, { path: await mdPdf(f, p.reveal === true) });
   }
   if (a === 'fs' && !b && m === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;

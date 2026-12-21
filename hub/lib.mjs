@@ -2,6 +2,8 @@
 // and how each CLI's event stream maps onto one shape. No I/O here; hub/test.mjs covers it.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Marked } from './public/vendor/marked.js';
 
 // Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
 // ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
@@ -946,4 +948,29 @@ export function testIntegrity(nameStatus, patch, max = 8) {
   }
   for (const [f, [gone, added]] of asserts) if (gone && !added) add(f, `${gone} assertion${gone === 1 ? '' : 's'} removed, none added`);
   return [...found.values()].slice(0, max);
+}
+
+// ---- documents: the morning report and any markdown file, as a light printable page that agent-browser prints to PDF ----
+export const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
+export const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML
+export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+export const REPORT_CSS = `body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
+.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
+section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
+figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}`;
+// a markdown file as that page: its first heading is the title, relative pictures point at the file's own folder.
+// read() runs only after the secret check, so a key file is never even opened.
+export function mdDoc(file, read, reveal = false) {
+  if (SECRET_FILE.test(file) && !reveal) throw Object.assign(new Error('This looks like a secret (keys, tokens, .env). Reveal it first.'), { code: 403 });
+  const tokens = md.lexer(read()), dir = path.dirname(file);
+  let title = '';
+  md.walkTokens(tokens, t => {
+    if (t.type === 'heading' && !title) title = t.text.replace(/[*_`~]/g, '').trim();
+    if (t.type === 'image' && !/^([a-z][\w+.-]*:|\/\/|#)/i.test(t.href)) t.href = pathToFileURL(path.resolve(dir, (() => { try { return decodeURI(t.href); } catch { return t.href; } })())).href;
+  });
+  title ||= path.basename(file);
+  return { title, html: `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>\n<style>${REPORT_CSS}</style>\n${md.parser(tokens)}` };
 }

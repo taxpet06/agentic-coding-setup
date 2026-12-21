@@ -1813,7 +1813,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       h('a', { class: 'fc-row', href: viewHref(it.stored, it.src) }, icon(it.image ? 'image' : 'file', 'sm'),
         h('span', { class: 'fc-b' }, h('span', { class: 'fc-n' }, it.name), h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
         icon('chev', 'chev')),
-      h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'), ...locate(id, it.src, it.stored)));
+      h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'),
+        /\.(md|markdown)$/i.test(it.name) ? h('button', { class: 'act', type: 'button', onclick: e => openAsPdf(id, it.stored, e.currentTarget) }, icon('file', 'sm'), 'PDF') : null,
+        ...locate(id, it.src, it.stored)));
   }
   function userBubble(turn) {
     const wrap = h('div', { class: 'msg-user-wrap', 'data-id': turn.id, 'data-k': turn.id });
@@ -2125,6 +2127,15 @@ function csvRows(text, sep) { // quoted fields, doubled quotes, newlines inside 
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
+// a markdown file printed as a PDF on its machine (the morning report's page style), then opened in the PDF viewer
+async function openAsPdf(id, p, btn, reveal = false) {
+  btn.disabled = true; toast('Making the PDF…');
+  try {
+    const r = await api(`${dev(id)}fs/pdf`, { method: 'POST', body: { path: p, reveal } });
+    document.querySelector('.toast')?.remove();
+    location.hash = `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.path)}&back=${encodeURIComponent(location.hash)}`;
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
 function fileView(id, params) {
   const p = params.get('path') ?? '', shown = params.get('from') || p; // a chat attachment opens its kept copy but shows where it came from
   const line = +params.get('line') || 0; // a path:line link from a reply lands on that line
@@ -2134,6 +2145,7 @@ function fileView(id, params) {
   const back = params.get('back') || `#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(p.replace(/[\\/][^\\/]*$/, '') || '/')}`;
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
+  const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
   const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, h('div', { class: 'file-acts' },
     h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'),
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
@@ -2142,8 +2154,8 @@ function fileView(id, params) {
     ...locate(id, shown, p, 'btn quiet sm'),
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
-  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? 'Chat' : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
-    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
+  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
+    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
   async function shareFile() {
@@ -2178,6 +2190,7 @@ function fileView(id, params) {
     wrapBtn.hidden = false;
     if (f.kind === 'markdown' || f.kind === 'csv') {
       srcBtn.hidden = false;
+      if (f.kind === 'markdown') { pdfBtn.hidden = false; pdfBtn.onclick = () => openAsPdf(id, p, pdfBtn, reveal); }
       const pretty = () => f.kind === 'markdown' ? prose(f.text) : (() => {
         const rows = csvRows(f.text, f.ext === 'tsv' ? '\t' : ',');
         return h('div', { class: 'prose' }, h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, (rows[0] ?? []).map(c => h('th', {}, c)))),
