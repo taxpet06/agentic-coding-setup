@@ -464,7 +464,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
   :root:not([data-motion="full"]) *, :root:not([data-motion="full"]) *::before, :root:not([data-motion="full"]) *::after { transition: none !important; }
 }
 @media (hover: hover) {
-  a.row:hover, button.row:hover, .step > summary:hover, .attach:hover, details.changes > summary:hover, .act:hover, .qb:hover, .composer .opts > summary:hover { background: var(--press); }
+  a.row:hover, button.row:hover, .rf-open:hover, .step > summary:hover, .attach:hover, details.changes > summary:hover, .act:hover, .qb:hover, .composer .opts > summary:hover { background: var(--press); }
   .navbtn:hover { background: var(--press); }
 }
 
@@ -613,6 +613,12 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 /* ---------- file explorer ---------- */
 .fs-filter { margin-bottom: 10px; }
 .row.file .name { font-weight: 500; }
+.row.rf { padding: 0 14px 0 0; } /* a recent file: the row opens it, the Thread button beside it opens where it came from */
+.rf-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; align-self: stretch; padding: 12px 0 12px 14px; color: inherit; text-decoration: none; }
+.rf-open:active { background: var(--press); }
+.rf a.btn { text-decoration: none; }
+.rf .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; } /* long file names: two lines, so v13 and v14 can be told apart on a phone */
+.recent-files > h2.section:first-child { margin-top: 0; }
 .side-link { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 0 8px; margin: -2px 0 4px; border-radius: 8px; color: var(--text-2); text-decoration: none; font-size: 14px; }
 .side-link.on { background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--text); font-weight: 600; }
 @media (hover: hover) { .side-link:not(.on):hover { background: var(--press); } }

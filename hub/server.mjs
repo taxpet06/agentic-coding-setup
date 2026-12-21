@@ -316,7 +316,7 @@ for (const f of fs.readdirSync(THREADS)) {
   }
   threads.set(t.id, t);
 }
-const saveTimers = new Map();
+const saveTimers = new Map(), recentFilesCache = {};
 function saveThread(t, now = false) {
   t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
@@ -1805,6 +1805,11 @@ async function local(req, res, parts) {
     if (r.list.length) all[q.project] = r.list; else delete all[q.project];
     writeJSON(SHORTCUTSF, all, 0o600);
     return json(res, 200, r.list);
+  }
+  if (a === 'files' && b === 'recent' && m === 'GET') { // the Files tab; rebuilt only when a thread changed, so the tab opens at once
+    const key = [...threads.values()].map(t => `${t.id}${t.updatedAt}${t.title}`).join();
+    if (recentFilesCache.key !== key) Object.assign(recentFilesCache, { key, list: lib.recentFiles(threads.values(), fs.existsSync) });
+    return tagged(req, res, recentFilesCache.list);
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough

@@ -834,6 +834,23 @@ export function recentNotes(threads, n = 5) {
   }
   return [...seen.values()].slice(0, n);
 }
+// the Files tab's "Recent from your threads": every file an agent attached, newest first. Opens the hub's own copy, else the
+// original, else it is gone and skipped; one path is listed once (a forked thread shares its parent's copies).
+// Assistant turns carry startedAt rather than at, so that is the fallback before the thread's updatedAt.
+// Night: a night step, or the Review and merge thread the hub opens for one (its files are the night's screenshots again).
+export function recentFiles(threads, exists, limit = 300) {
+  const all = [];
+  for (const t of threads) {
+    const night = !!t.night || /^(\[Night shift|Review the night shift's work)/.test(t.turns?.find(x => x.role === 'user')?.text ?? '');
+    for (const turn of t.turns ?? []) for (const i of turn.items ?? []) {
+      if (i.kind !== 'file') continue;
+      const p = [i.stored, i.src].find(x => typeof x === 'string' && x && exists(x));
+      if (p) all.push({ name: i.name, caption: i.caption ?? null, size: i.size ?? null, path: p, at: turn.at ?? turn.startedAt ?? t.updatedAt, thread: t.id, title: t.title, night });
+    }
+  }
+  const seen = new Set();
+  return all.sort((a, b) => b.at - a.at).filter(f => !seen.has(f.path) && seen.add(f.path)).slice(0, limit);
+}
 // a project's saved starters (the new-thread form's shortcuts) after adding or removing one: { list } or { error } in plain words.
 // Same text twice is kept once; a full project refuses rather than dropping an old one.
 export const SHORTCUTS_MAX = 6;

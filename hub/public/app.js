@@ -1998,6 +1998,30 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
 // ---------- folder browser: pick a folder for a new project, or explore files (read-only) ----------
+// the Files tab's "Recent from your threads": every file an agent attached, so the owner doesn't have to remember which thread it was in.
+// Night files are hidden until asked for: night screenshots are most of them and would bury the owner's own documents.
+function recentFiles(id) {
+  let list = null, night = false, n = 20;
+  const q = h('input', { type: 'search', placeholder: 'Search attached files', 'aria-label': 'Search attached files', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => { n = 20; paint(); } });
+  const nightChip = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => { night = !night; nightChip.setAttribute('aria-pressed', String(night)); n = 20; paint(); } }, icon('moon', 'sm'), 'Night files');
+  const out = h('div', {}, h('div', { class: 'skel' }));
+  const kind = name => { const e = name.split('.').pop().toLowerCase(); return /^(png|jpe?g|gif|webp|svg|heic|avif)$/.test(e) ? 'image' : /^(js|mjs|ts|py|sh|json|log|txt|html|css)$/.test(e) ? 'term' : 'file'; };
+  function paint() {
+    const s = q.value.trim().toLowerCase();
+    const hits = list.filter(f => (night || !f.night) && (!s || `${f.name}\n${f.caption ?? ''}\n${f.title}`.toLowerCase().includes(s)));
+    const row = f => h('div', { class: 'row file rf' },
+      h('a', { class: 'rf-open', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}` }, icon(kind(f.name), 'sm'),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), f.caption ? h('div', { class: 'meta' }, f.caption) : null,
+          h('div', { class: 'meta num' }, ...joinDots([ago(f.at), f.title])))),
+      h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/t/${f.thread}`, 'aria-label': `Open the thread ${f.title}` }, 'Thread'));
+    out.replaceChildren(hits.length ? h('div', { class: 'group' }, hits.slice(0, n).map(row),
+      hits.length > n ? h('button', { class: 'row', type: 'button', onclick: () => { n += 40; paint(); } }, `Show more (${hits.length - n})`) : null)
+      : h('div', { class: 'empty' }, h('p', {}, s ? `No attached file matches “${q.value.trim()}”.` : list.length ? 'Only night-shift files so far; turn on Night files to see them.' : 'Files agents attach in your threads will show up here.')));
+  }
+  api(`${dev(id)}files/recent`).then(r => { list = r; paint(); }, e => out.replaceChildren(h('div', { class: 'error' }, e.message)));
+  return h('section', { class: 'recent-files' }, h('h2', { class: 'section' }, 'Recent from your threads'),
+    h('div', { class: 'toolbar' }, q, h('div', { class: 'mfilter' }, nightChip)), out, h('h2', { class: 'section' }, 'Browse folders'));
+}
 function newProject(id, params) { return browse(id, params, 'project'); }
 function browse(id, params, mode) {
   const files = mode === 'files';
@@ -2026,7 +2050,7 @@ function browse(id, params, mode) {
   const start = h('button', { class: 'btn', type: 'button', onclick: () => setup() }, 'Start project here');
   const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
   mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
-    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
+    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, files ? recentFiles(id) : null, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
 
   async function go(p) {

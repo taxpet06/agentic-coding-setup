@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -792,6 +792,46 @@ test('recent notes: distinct ignoring surrounding whitespace, newest thread firs
   assert.deepEqual(recentNotes(threads, 1).map(x => x.text), ['Hints only, no full solutions']);
   assert.deepEqual(recentNotes(Array.from({ length: 9 }, (_, i) => ({ updatedAt: i, notes: `n${i}` }))).map(x => x.text), ['n8', 'n7', 'n6', 'n5', 'n4']);
   assert.deepEqual(recentNotes([]), []);
+});
+
+test('recent files: gone files skipped, the copy before the original, newest first, night flag, one path once', () => {
+  const there = new Set(['/up/a.pdf', '/src/b.md', '/up/c.png', '/up/d.txt']), exists = p => there.has(p);
+  const file = (name, stored, src, extra) => ({ kind: 'file', id: name, name, size: 10, stored, src, ...extra });
+  const day = { id: 'day', title: 'Resume', updatedAt: 50, turns: [
+    { role: 'user', text: 'make my resume', at: 1 },
+    { role: 'assistant', startedAt: 10, items: [{ kind: 'text', text: 'hi' }, file('a.pdf', '/up/a.pdf', '/src/a.pdf', { caption: 'Resume v2' }), file('gone.pdf', '/up/gone.pdf', '/src/gone.pdf')] },
+    { role: 'assistant', at: 30, items: [file('b.md', '/up/b-moved.md', '/src/b.md')] }] };
+  const night = { id: 'n', title: 'Night · x', updatedAt: 40, turns: [{ role: 'user', text: '[Night shift on dell. ...', at: 2 }, { role: 'assistant', items: [file('c.png', '/up/c.png', '/s/c.png')] }] };
+  const marked = { id: 'm', title: 'Marked', night: '2026-12-20', updatedAt: 5, turns: [{ role: 'assistant', startedAt: 4, items: [file('d.txt', '/up/d.txt')] }] };
+  const fork = { id: 'f', title: 'Resume (fork)', updatedAt: 60, turns: [{ role: 'assistant', startedAt: 20, items: [file('a.pdf', '/up/a.pdf', '/src/a.pdf')] }] };
+  const got = recentFiles([day, night, marked, fork], exists);
+  assert.deepEqual(got.map(f => [f.name, f.path, f.at, f.thread, f.night]), [
+    ['c.png', '/up/c.png', 40, 'n', true], // no turn time: the thread's updatedAt; a "[Night shift" first message
+    ['b.md', '/src/b.md', 30, 'day', false], // the copy is gone, the original opens
+    ['a.pdf', '/up/a.pdf', 20, 'f', false], // the fork's newer copy of the same path wins; gone.pdf is skipped
+    ['d.txt', '/up/d.txt', 4, 'm', true]]); // t.night
+  assert.deepEqual(recentFiles([day], exists).at(-1), { name: 'a.pdf', caption: 'Resume v2', size: 10, path: '/up/a.pdf', at: 10, thread: 'day', title: 'Resume', night: false });
+  assert.equal(recentFiles(Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, updatedAt: i, turns: [{ items: [file('x', `/p${i}`)] }] })), () => true, 3).length, 3, 'capped');
+  const review = { id: 'r', updatedAt: 1, turns: [{ role: 'user', text: "Review the night shift's work from 2026-12-19: ..." }, { role: 'assistant', items: [file('c.png', '/up/c.png')] }] };
+  assert.equal(recentFiles([review], exists)[0].night, true, 'the Review and merge thread counts as night');
+  assert.deepEqual(recentFiles([], exists), []);
+});
+
+test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-files-')), state = path.join(T, 'state'), doc = path.join(T, 'cv.pdf');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true }); fs.writeFileSync(doc, '%PDF');
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'CV', status: 'idle', updatedAt: 9, turns: [
+    { id: 'a', role: 'assistant', status: 'done', startedAt: 7, items: [{ kind: 'file', id: '1', name: 'cv.pdf', size: 4, src: doc, stored: path.join(T, 'gone.pdf') }] }] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const r = await fetch(`${base}files/recent`);
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /json/);
+  assert.deepEqual(await r.json(), [{ name: 'cv.pdf', caption: null, size: 4, path: doc, at: 7, thread: 'x', title: 'CV', night: false }]);
 });
 
 test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove', () => {
