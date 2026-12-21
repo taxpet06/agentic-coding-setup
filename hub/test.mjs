@@ -615,6 +615,11 @@ test('hub doctor Agent tools: which CLIs are behind their newest release, and ho
   assert.equal(toolsCheck(have, { graphify: '0.9.130' }, true).fix, 'uv tool upgrade graphifyy; graphify install', 'no && for Windows PowerShell');
   assert.deepEqual(toolsCheck(have, { codex: '0.179.0' }), { ok: 'warn', detail: 'codex 0.178.0 → 0.179.0', fix: 'npm i -g @openai/codex@latest' }, 'a missing latest is left out');
   assert.deepEqual(toolsCheck(have, {}), { ok: true, detail: 'newest versions unknown (offline?)' }, 'offline never fails');
+  const old = { ok: false, detail: 'claude 2.1.344 is older than 2.1.345: from 2027-02-16 auto mode stops working there, and Hub threads use auto mode', fix: 'claude update' };
+  assert.deepEqual(toolsCheck({ claude: '2.1.344' }, {}), old, 'a claude too old for auto mode fails even offline');
+  assert.deepEqual(toolsCheck({ claude: '2.1.344', codex: '0.178.0' }, { claude: '2.1.351', codex: '0.179.0' }, true), old, 'too-old claude beats the behind warning');
+  assert.deepEqual(toolsCheck({ claude: '2.1.345' }, { claude: '2.1.345' }), { ok: true, detail: 'up to date: claude 2.1.345' }, 'exactly the minimum is fine');
+  assert.equal(toolsCheck({ claude: '2.1.345', codex: '0.178.0' }, { claude: '2.1.351', codex: '0.179.0' }).ok, 'warn', 'merely behind still only warns');
   assert.equal(newer('0.10.0', '0.9.99'), true);
   assert.equal(newer('0.9.130', '0.9.101'), true);
   assert.equal(newer('0.9.101', '0.9.101'), false);

@@ -713,9 +713,14 @@ export function newer(a, b) { // a > b, per numeric part
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
 }
+// Hub threads run --permission-mode auto, which needs this from 2027-02-16: https://claude.com/changelog/auto-mode-changes-february-16
+const CLAUDE_AUTO_MIN = '2.1.345';
 export function toolsCheck(installed, latest, win) {
-  const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
   const and = win ? '; ' : ' && ';
+  if (installed.claude && newer(CLAUDE_AUTO_MIN, installed.claude)) return { ok: false,
+    detail: `claude ${installed.claude} is older than ${CLAUDE_AUTO_MIN}: from 2027-02-16 auto mode stops working there, and Hub threads use auto mode`,
+    fix: TOOL_FIX.claude.replaceAll(' && ', and) };
+  const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
   if (!behind.length) return { ok: true, detail: known.length ? `up to date: ${known.map(t => `${t} ${installed[t]}`).join(', ')}` : 'newest versions unknown (offline?)' };
   return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
 }
