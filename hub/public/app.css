@@ -654,6 +654,20 @@ body.wide .update-note { left: calc(var(--side) + 12px); }
 .file-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .file-acts .grow { flex: 1; }
 .file-acts a.btn { text-decoration: none; }
+/* comments on a document: the Comment button that follows a selection, and the tray of notes above the file's actions */
+.cmt-fab { position: absolute; top: 0; left: 0; z-index: 8; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cmt-tray { display: grid; gap: 4px; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 6px 12px; border-radius: var(--r-row); background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam); }
+.cmt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; }
+.cmt-head:empty { display: none; }
+.cmt-list { list-style: none; margin: 0; padding: 0; }
+.cmt-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--seam); }
+.cmt-list .body { flex: 1; min-width: 0; }
+.cmt-tray .q { color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmt-list .n { font-size: 15px; overflow-wrap: anywhere; }
+.cmt-box { display: grid; gap: 8px; padding: 8px 6px 4px 0; }
+.cmt-list:not(:empty) + div .cmt-box { border-top: 1px solid var(--seam); }
+.cmt-box .cmt-page { width: 8em; } /* beats input[type="text"]'s full width */
+.cmt-acts { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- files the agent attached ---------- */
 .file-card { position: relative; display: grid; margin: 4px 0 12px; max-width: 520px; background: var(--panel); border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--seam); }

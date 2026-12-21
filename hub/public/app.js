@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, reportText, looksLikeLeetCode, saveNotesText, visibleThemes } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -2146,7 +2146,13 @@ function fileView(id, params) {
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
   const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, h('div', { class: 'file-acts' },
+  const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
+  // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
+  const ckey = `${id}/comments/${shown}`;
+  let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
+  const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
+  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Comments on this file' }, cHead, cList, cBox);
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, h('div', { class: 'file-acts' },
     h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'),
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
     h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(shown); toast('Path copied'); } catch { toast('Couldn’t copy'); } } }, 'Copy path'),
@@ -2155,8 +2161,58 @@ function fileView(id, params) {
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
-    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
+    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, pageBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
+
+  function paintTray() {
+    tray.hidden = !comments.length && !cBox.firstChild;
+    cHead.replaceChildren(...(comments.length ? [h('b', {}, `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}`), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, 'Send comments')] : []));
+    cList.replaceChildren(...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
+  }
+  function openNote(quote) { // quote null: a PDF page note
+    const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number' }) : null;
+    const note = h('textarea', { rows: 2, placeholder: 'Your note', 'aria-label': 'Note' });
+    const close = () => { cBox.replaceChildren(); paintTray(); };
+    const add = () => {
+      const n = Number(page?.value.trim());
+      if (page && !(Number.isInteger(n) && n > 0)) { toast('Type a page number'); return page.focus(); }
+      if (!note.value.trim()) { toast('Type a note first'); return note.focus(); }
+      comments.push(page ? { page: n, note: note.value.trim() } : { quote, note: note.value.trim() });
+      saved.set(ckey, JSON.stringify(comments)); getSelection()?.removeAllRanges(); close();
+    };
+    cBox.replaceChildren(h('form', { class: 'cmt-box', onsubmit: e => { e.preventDefault(); add(); } }, page ?? h('div', { class: 'q' }, `“${quote}”`), note,
+      h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
+    paintTray(); (page ?? note).focus();
+  }
+  function sendComments() { // into the thread this file was opened from (typed, not sent), else a new thread in its project
+    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = commentsText(t ? name : `\`${shown}\``, comments);
+    if (!text) return;
+    comments = []; saved.set(ckey, '');
+    if (!t) return askAgent(text);
+    const k = `${decodeURIComponent(t[1])}/${decodeURIComponent(t[2])}`, was = saved.get(k).trim();
+    saved.set(k, was ? `${was}\n\n${text}` : text);
+    location.hash = back;
+  }
+  // the Comment button: follows the selection (selectionchange, so iPhone's handles work too), only inside the document
+  let picked = '', hideT = 0;
+  const fab = h('button', { class: 'btn sm cmt-fab', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { fab.hidden = true; openNote(picked); } }, icon('ask', 'sm'), 'Comment');
+  document.body.append(fab);
+  const onSel = () => {
+    const s = getSelection(), r = s?.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null;
+    const q = r && body.contains(r.commonAncestorContainer) ? commentQuote(s.toString()) : '';
+    clearTimeout(hideT);
+    if (!q) { hideT = setTimeout(() => { fab.hidden = true; }, 400); return; } // late: a tap on the button can drop the selection before its click lands
+    picked = q; fab.hidden = false;
+    const rs = r.getClientRects(), end = rs[rs.length - 1] ?? r.getBoundingClientRect(), w = fab.offsetWidth, hh = fab.offsetHeight;
+    const x = Math.min(Math.max(8, end.right - w), innerWidth - w - 8);
+    let y = end.bottom + 14; // below the end, clear of iOS's own menu above the selection
+    if (y + hh > acts.getBoundingClientRect().top - 8) y = Math.max(8, r.getBoundingClientRect().top - hh - 14);
+    fab.style.translate = `${x + scrollX}px ${y + scrollY}px`;
+  };
+  document.addEventListener('selectionchange', onSel);
+  onCleanup(() => { document.removeEventListener('selectionchange', onSel); clearTimeout(hideT); fab.remove(); });
+  paintTray();
 
   async function shareFile() {
     try {
@@ -2165,10 +2221,10 @@ function fileView(id, params) {
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name }); else toast('This browser can’t share files');
     } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
   }
-  async function askAgent() { // a new thread in the project that holds this file, with its path already typed
+  async function askAgent(text = `About \`${shown}\`: `) { // a new thread in the project that holds this file, with its path already typed
     const projects = await api(`${dev(id)}projects`).catch(() => []);
     const own = projects.filter(x => shown.startsWith(x.path + (x.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
-    saved.set(`${id}/new`, `About \`${shown}\`: `);
+    saved.set(`${id}/new`, text);
     location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(own?.name ?? '')}`;
   }
   async function load(reveal = false) {
@@ -2180,7 +2236,7 @@ function fileView(id, params) {
       h('div', {}, h('b', {}, 'This looks like a secret'), h('p', {}, 'Keys, tokens and .env files stay hidden until you ask. Anyone looking at your screen will see it.')),
       h('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, 'Reveal')));
     if (f.kind === 'image') return body.replaceChildren(h('button', { class: 'img-view', type: 'button', 'aria-label': 'Toggle actual size', onclick: e => e.currentTarget.classList.toggle('actual') }, h('img', { src: raw(reveal ? '&reveal=1' : ''), alt: f.name })));
-    if (f.kind === 'pdf') return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name }));
+    if (f.kind === 'pdf') { pageBtn.hidden = false; return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name })); }
     if (f.kind === 'binary') return body.replaceChildren(h('div', { class: 'note-card' }, icon('file', 'sm'), h('div', {}, h('b', {}, 'No preview for this file'), h('p', {}, `${f.ext ? `.${f.ext} file, ` : ''}${size(f.size)}. Download it to open it in another app.`))));
     const code = () => {
       const lines = f.text.split('\n'); if (lines.at(-1) === '') lines.pop();

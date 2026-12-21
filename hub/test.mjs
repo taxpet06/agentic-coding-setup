@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -880,6 +880,16 @@ test('rowLabel names a picked row by its number and next cells; pickedLine write
   assert.ok(long.length <= 60, long); assert.match(long, /^#1 A very long company name .*…/);
   assert.equal(pickedLine('Done', ['#9 Snowflake (Intern)', '#13 Stripe']), 'Done: #9 Snowflake (Intern), #13 Stripe');
   assert.equal(pickedLine('Ask', ['#9 Snowflake (Intern)']), 'About #9 Snowflake (Intern): ');
+});
+
+test('commentsText turns the file viewer comments into one numbered message', () => {
+  assert.equal(commentsText('a.md', []), '');
+  assert.equal(commentsText('a.md', null), '');
+  assert.equal(commentsText('review.pdf', [{ quote: 'The drill  starts\nat 9', note: 'Make it 10' }, { page: 3, note: ' Wrong date ' }]),
+    'Comments on review.pdf:\n1. > "The drill starts at 9"\n   Make it 10\n2. Page 3: Wrong date');
+  const long = commentsText('a.md', [{ quote: 'x'.repeat(400), note: 'too long' }]);
+  assert.equal(long, `Comments on a.md:\n1. > "${'x'.repeat(299)}…"\n   too long`);
+  assert.equal(commentQuote('y'.repeat(300)), 'y'.repeat(300)); // 300 fits as is
 });
 
 test('etagOf ignores now and nothing else', () => {

@@ -110,6 +110,11 @@ export function rowLabel(cells, n) {
 }
 // the line one of the pick bar's buttons adds to the box: "Done: #9 Snowflake (…), #13 Stripe (…)"; Ask leaves room for the question
 export const pickedLine = (verb, labels) => verb === 'Ask' ? `About ${labels.join(', ')}: ` : `${verb}: ${labels.join(', ')}`;
+// the file viewer's comments: a selected passage as one line of at most 300 characters
+export const commentQuote = s => { const q = String(s ?? '').replace(/\s+/g, ' ').trim(); return q.length > 300 ? `${q.slice(0, 299).trimEnd()}…` : q; };
+// ...and the list ({ quote, note } or { page, note }) as the message the agent gets ('' for none)
+export const commentsText = (file, list) => !list?.length ? '' : [`Comments on ${file}:`, ...list.map((c, i) =>
+  `${i + 1}. ${c.page ? `Page ${c.page}: ${c.note.trim()}` : `> "${commentQuote(c.quote)}"\n   ${c.note.trim()}`}`)].join('\n');
 // "Report a problem with this screen": an empty first line for the owner, then the facts an agent needs to open the same screen (no thread contents, no storage but the theme id)
 export function reportText({ hash, theme, dark, auto, w, h, dpr, wide, standalone, ua, version, machine, errors = [] }) {
   const errs = errors.slice(-5).map(e => { const l = String(e).replace(/\s+/g, ' ').trim(); return l.length > 200 ? `${l.slice(0, 199)}…` : l; });
