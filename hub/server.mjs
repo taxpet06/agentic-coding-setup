@@ -1083,7 +1083,7 @@ Finish with a short summary in plain words for the morning report: what you did,
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${(d => d ? `\n\n${d}` : '')(lib.declinedNote(declined(), r.tz))}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming())].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }

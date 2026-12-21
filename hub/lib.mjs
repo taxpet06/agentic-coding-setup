@@ -504,6 +504,12 @@ export function declinedNote(list, tz = 'UTC', now = Date.now()) {
   const day = ms => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
   return `The owner said not now to these; don't raise them again in For you or your report until the date given:\n${live.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (until ${day(x.until)})`).join('\n')}`;
 }
+// the night prompt's paragraph about ticked Coming-up items ('' when none): up to 10, newest tick first, so a night
+// doesn't re-raise a done task with a new due date (similarAction only folds look-alikes on the same day)
+export function doneNote(list) {
+  const done = (Array.isArray(list) ? list : []).filter(x => x?.done && x.action).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 10);
+  return done.length ? `Already done by the owner, don't raise again:\n${done.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (due ${x.due})`).join('\n')}` : '';
+}
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
 // punctuation) is one item, keeping its earliest due date; so are two items on the same day and repo with similar

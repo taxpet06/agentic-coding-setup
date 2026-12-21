@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1046,6 +1046,20 @@ test('Not now: declined For-you items expire, stay one per action, and reach the
   const many = declinedNote(Array.from({ length: 20 }, (_, i) => ({ action: `a${i}`, until: now + day, at: i })), 'UTC', now).split('\n');
   assert.equal(many.length, 9, 'header plus 8 lines');
   assert.equal(many[1], `- a19 (until ${new Date(now + day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })})`, 'newest first');
+});
+
+test('night prompt: ticked Coming up items are listed so they are not raised again', () => {
+  assert.equal(doneNote([]), '', 'absent without entries');
+  assert.equal(doneNote([{ action: 'Open thing', due: '2026-12-30', done: false }]), '', 'open items left out');
+  const note = doneNote([
+    { action: 'Move anything you still need out of Arc', due: '2026-12-20', done: true, doneAt: 1 },
+    { action: 'Take the Snowflake test', due: '2026-12-29', done: false },
+    { action: 'Fix the  bounced\nemail', due: '2026-12-22', done: true, doneAt: 2 },
+  ]);
+  assert.equal(note, "Already done by the owner, don't raise again:\n- Fix the bounced email (due 2026-12-22)\n- Move anything you still need out of Arc (due 2026-12-20)");
+  const many = doneNote(Array.from({ length: 15 }, (_, i) => ({ action: `a${i}`, due: '2026-12-21', done: true, doneAt: i }))).split('\n');
+  assert.equal(many.length, 11, 'header plus 10 lines');
+  assert.equal(many[1], '- a14 (due 2026-12-21)', 'newest first');
 });
 
 test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {
