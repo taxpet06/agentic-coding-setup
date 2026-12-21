@@ -336,7 +336,7 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), serverNow: Date.now() });
+const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -368,7 +368,7 @@ function emit(id, ev) {
   for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`);
   if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
-function addItem(t, turn, item) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item }); }
+function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
 // a new name reaches every open screen at once (header and lists), without redrawing the conversation;
 // not saveThread: a rename isn't activity, so it doesn't count as an update
@@ -850,7 +850,7 @@ async function attachFile(req, res) {
   await fsp.mkdir(path.dirname(stored), { recursive: true });
   await fsp.copyFile(src, stored);
   addItem(t, turn, { kind: 'file', id, name, size: st.size, src, stored, caption: str(p.caption, 300)?.trim() || undefined,
-    image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') });
+    image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') }, { versions: lib.fileVersions(t, fs.existsSync) });
   return json(res, 200, { name, size: st.size });
 }
 async function askApproval(req, res) {
@@ -1709,6 +1709,32 @@ async function local(req, res, parts) {
       return json(res, 200, { ...info, kind, text: buf.toString('utf8'), truncated: st.size > TEXT_CAP });
     } finally { await fh.close(); }
   }
+  // ---- "What changed": two versions of a file as a line diff; a PDF's words come from pdftotext ----
+  if (a === 'fs' && b === 'diff' && m === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const text = async key => { // the same checks as fs/raw: a file, not a secret unless revealed
+      const f = path.resolve(str(q.get(key), 4000) ?? '');
+      let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+      if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+      if (SECRET_FILE.test(f) && q.get('reveal') !== '1') throw new HttpError(403, 'This looks like a secret. Reveal it first.');
+      if (path.extname(f).toLowerCase() === '.pdf') {
+        try { return (await run('pdftotext', ['-layout', f, '-'], { timeout: 20_000, maxBuffer: 32 << 20 })).stdout
+          .replace(/[ \t]+$/gm, '').replace(/\f/g, '').replace(/(\S) {2,}/g, '$1   '); } // table columns that moved by a space aren't a change
+        catch (e) {
+          if (e.code === 'ENOENT') throw new HttpError(501, `pdftotext isn't installed on ${me.id} (poppler-utils), so PDF versions can't be compared here.`);
+          throw new HttpError(422, `pdftotext couldn't read this PDF: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+        }
+      }
+      if (st.size > TEXT_CAP) throw new HttpError(413, 'This file is too big to compare.');
+      const buf = await fsp.readFile(f);
+      if (buf.subarray(0, 8000).includes(0)) throw new HttpError(415, `${path.basename(f)} isn't text, so its versions can't be compared line by line.`);
+      return buf.toString('utf8');
+    };
+    const [was, now] = await Promise.all([text('a'), text('b')]);
+    const lines = lib.lineDiff(was, now);
+    if (!lines) throw new HttpError(413, `Too big to compare: over ${lib.DIFF_MAX} lines.`);
+    return json(res, 200, { lines });
+  }
   // ---- a PDF as page pictures (the phone viewer: iPhone Safari's own PDF frame shows one page and scrolls badly) ----
   if (a === 'fs' && (b === 'pdfinfo' || b === 'pdfpage') && m === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;
@@ -2039,7 +2065,7 @@ const server = http.createServer(async (req, res) => {
     return await local(req, res, parts);
   } catch (e) {
     if (!(e instanceof HttpError)) log('error', req.method, req.url, e);
-    if (!res.headersSent) json(res, e.code ?? 500, { error: e.message });
+    if (!res.headersSent) json(res, e instanceof HttpError ? e.code : 500, { error: e.message }); // a Node error's code is a word (EACCES), not a status: it crashed the hub
   }
 });
 server.requestTimeout = 0; // event streams

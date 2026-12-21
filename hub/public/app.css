@@ -634,6 +634,14 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 .code-view span.hit { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); } /* the line a path:line link pointed at */
 .viewer.wrap .code-view code { min-width: 0; }
 .viewer.wrap .code-view span { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* "What changed": a document's diff, full height, words not just colour: − and + signs, struck-through removals */
+.fdiff { max-height: none; font-size: 13px; }
+.fdiff del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 70%, currentColor); }
+.fdiff ins { text-decoration: none; }
+.fdiff .ctx { color: var(--text-2); }
+.fdiff .fold { color: var(--text-3); padding: 6px 11px 6px 22px; font-family: var(--font); font-size: 12.5px; border-block: 1px dashed var(--seam); }
+.viewer.wrap .fdiff > div { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.diff-sum { font-weight: 600; margin: 0 0 10px; }
 body.wide .code-view { margin: 0; border-radius: 12px; }
 .img-view { display: block; width: 100%; padding: 0; border: 0; background: var(--panel); border-radius: 12px; overflow: auto; cursor: zoom-in; }
 .img-view img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; object-fit: contain; }
@@ -689,6 +697,8 @@ body.wide .update-note { left: calc(var(--side) + 12px); }
 .fc-row .chev { color: var(--text-3); margin-left: auto; }
 .fc-b { display: grid; min-width: 0; }
 .fc-n { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-nl { display: flex; align-items: center; min-width: 0; } /* the name and its v2: the name gives way, the tag stays */
+.fc-nl .tag { flex: none; }
 .fc-m { font-size: 13px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fc-dl { position: absolute; right: 6px; bottom: 6px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; color: var(--text-2); }
 .fc-dl:active, .fc-row:active { background: var(--press); }

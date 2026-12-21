@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -817,6 +817,46 @@ test('recent files: gone files skipped, the copy before the original, newest fir
   const review = { id: 'r', updatedAt: 1, turns: [{ role: 'user', text: "Review the night shift's work from 2026-12-19: ..." }, { role: 'assistant', items: [file('c.png', '/up/c.png')] }] };
   assert.equal(recentFiles([review], exists)[0].night, true, 'the Review and merge thread counts as night');
   assert.deepEqual(recentFiles([], exists), []);
+});
+
+test('recent files: the same name sent again in one thread is one row, the newest, with its version', () => {
+  const file = (id, name, stored) => ({ kind: 'file', id, name, stored });
+  const t = { id: 'd', title: 'Drill', updatedAt: 9, turns: [{ role: 'assistant', at: 1, items: [file('1', 'Plan.pdf', '/u/1'), file('n', 'notes.md', '/u/n')] },
+    { role: 'assistant', at: 2, items: [file('2', 'plan.PDF', '/u/2')] }, { role: 'assistant', at: 3, items: [file('3', 'Plan.pdf', '/u/3')] }] };
+  const other = { id: 'o', title: 'Other', updatedAt: 1, turns: [{ role: 'assistant', at: 0, items: [file('x', 'Plan.pdf', '/u/x')] }] };
+  assert.deepEqual(recentFiles([t, other], () => true).map(f => [f.path, f.v]), [['/u/3', 3], ['/u/n', undefined], ['/u/x', undefined]]);
+  assert.equal(recentFiles([t], p => p !== '/u/3')[0].path, '/u/2', 'the newest copy is gone: the one before it stands in');
+});
+
+test('previous version: the latest earlier same-name file still on disk, and this one’s number', () => {
+  const file = (id, name, stored) => ({ kind: 'file', id, name, stored });
+  const t = { turns: [{ role: 'user', text: 'hi' }, { role: 'assistant', items: [{ kind: 'text', text: 'x' }, file('a', 'Plan.pdf', '/u/a'), file('m', 'Plan.md', '/u/m')] },
+    { role: 'assistant', items: [file('b', 'plan.pdf', '/u/b')] }, { role: 'assistant', items: [file('c', 'PLAN.pdf', '/u/c')] }] };
+  const all = () => true;
+  assert.equal(previousVersion(t, 'a', all), null, 'the first one has nothing before it');
+  assert.equal(previousVersion(t, 'm', all), null, 'another name');
+  assert.deepEqual(previousVersion(t, 'b', all), { item: t.turns[1].items[1], v: 2, was: 1 });
+  assert.deepEqual(previousVersion(t, 'c', all), { item: t.turns[2].items[0], v: 3, was: 2 });
+  assert.deepEqual(previousVersion(t, 'c', p => p !== '/u/b'), { item: t.turns[1].items[1], v: 3, was: 1 }, 'v2 is gone: compare with v1');
+  assert.equal(previousVersion(t, 'c', p => p === '/u/c'), null, 'every earlier copy is gone');
+  assert.equal(previousVersion(t, 'nope', all), null);
+  assert.deepEqual(fileVersions(t, all), { b: { prev: '/u/a', v: 2, was: 1 }, c: { prev: '/u/b', v: 3, was: 2 } });
+});
+
+test('line diff: added and removed lines, long same runs folded with 3 lines of context', () => {
+  const n = k => Array.from({ length: k }, (_, i) => `l${i}`);
+  assert.deepEqual(lineDiff('a\nb\nc', 'a\nB\nc\nd'), [{ op: ' ', text: 'a' }, { op: '-', text: 'b' }, { op: '+', text: 'B' }, { op: ' ', text: 'c' }, { op: '+', text: 'd' }]);
+  const a = n(30), b = [...n(30)]; b[15] = 'changed'; b.splice(25, 1);
+  const d = lineDiff(a.join('\n'), b.join('\n'));
+  assert.deepEqual(d.map(x => x.op === '…' ? x.count : x.op), [12, ' ', ' ', ' ', '-', '+', ' ', ' ', ' ', 3, ' ', ' ', ' ', '-', ' ', ' ', ' ', ' ']);
+  assert.equal(d[4].text, 'l15'); assert.equal(d[5].text, 'changed'); assert.equal(d[13].text, 'l25'); assert.equal(d.at(-1).text, 'l29');
+  assert.deepEqual(lineDiff(n(20).join('\n'), n(20).join('\n')), [{ op: '…', count: 20 }], 'nothing changed');
+  assert.deepEqual(lineDiff('x\r\ny', 'x\ny'), [{ op: ' ', text: 'x' }, { op: ' ', text: 'y' }], 'Windows line ends are the same lines');
+  assert.deepEqual(lineDiff('', 'a'), [{ op: '-', text: '' }, { op: '+', text: 'a' }]);
+  assert.equal(lineDiff(n(DIFF_MAX + 1).join('\n'), 'a'), null, 'too big to compare');
+  const big = n(DIFF_MAX), big2 = big.map((x, i) => i % 2 ? x : `${x}!`), t0 = Date.now(); // every other line changed: the whole table
+  assert.equal(lineDiff(big.join('\n'), big2.join('\n')).filter(x => x.op === '+').length, DIFF_MAX / 2);
+  assert.ok(Date.now() - t0 < 5000, `5000 lines compare in ${Date.now() - t0} ms`);
 });
 
 test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_000 }, async t => {

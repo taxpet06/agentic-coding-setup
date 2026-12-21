@@ -1805,15 +1805,17 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
-  const viewHref = (stored, from) => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}&back=${encodeURIComponent(location.hash)}`;
+  const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
   function fileCard(it) {
-    const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`;
+    const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`, ver = t.versions?.[it.id]; // the agent sent this name before
     return h('div', { class: 'file-card' },
       it.image ? h('a', { class: 'fc-img', href: viewHref(it.stored, it.src), 'aria-label': `Open ${it.name}` }, h('img', { src: raw, alt: it.caption ?? it.name, loading: 'lazy' })) : null,
       h('a', { class: 'fc-row', href: viewHref(it.stored, it.src) }, icon(it.image ? 'image' : 'file', 'sm'),
-        h('span', { class: 'fc-b' }, h('span', { class: 'fc-n' }, it.name), h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
+        h('span', { class: 'fc-b' }, h('span', { class: 'fc-nl' }, h('span', { class: 'fc-n' }, it.name), ver ? h('span', { class: 'tag num' }, `v${ver.v}`) : null),
+          h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
         icon('chev', 'chev')),
       h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'),
+        ver ? h('a', { class: 'act', href: viewHref(it.stored, it.src, `&diff=${encodeURIComponent(ver.prev)}&v=${ver.v}&was=${ver.was}`) }, icon('eye', 'sm'), 'What changed') : null,
         /\.(md|markdown)$/i.test(it.name) ? h('button', { class: 'act', type: 'button', onclick: e => openAsPdf(id, it.stored, e.currentTarget) }, icon('file', 'sm'), 'PDF') : null,
         ...locate(id, it.src, it.stored)));
   }
@@ -1989,7 +1991,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     }
     const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
     if (!turn) return;
-    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
+    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
@@ -2013,7 +2015,7 @@ function recentFiles(id) {
     const hits = list.filter(f => (night || !f.night) && (!s || `${f.name}\n${f.caption ?? ''}\n${f.title}`.toLowerCase().includes(s)));
     const row = f => h('div', { class: 'row file rf' },
       h('a', { class: 'rf-open', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}` }, icon(kind(f.name), 'sm'),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), f.caption ? h('div', { class: 'meta' }, f.caption) : null,
+        h('div', { class: 'body' }, h('div', { class: 'name' }, f.name, f.v ? h('span', { class: 'tag num' }, `v${f.v}`) : null), f.caption ? h('div', { class: 'meta' }, f.caption) : null,
           h('div', { class: 'meta num' }, ...joinDots([ago(f.at), f.title])))),
       h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/t/${f.thread}`, 'aria-label': `Open the thread ${f.title}` }, 'Thread'));
     out.replaceChildren(hits.length ? h('div', { class: 'group' }, hits.slice(0, n).map(row),
@@ -2138,6 +2140,7 @@ async function openAsPdf(id, p, btn, reveal = false) {
 }
 function fileView(id, params) {
   const p = params.get('path') ?? '', shown = params.get('from') || p; // a chat attachment opens its kept copy but shows where it came from
+  const was = params.get('diff'); // an earlier version: show what changed
   const line = +params.get('line') || 0; // a path:line link from a reply lands on that line
   const raw = (extra = '') => `/api/${dev(id)}fs/raw?path=${encodeURIComponent(p)}${extra}`;
   const body = h('div', { class: 'viewer' }, h('div', { class: 'skel' }));
@@ -2146,6 +2149,7 @@ function fileView(id, params) {
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
   const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
+  const wholeBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { params.delete('diff'); location.hash = location.hash.replace(/\?.*$/, `?${params}`); } }, 'Whole file');
   const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
   // a PDF as a column of page pictures (the default on a phone): page numbers, Go to page, and pinch-zoom that works on iPhone
   const pagesBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Pages');
@@ -2153,7 +2157,7 @@ function fileView(id, params) {
   const goBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { goBtn.hidden = true; goForm.hidden = false; goIn.value = ''; goIn.focus(); } }, 'Go to page');
   const goForm = h('form', { class: 'pdf-go', hidden: true, onsubmit: e => { e.preventDefault(); goTo(Number(goIn.value.trim())); } }, goIn, h('button', { class: 'btn sm', type: 'submit' }, 'Go'));
   const closeGo = () => { goForm.hidden = true; goBtn.hidden = false; };
-  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
   let atPage = 0, goTo = () => {};
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;
@@ -2267,7 +2271,25 @@ function fileView(id, params) {
     const ok = await ask;
     pagesBtn.hidden = !ok; show(ok);
   }
+  // "What changed": this version against the one before (?diff=<its path>), removed and added lines only, the rest folded
+  async function diffView(reveal) {
+    let r;
+    try { r = await api(`${dev(id)}fs/diff?a=${encodeURIComponent(was)}&b=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
+    catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }
+    const add = r.lines.filter(x => x.op === '+').length, del = r.lines.filter(x => x.op === '-').length;
+    const plural = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
+    if (params.get('was')) fmeta.textContent = `v${params.get('v')} against v${params.get('was')}`;
+    wholeBtn.hidden = false;
+    body.classList.add('wrap'); wrapBtn.hidden = false; wrapBtn.setAttribute('aria-pressed', 'true');
+    body.replaceChildren(h('p', { class: 'diff-sum num' }, add || del ? `${plural(add, 'line')} added, ${del} removed` : 'No changes in the text.'),
+      /\.pdf$/i.test(p) ? h('p', { class: 'note' }, 'PDFs are compared by their text; pictures and layout aren’t.') : null,
+      h('div', { class: 'diff fdiff', role: 'figure', 'aria-label': 'What changed' }, r.lines.map(x => x.op === '…'
+        ? h('div', { class: 'fold' }, `… ${plural(x.count, 'line')} the same`)
+        : h('div', { class: { '+': 'add', '-': 'del', ' ': 'ctx' }[x.op] }, h('span', { class: 'sg', 'aria-hidden': 'true' }, { '+': '+', '-': '−' }[x.op] ?? ''),
+          h(x.op === '-' ? 'del' : x.op === '+' ? 'ins' : 'span', {}, x.text || '\u200b'))))); // \u200b: a blank line stays blank, no struck-through space
+  }
   async function load(reveal = false) {
+    if (was) return diffView(reveal);
     let f;
     try { f = await api(`${dev(id)}fs/read?path=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
     catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }

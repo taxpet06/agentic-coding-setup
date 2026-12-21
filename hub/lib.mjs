@@ -837,21 +837,71 @@ export function recentNotes(threads, n = 5) {
   return [...seen.values()].slice(0, n);
 }
 // the Files tab's "Recent from your threads": every file an agent attached, newest first. Opens the hub's own copy, else the
-// original, else it is gone and skipped; one path is listed once (a forked thread shares its parent's copies).
+// original, else it is gone and skipped; one path is listed once (a forked thread shares its parent's copies), one name once a thread.
 // Assistant turns carry startedAt rather than at, so that is the fallback before the thread's updatedAt.
 // Night: a night step, or the Review and merge thread the hub opens for one (its files are the night's screenshots again).
 export function recentFiles(threads, exists, limit = 300) {
-  const all = [];
+  const all = [], versions = new Map();
   for (const t of threads) {
     const night = !!t.night || /^(\[Night shift|Review the night shift's work)/.test(t.turns?.find(x => x.role === 'user')?.text ?? '');
     for (const turn of t.turns ?? []) for (const i of turn.items ?? []) {
       if (i.kind !== 'file') continue;
       const p = [i.stored, i.src].find(x => typeof x === 'string' && x && exists(x));
-      if (p) all.push({ name: i.name, caption: i.caption ?? null, size: i.size ?? null, path: p, at: turn.at ?? turn.startedAt ?? t.updatedAt, thread: t.id, title: t.title, night });
+      const key = `${t.id}\0${String(i.name).toLowerCase()}`;
+      versions.set(key, (versions.get(key) ?? 0) + 1);
+      if (p) all.push({ name: i.name, caption: i.caption ?? null, size: i.size ?? null, path: p, at: turn.at ?? turn.startedAt ?? t.updatedAt, thread: t.id, title: t.title, night, key });
     }
   }
+  // the same name sent again in one thread is one row, the newest, with its version number (as on its card in the chat)
   const seen = new Set();
-  return all.sort((a, b) => b.at - a.at).filter(f => !seen.has(f.path) && seen.add(f.path)).slice(0, limit);
+  return all.sort((a, b) => b.at - a.at).filter(f => !seen.has(f.path) && !seen.has(f.key) && seen.add(f.path) && seen.add(f.key))
+    .slice(0, limit).map(({ key, ...f }) => versions.get(key) > 1 ? { ...f, v: versions.get(key) } : f);
+}
+// a file the agent sent again: the latest earlier file in the thread with the same name (any case) whose copy is still on disk,
+// this one's version number (how many same-name files up to and including it) and that one's (was). null when there's nothing to compare with.
+export function previousVersion(thread, itemId, exists) {
+  const files = (thread.turns ?? []).flatMap(t => (t.items ?? []).filter(i => i.kind === 'file'));
+  const at = files.findIndex(i => i.id === itemId);
+  if (at < 0) return null;
+  const same = files.slice(0, at).filter(i => i.name?.toLowerCase() === files[at].name?.toLowerCase());
+  const item = same.findLast(i => i.stored && exists(i.stored));
+  return item ? { item, v: same.length + 1, was: same.lastIndexOf(item) + 1 } : null;
+}
+// the thread as the app gets it: each file with an earlier version maps to { prev: that copy's path, v, was }
+export const fileVersions = (thread, exists) => Object.fromEntries((thread.turns ?? []).flatMap(t => t.items ?? []).filter(i => i.kind === 'file')
+  .map(i => [i.id, previousVersion(thread, i.id, exists)]).filter(([, p]) => p).map(([id, p]) => [id, { prev: p.item.stored, v: p.v, was: p.was }]));
+// "What changed": a line diff [{ op: ' ' | '+' | '-', text }], unchanged runs over 6 lines folded to { op: '…', count } with 3 lines
+// kept beside each change. null when either side is over DIFF_MAX lines.
+export const DIFF_MAX = 5000;
+export function lineDiff(a, b) {
+  const A = a.split(/\r?\n/), B = b.split(/\r?\n/);
+  if (A.length > DIFF_MAX || B.length > DIFF_MAX) return null;
+  let s = 0, e = 0; // the same start and end need no table
+  while (s < A.length && s < B.length && A[s] === B[s]) s++;
+  while (e < A.length - s && e < B.length - s && A[A.length - 1 - e] === B[B.length - 1 - e]) e++;
+  const x = A.slice(s, A.length - e), y = B.slice(s, B.length - e), n = x.length, m = y.length;
+  // shortcut: a full LCS table, up to 5000×5000 cells (50 MB); move to Myers' diff if bigger files need comparing
+  const L = new Uint16Array((n + 1) * (m + 1)), w = m + 1;
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    L[i * w + j] = x[i] === y[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  const ops = A.slice(0, s).map(text => ({ op: ' ', text }));
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { ops.push({ op: ' ', text: x[i++] }); j++; }
+    else if (i < n && (j === m || L[(i + 1) * w + j] >= L[i * w + j + 1])) ops.push({ op: '-', text: x[i++] }); // removed before added
+    else ops.push({ op: '+', text: y[j++] });
+  }
+  ops.push(...A.slice(A.length - e).map(text => ({ op: ' ', text })));
+  const out = [];
+  for (let k = 0; k < ops.length;) {
+    if (ops[k].op !== ' ') { out.push(ops[k++]); continue; }
+    let r = k; while (r < ops.length && ops[r].op === ' ') r++;
+    const head = k === 0 ? 0 : 3, tail = r === ops.length ? 0 : 3; // context after the change before, and before the next one
+    if (r - k > 6 && r - k > head + tail) out.push(...ops.slice(k, k + head), { op: '…', count: r - k - head - tail }, ...ops.slice(r - tail, r));
+    else out.push(...ops.slice(k, r));
+    k = r;
+  }
+  return out;
 }
 // a project's saved starters (the new-thread form's shortcuts) after adding or removing one: { list } or { error } in plain words.
 // Same text twice is kept once; a full project refuses rather than dropping an old one.
