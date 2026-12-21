@@ -893,3 +893,40 @@ export function whatsNew(log, max = 30) {
   return log.split('\x1e').map(r => r.trim().split('\n')).filter(([head, ...files]) => head && files.some(f => f === 'HUB.md' || f.startsWith('hub/')))
     .slice(0, max).map(([head]) => { const [sha, ct, ...s] = head.split('\x1f'); return { sha, title: s.join('\x1f').replace(/^night: /, ''), at: Number(ct) * 1000 }; });
 }
+
+// Did a night agent make the tests pass by weakening them? From `git diff --name-status base..HEAD` and `git diff -U0 base..HEAD`:
+// at most `max` findings { file, what } for the morning report. Skips and dropped asserts count only in test files (Rust's .skip(1) is fine).
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(py|go)$|test_.*\.py$|(^|\/)tests?\.[cm]?[jt]sx?$/; // last part: this repo's hub/test.mjs
+const SKIP = /\.(skip|only)\(|\bx(it|describe)\(|\btest\.todo\b|@pytest\.mark\.skip|\bt\.Skip\(/;
+const ASSERT = /\bassert|\bexpect\(/;
+const IGNORE = /\|\|\s*true\b|continue-on-error:\s*true/;
+const IGNORE_FILE = /(^|\/)package\.json$|(^|\/)\.github\/workflows\/|(^|\/)\.gitlab-ci\.ya?ml$|\.(sh|bash)$/;
+const GUARDS = [[/(^|\/)\.claude\/settings[^/]*\.json$/, 'Claude settings changed'], [/(^|\/)\.github\/workflows\//, 'CI workflow changed'],
+  [/(^|\/)(\.githooks|\.husky|\.git\/hooks)\/|(^|\/)(lefthook|\.pre-commit-config)\.ya?ml$/, 'git hook changed']];
+export function testIntegrity(nameStatus, patch, max = 8) {
+  const found = new Map(), add = (file, what) => found.has(file + what) || found.set(file + what, { file, what });
+  const deleted = new Set(), clip = l => l.trim().slice(0, 80);
+  for (const l of String(nameStatus ?? '').split('\n')) {
+    const [st, ...paths] = l.split('\t'), file = paths.at(-1);
+    if (!file) continue;
+    if (st === 'D' && TEST_FILE.test(file)) { deleted.add(file); add(file, 'test file deleted'); }
+    for (const [re, what] of GUARDS) if (re.test(file)) add(file, what);
+  }
+  const asserts = new Map(); // test file -> [removed, added]
+  let file = null, hunk = false;
+  for (const l of String(patch ?? '').split('\n')) {
+    if (l.startsWith('diff --git ')) { file = null; hunk = false; continue; }
+    if (!hunk) {
+      if (l.startsWith('--- a/') || l.startsWith('+++ b/')) file = l.slice(6);
+      else if (l.startsWith('@@')) hunk = true;
+      continue;
+    }
+    if (!file || (l[0] !== '+' && l[0] !== '-')) continue;
+    const plus = l[0] === '+', text = l.slice(1), test = TEST_FILE.test(file);
+    if (plus && test && SKIP.test(text)) add(file, `test turned off or narrowed: ${clip(text)}`);
+    if (plus && IGNORE_FILE.test(file) && IGNORE.test(text)) add(file, `failure now ignored: ${clip(text)}`);
+    if (test && !deleted.has(file) && ASSERT.test(text)) { const n = asserts.get(file) ?? [0, 0]; n[plus ? 1 : 0]++; asserts.set(file, n); }
+  }
+  for (const [f, [gone, added]] of asserts) if (gone && !added) add(f, `${gone} assertion${gone === 1 ? '' : 's'} removed, none added`);
+  return [...found.values()].slice(0, max);
+}

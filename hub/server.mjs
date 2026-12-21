@@ -1112,6 +1112,11 @@ async function commitStep(dir, title, base) {
     }
   }
   const ch = base ? await changesSince(dir, base).catch(() => null) : null;
+  if (base) { // tests deleted, skipped or loosened to get green: flagged in the morning report
+    const [ns, patch] = await Promise.all([['diff', '--name-status', `${base}..HEAD`], ['diff', '-U0', `${base}..HEAD`]].map(a => git(dir, a).catch(() => '')));
+    const found = lib.testIntegrity(ns, patch.slice(0, 2_000_000));
+    if (found.length) out.integrity = found;
+  }
   return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, head: await gitHead(dir), ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };
 }
 // ideas any step left in .night/ideas.json join the backlog (and tonight's queue); the file is moved aside so they land once
@@ -1307,6 +1312,7 @@ async function writeReport(r) {
 <p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
 ${s.commit?.error ? `<p class="warn">${esc(s.commit.error)}</p>` : ''}
+${(s.commit?.integrity ?? []).map(x => `<p class="check">Check: ${esc(x.file)}: ${esc(x.what)}</p>`).join('')}
 <div class="md">${md.parse(s.summary || '_No summary._')}</div>
 ${(s.notes ?? []).length ? `<ul class="notes">${s.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
 ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f, n++)).join('')}
@@ -1317,7 +1323,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
 h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
-.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
+.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
 section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
 figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
 code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}

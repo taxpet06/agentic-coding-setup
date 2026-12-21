@@ -1434,3 +1434,26 @@ test('writeJSON still saves when Windows refuses the rename because another prog
   assert.deepEqual(fs.readdirSync(dir), ['t.json'], 'no .tmp file is left behind');
   fs.rmSync(dir, { recursive: true });
 });
+
+test('testIntegrity: a night agent that weakens tests gets flagged; a normal change with a new test does not', async () => {
+  const { testIntegrity } = await import('./lib.mjs');
+  const diff = (file, lines) => `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,1 @@\n${lines.join('\n')}\n`;
+  const one = (ns, patch) => testIntegrity(ns, patch).map(x => `${x.file}: ${x.what}`);
+  assert.deepEqual(one('D\tsrc/__tests__/a.js\nD\tsrc/util.js', `diff --git a/src/__tests__/a.js b/src/__tests__/a.js\ndeleted file mode 100644\n--- a/src/__tests__/a.js\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-expect(a).toBe(1)\n-assert(b)\n`),
+    ['src/__tests__/a.js: test file deleted'], 'a deleted test is one finding, not also "assertions removed"');
+  for (const f of ['tests/x.py', 'a/test_x.py', 'x_test.go', 'b.spec.tsx', 'c.test.cjs', 'hub/test.mjs']) assert.equal(one(`D\t${f}`, '').length, 1, f);
+  for (const line of ['+it.skip("x", () => {})', '+describe.only("x")', '+xit("x")', '+xdescribe("x")', '+test.todo("x")', '+@pytest.mark.skip(reason="flaky")', '+\tt.Skip("later")'])
+    assert.match(one('M\ttests/a.test.js', diff('tests/a.test.js', [line]))[0], /test turned off or narrowed/, line);
+  assert.deepEqual(one('M\tsrc/iter.rs', diff('src/iter.rs', ['+let x = it.skip(1);'])), [], 'skip outside a test file is ordinary code');
+  assert.deepEqual(one('M\ta.test.js', diff('a.test.js', ['-  expect(x).toBe(2)', '-  assert.equal(y, 3)'])), ['a.test.js: 2 assertions removed, none added']);
+  assert.deepEqual(one('M\ta.test.js', diff('a.test.js', ['-  expect(x).toBe(2)', '+  expect(x).toBe(3)'])), [], 'a changed assertion is fine');
+  for (const [f, line] of [['package.json', '+    "test": "node --test || true",'], ['.github/workflows/ci.yml', '+    continue-on-error: true'], ['bin/check.sh', '+npm test || true']])
+    assert.match(one(`M\t${f}`, diff(f, [line])).at(-1), /failure now ignored/, f);
+  assert.deepEqual(one('M\tsrc/a.js', diff('src/a.js', ['+x = y || true'])), [], '|| true in app code is ordinary code');
+  assert.deepEqual(one('M\t.claude/settings.local.json\nA\t.husky/pre-commit\nM\t.github/workflows/ci.yml', ''),
+    ['.claude/settings.local.json: Claude settings changed', '.husky/pre-commit: git hook changed', '.github/workflows/ci.yml: CI workflow changed']);
+  const normal = `${diff('src/a.js', ['-return 1', '+return 2'])}diff --git a/src/a.test.js b/src/a.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/src/a.test.js\n@@ -0,0 +1,2 @@\n+test("a", () => {\n+  expect(a()).toBe(2) })\n`;
+  assert.deepEqual(one('M\tsrc/a.js\nA\tsrc/a.test.js', normal), []);
+  assert.equal(testIntegrity(Array.from({ length: 20 }, (_, i) => `D\ttests/t${i}.py`).join('\n'), '').length, 8, 'capped at 8');
+  assert.deepEqual(testIntegrity('', ''), []);
+});
