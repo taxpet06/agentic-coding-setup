@@ -1644,25 +1644,27 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="sumi"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #161411, 0 0 2px #161411; }
 
 /* ================= Orrery theme (Settings, per device) =================
-   An orrery drawn as a diagram, not an instrument: hairline orbits around a warm sun in the bottom-right corner, over
-   flat midnight ink. One planet really orbits (the theme's one moving thing); everything else is still and flat.
-   No brass, no gradients on controls: actions are near-white like Default dark. Pale blue keeps the "running now" job. */
+   A solar system seen at an angle, drawn like an instrument: hairline orbits on a tilted plane, brighter on the near side
+   and fading toward the far side, ticks every 15 degrees on one orbit, and a small warm sun low on the screen, away from the
+   content. One planet circles it (the theme's one moving thing). Surfaces are quiet deep-space black with hairline edges;
+   actions are near-white like Default dark. Warm sunlight is the one theme colour (the sun, the logo, the current menu
+   item); pale blue keeps the "running now" job. */
 :root[data-theme="orrery"] {
   color-scheme: dark;
-  --bg: #070a12;
-  --housing: #0b0f19;
-  --housing-2: #151a26;
-  --led: #0e1320;
-  --panel: #0e1320;
-  --panel-2: #171d2b;
-  --seam: rgba(205, 218, 255, 0.08);
-  --seam-strong: rgba(205, 218, 255, 0.15);
-  --text: #edf0f7;
-  --text-2: #a4abbc;
-  --text-3: #858ca0;
-  --press: rgba(205, 218, 255, 0.06);
-  --user: #151c2e;
-  --code-bg: #0a0e18;
+  --bg: #08090d;
+  --housing: #0c0e13;
+  --housing-2: #171a21;
+  --led: #101218;
+  --panel: #101218;
+  --panel-2: #191c24;
+  --seam: rgba(214, 224, 245, 0.075);
+  --seam-strong: rgba(214, 224, 245, 0.14);
+  --text: #eceef3;
+  --text-2: #a3a8b5;
+  --text-3: #8a8f9c;
+  --press: rgba(214, 224, 245, 0.06);
+  --user: #171a22;
+  --code-bg: #0b0d11;
   --personal: #eda64a;
   --school: #a995ff;
   --codex: #43cdb6;
@@ -1670,59 +1672,65 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --ok: #5fd69a;
   --bad: #ff6b6b;
   --warn: #ffd25e;
-  --accent: #edf0f7;
-  --on-accent: #070a12;
+  --accent: #eef0f5;
+  --on-accent: #08090d;
   --link: #a9c6f7;
-  --logo-tile: #0e1320;
-  --logo-ring: rgba(205, 218, 255, 0.16);
-  --logo-arms: #edf0f7;
-  --logo-core: #8cc4ff;
-  --logo-orbit: rgba(237, 240, 247, 0.75);
-  --logo-moon: #edf0f7;
-  --orbit-link: rgba(205, 218, 255, 0.18);
-  --orbit-flow: #edf0f7;
-  --orbit-ring: rgba(237, 240, 247, 0.6);
+  --sun: #ffd59a;
+  --logo-tile: #101218;
+  --logo-ring: rgba(214, 224, 245, 0.16);
+  --logo-arms: #eef0f5;
+  --logo-core: #ffd59a;
+  --logo-orbit: rgba(238, 240, 245, 0.4);
+  --logo-moon: #eef0f5;
+  --orbit-link: rgba(214, 224, 245, 0.16);
+  --orbit-flow: #ffd59a;
+  --orbit-ring: rgba(255, 213, 154, 0.5);
 }
-:root[data-theme="orrery"] body { background: #070a12; }
-/* the diagram: five hairline orbits (non-scaling, so 1px at any size) around a warm sun at the corner, four still planets */
+/* where the sun sits and how big the plane is drawn (the planet below reads the same numbers, so it stays on its orbit at any size) */
+:root[data-theme="orrery"] body { background: #08090d; --sky: clamp(1100px, 1.5 * (100vw - var(--side, 0px)), 2400px);
+  --sun-x: calc(var(--side, 0px) + (100vw - var(--side, 0px)) * 0.7); --sun-y: 84vh; }
+:root[data-theme="orrery"] body.wide { --sun-y: 80vh; }
+/* the plane: a 2000x1000 drawing with the sun at its centre, orbits at rx 110-940 squashed to 0.36 (about 70 degrees of tilt);
+   1px at any size (non-scaling strokes). The top edge is exactly the window-controls colour (index.html TOPS) */
 :root[data-theme="orrery"] body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background:
-    linear-gradient(180deg, #070a12 0 44px, rgba(7, 10, 18, 0) 120px), /* the top edge is exactly the window-controls colour (index.html TOPS) */
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 640'%3E%3Cdefs%3E%3CradialGradient id='s'%3E%3Cstop offset='0' stop-color='%23ffb877' stop-opacity='.28'/%3E%3Cstop offset='1' stop-color='%23ffb877' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='640' cy='640' r='170' fill='url(%23s)'/%3E%3Ccircle cx='640' cy='640' r='30' fill='%23ffc48c' fill-opacity='.9'/%3E%3Cg fill='none' stroke='%23cdd9ff' stroke-opacity='.11' vector-effect='non-scaling-stroke'%3E%3Ccircle cx='640' cy='640' r='140' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='230' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='320' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='460' vector-effect='non-scaling-stroke'/%3E%3Ccircle cx='640' cy='640' r='610' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3Cg fill='%23edf0f7'%3E%3Ccircle cx='508.4' cy='592.1' r='3' fill-opacity='.55'/%3E%3Ccircle cx='449.3' cy='510.8' r='4' fill-opacity='.45'/%3E%3Ccircle cx='314.7' cy='314.7' r='5' fill-opacity='.4'/%3E%3Ccircle cx='513.2' cy='43.3' r='4.5' fill-opacity='.35'/%3E%3C/g%3E%3C/svg%3E") 100% 100% / min(860px, 150vw) auto no-repeat,
-    radial-gradient(ellipse 80% 50% at 15% 0%, rgba(84, 112, 200, 0.12), rgba(84, 112, 200, 0) 70%),
-    #070a12;
+    linear-gradient(180deg, #08090d 0 44px, rgba(8, 9, 13, 0) 120px),
+    linear-gradient(180deg, #08090d calc(var(--sun-y) - var(--sky) * 0.24), rgba(8, 9, 13, 0) calc(var(--sun-y) - var(--sky) * 0.09)), /* the far side fades into the distance, clear of the content above */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2000 1000'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0' stop-color='%23ffd59a' stop-opacity='.2'/%3E%3Cstop offset='1' stop-color='%23ffd59a' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='h'%3E%3Cstop offset='0' stop-color='%23ffe7c4' stop-opacity='.55'/%3E%3Cstop offset='1' stop-color='%23ffd59a' stop-opacity='0'/%3E%3C/radialGradient%3E%3ClinearGradient id='o' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23dfe6f5' stop-opacity='.04'/%3E%3Cstop offset='.5' stop-color='%23dfe6f5' stop-opacity='.1'/%3E%3Cstop offset='1' stop-color='%23dfe6f5' stop-opacity='.22'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cellipse cx='1000' cy='500' rx='420' ry='151.2' fill='url(%23g)'/%3E%3Cg fill='none' stroke='url(%23o)'%3E%3Cellipse cx='1000' cy='500' rx='110' ry='39.6' vector-effect='non-scaling-stroke'/%3E%3Cellipse cx='1000' cy='500' rx='200' ry='72' vector-effect='non-scaling-stroke'/%3E%3Cellipse cx='1000' cy='500' rx='320' ry='115.2' vector-effect='non-scaling-stroke'/%3E%3Cellipse cx='1000' cy='500' rx='480' ry='172.8' vector-effect='non-scaling-stroke'/%3E%3Cellipse cx='1000' cy='500' rx='690' ry='248.4' vector-effect='non-scaling-stroke'/%3E%3Cellipse cx='1000' cy='500' rx='940' ry='338.4' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3Cg stroke='%23dfe6f5' vector-effect='non-scaling-stroke'%3E%3Cpath d='M1480 500L1500 500' stroke-opacity='0.15' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1463.6 544.7L1472.3 545.6' stroke-opacity='0.18' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1415.7 586.4L1423.5 588' stroke-opacity='0.20' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1339.4 622.2L1353.6 627.3' stroke-opacity='0.22' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1240 649.6L1244.5 652.5' stroke-opacity='0.24' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1124.2 666.9L1126.6 670' stroke-opacity='0.25' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1000 672.8L1000 680' stroke-opacity='0.25' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M875.8 666.9L873.4 670' stroke-opacity='0.25' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M760 649.6L755.5 652.5' stroke-opacity='0.24' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M660.6 622.2L646.4 627.3' stroke-opacity='0.22' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M584.3 586.4L576.5 588' stroke-opacity='0.20' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M536.4 544.7L527.7 545.6' stroke-opacity='0.18' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M520 500L500 500' stroke-opacity='0.15' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M536.4 455.3L527.7 454.4' stroke-opacity='0.12' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M584.3 413.6L576.5 412' stroke-opacity='0.10' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M660.6 377.8L646.4 372.7' stroke-opacity='0.08' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M760 350.4L755.5 347.5' stroke-opacity='0.06' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M875.8 333.1L873.4 330' stroke-opacity='0.05' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1000 327.2L1000 320' stroke-opacity='0.05' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1124.2 333.1L1126.6 330' stroke-opacity='0.05' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1240 350.4L1244.5 347.5' stroke-opacity='0.06' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1339.4 377.8L1353.6 372.7' stroke-opacity='0.08' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1415.7 413.6L1423.5 412' stroke-opacity='0.10' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M1463.6 455.3L1472.3 454.4' stroke-opacity='0.12' vector-effect='non-scaling-stroke'/%3E%3C/g%3E%3Ccircle cx='1000' cy='500' r='44' fill='url(%23h)'/%3E%3Ccircle cx='1000' cy='500' r='9' fill='%23fff4e2'/%3E%3C/svg%3E") calc(var(--sun-x) - var(--sky) / 2) calc(var(--sun-y) - var(--sky) / 4) / var(--sky) auto no-repeat,
+    #08090d;
 }
-/* the one moving thing: a planet on the middle orbit (r=320 above, the edge of this box), a short fading trail behind it */
+/* the one moving thing: a planet on the third orbit (rx 320 of 2000, so 0.16 of the plane's width; ry 0.36 of that), one lap
+   in 56 s. Two sine eases a quarter-lap apart trace the ellipse; it shrinks and dims going behind the sun. Compositor-only
+   (translate, transform, opacity), sized in CSS */
 :root[data-theme="orrery"] body::after {
-  content: ""; position: fixed; right: max(-430px, -75vw); bottom: max(-430px, -75vw); width: min(860px, 150vw); aspect-ratio: 1; z-index: -1; pointer-events: none;
-  background:
-    radial-gradient(circle at 75% 6.7%, #edf0f7 0 4px, transparent 4.5px),
-    radial-gradient(closest-side, transparent calc(100% - 1.5px), rgba(237, 240, 247, 0.55) calc(100% - 1.5px) 100%, transparent 100%);
-  -webkit-mask: conic-gradient(transparent 0deg, #000 30deg 32deg, transparent 32deg); mask: conic-gradient(transparent 0deg, #000 30deg 32deg, transparent 32deg);
-  animation: orrery-orbit 90s linear infinite;
+  content: ""; position: fixed; left: var(--sun-x); top: var(--sun-y); width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; z-index: -1; pointer-events: none;
+  border-radius: 50%; background: #eef0f5; box-shadow: 0 0 8px 1px rgba(255, 213, 154, 0.35);
+  animation: orrery-x 28s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate, orrery-y 28s cubic-bezier(0.37, 0, 0.63, 1) -14s infinite alternate;
 }
-@media (prefers-reduced-motion: reduce) { :root[data-theme="orrery"]:not([data-motion="full"]) body::after { animation: none; } }
-@keyframes orrery-orbit { to { rotate: 360deg; } }
-:root[data-theme="orrery"] * { scrollbar-color: rgba(205, 218, 255, 0.2) transparent; }
-/* reading: a conversation is plain ink, so nothing sits or moves behind the text */
-:root[data-theme="orrery"] body:has(.screen.has-composer)::before { background: #070a12; }
+@keyframes orrery-x { from { translate: calc(var(--sky) * -0.16) 0; } to { translate: calc(var(--sky) * 0.16) 0; } }
+@keyframes orrery-y { from { transform: translateY(calc(var(--sky) * -0.0576)) scale(0.6); opacity: 0.4; } to { transform: translateY(calc(var(--sky) * 0.0576)) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="orrery"]:not([data-motion="full"]) body::after { animation: none; translate: calc(var(--sky) * -0.11) 0; transform: translateY(calc(var(--sky) * 0.042)); } }
+:root[data-theme="orrery"] * { scrollbar-color: rgba(214, 224, 245, 0.2) transparent; }
+:root[data-theme="orrery"] ::selection { background: rgba(255, 213, 154, 0.26); }
+/* reading: a conversation is plain dark, so nothing sits or moves behind the text */
+:root[data-theme="orrery"] body:has(.screen.has-composer)::before { background: #08090d; }
 :root[data-theme="orrery"] body:has(.screen.has-composer)::after { content: none; }
 
-/* surfaces: flat panels with a cool hairline edge (the line is the edge, no shadow) */
+/* surfaces: flat panels one clear step up, a cool hairline edge (the line is the edge, no shadow) */
 :root[data-theme="orrery"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam); }
 :root[data-theme="orrery"] .bar.scrolled { background: var(--bg); border-bottom-color: var(--seam-strong); }
 :root[data-theme="orrery"] .bar:not(.scrolled) { background: none; }
-:root[data-theme="orrery"] body.wide #side { background: rgba(11, 15, 25, 0.92); border-right-color: var(--seam); }
+:root[data-theme="orrery"] body.wide #side { background: var(--housing); border-right-color: var(--seam); }
 :root[data-theme="orrery"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 0 0 1px var(--seam); }
 :root[data-theme="orrery"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="orrery"] .composer .box textarea { background: none; }
 :root[data-theme="orrery"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam); }
 
-/* sections menu: flat ink bubbles on hairline arms over a deep veil; the current one is solid near-white */
-:root[data-theme="orrery"] .orbit-veil { background: rgba(5, 7, 13, 0.9); }
+/* sections menu: dark discs on hairline arms over a deep veil; the current one is lit by the sun (warm ring and icon) */
+:root[data-theme="orrery"] .orbit-veil { background: rgba(6, 7, 10, 0.9); }
 :root[data-theme="orrery"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
-:root[data-theme="orrery"] .orbit-node[aria-current="page"] .bub { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 6px rgba(237, 240, 247, 0.1), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
+:root[data-theme="orrery"] .orbit-node[aria-current="page"] .bub { background: var(--panel-2); color: var(--sun); box-shadow: inset 0 0 0 1.5px var(--sun), 0 10px 24px -8px rgba(0, 0, 0, 0.8); }
 :root[data-theme="orrery"] .orbit-core { box-shadow: 0 0 0 1px var(--seam-strong), 0 14px 30px -8px rgba(0, 0, 0, 0.8); }
 
 /* ================= Riso theme (Settings, per device) =================

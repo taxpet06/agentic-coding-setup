@@ -2303,7 +2303,7 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
   sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
   'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
-  orrery: ['Orrery', 'Hairline orbits around a warm sun, on midnight ink'],
+  orrery: ['Orrery', 'A tilted solar system in fine lines, one planet circling a small sun'],
   riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
   'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'],
   borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'] };
