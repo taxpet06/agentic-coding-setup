@@ -7,6 +7,11 @@ export function stateOf(t) {
   return waiting ? 'ask' : t.status === 'running' ? 'run' : status === 'failed' ? 'failed'
     : status === 'stopped' || status === 'interrupted' ? 'stopped' : status === 'done' ? 'done' : 'idle';
 }
+// unread: a reply finished after the owner last opened the thread (seenAt, shared by every device), or an agent waits on them.
+// Works on a list summary (endedAt, waiting) and on a full record (turns). Night threads never count: the morning report covers them
+const lastEnd = t => t.endedAt ?? (Array.isArray(t.turns) ? t.turns.findLast(x => x.endedAt)?.endedAt : 0) ?? 0;
+export const isUnread = t => !!t && !t.night && (stateOf(t) === 'ask' || (t.status !== 'running' && lastEnd(t) > (t.seenAt ?? 0)));
+export const unreadCount = threads => (threads ?? []).filter(isUnread).length;
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
@@ -48,6 +53,14 @@ export const NEXT_STEPS = [['Explain it simpler', 'Explain that again more simpl
 export const SAVE_NOTES = 'Save this conversation as notes. Make a folder ~/notes/<YYYY-MM-DD>-<short-name>/ on this machine (or the project\'s notes/ folder if this thread has a project and the owner keeps notes there). Write notes.md in plain words: what the question was, what we found, every exact number and date, what is still open, and what to do next. Copy every image and file the owner attached in this thread from ~/.claude/hub/uploads/<thread id>/ into the folder with readable names. Don\'t invent anything that isn\'t in the thread. Tell me the folder path at the end.';
 export const saveNotesText = id => SAVE_NOTES.replace('<thread id>', id);
 export const showNextSteps = (t, typed) => !!t && !typed && !t.night && stateOf(t) === 'done';
+// "Until it's done": the reply's last non-empty line, when it is the STATUS line the agent was asked for (bold or code marks allowed).
+// → { word: 'DONE' | 'MORE' | 'BLOCKED', line, rest: the reply without it } or null. The app hides that line; the record keeps it
+const STATUS_RE = /^[\s*_`>]*STATUS:\s*(DONE|MORE|BLOCKED)\b[^\n]*$/i;
+export function replyStatus(text) {
+  const lines = String(text ?? '').replace(/\s+$/, '').split('\n');
+  const m = lines.at(-1).match(STATUS_RE);
+  return m ? { word: m[1].toUpperCase(), line: lines.at(-1).replace(/[*_`]/g, '').trim(), rest: lines.slice(0, -1).join('\n').replace(/\s+$/, '') } : null;
+}
 // a finished reply that claims a fix nobody checked ("should work", "reload and…", a table cell left as "—"): up to 3 reasons for the Finish it chip.
 // Code, inline code, "Unresolved:" lines and anything under a "What I skipped"-style heading are already honest, so they don't count.
 const CLAIMS = ['should work', 'should be fixed', 'should now', 'not checked', 'not tested', 'didn\'t test', 'untested', 'reload and', 'try again and'];
@@ -110,6 +123,11 @@ export function rowLabel(cells, n) {
 }
 // the line one of the pick bar's buttons adds to the box: "Done: #9 Snowflake (…), #13 Stripe (…)"; Ask leaves room for the question
 export const pickedLine = (verb, labels) => verb === 'Ask' ? `About ${labels.join(', ')}: ` : `${verb}: ${labels.join(', ')}`;
+// the file viewer's comments: a selected passage as one line of at most 300 characters
+export const commentQuote = s => { const q = String(s ?? '').replace(/\s+/g, ' ').trim(); return q.length > 300 ? `${q.slice(0, 299).trimEnd()}…` : q; };
+// ...and the list ({ quote, note } or { page, note }) as the message the agent gets ('' for none)
+export const commentsText = (file, list) => !list?.length ? '' : [`Comments on ${file}:`, ...list.map((c, i) =>
+  `${i + 1}. ${c.page ? `Page ${c.page}: ${c.note.trim()}` : `> "${commentQuote(c.quote)}"\n   ${c.note.trim()}`}`)].join('\n');
 // "Report a problem with this screen": an empty first line for the owner, then the facts an agent needs to open the same screen (no thread contents, no storage but the theme id)
 export function reportText({ hash, theme, dark, auto, w, h, dpr, wide, standalone, ua, version, machine, errors = [] }) {
   const errs = errors.slice(-5).map(e => { const l = String(e).replace(/\s+/g, ' ').trim(); return l.length > 200 ? `${l.slice(0, 199)}…` : l; });

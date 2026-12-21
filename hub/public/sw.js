@@ -1,5 +1,5 @@
 // Push notifications + an offline shell. API calls are never cached: stale agent state is worse than none.
-const SHELL = 'hub-shell-v12';
+const SHELL = 'hub-shell-v13';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'clock.js', 'status.js', 'dictate.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'badge-96.png', 'vendor/marked.js', 'vendor/purify.js'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
@@ -18,6 +18,8 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let p = {};
   try { p = e.data?.json() ?? {}; } catch { p = { body: e.data?.text() }; }
+  // shortcut: a push only counts the sending hub's threads; the app fixes the total the next time it opens
+  if (typeof p.badge === 'number' && self.navigator.setAppBadge) (p.badge ? self.navigator.setAppBadge(p.badge) : self.navigator.clearAppBadge()).catch(() => {});
   e.waitUntil(self.registration.showNotification(p.title || 'Hub', {
     body: p.body || '', tag: p.tag, renotify: !!p.tag, icon: 'icon-180.png', badge: 'badge-96.png', data: { url: p.url || '/' },
   }));

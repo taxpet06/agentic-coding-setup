@@ -9,3 +9,6 @@ history.jsonl
 .claude/settings.local.json
 .impeccable/*
 !.impeccable/surfaces/
+# graphify: keep graph.json + GRAPH_REPORT.md tracked; cache and per-machine state churn on every rebuild
+graphify-out/cache/
+graphify-out/.graphify_*

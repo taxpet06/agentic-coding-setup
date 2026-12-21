@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, reportText, looksLikeLeetCode, saveNotesText, visibleThemes } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount, replyStatus } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -28,7 +28,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|doodle)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -811,6 +811,7 @@ async function allThreads() {
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
     const inMsgs = found?.key === searchKey() ? found.hits : null;
     const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
+    setBadge(list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
@@ -832,6 +833,8 @@ async function allThreads() {
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, () => renaming() || load());
+  // desktop: the sidebar's live streams update these rows at once (a thread read on another device loses its dot), between the 5 s polls
+  onMachineStatus(null, () => { if (list && sideAll && !renaming()) { list = sideAll; paint(); } });
 }
 // a project's GitHub Actions runs keep failing (lib.ciSummary, from its hub): the red line opens the newest failed run,
 // and Fix with an agent opens a new thread in that project with the ask typed in
@@ -845,6 +848,7 @@ function ciActs(ci, c) {
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
   let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
+  const stars = {}; // { device: [starred file] }, from each machine's /api/stars
   const sync = {}, pushErr = {}, busy = new Set(); // busy: pushes in flight; sync: { device: { path: state } } from each machine's /api/sync; pushErr: { 'device\npath': message }
   onCleanup(() => { closed = true; });
   const sub = h('p', { class: 'subtitle num' }, '');
@@ -853,6 +857,8 @@ async function allProjects() {
   const foot = h('div', { class: 'proj-foot' });
   mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, tb.el, rows, foot));
   const start = c => { location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; };
+  const inside = (f, d) => f.length > d.length + 1 && f.startsWith(d) && /[\\/]/.test(f[d.length]);
+  const starHome = (f, device) => list.flatMap(x => x.copies).filter(c => c.device === device && inside(f, c.path)).reduce((a, c) => a && a.path.length >= c.path.length ? a : c, null);
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const shown = list.map(r => ({ ...r, live: r.copies.filter(c => c.online && (!m || c.device === m)) })).filter(r => r.live.length)
@@ -866,6 +872,7 @@ async function allProjects() {
       const row = h('button', { class: 'row', type: 'button', 'aria-expanded': r.live.length > 1 ? String(choosing) : null,
         onclick: () => { if (r.live.length === 1) return start(r.live[0]); open = choosing ? null : r.key; paint(); } },
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
+          r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, `updated ${since(r.status.at)}`)) : null,
           h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
           behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${err}` : l.text}`)),
           m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
@@ -880,7 +887,11 @@ async function allProjects() {
         } catch (err) { pushErr[k] = err.message; }
         busy.delete(k); if (!closed) paint();
       }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']));
-      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes];
+      // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
+      // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
+      const starred = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3)
+        .map(f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name)));
+      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...starred];
       const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
@@ -900,9 +911,10 @@ async function allProjects() {
       const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
       if (closed) return;
       list = l; on = o;
-      if (!same([l, o, sync])) { tb.paintChips(o); paint(); }
+      if (!same([l, o, sync, stars])) { tb.paintChips(o); paint(); }
       // after the list paints: each machine's push state (its hub caches it for a minute)
-      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed && !same([list, on, sync])) paint(); }, () => {}));
+      o.forEach(d => api(`${dev(d)}sync`).then(st => { sync[d] = st; if (!closed && !same([list, on, sync, stars])) paint(); }, () => {}));
+      o.forEach(d => api(`${dev(d)}stars`).then(st => { stars[d] = st; if (!closed && !same([list, on, sync, stars])) paint(); }, () => {}));
     } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(15000, load);
@@ -950,6 +962,11 @@ function stateBadge(t, mark = true, device) {
 }
 // the leading mark in a list row is the state's symbol
 const leadMark = t => h('span', { class: `lead ${stateOf(t)}`, title: STATE_WORD[stateOf(t)] }, stateIcon(stateOf(t)));
+// unread reply (or an agent waiting on the owner): a dot in the accent before the title; its label puts "unread" in the row's name for screen readers
+// (one inline span with the title: titles are 2-line clamps, where a separate dot would become its own column)
+const titled = t => isUnread(t) ? h('span', {}, h('span', { class: 'unread', role: 'img', 'aria-label': 'unread' }), t.title) : t.title;
+// the Home Screen icon's number: every machine's unread threads (iOS shows it only for a Home Screen app with notifications on)
+const setBadge = list => { const n = unreadCount(list); if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); };
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -976,7 +993,7 @@ function folder(key, list, row, current, name = key) {
   const saved = store.get(`hub.fold.${key}`, null);
   const d = h('details', { class: 'tfolder', open: saved == null ? !!active : saved === '1' },
     h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
-      h('span', { class: 'fb' }, h('span', { class: 'fn' }, name ? short(name) : 'No project'),
+      h('span', { class: 'fb' }, h('span', { class: 'fn' }, list.some(isUnread) ? h('span', { class: 'unread', role: 'img', 'aria-label': 'unread inside' }) : null, name ? short(name) : 'No project'),
         h('span', { class: 'fm num' }, [`${list.length} threads`, name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
       asks.length ? h('span', { class: 'st-badge ask' }, stateIcon('ask'), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
         : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
@@ -987,7 +1004,7 @@ function folder(key, list, row, current, name = key) {
 const projTag = name => h('span', { class: 'proj' }, short(name)); // the part of a row's meta line that gives way on a phone
 function threadRow(id, t, inFolder = false, where = false, machine = where) {
   const live = t.waiting || t.status === 'running';
-  const name = h('div', { class: 'name' }, t.title);
+  const name = h('div', { class: 'name' }, titled(t));
   const link = h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
@@ -1073,7 +1090,9 @@ function settingSelects(t, id) {
   // standing instructions that ride along with every turn of the thread (server caps them at 2000)
   const notes = h('textarea', { rows: 3, maxlength: 2000, placeholder: 'e.g. hints only, no full solutions; talk like a person', 'aria-label': 'Notes for the agent' });
   notes.value = t?.notes ?? '';
-  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes };
+  // off by default; the thread screen saves it at once, the new-thread form sends it with the first message
+  const untilDone = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!t?.untilDone?.on, 'aria-label': 'Until it’s done' });
+  return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes, untilDone };
 }
 function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
   if (value) sel.dataset.want = value;
@@ -1085,16 +1104,17 @@ function settingsLine(prov, set, id) {
   const claudeModel = field('Model', set.model), codexModel = field('Model', set.codexModel);
   const recent = recentNotes(set.notes, id);
   const opts = h('details', { class: 'opts' }, h('summary', {}, icon('tune', 'sm'), sum, icon('chev', 'chev')),
-    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), h('div', { class: 'notes-f' }, field('Notes for the agent', set.notes), recent.el)));
+    h('div', { class: 'grid' }, field('Account', prov), field('Permissions', set.mode), claudeModel, codexModel, field('Effort', set.effort), field('Skills', set.routing, 'span2'), h('div', { class: 'notes-f' }, field('Notes for the agent', set.notes), recent.el),
+      h('label', { class: 'until-f' }, h('span', { class: 'body' }, h('span', { class: 'name' }, 'Until it’s done'), h('span', { class: 'hint' }, 'Keeps going by itself, up to 5 more turns')), set.untilDone)));
   const paint = () => {
     const cx = isCodex(prov.value); // a Codex account runs Codex's models; Auto and Claude accounts run Claude's
     claudeModel.hidden = cx; codexModel.hidden = !cx;
     const model = cx ? (set.codexModel.selectedOptions[0]?.value ? set.codexModel.selectedOptions[0].textContent : 'Default model') : MODELS[set.model.value] ?? 'Default model';
-    sum.textContent = [set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
+    sum.textContent = [set.untilDone.checked ? 'Until done' : null, set.notes.value.trim() ? 'Notes' : null, prov.value ? acctShort(prov.value) : 'Auto account', model, set.effort.value ? `${EFFORTS[set.effort.value]} effort` : 'Default effort',
       MODES[set.mode.value], set.routing.value === 'manual' ? 'Manual skills' : null].filter(Boolean).join(' · ');
     recent.paint(); // rows matching the box hide, however the box changed
   };
-  for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing]) x.addEventListener('change', paint);
+  for (const x of [prov, set.model, set.codexModel, set.effort, set.mode, set.routing, set.untilDone]) x.addEventListener('change', paint);
   set.notes.addEventListener('input', paint);
   opts.addEventListener('toggle', () => { if (opts.open) recent.load(); });
   paint();
@@ -1243,7 +1263,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     send.disabled = true;
     try {
       const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, images: att.take() } });
+        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, untilDone: set.untilDone.checked, images: att.take() } });
       saved.set(dkey, '');
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -1492,6 +1512,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const prov = providerSelect(id);
   const set = settingSelects(null, id);
   const { opts, paint: paintOpts } = settingsLine(prov, set, id);
+  // "Until it's done" is saved at once, and the hub switches it off by itself (Stop, your own message, the job ending), so it always shows the record
+  const untilRow = set.untilDone.closest('.until-f');
+  set.untilDone.addEventListener('change', async () => {
+    const on = set.untilDone.checked;
+    try { const r = await api(`${dev(id)}threads/${tid}`, { method: 'PATCH', body: { untilDone: on } }); if (t) { t.untilDone = r.untilDone; paintBand(); } }
+    catch (e) { toast(e.message); set.untilDone.checked = !on; paintOpts(); }
+  });
   // opened straight from a link or notification: get this machine's accounts and Codex models for the pickers
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); if (t) paintAll(); }).catch(() => {}); // redraw: names and colours
   const queueEl = h('div', { class: 'queue', hidden: true });
@@ -1718,7 +1745,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       running ? elapsed(id, t.id, view.startedAt ?? last?.startedAt) : null,
       provider || time ? h('span', { class: 'band-meta' }, ...joinDots([acctTag(provider), time])) : null,
       view.quiet ? h('span', { class: 'band-quiet num' }, `No output for ${view.quiet} min`) : null,
-      t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null].filter(Boolean));
+      t.queue?.length ? h('span', { class: 'deck num' }, `${t.queue.length} queued`) : null,
+      t.untilDone?.on ? h('span', { class: 'deck num' }, `Until done · ${t.untilDone.left} left`) : null].filter(Boolean));
     archive.disabled = running;
     paintSend();
   }
@@ -1746,11 +1774,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const running = turn.status === 'running';
     let group = null;
     const flush = liveGroup => { if (group) el.append(stepGroup(group, liveGroup)); group = null; };
+    const said = x => turn.untilDone ? replyStatus(x)?.rest ?? x : x; // "Until it's done": the STATUS line stays in the record, off the screen
     turn.items.forEach((it, idx) => {
       if (it.kind === 'tool') { if (!HIDDEN.has(it.name)) (group ??= []).push(it); return; }
       flush(false);
       const at = el.childElementCount;
-      if (it.kind === 'text') el.append(linkPaths(prose(it.text)));
+      if (it.kind === 'text') { if (said(it.text)) el.append(linkPaths(prose(said(it.text)))); }
       else if (it.kind === 'seam') el.append(h('div', { class: 'seam', role: 'note' }, h('span', { class: 'lab' },
         h('span', { class: 'dot from', style: { '--cf': acctColor(it.from) } }), '→', h('span', { class: 'dot to', style: { '--ct': acctColor(it.to) } }),
         ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
@@ -1772,7 +1801,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
-    const text = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
+    const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
     if (canPick && picking === turn.id) markPickable(el);
@@ -1805,15 +1834,19 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
-  const viewHref = (stored, from) => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}&back=${encodeURIComponent(location.hash)}`;
+  const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
   function fileCard(it) {
-    const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`;
+    const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`, ver = t.versions?.[it.id]; // the agent sent this name before
     return h('div', { class: 'file-card' },
       it.image ? h('a', { class: 'fc-img', href: viewHref(it.stored, it.src), 'aria-label': `Open ${it.name}` }, h('img', { src: raw, alt: it.caption ?? it.name, loading: 'lazy' })) : null,
       h('a', { class: 'fc-row', href: viewHref(it.stored, it.src) }, icon(it.image ? 'image' : 'file', 'sm'),
-        h('span', { class: 'fc-b' }, h('span', { class: 'fc-n' }, it.name), h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
+        h('span', { class: 'fc-b' }, h('span', { class: 'fc-nl' }, h('span', { class: 'fc-n' }, it.name), ver ? h('span', { class: 'tag num' }, `v${ver.v}`) : null),
+          h('span', { class: 'fc-m num' }, [size(it.size), it.caption].filter(Boolean).join(' · '))),
         icon('chev', 'chev')),
-      h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'), ...locate(id, it.src, it.stored)));
+      h('div', { class: 'fc-acts' }, h('a', { class: 'act', href: `${raw}&download=1`, download: it.name }, icon('download', 'sm'), 'Download'),
+        ver ? h('a', { class: 'act', href: viewHref(it.stored, it.src, `&diff=${encodeURIComponent(ver.prev)}&v=${ver.v}&was=${ver.was}`) }, icon('eye', 'sm'), 'What changed') : null,
+        /\.(md|markdown)$/i.test(it.name) ? h('button', { class: 'act', type: 'button', onclick: e => openAsPdf(id, it.stored, e.currentTarget) }, icon('file', 'sm'), 'PDF') : null,
+        ...locate(id, it.src, it.stored)));
   }
   function userBubble(turn) {
     const wrap = h('div', { class: 'msg-user-wrap', 'data-id': turn.id, 'data-k': turn.id });
@@ -1855,8 +1888,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     return h('div', { class: 'qcard pending', role: 'group', 'aria-label': 'Claude asks' },
       h('div', { class: 'hd' }, icon('ask', 'sm'), h('b', {}, it.questions.length > 1 ? `Claude has ${it.questions.length} questions` : 'Claude asks')),
       it.questions.map((q, i) => {
+        // an option's preview (a mock-up or code sketch) shows under the list for the option last tapped or focused; text only
+        const pv = q.options.some(o => o.preview) ? h('pre', { class: 'qpreview', tabindex: '0', 'aria-label': 'Preview' }) : null;
+        const preview = o => { if (pv) { pv.textContent = o.preview ?? ''; pv.hidden = !o.preview; } };
         const opts = q.options.map(o => {
-          const b = h('button', { class: 'opt', type: 'button', 'aria-pressed': String(d[i].picked.has(o.label)), onclick: () => {
+          const b = h('button', { class: 'opt', type: 'button', 'aria-pressed': String(d[i].picked.has(o.label)), onfocus: () => preview(o), onclick: () => {
+            preview(o);
             if (q.multiSelect) d[i].picked.has(o.label) ? d[i].picked.delete(o.label) : d[i].picked.add(o.label);
             else { d[i].picked.clear(); d[i].picked.add(o.label); d[i].other = ''; other.value = ''; }
             for (const x of opts) x.setAttribute('aria-pressed', String(d[i].picked.has(x.dataset.v)));
@@ -1865,10 +1902,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
           b.dataset.v = o.label;
           return b;
         });
+        if (q.options.length) preview(q.options.find(o => d[i].picked.has(o.label)) ?? q.options[0]);
         const other = h('input', { type: 'text', class: 'other', placeholder: q.options.length ? 'Or write your own…' : 'Your answer', value: d[i].other, 'aria-label': `Your own answer to: ${q.question}`,
           oninput: () => { d[i].other = other.value; if (!q.multiSelect && other.value.trim()) { d[i].picked.clear(); for (const x of opts) x.setAttribute('aria-pressed', 'false'); } submit.disabled = !ready(); } });
         return h('fieldset', { class: `qq-set${q.multiSelect ? ' multi' : ''}` }, h('legend', {}, q.header ? h('span', { class: 'qh' }, q.header) : null, h('span', { class: 'qt' }, q.question),
-          q.multiSelect ? h('span', { class: 'qm' }, 'Pick any') : null), h('div', { class: 'opts-list' }, opts), other);
+          q.multiSelect ? h('span', { class: 'qm' }, 'Pick any') : null), h('div', { class: 'opts-list' }, opts), pv, other);
       }),
       h('div', { class: 'btns' }, skip, submit));
   }
@@ -1937,11 +1975,16 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
     paintOpts(); paintQueue(); paintBand();
   }
 
   let es, retry = 0, left = false;
-  onCleanup(() => { left = true; clearTimeout(retry); es.close(); });
+  // read state (every device): opening the thread, a reply finishing while it's on screen, or coming back to it
+  const markSeen = () => { if (!left && t && document.visibilityState === 'visible') api(`${dev(id)}threads/${tid}/seen`, { method: 'POST' }).then(r => { if (t && r?.seenAt) t.seenAt = r.seenAt; }, () => {}); };
+  const back = () => isUnread(t) && markSeen();
+  document.addEventListener('visibilitychange', back);
+  onCleanup(() => { left = true; clearTimeout(retry); es.close(); document.removeEventListener('visibilitychange', back); });
   const connect = () => {
     es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
     es.onmessage = onEvent;
@@ -1964,10 +2007,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const ev = JSON.parse(e.data);
     syncClock(id, ev.thread?.serverNow);
     connection.hidden = true;
-    if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
+    if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = ''; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
+    if (ev.type === 'untilDone') { t.untilDone = ev.untilDone; set.untilDone.checked = !!ev.untilDone.on; paintOpts(); paintBand(); return; }
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
       if (turn) {
@@ -1975,14 +2019,16 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         if (turn.status !== 'running') live = '';
         repaintTurn(turn);
       }
+      const was = t.status;
       Object.assign(t, ev.thread, { turns: t.turns });
+      if (was === 'running' && t.status !== 'running') markSeen();
       paintBand();
       where.textContent = whereText();
       return;
     }
     const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
     if (!turn) return;
-    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
+    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
     else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
@@ -1993,6 +2039,85 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 
 // ---------- folder browser: pick a folder for a new project, or explore files (read-only) ----------
+const kind = name => { const e = name.split('.').pop().toLowerCase(); return /^(png|jpe?g|gif|webp|svg|heic|avif)$/.test(e) ? 'image' : /^(js|mjs|ts|py|sh|json|log|txt|html|css)$/.test(e) ? 'term' : 'file'; };
+// the Files tab's finder: 3+ characters (250 ms after the last key) ask every machine shown for files in its projects (GET /files/find).
+// While it has a search, the rest of the tab (hide) steps aside; a file opens in the viewer, and back returns to the same search.
+function fileFinder(id, start, here, hide) {
+  let on = [id], timer = 0, closed = false;
+  onCleanup(() => { closed = true; clearTimeout(timer); });
+  const out = h('div', { hidden: true });
+  const key = () => { const s = tb.q.value.trim(); return s.length >= 3 ? `${tb.machine()}\n${s}` : null; };
+  const tb = toolbar('Find a file in your projects', on, () => {
+    clearTimeout(timer);
+    const k = key();
+    tb.el.lastChild.hidden = on.length < 2 || !tb.q.value.trim(); // machine chips only while searching: an empty box leaves the tab as it was
+    out.hidden = !k; for (const el of hide) el.hidden = !!k;
+    if (!k) return out.replaceChildren();
+    out.replaceChildren(h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+    timer = setTimeout(async () => {
+      const [m, s] = k.split('\n');
+      const per = await Promise.all((m ? [m] : on).map(d => api(`${dev(d)}files/find?q=${encodeURIComponent(s)}`).then(r => r.map(x => ({ ...x, device: d })), () => []))); // an older hub: none
+      if (closed || key() !== k) return; // typed on meanwhile
+      const words = s.toLowerCase().split(/\s+/), named = f => words.every(w => f.rel.slice(f.rel.lastIndexOf('/') + 1).toLowerCase().includes(w));
+      const hits = per.flat().sort((a, b) => named(b) - named(a) || b.mtime - a.mtime).slice(0, 30); // each machine's list is already in this order
+      const many = new Set(hits.map(f => f.device)).size > 1;
+      const back = encodeURIComponent(`#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(here())}&find=${encodeURIComponent(s)}`);
+      out.replaceChildren(hits.length ? h('div', { class: 'group' }, hits.map(f => {
+        const name = f.rel.slice(f.rel.lastIndexOf('/') + 1), dir = f.rel.slice(0, -name.length - 1);
+        return h('div', { class: 'row file rf' }, h('a', { class: 'rf-open', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${back}` }, icon(kind(name), 'sm'),
+          h('div', { class: 'body' }, h('div', { class: 'name' }, name), h('div', { class: 'meta num' }, ...joinDots([f.project, dir && h('bdi', {}, dir), many ? f.device : null, since(f.mtime)])))));
+      })) : h('p', { class: 'list-note' }, `No file in your projects matches “${s}”.`));
+    }, 250);
+  });
+  tb.el.lastChild.hidden = true;
+  onlineHubs().catch(() => []).then(o => {
+    if (closed) return;
+    if (o.length) { on = o; tb.paintChips(o); }
+    if (start) tb.q.value = start; // back from a file it opened
+    tb.q.dispatchEvent(new Event('input'));
+  });
+  return h('div', {}, tb.el, out);
+}
+// the Files tab's "Recent from your threads": every file an agent attached, so the owner doesn't have to remember which thread it was in.
+// Night files are hidden until asked for: night screenshots are most of them and would bury the owner's own documents.
+function recentFiles(id) {
+  let list = null, night = false, n = 20;
+  const q = h('input', { type: 'search', placeholder: 'Search attached files', 'aria-label': 'Search attached files', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => { n = 20; paint(); } });
+  const nightChip = h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: () => { night = !night; nightChip.setAttribute('aria-pressed', String(night)); n = 20; paint(); } }, icon('moon', 'sm'), 'Night files');
+  const out = h('div', {}, h('div', { class: 'skel' }));
+  function paint() {
+    const s = q.value.trim().toLowerCase();
+    const hits = list.filter(f => (night || !f.night) && (!s || `${f.name}\n${f.caption ?? ''}\n${f.title}`.toLowerCase().includes(s)));
+    const row = f => h('div', { class: 'row file rf' },
+      h('a', { class: 'rf-open', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}` }, icon(kind(f.name), 'sm'),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, f.name, f.v ? h('span', { class: 'tag num' }, `v${f.v}`) : null), f.caption ? h('div', { class: 'meta' }, f.caption) : null,
+          h('div', { class: 'meta num' }, ...joinDots([ago(f.at), f.title])))),
+      h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/t/${f.thread}`, 'aria-label': `Open the thread ${f.title}` }, 'Thread'));
+    out.replaceChildren(hits.length ? h('div', { class: 'group' }, hits.slice(0, n).map(row),
+      hits.length > n ? h('button', { class: 'row', type: 'button', onclick: () => { n += 40; paint(); } }, `Show more (${hits.length - n})`) : null)
+      : h('div', { class: 'empty' }, h('p', {}, s ? `No attached file matches “${q.value.trim()}”.` : list.length ? 'Only night-shift files so far; turn on Night files to see them.' : 'Files agents attach in your threads will show up here.')));
+  }
+  api(`${dev(id)}files/recent`).then(r => { list = r; paint(); }, e => out.replaceChildren(h('div', { class: 'error' }, e.message)));
+  return h('section', { class: 'recent-files' }, h('h2', { class: 'section' }, 'Recent from your threads'),
+    h('div', { class: 'toolbar' }, q, h('div', { class: 'mfilter' }, nightChip)), out, h('h2', { class: 'section' }, 'Browse folders'));
+}
+// the Files tab's "Starred": files the owner starred in the viewer, newest first. A star whose file moved or was deleted
+// stays, greyed, until it's removed, so it doesn't vanish without a word.
+function starredFiles(id) {
+  const out = h('div', {}, h('div', { class: 'skel' }));
+  const href = f => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`;
+  const dir = f => f.path.slice(0, -f.name.length - 1);
+  function paint(list) {
+    out.replaceChildren(list.length ? h('div', { class: 'group' }, list.map(f => f.gone
+      ? h('div', { class: 'row file rf dim' }, h('div', { class: 'rf-open gone' }, icon('star', 'sm star-ic'), h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, 'moved or deleted'))),
+        h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Remove ${f.name} from Starred`, onclick: e => { const b = e.currentTarget; b.disabled = true; api(`${dev(id)}stars`, { method: 'POST', body: { path: f.path, remove: true } }).then(load, err => { toast(err.message); b.disabled = false; }); } }, 'Remove'))
+      : h('div', { class: 'row file rf' }, h('a', { class: 'rf-open', href: href(f) }, icon('star', 'sm star-ic'), h('div', { class: 'body' }, h('div', { class: 'name' }, f.name), h('div', { class: 'meta' }, h('bdi', {}, dir(f))))))))
+      : h('p', { class: 'list-note' }, 'Star a file in its viewer to keep it here.'));
+  }
+  const load = () => api(`${dev(id)}stars`).then(paint, e => out.replaceChildren(h('div', { class: 'error' }, e.message)));
+  load();
+  return h('section', { class: 'starred-files' }, h('h2', { class: 'section' }, 'Starred'), out);
+}
 function newProject(id, params) { return browse(id, params, 'project'); }
 function browse(id, params, mode) {
   const files = mode === 'files';
@@ -2020,8 +2145,10 @@ function browse(id, params, mode) {
   const ghRow = h('label', { class: 'check' }, github, 'Private GitHub repo');
   const start = h('button', { class: 'btn', type: 'button', onclick: () => setup() }, 'Start project here');
   const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
+  const rest = files ? [starredFiles(id), recentFiles(id), crumbs, tools, h('div', { class: 'fs-filter' }, filter), list] : [];
+  const finder = files ? fileFinder(id, params.get('find') ?? '', () => cur, rest) : null;
   mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
-    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, crumbs, tools, files ? h('div', { class: 'fs-filter' }, filter) : mkRow, list), ...(bar2 ? [bar2] : []));
+    h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, ...(files ? [finder, ...rest] : [crumbs, tools, mkRow, list])), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
 
   async function go(p) {
@@ -2096,8 +2223,18 @@ function csvRows(text, sep) { // quoted fields, doubled quotes, newlines inside 
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
+// a markdown file printed as a PDF on its machine (the morning report's page style), then opened in the PDF viewer
+async function openAsPdf(id, p, btn, reveal = false) {
+  btn.disabled = true; toast('Making the PDF…');
+  try {
+    const r = await api(`${dev(id)}fs/pdf`, { method: 'POST', body: { path: p, reveal } });
+    document.querySelector('.toast')?.remove();
+    location.hash = `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.path)}&back=${encodeURIComponent(location.hash)}`;
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+}
 function fileView(id, params) {
   const p = params.get('path') ?? '', shown = params.get('from') || p; // a chat attachment opens its kept copy but shows where it came from
+  const was = params.get('diff'); // an earlier version: show what changed
   const line = +params.get('line') || 0; // a path:line link from a reply lands on that line
   const raw = (extra = '') => `/api/${dev(id)}fs/raw?path=${encodeURIComponent(p)}${extra}`;
   const body = h('div', { class: 'viewer' }, h('div', { class: 'skel' }));
@@ -2105,7 +2242,31 @@ function fileView(id, params) {
   const back = params.get('back') || `#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(p.replace(/[\\/][^\\/]*$/, '') || '/')}`;
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, h('div', { class: 'file-acts' },
+  const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
+  const wholeBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { params.delete('diff'); location.hash = location.hash.replace(/\?.*$/, `?${params}`); } }, 'Whole file');
+  const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
+  // a PDF as a column of page pictures (the default on a phone): page numbers, Go to page, and pinch-zoom that works on iPhone
+  const pagesBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Pages');
+  const goIn = h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', onkeydown: e => { if (e.key === 'Escape') closeGo(); } });
+  const goBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { goBtn.hidden = true; goForm.hidden = false; goIn.value = ''; goIn.focus(); } }, 'Go to page');
+  const goForm = h('form', { class: 'pdf-go', hidden: true, onsubmit: e => { e.preventDefault(); goTo(Number(goIn.value.trim())); } }, goIn, h('button', { class: 'btn sm', type: 'submit' }, 'Go'));
+  const closeGo = () => { goForm.hidden = true; goBtn.hidden = false; };
+  // a star keeps this file one tap away (the Files tab's Starred, and its project's row); it flips at once and flips back if the hub says no
+  const starBtn = h('button', { class: 'btn quiet sm star', type: 'button', 'aria-pressed': 'false', onclick: async () => {
+    const on = starBtn.getAttribute('aria-pressed') !== 'true';
+    starBtn.setAttribute('aria-pressed', String(on));
+    try { await api(`${dev(id)}stars`, { method: 'POST', body: { path: p, remove: !on } }); toast(on ? 'Starred' : 'Unstarred'); }
+    catch (e) { starBtn.setAttribute('aria-pressed', String(!on)); toast(e.message); }
+  } }, icon('star', 'sm'), 'Star');
+  api(`${dev(id)}stars`).then(l => starBtn.setAttribute('aria-pressed', String(l.some(x => x.path === p))), () => {});
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  let atPage = 0, goTo = () => {};
+  // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
+  const ckey = `${id}/comments/${shown}`;
+  let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
+  const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
+  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Comments on this file' }, cHead, cList, cBox);
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, h('div', { class: 'file-acts' },
     h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'),
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
     h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(shown); toast('Path copied'); } catch { toast('Couldn’t copy'); } } }, 'Copy path'),
@@ -2113,9 +2274,59 @@ function fileView(id, params) {
     ...locate(id, shown, p, 'btn quiet sm'),
     h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
   const name = p.split(/[\\/]/).pop();
-  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? 'Chat' : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
-    h('div', { class: 'fs-tools' }, wrapBtn, srcBtn, h('span', { class: 'meta num', id: 'fmeta' })), body), acts);
+  mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
+    tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
+
+  function paintTray() {
+    tray.hidden = !comments.length && !cBox.firstChild;
+    cHead.replaceChildren(...(comments.length ? [h('b', {}, `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}`), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, 'Send comments')] : []));
+    cList.replaceChildren(...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
+  }
+  function openNote(quote) { // quote null: a PDF page note
+    const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', value: atPage || null }) : null;
+    const note = h('textarea', { rows: 2, placeholder: 'Your note', 'aria-label': 'Note' });
+    const close = () => { cBox.replaceChildren(); paintTray(); };
+    const add = () => {
+      const n = Number(page?.value.trim());
+      if (page && !(Number.isInteger(n) && n > 0)) { toast('Type a page number'); return page.focus(); }
+      if (!note.value.trim()) { toast('Type a note first'); return note.focus(); }
+      comments.push(page ? { page: n, note: note.value.trim() } : { quote, note: note.value.trim() });
+      saved.set(ckey, JSON.stringify(comments)); getSelection()?.removeAllRanges(); close();
+    };
+    cBox.replaceChildren(h('form', { class: 'cmt-box', onsubmit: e => { e.preventDefault(); add(); } }, page ?? h('div', { class: 'q' }, `“${quote}”`), note,
+      h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
+    paintTray(); (page ?? note).focus();
+  }
+  function sendComments() { // into the thread this file was opened from (typed, not sent), else a new thread in its project
+    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = commentsText(t ? name : `\`${shown}\``, comments);
+    if (!text) return;
+    comments = []; saved.set(ckey, '');
+    if (!t) return askAgent(text);
+    const k = `${decodeURIComponent(t[1])}/${decodeURIComponent(t[2])}`, was = saved.get(k).trim();
+    saved.set(k, was ? `${was}\n\n${text}` : text);
+    location.hash = back;
+  }
+  // the Comment button: follows the selection (selectionchange, so iPhone's handles work too), only inside the document
+  let picked = '', hideT = 0;
+  const fab = h('button', { class: 'btn sm cmt-fab', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { fab.hidden = true; openNote(picked); } }, icon('ask', 'sm'), 'Comment');
+  document.body.append(fab);
+  const onSel = () => {
+    const s = getSelection(), r = s?.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null;
+    const q = r && body.contains(r.commonAncestorContainer) ? commentQuote(s.toString()) : '';
+    clearTimeout(hideT);
+    if (!q) { hideT = setTimeout(() => { fab.hidden = true; }, 400); return; } // late: a tap on the button can drop the selection before its click lands
+    picked = q; fab.hidden = false;
+    const rs = r.getClientRects(), end = rs[rs.length - 1] ?? r.getBoundingClientRect(), w = fab.offsetWidth, hh = fab.offsetHeight;
+    const x = Math.min(Math.max(8, end.right - w), innerWidth - w - 8);
+    let y = end.bottom + 14; // below the end, clear of iOS's own menu above the selection
+    if (y + hh > acts.getBoundingClientRect().top - 8) y = Math.max(8, r.getBoundingClientRect().top - hh - 14);
+    fab.style.translate = `${x + scrollX}px ${y + scrollY}px`;
+  };
+  document.addEventListener('selectionchange', onSel);
+  onCleanup(() => { document.removeEventListener('selectionchange', onSel); clearTimeout(hideT); fab.remove(); });
+  paintTray();
 
   async function shareFile() {
     try {
@@ -2124,22 +2335,72 @@ function fileView(id, params) {
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: name }); else toast('This browser can’t share files');
     } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
   }
-  async function askAgent() { // a new thread in the project that holds this file, with its path already typed
+  async function askAgent(text = `About \`${shown}\`: `) { // a new thread in the project that holds this file, with its path already typed
     const projects = await api(`${dev(id)}projects`).catch(() => []);
     const own = projects.filter(x => shown.startsWith(x.path + (x.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
-    saved.set(`${id}/new`, `About \`${shown}\`: `);
+    saved.set(`${id}/new`, text);
     location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(own?.name ?? '')}`;
   }
+  async function pdfView(f) {
+    const meta = fmeta.textContent, url = n => `/api/${dev(id)}fs/pdfpage?path=${encodeURIComponent(p)}&page=${n}&w=${w}&v=${f.mtime}`;
+    let info, obs, w;
+    onCleanup(() => obs?.disconnect());
+    const show = paged => {
+      obs?.disconnect(); atPage = 0; fmeta.textContent = meta;
+      pagesBtn.setAttribute('aria-pressed', String(paged)); goBtn.hidden = !paged; goForm.hidden = true; tools.classList.toggle('paged', paged);
+      if (!paged) return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name }));
+      w = Math.round((body.clientWidth || innerWidth) * devicePixelRatio); // sharp text: one picture pixel per screen pixel (the server clamps it)
+      const figs = Array.from({ length: info.pages }, (_, i) => h('figure', { class: 'pdf-page', 'data-n': i + 1 },
+        // width/height hold each page's place before it loads, so lazy loading fetches only the pages near the screen
+        h('img', { src: url(i + 1), width: info.width, height: info.height, loading: 'lazy', decoding: 'async', alt: `Page ${i + 1}`,
+          onerror: e => e.currentTarget.replaceWith(h('div', { class: 'pdf-miss' }, 'This page couldn’t be drawn.')) }),
+        h('figcaption', { class: 'num' }, `Page ${i + 1}`)));
+      const mark = n => { atPage = n; fmeta.textContent = `Page ${n} of ${info.pages}`; };
+      obs = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) mark(+e.target.dataset.n); }, { rootMargin: '-45% 0px -55% 0px' }); // the page across the middle of the screen
+      for (const x of figs) obs.observe(x);
+      goTo = n => {
+        if (!(Number.isInteger(n) && n >= 1 && n <= info.pages)) { toast(`Type a page from 1 to ${info.pages}`); return goIn.focus(); }
+        closeGo(); figs[n - 1].scrollIntoView({ block: 'start' }); mark(n);
+      };
+      mark(1);
+      body.replaceChildren(h('div', { class: 'pdf-pages' }, figs));
+    };
+    pageBtn.hidden = false;
+    pagesBtn.onclick = () => show(pagesBtn.getAttribute('aria-pressed') !== 'true');
+    // no poppler on that machine (501), or a PDF it can't read: the browser's own viewer, as before
+    const ask = api(`${dev(id)}fs/pdfinfo?path=${encodeURIComponent(p)}`).then(x => { info = x; return x.pages > 0; }, () => false);
+    if (wide.matches) { show(false); pagesBtn.hidden = !(await ask); return; } // desktop: the browser's viewer first, Pages one tap away
+    const ok = await ask;
+    pagesBtn.hidden = !ok; show(ok);
+  }
+  // "What changed": this version against the one before (?diff=<its path>), removed and added lines only, the rest folded
+  async function diffView(reveal) {
+    let r;
+    try { r = await api(`${dev(id)}fs/diff?a=${encodeURIComponent(was)}&b=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
+    catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }
+    const add = r.lines.filter(x => x.op === '+').length, del = r.lines.filter(x => x.op === '-').length;
+    const plural = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
+    if (params.get('was')) fmeta.textContent = `v${params.get('v')} against v${params.get('was')}`;
+    wholeBtn.hidden = false;
+    body.classList.add('wrap'); wrapBtn.hidden = false; wrapBtn.setAttribute('aria-pressed', 'true');
+    body.replaceChildren(h('p', { class: 'diff-sum num' }, add || del ? `${plural(add, 'line')} added, ${del} removed` : 'No changes in the text.'),
+      /\.pdf$/i.test(p) ? h('p', { class: 'note' }, 'PDFs are compared by their text; pictures and layout aren’t.') : null,
+      h('div', { class: 'diff fdiff', role: 'figure', 'aria-label': 'What changed' }, r.lines.map(x => x.op === '…'
+        ? h('div', { class: 'fold' }, `… ${plural(x.count, 'line')} the same`)
+        : h('div', { class: { '+': 'add', '-': 'del', ' ': 'ctx' }[x.op] }, h('span', { class: 'sg', 'aria-hidden': 'true' }, { '+': '+', '-': '−' }[x.op] ?? ''),
+          h(x.op === '-' ? 'del' : x.op === '+' ? 'ins' : 'span', {}, x.text || '\u200b'))))); // \u200b: a blank line stays blank, no struck-through space
+  }
   async function load(reveal = false) {
+    if (was) return diffView(reveal);
     let f;
     try { f = await api(`${dev(id)}fs/read?path=${encodeURIComponent(p)}${reveal ? '&reveal=1' : ''}`); }
     catch (e) { return body.replaceChildren(h('div', { class: 'error' }, e.message)); }
-    document.getElementById('fmeta').textContent = [size(f.size), f.mtime ? `changed ${since(f.mtime)}` : null].filter(Boolean).join(' · ');
+    fmeta.textContent = [size(f.size), f.mtime ? `changed ${since(f.mtime)}` : null].filter(Boolean).join(' · ');
     if (f.kind === 'secret') return body.replaceChildren(h('div', { class: 'note-card' }, icon('shield', 'sm'),
       h('div', {}, h('b', {}, 'This looks like a secret'), h('p', {}, 'Keys, tokens and .env files stay hidden until you ask. Anyone looking at your screen will see it.')),
       h('button', { class: 'btn sm', type: 'button', onclick: () => load(true) }, 'Reveal')));
     if (f.kind === 'image') return body.replaceChildren(h('button', { class: 'img-view', type: 'button', 'aria-label': 'Toggle actual size', onclick: e => e.currentTarget.classList.toggle('actual') }, h('img', { src: raw(reveal ? '&reveal=1' : ''), alt: f.name })));
-    if (f.kind === 'pdf') return body.replaceChildren(h('iframe', { class: 'pdf-view', src: raw(), title: f.name }));
+    if (f.kind === 'pdf') return pdfView(f);
     if (f.kind === 'binary') return body.replaceChildren(h('div', { class: 'note-card' }, icon('file', 'sm'), h('div', {}, h('b', {}, 'No preview for this file'), h('p', {}, `${f.ext ? `.${f.ext} file, ` : ''}${size(f.size)}. Download it to open it in another app.`))));
     const code = () => {
       const lines = f.text.split('\n'); if (lines.at(-1) === '') lines.pop();
@@ -2149,6 +2410,7 @@ function fileView(id, params) {
     wrapBtn.hidden = false;
     if (f.kind === 'markdown' || f.kind === 'csv') {
       srcBtn.hidden = false;
+      if (f.kind === 'markdown') { pdfBtn.hidden = false; pdfBtn.onclick = () => openAsPdf(id, p, pdfBtn, reveal); }
       const pretty = () => f.kind === 'markdown' ? prose(f.text) : (() => {
         const rows = csvRows(f.text, f.ext === 'tsv' ? '\t' : ',');
         return h('div', { class: 'prose' }, h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, (rows[0] ?? []).map(c => h('th', {}, c)))),
@@ -2215,9 +2477,10 @@ async function paintSide(fetch = true) {
       sideAll ??= [];
     }
     if (renaming()) return;
+    setBadge(sideAll);
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
     const row = (t, inFolder) => {
-      const title = h('span', { class: 't' }, t.title), on = t.id === at.tid;
+      const title = h('span', { class: 't' }, titled(t)), on = t.id === at.tid;
       return h('div', { class: `side-t${on ? ' on' : ''}${stateClass(t)}`, style: { '--c': acctColor(t.provider) } },
         h('a', { class: 'side-tl', href: `#/d/${encodeURIComponent(t.device)}/t/${t.id}`, 'aria-current': on ? 'page' : null },
           leadMark(t),
@@ -2261,15 +2524,17 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
   sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
   'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
-  orrery: ['Orrery', 'Hairline orbits around a warm sun, on midnight ink'],
+  orrery: ['Orrery', 'A tilted solar system in fine lines, one planet circling a small sun'],
   riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
   'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'],
+  borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'],
+  'borealis-day': ['Borealis day', 'The same snowfield at midday, pale sky and a soft aurora'],
   doodle: ['Doodle', 'Hand-drawn and always moving, like an animated pencil cursor'],
   'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', doodle: 'doodle-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
@@ -2484,6 +2749,11 @@ function orbit(trigger) {
       if (e.timeStamp - n.held.t > 80) n.vx = n.vy = 0; // held still before letting go: no fling
       const sp = Math.hypot(n.vx, n.vy); if (sp > 3000) { n.vx *= 3000 / sp; n.vy *= 3000 / sp; }
       n.held = null; a.classList.remove('held');
+      // jelly: as it flies home it stretches along the way and wobbles. One browser-run animation, not a scale per frame (DESIGN.md, Motion)
+      const st = Math.min(0.2, Math.max(Math.hypot(n.ox, n.oy) * 13, Math.hypot(n.vx, n.vy)) / 5000), dir = Math.atan2(-n.oy, -n.ox);
+      if (still || st < 0.02) return;
+      const j = (sx, sy) => ({ transform: `rotate(${dir}rad) scale(${sx}, ${sy}) rotate(${-dir}rad)`, easing: 'ease-in-out' });
+      a.firstChild.animate([j(1.12, 1.12), j(1 + st, 1 - st * 0.6), j(1, 1), j(1 + st / 2, 1 - st * 0.3), j(1, 1), j(1 + st / 6, 1 - st / 10), j(1, 1)], 700);
     };
     a.addEventListener('pointerup', drop); a.addEventListener('pointercancel', drop);
     return n;
@@ -2516,7 +2786,7 @@ function orbit(trigger) {
       if (now - changed > (target ? n.i * 40 : (nodes.length - 1 - n.i) * 10)) spring(n, target, dt); // staggered out, reversed back in
       const ang = -Math.PI / 2 + n.i * 2 * Math.PI / nodes.length + sway;
       const bx = cx + Math.cos(ang) * R + wob * Math.sin(now / 900 + n.ph), by = cy + Math.sin(ang) * R + wob * Math.cos(now / 1100 + n.ph * 1.3);
-      if (n.held) { // under the finger, exactly; the stretch fades once the finger stops
+      if (n.held) { // under the finger, exactly; the fling fades once the finger stops
         n.ox = n.held.x - n.held.gx - bx; n.oy = n.held.y - n.held.gy - by;
         if (now - n.held.t > 50) { n.vx *= 0.8; n.vy *= 0.8; }
       }
@@ -2528,11 +2798,7 @@ function orbit(trigger) {
       const nx = bx + n.ox, ny = by + n.oy;
       const px = x0 + (nx - x0) * n.p, py = y0 + (ny - y0) * n.p, len = Math.hypot(px - x0, py - y0) || 1;
       n.cx = px; n.cy = py;
-      // jelly: stretched along the way it's moving, squashed across it.
-      // shortcut: this scale is set per frame, so a dragged bubble is redrawn each frame on iOS; fine for one bubble under a finger, move it to CSS if drags stutter
-      const sp = still ? 0 : Math.hypot(n.vx, n.vy), st = Math.min(0.2, sp / 5000), dir = Math.atan2(n.vy, n.vx);
-      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)` +
-        (st > 0.005 ? ` rotate(${dir}rad) scale(${1 + st}, ${1 - st * 0.6}) rotate(${-dir}rad)` : '');
+      n.a.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)`; // the jelly is in drop(), not here
       n.a.style.opacity = Math.min(1, Math.max(0, n.p * 1.6));
       const bend = (still ? 0 : 16 * Math.sin(now / 1300 + n.ph)) * Math.min(1, Math.max(0, n.p));
       const path = `M${x0} ${y0}Q${(x0 + px) / 2 - (py - y0) / len * bend} ${(y0 + py) / 2 + (px - x0) / len * bend} ${px} ${py}`;

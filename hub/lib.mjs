@@ -2,6 +2,8 @@
 // and how each CLI's event stream maps onto one shape. No I/O here; hub/test.mjs covers it.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Marked } from './public/vendor/marked.js';
 
 // Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
 // ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
@@ -96,26 +98,55 @@ const STOP = new Set(('the and for with this that from into onto make add fix wa
   'like into over under more less very really thing stuff help write create delete remove move rename').split(' '));
 const words = s => s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
 
-// projects: [{ name: 'Github/dali/3dbattlefield', path }]. Returns the project the text names, or null.
+// a project's `.hub/words.txt` → its topic words: commas or new lines between them, `#` lines skipped, lower-cased, at most 50.
+// An entry written in capitals only (AT, CV) keeps its case and later matches only in capitals, so "AT" never catches "look at".
+export function topicWords(text) {
+  const out = String(text ?? '').split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join(',').split(',')
+    .map(w => w.trim().replace(/\s+/g, ' ')).filter(w => /[\p{L}\p{N}]/u.test(w))
+    .map(w => (/\p{Ll}/u.test(w) ? w.toLowerCase() : w));
+  return [...new Set(out)].slice(0, 50);
+}
+const wordIn = (w, text) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'u')
+  .test(/\p{Ll}/u.test(w) ? text.toLowerCase() : text);
+
+// projects: [{ name: 'Github/dali/3dbattlefield', path, words? }]. Returns the project the text names, or null.
+// A project named in the text scores 10 a word, its topic words 1 each, so a name always beats topic words.
+// Picked on topic words alone, the result is a copy with `word`: the first one that matched.
 export function matchProject(text, projects) {
   const tokens = [...new Set(words(text))];
   const hitsOf = p => {
     const parts = (p.name.split('/').pop() || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const joined = parts.join('');
-    return new Set(tokens.filter(t => parts.includes(t) || (t.length >= 5 && joined.includes(t))));
+    const names = tokens.filter(t => parts.includes(t) || (t.length >= 5 && joined.includes(t)));
+    const topics = (p.words ?? []).filter(w => wordIn(w, String(text ?? '')));
+    return { hits: new Set([...names, ...topics.map(w => '#' + w)]), score: names.length * 10 + topics.length, word: !names.length && topics[0] };
   };
-  const m = projects.map(p => ({ p, hits: hitsOf(p) })).filter(x => x.hits.size);
+  const m = projects.map(p => ({ p, ...hitsOf(p) })).filter(x => x.hits.size);
   const sup = (a, b) => a.size > b.size && [...b].every(t => a.has(t));
   const inside = (c, a) => c.p.path.startsWith(a.p.path + '/');
   const keep = m.filter(x => !m.some(y => y !== x && (
     (inside(y, x) && sup(y.hits, x.hits)) ||   // a sub-repo the text names more precisely beats its parent
     (inside(x, y) && !sup(x.hits, y.hits)))));  // a sub-repo adding nothing over its parent loses to it
-  keep.sort((a, b) => b.hits.size - a.hits.size || a.p.path.length - b.p.path.length);
-  return keep[0]?.p ?? null;
+  keep.sort((a, b) => b.score - a.score || a.p.path.length - b.p.path.length);
+  return !keep[0] ? null : keep[0].word ? { ...keep[0].p, word: keep[0].word } : keep[0].p;
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus } from './public/status.js';
+import { replyStatus } from './public/status.js';
+// "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
+// queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
+export const UNTIL_DONE_TURNS = 5;
+export const UNTIL_DONE_NOTE = 'This is a long job: do all of it, not a sample. End your reply with exactly one last line: STATUS: DONE when everything is finished, STATUS: BLOCKED: <why> when you can\'t go on without the owner, or STATUS: MORE when work is left.';
+export const KEEP_GOING = 'Keep going from where you stopped. Don\'t redo finished work.';
+// 'continue' when turns are left and the reply's last line says MORE, or it has no STATUS line and its to-do list
+// (the turn's latest TodoWrite) still has open items; anything else is 'stop'
+export function untilDoneNext(replyText, todos, left) {
+  if (!(left > 0)) return 'stop';
+  const s = replyStatus(replyText);
+  if (s) return s.word === 'MORE' ? 'continue' : 'stop';
+  return (todos ?? []).some(x => x.status !== 'completed') ? 'continue' : 'stop';
+}
 
 export const LIMIT_RE = /usage limit|rate limit|limit reached|hit your (usage )?limit|out of (credits|usage)|quota|\b429\b/i;
 
@@ -161,7 +192,8 @@ export function toolView(name, i = {}) {
 // AskUserQuestion input, trimmed to what the app draws (Claude asks 1-4 questions with 2-4 options each)
 export const cleanQuestions = qs => qs.slice(0, 4).map(q => ({
   question: cut(String(q?.question ?? ''), 500), header: cut(String(q?.header ?? ''), 40), multiSelect: !!q?.multiSelect,
-  options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map(o => ({ label: cut(String(o?.label ?? ''), 120), description: cut(String(o?.description ?? ''), 300) })),
+  options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map(o => ({ label: cut(String(o?.label ?? ''), 120), description: cut(String(o?.description ?? ''), 300),
+    ...(typeof o?.preview === 'string' && o.preview ? { preview: cut(o.preview, BODY) } : {}) })), // a mock-up or code sketch to compare options by
 })).filter(q => q.question);
 const resultText = c => typeof c === 'string' ? c : Array.isArray(c) ? c.map(x => x.text ?? '').join('\n') : '';
 export const toolDetail = i => cut(String(i?.command ?? i?.file_path ?? i?.notebook_path ?? i?.pattern ?? i?.url ?? i?.query ??
@@ -343,6 +375,7 @@ export function mergeProjects(perDevice) {
       if (!byKey.has(key)) byKey.set(key, { key, name: p.name, origin: p.origin, copies: [] });
       byKey.get(key).copies.push({ device, online: !!online && !stale, name: p.name, path: p.path, graph: p.graph });
       if (p.ci && !(byKey.get(key).ci?.failing >= p.ci.failing)) byKey.get(key).ci = p.ci; // one line per project however many machines report it
+      if (p.status && !(byKey.get(key).status?.at >= p.status.at)) byKey.get(key).status = p.status; // the newest copy's status line
     }
   for (const r of byKey.values()) { // named after a copy that's reachable, and reachable copies first
     r.copies.sort((a, b) => b.online - a.online);
@@ -504,16 +537,24 @@ export function declinedNote(list, tz = 'UTC', now = Date.now()) {
   const day = ms => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
   return `The owner said not now to these; don't raise them again in For you or your report until the date given:\n${live.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (until ${day(x.until)})`).join('\n')}`;
 }
+// the night prompt's paragraph about ticked Coming-up items ('' when none): up to 10, newest tick first, so a night
+// doesn't re-raise a done task with a new due date (similarAction only folds look-alikes on the same day)
+export function doneNote(list) {
+  const done = (Array.isArray(list) ? list : []).filter(x => x?.done && x.action).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 10);
+  return done.length ? `Already done by the owner, don't raise again:\n${done.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (due ${x.due})`).join('\n')}` : '';
+}
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
-// punctuation) is one item, keeping its earliest due date; so are two open items on the same day and repo with similar
-// wording (similarAction), keeping the longer text. Gone 7 days after its due date, or 7 days after it was done.
+// punctuation) is one item, keeping its earliest due date; so are two items on the same day and repo with similar
+// wording (similarAction), keeping the longer text, done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
 const DAY = 86_400_000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
 // the same task worded differently: Jaccard >= 0.5 over lowercased 4+ letter words, or a terse version whose (3+) words
 // nearly all sit inside a detailed one ('Do the Snowflake coding test' vs '... HackerRank coding test ...; the links are in your emails')
-const sigWords = s => new Set(String(s ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []);
+// filler that says nothing about which task it is ('your', 'from', 'with'...) doesn't count
+const FILLER = new Set(['your', 'from', 'with', 'that', 'this', 'take', 'make', 'have', 'into', 'about', 'there', 'their', 'them', 'then', 'when', 'will', 'also', 'just']);
+const sigWords = s => new Set((String(s ?? '').toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter(w => !FILLER.has(w)));
 export function similarAction(a, b) {
   const A = sigWords(a), B = sigWords(b), shared = [...A].filter(w => B.has(w)).length;
   return shared / (A.size + B.size - shared) >= 0.5 || (shared >= 3 && shared >= 0.8 * Math.min(A.size, B.size));
@@ -525,11 +566,12 @@ export function upcomingAdd(list, items, from = {}) {
   const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [];
   for (const x of [...(Array.isArray(list) ? list : []).filter(Boolean), ...fresh]) {
     const have = out.find(y => ids(y).some(k => ids(x).includes(k))
-      || (!y.done && !x.done && y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action)));
+      || (y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action))); // done too: a night re-raising a ticked task in new words stays ticked
     if (!have) { out.push({ ...x }); continue; }
     if (x.due < have.due) have.due = x.due;
     // keeps its id (done/reminder clicks point at it) but takes the fuller wording
     if (!ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
+    if (x.done && !have.done) Object.assign(have, { done: true, doneAt: x.doneAt });
     if (x.remindedAt?.length) have.remindedAt = [...new Set([...(have.remindedAt ?? []), ...x.remindedAt])];
   }
   return out;
@@ -654,6 +696,11 @@ export function gitSync(text) {
   const upstream = /\[gone\]/.test(head) ? null : head.match(/\.\.\.(\S+)/)?.[1] ?? null;
   return { changed: rest.filter(Boolean).length, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
 }
+// a project's `.hub/status.txt` → its first non-empty line, cut to max characters with an ellipsis; null when there's none
+export function statusLine(text, max = 120) {
+  const l = String(text ?? '').split(/\r?\n/).map(x => x.trim()).find(Boolean);
+  return !l ? null : l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
+}
 // `gh run list --json conclusion,status,workflowName,createdAt,url` (newest first) → the current failing streak, or null.
 // A newer success ends it; runs still going (no conclusion yet) and cancelled/skipped ones don't count either way.
 const CI_FAIL = new Set(['failure', 'timed_out', 'startup_failure']);
@@ -703,9 +750,14 @@ export function newer(a, b) { // a > b, per numeric part
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
   return false;
 }
+// Hub threads run --permission-mode auto, which needs this from 2027-02-16: https://claude.com/changelog/auto-mode-changes-february-16
+const CLAUDE_AUTO_MIN = '2.1.345';
 export function toolsCheck(installed, latest, win) {
-  const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
   const and = win ? '; ' : ' && ';
+  if (installed.claude && newer(CLAUDE_AUTO_MIN, installed.claude)) return { ok: false,
+    detail: `claude ${installed.claude} is older than ${CLAUDE_AUTO_MIN}: from 2027-02-16 auto mode stops working there, and Hub threads use auto mode`,
+    fix: TOOL_FIX.claude.replaceAll(' && ', and) };
+  const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
   if (!behind.length) return { ok: true, detail: known.length ? `up to date: ${known.map(t => `${t} ${installed[t]}`).join(', ')}` : 'newest versions unknown (offline?)' };
   return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
 }
@@ -809,6 +861,15 @@ export function searchThreads(threads, q, limit = 30) {
   }
   return hits;
 }
+// the Files tab's finder: entries { project, rel, mtime, size }; every word of q (any case) must be in rel.
+// Files whose own name holds every word come first, then the newest. Under 2 characters finds nothing.
+export function findFiles(entries, q, limit = 30) {
+  const s = String(q ?? '').trim().toLowerCase(), words = s.split(/\s+/);
+  if (s.length < 2) return [];
+  const has = t => words.every(w => t.includes(w));
+  return entries.flatMap(e => { const r = e.rel.toLowerCase(); return has(r) ? [{ e, named: has(r.slice(r.lastIndexOf('/') + 1)) }] : []; })
+    .sort((a, b) => b.named - a.named || (b.e.mtime ?? 0) - (a.e.mtime ?? 0)).slice(0, limit).map(x => x.e);
+}
 // notes the owner gave earlier threads, offered under the notes box: distinct (trimmed), newest thread first, with how many threads used each
 export function recentNotes(threads, n = 5) {
   const seen = new Map();
@@ -818,6 +879,73 @@ export function recentNotes(threads, n = 5) {
     if (seen.has(text)) seen.get(text).threads++; else seen.set(text, { text, threads: 1 });
   }
   return [...seen.values()].slice(0, n);
+}
+// the Files tab's "Recent from your threads": every file an agent attached, newest first. Opens the hub's own copy, else the
+// original, else it is gone and skipped; one path is listed once (a forked thread shares its parent's copies), one name once a thread.
+// Assistant turns carry startedAt rather than at, so that is the fallback before the thread's updatedAt.
+// Night: a night step, or the Review and merge thread the hub opens for one (its files are the night's screenshots again).
+export function recentFiles(threads, exists, limit = 300) {
+  const all = [], versions = new Map();
+  for (const t of threads) {
+    const night = !!t.night || /^(\[Night shift|Review the night shift's work)/.test(t.turns?.find(x => x.role === 'user')?.text ?? '');
+    for (const turn of t.turns ?? []) for (const i of turn.items ?? []) {
+      if (i.kind !== 'file') continue;
+      const p = [i.stored, i.src].find(x => typeof x === 'string' && x && exists(x));
+      const key = `${t.id}\0${String(i.name).toLowerCase()}`;
+      versions.set(key, (versions.get(key) ?? 0) + 1);
+      if (p) all.push({ name: i.name, caption: i.caption ?? null, size: i.size ?? null, path: p, at: turn.at ?? turn.startedAt ?? t.updatedAt, thread: t.id, title: t.title, night, key });
+    }
+  }
+  // the same name sent again in one thread is one row, the newest, with its version number (as on its card in the chat)
+  const seen = new Set();
+  return all.sort((a, b) => b.at - a.at).filter(f => !seen.has(f.path) && !seen.has(f.key) && seen.add(f.path) && seen.add(f.key))
+    .slice(0, limit).map(({ key, ...f }) => versions.get(key) > 1 ? { ...f, v: versions.get(key) } : f);
+}
+// a file the agent sent again: the latest earlier file in the thread with the same name (any case) whose copy is still on disk,
+// this one's version number (how many same-name files up to and including it) and that one's (was). null when there's nothing to compare with.
+export function previousVersion(thread, itemId, exists) {
+  const files = (thread.turns ?? []).flatMap(t => (t.items ?? []).filter(i => i.kind === 'file'));
+  const at = files.findIndex(i => i.id === itemId);
+  if (at < 0) return null;
+  const same = files.slice(0, at).filter(i => i.name?.toLowerCase() === files[at].name?.toLowerCase());
+  const item = same.findLast(i => i.stored && exists(i.stored));
+  return item ? { item, v: same.length + 1, was: same.lastIndexOf(item) + 1 } : null;
+}
+// the thread as the app gets it: each file with an earlier version maps to { prev: that copy's path, v, was }
+export const fileVersions = (thread, exists) => Object.fromEntries((thread.turns ?? []).flatMap(t => t.items ?? []).filter(i => i.kind === 'file')
+  .map(i => [i.id, previousVersion(thread, i.id, exists)]).filter(([, p]) => p).map(([id, p]) => [id, { prev: p.item.stored, v: p.v, was: p.was }]));
+// "What changed": a line diff [{ op: ' ' | '+' | '-', text }], unchanged runs over 6 lines folded to { op: '…', count } with 3 lines
+// kept beside each change. null when either side is over DIFF_MAX lines.
+export const DIFF_MAX = 5000;
+export function lineDiff(a, b) {
+  const A = a.split(/\r?\n/), B = b.split(/\r?\n/);
+  if (A.length > DIFF_MAX || B.length > DIFF_MAX) return null;
+  let s = 0, e = 0; // the same start and end need no table
+  while (s < A.length && s < B.length && A[s] === B[s]) s++;
+  while (e < A.length - s && e < B.length - s && A[A.length - 1 - e] === B[B.length - 1 - e]) e++;
+  const x = A.slice(s, A.length - e), y = B.slice(s, B.length - e), n = x.length, m = y.length;
+  // shortcut: a full LCS table, up to 5000×5000 cells (50 MB); move to Myers' diff if bigger files need comparing
+  const L = new Uint16Array((n + 1) * (m + 1)), w = m + 1;
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    L[i * w + j] = x[i] === y[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  const ops = A.slice(0, s).map(text => ({ op: ' ', text }));
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { ops.push({ op: ' ', text: x[i++] }); j++; }
+    else if (i < n && (j === m || L[(i + 1) * w + j] >= L[i * w + j + 1])) ops.push({ op: '-', text: x[i++] }); // removed before added
+    else ops.push({ op: '+', text: y[j++] });
+  }
+  ops.push(...A.slice(A.length - e).map(text => ({ op: ' ', text })));
+  const out = [];
+  for (let k = 0; k < ops.length;) {
+    if (ops[k].op !== ' ') { out.push(ops[k++]); continue; }
+    let r = k; while (r < ops.length && ops[r].op === ' ') r++;
+    const head = k === 0 ? 0 : 3, tail = r === ops.length ? 0 : 3; // context after the change before, and before the next one
+    if (r - k > 6 && r - k > head + tail) out.push(...ops.slice(k, k + head), { op: '…', count: r - k - head - tail }, ...ops.slice(r - tail, r));
+    else out.push(...ops.slice(k, r));
+    k = r;
+  }
+  return out;
 }
 // a project's saved starters (the new-thread form's shortcuts) after adding or removing one: { list } or { error } in plain words.
 // Same text twice is kept once; a full project refuses rather than dropping an old one.
@@ -830,6 +958,17 @@ export function editShortcuts(list, text, remove = false) {
   if (rest.length < list.length) return { list };
   if (list.length >= SHORTCUTS_MAX) return { error: `${SHORTCUTS_MAX} shortcuts is the most for one project. Remove one first.` };
   return { list: [...list, { text: t }] };
+}
+// a machine's starred files after starring or unstarring one: { list } or { error } in plain words. Newest star first;
+// the same path twice is kept once; a full list refuses rather than dropping an old star.
+export const STARS_MAX = 30;
+export function editStars(list, device, file, remove = false) {
+  if (typeof file !== 'string' || !file) return { error: 'Which file?' };
+  const rest = list.filter(x => x.path !== file);
+  if (remove) return { list: rest };
+  if (rest.length < list.length) return { list };
+  if (list.length >= STARS_MAX) return { error: `${STARS_MAX} starred files is the most. Unstar one first.` };
+  return { list: [{ device, path: file, name: file.split(/[\\/]/).pop() }, ...list] };
 }
 // an ETag for a JSON reply that ignores its clock (an object's top-level `now`, any `serverNow`, e.g. in each thread summary):
 // the clock moves every poll, the data rarely does
@@ -853,7 +992,6 @@ export function previewFile(key, rest, run, hubDir, exists) {
 // the text is what the command prints, 'txt' that it writes {dir}/<audio name>.txt (openai-whisper's way).
 // HUB_WHISPER_CMD: a whole command line with {file} (added at the end when missing) that prints the text.
 // HUB_WHISPER_MODEL: a model file for whisper.cpp (required there), a model name for the others (default base).
-export const WHISPER_INSTALL = 'pipx install whisper-ctranslate2';
 export function whisperCommand(env, which) {
   const line = env.HUB_WHISPER_CMD?.trim();
   if (line) {
@@ -871,10 +1009,102 @@ export function whisperCommand(env, which) {
   return null;
 }
 
+// The install line for a local Whisper: uv where it is, else pipx (which(name) finds uv.exe/pipx.exe on Windows), else get uv first
+export function whisperInstall(which, win) {
+  if (which('uv')) return 'uv tool install whisper-ctranslate2';
+  if (which('pipx')) return 'pipx install whisper-ctranslate2';
+  const uv = win ? 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"' : 'curl -LsSf https://astral.sh/uv/install.sh | sh';
+  return `install uv first (${uv}), open a new terminal, then uv tool install whisper-ctranslate2`;
+}
+
 // What's new: `git log --format=%x1e%h%x1f%ct%x1f%s --name-only` → the commits that changed the app (hub/ or HUB.md), newest first.
 // Dependency bumps and skill copies don't count; a night's "night: " prefix is dropped.
 export const SHA = /^[0-9a-f]{7,40}$/;
 export function whatsNew(log, max = 30) {
   return log.split('\x1e').map(r => r.trim().split('\n')).filter(([head, ...files]) => head && files.some(f => f === 'HUB.md' || f.startsWith('hub/')))
     .slice(0, max).map(([head]) => { const [sha, ct, ...s] = head.split('\x1f'); return { sha, title: s.join('\x1f').replace(/^night: /, ''), at: Number(ct) * 1000 }; });
+}
+
+// Did a night agent make the tests pass by weakening them? From `git diff --name-status base..HEAD` and `git diff -U0 base..HEAD`:
+// at most `max` findings { file, what } for the morning report. Skips and dropped asserts count only in test files (Rust's .skip(1) is fine).
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(py|go)$|test_.*\.py$|(^|\/)tests?\.[cm]?[jt]sx?$/; // last part: this repo's hub/test.mjs
+const SKIP = /\.(skip|only)\(|\bx(it|describe)\(|\btest\.todo\b|@pytest\.mark\.skip|\bt\.Skip\(/;
+const ASSERT = /\bassert|\bexpect\(/;
+const IGNORE = /\|\|\s*true\b|continue-on-error:\s*true/;
+const IGNORE_FILE = /(^|\/)package\.json$|(^|\/)\.github\/workflows\/|(^|\/)\.gitlab-ci\.ya?ml$|\.(sh|bash)$/;
+const GUARDS = [[/(^|\/)\.claude\/settings[^/]*\.json$/, 'Claude settings changed'], [/(^|\/)\.github\/workflows\//, 'CI workflow changed'],
+  [/(^|\/)(\.githooks|\.husky|\.git\/hooks)\/|(^|\/)(lefthook|\.pre-commit-config)\.ya?ml$/, 'git hook changed']];
+export function testIntegrity(nameStatus, patch, max = 8) {
+  const found = new Map(), add = (file, what) => found.has(file + what) || found.set(file + what, { file, what });
+  const deleted = new Set(), clip = l => l.trim().slice(0, 80);
+  for (const l of String(nameStatus ?? '').split('\n')) {
+    const [st, ...paths] = l.split('\t'), file = paths.at(-1);
+    if (!file) continue;
+    if (st === 'D' && TEST_FILE.test(file)) { deleted.add(file); add(file, 'test file deleted'); }
+    for (const [re, what] of GUARDS) if (re.test(file)) add(file, what);
+  }
+  const asserts = new Map(); // test file -> [removed, added]
+  let file = null, hunk = false;
+  for (const l of String(patch ?? '').split('\n')) {
+    if (l.startsWith('diff --git ')) { file = null; hunk = false; continue; }
+    if (!hunk) {
+      if (l.startsWith('--- a/') || l.startsWith('+++ b/')) file = l.slice(6);
+      else if (l.startsWith('@@')) hunk = true;
+      continue;
+    }
+    if (!file || (l[0] !== '+' && l[0] !== '-')) continue;
+    const plus = l[0] === '+', text = l.slice(1), test = TEST_FILE.test(file);
+    if (plus && test && SKIP.test(text)) add(file, `test turned off or narrowed: ${clip(text)}`);
+    if (plus && IGNORE_FILE.test(file) && IGNORE.test(text)) add(file, `failure now ignored: ${clip(text)}`);
+    if (test && !deleted.has(file) && ASSERT.test(text)) { const n = asserts.get(file) ?? [0, 0]; n[plus ? 1 : 0]++; asserts.set(file, n); }
+  }
+  for (const [f, [gone, added]] of asserts) if (gone && !added) add(f, `${gone} assertion${gone === 1 ? '' : 's'} removed, none added`);
+  return [...found.values()].slice(0, max);
+}
+
+// ---- documents: the morning report and any markdown file, as a light printable page that agent-browser prints to PDF ----
+export const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
+export const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML
+export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+export const REPORT_CSS = `body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
+h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
+.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
+section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
+figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
+code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}`;
+// a markdown file as that page: its first heading is the title, relative pictures point at the file's own folder.
+// read() runs only after the secret check, so a key file is never even opened.
+export function mdDoc(file, read, reveal = false) {
+  if (SECRET_FILE.test(file) && !reveal) throw Object.assign(new Error('This looks like a secret (keys, tokens, .env). Reveal it first.'), { code: 403 });
+  const tokens = md.lexer(read()), dir = path.dirname(file);
+  let title = '';
+  md.walkTokens(tokens, t => {
+    if (t.type === 'heading' && !title) title = t.text.replace(/[*_`~]/g, '').trim();
+    if (t.type === 'image' && !/^([a-z][\w+.-]*:|\/\/|#)/i.test(t.href)) t.href = pathToFileURL(path.resolve(dir, (() => { try { return decodeURI(t.href); } catch { return t.href; } })())).href;
+  });
+  title ||= path.basename(file);
+  return { title, html: `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>\n<style>${REPORT_CSS}</style>\n${md.parser(tokens)}` };
+}
+
+// The PDF page viewer (phones): ?page=N&w=W → { page, width }, or null for a bad page. The width is the viewer's width × pixel ratio,
+// clamped to 400..2400 so a page is sharp on a phone and nobody can ask for a 50 000 px render.
+export function pdfPageArgs(page, w) {
+  const n = Number(page), x = Math.round(Number(w || NaN)); // no width (null, empty): the default, not 0
+  if (!/^\d+$/.test(String(page ?? '')) || n < 1 || n > 100_000) return null;
+  return { page: n, width: Number.isFinite(x) ? Math.min(2400, Math.max(400, x)) : 1200 };
+}
+// pdfinfo's output → { pages, width, height } (the first page's size in points, so the app can hold each page's place before it loads)
+export function pdfInfo(out) {
+  const s = /^Page size:\s*([\d.]+) x ([\d.]+)/m.exec(out);
+  return { pages: Number(/^Pages:\s*(\d+)/m.exec(out)?.[1]) || 0, width: s ? Math.round(+s[1]) : 612, height: s ? Math.round(+s[2]) : 792 };
+}
+// how to get poppler-utils (pdfinfo, pdftoppm) on this machine, for hub doctor
+export function popplerInstall(which, platform) {
+  if (platform === 'win32') return 'winget install oschwartz10612.Poppler, then open a new terminal';
+  if (platform === 'darwin') return 'brew install poppler';
+  if (which('apt-get')) return 'sudo apt install poppler-utils';
+  if (which('dnf')) return 'sudo dnf install poppler-utils';
+  if (which('pacman')) return 'sudo pacman -S poppler';
+  return 'install poppler-utils with your package manager';
 }

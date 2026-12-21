@@ -1,9 +1,11 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode } from './lib.mjs';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -22,6 +24,22 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
 });
 
+test('unread: a reply finished after the owner last opened the thread, or an agent waits on them; never night threads', () => {
+  const done = { id: 'a', status: 'idle', lastStatus: 'done', waiting: 0, endedAt: 2000, seenAt: null, night: false };
+  assert.equal(isUnread(done), true, 'never opened, reply finished');
+  assert.equal(isUnread({ ...done, seenAt: 3000 }), false, 'opened after it finished');
+  assert.equal(isUnread({ ...done, seenAt: 1000 }), true, 'a newer reply since the last look');
+  assert.equal(isUnread({ ...done, status: 'running' }), false, 'running: not finished yet');
+  assert.equal(isUnread({ ...done, status: 'running', waiting: 1, seenAt: 3000 }), true, 'waiting on the owner counts, even mid-turn and after a look');
+  assert.equal(isUnread({ ...done, night: true }), false, 'night threads: the morning report covers them');
+  assert.equal(isUnread({ ...done, endedAt: null }), false, 'a new thread with no finished turn');
+  // a full record (the open thread) reads the same way, from its turns
+  const rec = { status: 'idle', seenAt: 1500, turns: [{ role: 'user', at: 900 }, { role: 'assistant', status: 'done', endedAt: 1000, items: [] }, { role: 'user', at: 1900 }, { role: 'assistant', status: 'done', endedAt: 2000, items: [] }] };
+  assert.equal(isUnread(rec), true);
+  assert.equal(isUnread({ ...rec, seenAt: 2500 }), false);
+  assert.equal(unreadCount([done, { ...done, seenAt: 3000 }, { ...done, night: true }, { ...done, waiting: 2, status: 'running' }]), 2);
+  assert.equal(unreadCount(null), 0);
+});
 test('hidden themes drop out of the picker, but never the one in use or the fallback', () => {
   const keys = ['dark', 'light', 'aero', 'sumi', 'sumi-dark', 'orrery', 'riso'];
   assert.deepEqual(visibleThemes(keys, [], ['auto']), keys, 'nothing hidden');
@@ -131,6 +149,28 @@ test('matchProject: names in plain words', () => {
   assert.equal(m('look at the ascites data'), 'lab/2026_Ascites');
   assert.equal(m('add a new project for my final'), null, 'generic words never route');
   assert.equal(m('hello'), null);
+});
+
+test('topicWords: .hub/words.txt', () => {
+  assert.deepEqual(topicWords('# what Recruiting is about\nResume, CV,  cover   letter\n\nresume,\n#internship\nAT, ATs, Flex'), ['resume', 'CV', 'cover letter', 'AT', 'ats', 'flex']);
+  assert.equal(topicWords(Array.from({ length: 80 }, (_, i) => 'w' + i).join(',')).length, 50, 'at most 50');
+  assert.deepEqual(topicWords(''), []);
+  assert.deepEqual(topicWords(null), []);
+});
+
+test('matchProject: topic words', () => {
+  const W = [...P, { name: 'Github/Recruiting', path: '/home/u/Github/Recruiting', words: topicWords('resume, cv, cover letter, internship') },
+    { name: 'Github/drill', path: '/home/u/Github/drill-x', words: topicWords('AT, Italian program') }];
+  const m = t => matchProject(t, W);
+  assert.equal(m('what is the latest version of my resume').name, 'Github/Recruiting');
+  assert.equal(m('what is the latest version of my resume').word, 'resume', 'says which word picked it');
+  assert.equal(m('Draft a COVER  letter for Stripe').word, 'cover letter', 'phrases, any case and spacing');
+  assert.equal(m('in agentic-coding-setup, add my resume to the readme').name, 'agentic-coding-setup', 'a name beats topic words');
+  assert.equal(m('in agentic-coding-setup, add my resume to the readme').word, undefined);
+  assert.equal(m('I presume this works'), null, 'whole words only');
+  assert.equal(m('look at the weather'), null, 'a capitals-only word needs capitals');
+  assert.equal(m('who is the AT on Friday').name, 'Github/drill');
+  assert.equal(m('update the drill reimagined readme').name, 'Github/drill-coordination/drill-reimagined', 'names still route as before');
 });
 
 test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () => {
@@ -615,6 +655,11 @@ test('hub doctor Agent tools: which CLIs are behind their newest release, and ho
   assert.equal(toolsCheck(have, { graphify: '0.9.130' }, true).fix, 'uv tool upgrade graphifyy; graphify install', 'no && for Windows PowerShell');
   assert.deepEqual(toolsCheck(have, { codex: '0.179.0' }), { ok: 'warn', detail: 'codex 0.178.0 → 0.179.0', fix: 'npm i -g @openai/codex@latest' }, 'a missing latest is left out');
   assert.deepEqual(toolsCheck(have, {}), { ok: true, detail: 'newest versions unknown (offline?)' }, 'offline never fails');
+  const old = { ok: false, detail: 'claude 2.1.344 is older than 2.1.345: from 2027-02-16 auto mode stops working there, and Hub threads use auto mode', fix: 'claude update' };
+  assert.deepEqual(toolsCheck({ claude: '2.1.344' }, {}), old, 'a claude too old for auto mode fails even offline');
+  assert.deepEqual(toolsCheck({ claude: '2.1.344', codex: '0.178.0' }, { claude: '2.1.351', codex: '0.179.0' }, true), old, 'too-old claude beats the behind warning');
+  assert.deepEqual(toolsCheck({ claude: '2.1.345' }, { claude: '2.1.345' }), { ok: true, detail: 'up to date: claude 2.1.345' }, 'exactly the minimum is fine');
+  assert.equal(toolsCheck({ claude: '2.1.345', codex: '0.178.0' }, { claude: '2.1.351', codex: '0.179.0' }).ok, 'warn', 'merely behind still only warns');
   assert.equal(newer('0.10.0', '0.9.99'), true);
   assert.equal(newer('0.9.130', '0.9.101'), true);
   assert.equal(newer('0.9.101', '0.9.101'), false);
@@ -789,6 +834,152 @@ test('recent notes: distinct ignoring surrounding whitespace, newest thread firs
   assert.deepEqual(recentNotes([]), []);
 });
 
+test('recent files: gone files skipped, the copy before the original, newest first, night flag, one path once', () => {
+  const there = new Set(['/up/a.pdf', '/src/b.md', '/up/c.png', '/up/d.txt']), exists = p => there.has(p);
+  const file = (name, stored, src, extra) => ({ kind: 'file', id: name, name, size: 10, stored, src, ...extra });
+  const day = { id: 'day', title: 'Resume', updatedAt: 50, turns: [
+    { role: 'user', text: 'make my resume', at: 1 },
+    { role: 'assistant', startedAt: 10, items: [{ kind: 'text', text: 'hi' }, file('a.pdf', '/up/a.pdf', '/src/a.pdf', { caption: 'Resume v2' }), file('gone.pdf', '/up/gone.pdf', '/src/gone.pdf')] },
+    { role: 'assistant', at: 30, items: [file('b.md', '/up/b-moved.md', '/src/b.md')] }] };
+  const night = { id: 'n', title: 'Night · x', updatedAt: 40, turns: [{ role: 'user', text: '[Night shift on dell. ...', at: 2 }, { role: 'assistant', items: [file('c.png', '/up/c.png', '/s/c.png')] }] };
+  const marked = { id: 'm', title: 'Marked', night: '2026-12-20', updatedAt: 5, turns: [{ role: 'assistant', startedAt: 4, items: [file('d.txt', '/up/d.txt')] }] };
+  const fork = { id: 'f', title: 'Resume (fork)', updatedAt: 60, turns: [{ role: 'assistant', startedAt: 20, items: [file('a.pdf', '/up/a.pdf', '/src/a.pdf')] }] };
+  const got = recentFiles([day, night, marked, fork], exists);
+  assert.deepEqual(got.map(f => [f.name, f.path, f.at, f.thread, f.night]), [
+    ['c.png', '/up/c.png', 40, 'n', true], // no turn time: the thread's updatedAt; a "[Night shift" first message
+    ['b.md', '/src/b.md', 30, 'day', false], // the copy is gone, the original opens
+    ['a.pdf', '/up/a.pdf', 20, 'f', false], // the fork's newer copy of the same path wins; gone.pdf is skipped
+    ['d.txt', '/up/d.txt', 4, 'm', true]]); // t.night
+  assert.deepEqual(recentFiles([day], exists).at(-1), { name: 'a.pdf', caption: 'Resume v2', size: 10, path: '/up/a.pdf', at: 10, thread: 'day', title: 'Resume', night: false });
+  assert.equal(recentFiles(Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, updatedAt: i, turns: [{ items: [file('x', `/p${i}`)] }] })), () => true, 3).length, 3, 'capped');
+  const review = { id: 'r', updatedAt: 1, turns: [{ role: 'user', text: "Review the night shift's work from 2026-12-19: ..." }, { role: 'assistant', items: [file('c.png', '/up/c.png')] }] };
+  assert.equal(recentFiles([review], exists)[0].night, true, 'the Review and merge thread counts as night');
+  assert.deepEqual(recentFiles([], exists), []);
+});
+
+test('recent files: the same name sent again in one thread is one row, the newest, with its version', () => {
+  const file = (id, name, stored) => ({ kind: 'file', id, name, stored });
+  const t = { id: 'd', title: 'Drill', updatedAt: 9, turns: [{ role: 'assistant', at: 1, items: [file('1', 'Plan.pdf', '/u/1'), file('n', 'notes.md', '/u/n')] },
+    { role: 'assistant', at: 2, items: [file('2', 'plan.PDF', '/u/2')] }, { role: 'assistant', at: 3, items: [file('3', 'Plan.pdf', '/u/3')] }] };
+  const other = { id: 'o', title: 'Other', updatedAt: 1, turns: [{ role: 'assistant', at: 0, items: [file('x', 'Plan.pdf', '/u/x')] }] };
+  assert.deepEqual(recentFiles([t, other], () => true).map(f => [f.path, f.v]), [['/u/3', 3], ['/u/n', undefined], ['/u/x', undefined]]);
+  assert.equal(recentFiles([t], p => p !== '/u/3')[0].path, '/u/2', 'the newest copy is gone: the one before it stands in');
+});
+
+test('previous version: the latest earlier same-name file still on disk, and this one’s number', () => {
+  const file = (id, name, stored) => ({ kind: 'file', id, name, stored });
+  const t = { turns: [{ role: 'user', text: 'hi' }, { role: 'assistant', items: [{ kind: 'text', text: 'x' }, file('a', 'Plan.pdf', '/u/a'), file('m', 'Plan.md', '/u/m')] },
+    { role: 'assistant', items: [file('b', 'plan.pdf', '/u/b')] }, { role: 'assistant', items: [file('c', 'PLAN.pdf', '/u/c')] }] };
+  const all = () => true;
+  assert.equal(previousVersion(t, 'a', all), null, 'the first one has nothing before it');
+  assert.equal(previousVersion(t, 'm', all), null, 'another name');
+  assert.deepEqual(previousVersion(t, 'b', all), { item: t.turns[1].items[1], v: 2, was: 1 });
+  assert.deepEqual(previousVersion(t, 'c', all), { item: t.turns[2].items[0], v: 3, was: 2 });
+  assert.deepEqual(previousVersion(t, 'c', p => p !== '/u/b'), { item: t.turns[1].items[1], v: 3, was: 1 }, 'v2 is gone: compare with v1');
+  assert.equal(previousVersion(t, 'c', p => p === '/u/c'), null, 'every earlier copy is gone');
+  assert.equal(previousVersion(t, 'nope', all), null);
+  assert.deepEqual(fileVersions(t, all), { b: { prev: '/u/a', v: 2, was: 1 }, c: { prev: '/u/b', v: 3, was: 2 } });
+});
+
+test('line diff: added and removed lines, long same runs folded with 3 lines of context', () => {
+  const n = k => Array.from({ length: k }, (_, i) => `l${i}`);
+  assert.deepEqual(lineDiff('a\nb\nc', 'a\nB\nc\nd'), [{ op: ' ', text: 'a' }, { op: '-', text: 'b' }, { op: '+', text: 'B' }, { op: ' ', text: 'c' }, { op: '+', text: 'd' }]);
+  const a = n(30), b = [...n(30)]; b[15] = 'changed'; b.splice(25, 1);
+  const d = lineDiff(a.join('\n'), b.join('\n'));
+  assert.deepEqual(d.map(x => x.op === '…' ? x.count : x.op), [12, ' ', ' ', ' ', '-', '+', ' ', ' ', ' ', 3, ' ', ' ', ' ', '-', ' ', ' ', ' ', ' ']);
+  assert.equal(d[4].text, 'l15'); assert.equal(d[5].text, 'changed'); assert.equal(d[13].text, 'l25'); assert.equal(d.at(-1).text, 'l29');
+  assert.deepEqual(lineDiff(n(20).join('\n'), n(20).join('\n')), [{ op: '…', count: 20 }], 'nothing changed');
+  assert.deepEqual(lineDiff('x\r\ny', 'x\ny'), [{ op: ' ', text: 'x' }, { op: ' ', text: 'y' }], 'Windows line ends are the same lines');
+  assert.deepEqual(lineDiff('', 'a'), [{ op: '-', text: '' }, { op: '+', text: 'a' }]);
+  assert.equal(lineDiff(n(DIFF_MAX + 1).join('\n'), 'a'), null, 'too big to compare');
+  const big = n(DIFF_MAX), big2 = big.map((x, i) => i % 2 ? x : `${x}!`), t0 = Date.now(); // every other line changed: the whole table
+  assert.equal(lineDiff(big.join('\n'), big2.join('\n')).filter(x => x.op === '+').length, DIFF_MAX / 2);
+  assert.ok(Date.now() - t0 < 5000, `5000 lines compare in ${Date.now() - t0} ms`);
+});
+
+test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-files-')), state = path.join(T, 'state'), doc = path.join(T, 'cv.pdf');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true }); fs.writeFileSync(doc, '%PDF');
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'CV', status: 'idle', updatedAt: 9, turns: [
+    { id: 'a', role: 'assistant', status: 'done', startedAt: 7, items: [{ kind: 'file', id: '1', name: 'cv.pdf', size: 4, src: doc, stored: path.join(T, 'gone.pdf') }] }] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const r = await fetch(`${base}files/recent`);
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /json/);
+  assert.deepEqual(await r.json(), [{ name: 'cv.pdf', caption: null, size: 4, path: doc, at: 7, thread: 'x', title: 'CV', night: false }]);
+});
+
+test('findFiles: every word in the path, file-name matches first, then newest', () => {
+  const tips = { project: 'notes', rel: 'notes/resume-tips.md', mtime: 5, size: 1 };
+  const v14 = { project: 'cv', rel: 'resume/Resume_v14.pdf', mtime: 9, size: 1 };
+  const v13 = { project: 'cv', rel: 'resume/Resume_v13.pdf', mtime: 7, size: 1 };
+  const inDir = { project: 'cv', rel: 'resume/cover.txt', mtime: 99, size: 1 };
+  const all = [tips, v13, inDir, v14];
+  assert.deepEqual(findFiles(all, 'resume'), [v14, v13, tips, inDir], 'named first by newest; a folder-only match after, even when newer');
+  assert.deepEqual(findFiles(all, 'RES v14'), [v14], 'every word, any case');
+  assert.deepEqual(findFiles(all, 'resume cover'), [inDir], 'words can be in the folder');
+  for (const q of ['', ' ', 'r', ' r ', null]) assert.deepEqual(findFiles(all, q), [], JSON.stringify(q));
+  assert.equal(findFiles(all, 'resume', 2).length, 2);
+});
+
+test('GET /files/find: tracked and untracked files across projects, never ignored ones or the home folder', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn, execFileSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-find-')), state = path.join(T, 'state'), repo = path.join(T, 'cv');
+  fs.mkdirSync(state); fs.mkdirSync(path.join(repo, 'old'), { recursive: true });
+  execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'secret*\n');
+  fs.writeFileSync(path.join(repo, 'old', 'Resume_v13.pdf'), 'a');
+  execFileSync('git', ['-C', repo, 'add', '.']);
+  fs.writeFileSync(path.join(repo, 'Resume_v14.pdf'), 'bb'); // untracked
+  fs.writeFileSync(path.join(repo, 'secret-resume.txt'), 'x'); // ignored
+  fs.writeFileSync(path.join(T, 'home-resume.txt'), 'x'); // in the home-folder row only
+  fs.utimesSync(path.join(repo, 'old', 'Resume_v13.pdf'), 1000, 1000);
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `home\t${T}\t-\t-\ncv\t${repo}\t-\t-\nbroken\t${path.join(T, 'nope')}\t-\t-\n`);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const r = await fetch(`${base}files/find?q=resume`);
+  assert.equal(r.status, 200);
+  const found = await r.json();
+  assert.deepEqual(found.map(f => [f.project, f.rel, f.path, f.size]), [['cv', 'Resume_v14.pdf', path.join(repo, 'Resume_v14.pdf'), 2], ['cv', 'old/Resume_v13.pdf', path.join(repo, 'old', 'Resume_v13.pdf'), 1]]);
+  assert.equal(found[1].mtime, 1_000_000);
+  assert.equal((await fetch(`${base}files/find?q=r`)).status, 400);
+  assert.equal((await fetch(`${base}files/find?q=${'x'.repeat(101)}`)).status, 400);
+  assert.deepEqual(await (await fetch(`${base}files/find?q=nothing+like+this`)).json(), []);
+});
+
+test('POST /threads/<id>/seen marks a thread read for every device without reordering the list; unknown id is 404', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-seen-')), state = path.join(T, 'state');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'Done one', status: 'idle', updatedAt: 9, turns: [
+    { id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const [before] = await (await fetch(`${base}threads`)).json();
+  assert.deepEqual([before.seenAt, before.endedAt, before.night, isUnread(before)], [null, 8, false, true]);
+  const r = await fetch(`${base}threads/x/seen`, { method: 'POST' });
+  assert.equal(r.status, 200);
+  const [after] = await (await fetch(`${base}threads`)).json();
+  assert.ok(after.seenAt >= Date.now() - 5000); assert.equal(isUnread(after), false);
+  assert.equal(after.updatedAt, 9, 'reading a thread does not move it up the list');
+  const [viaDevice] = await (await fetch(`${base}d/${(await (await fetch(`${base}info`)).json()).id}/threads`)).json();
+  assert.equal(viaDevice.seenAt, after.seenAt, 'the device path answers the same');
+  assert.equal((await fetch(`${base}threads/nope/seen`, { method: 'POST' })).status, 404);
+});
+
 test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove', () => {
   const one = editShortcuts([], '  I submitted <company>, <role>, <city>. Update the tracker.\n');
   assert.deepEqual(one, { list: [{ text: 'I submitted <company>, <role>, <city>. Update the tracker.' }] }, 'trimmed');
@@ -800,6 +991,20 @@ test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove
   assert.equal(editShortcuts(full, 's3').list, full, 'a duplicate of a full list is still fine');
   assert.deepEqual(editShortcuts(full, ' s2 ', true).list.map(x => x.text), ['s0', 's1', 's3', 's4', 's5']);
   assert.equal(editShortcuts(full, 'not there', true).list.length, 6);
+});
+
+test('editStars: newest first, same path kept once, at most 30, remove even when the file is gone', () => {
+  const one = editStars([], 'dell', '/home/p/Recruiting/resume_v14.pdf');
+  assert.deepEqual(one, { list: [{ device: 'dell', path: '/home/p/Recruiting/resume_v14.pdf', name: 'resume_v14.pdf' }] });
+  assert.equal(editStars([], 'win', 'C:\\Users\\P\\tracker.xlsx').list[0].name, 'tracker.xlsx');
+  assert.equal(editStars(one.list, 'dell', '/home/p/Recruiting/resume_v14.pdf').list, one.list, 'a duplicate changes nothing');
+  for (const bad of ['', null, 42]) assert.ok(editStars([], 'dell', bad).error);
+  assert.equal(editStars(one.list, 'dell', '/x/new.md').list[0].path, '/x/new.md', 'newest first');
+  const full = Array.from({ length: STARS_MAX }, (_, i) => ({ device: 'dell', path: `/f${i}`, name: `f${i}` }));
+  assert.match(editStars(full, 'dell', '/one-more').error, /30 starred/);
+  assert.equal(editStars(full, 'dell', '/f3').list, full, 'a duplicate of a full list is still fine');
+  assert.equal(editStars(full, 'dell', '/f3', true).list.length, 29);
+  assert.ok(editStars(full, 'dell', '/one-more', true).list.length === 30, 'removing what isn’t there changes nothing');
 });
 
 test('filePathIn turns a path in a reply into an absolute path and line', () => {
@@ -835,6 +1040,16 @@ test('rowLabel names a picked row by its number and next cells; pickedLine write
   assert.equal(pickedLine('Ask', ['#9 Snowflake (Intern)']), 'About #9 Snowflake (Intern): ');
 });
 
+test('commentsText turns the file viewer comments into one numbered message', () => {
+  assert.equal(commentsText('a.md', []), '');
+  assert.equal(commentsText('a.md', null), '');
+  assert.equal(commentsText('review.pdf', [{ quote: 'The drill  starts\nat 9', note: 'Make it 10' }, { page: 3, note: ' Wrong date ' }]),
+    'Comments on review.pdf:\n1. > "The drill starts at 9"\n   Make it 10\n2. Page 3: Wrong date');
+  const long = commentsText('a.md', [{ quote: 'x'.repeat(400), note: 'too long' }]);
+  assert.equal(long, `Comments on a.md:\n1. > "${'x'.repeat(299)}…"\n   too long`);
+  assert.equal(commentQuote('y'.repeat(300)), 'y'.repeat(300)); // 300 fits as is
+});
+
 test('etagOf ignores now and nothing else', () => {
   const v = { run: { steps: [{ status: 'done' }] }, now: 1 };
   assert.equal(etagOf(v), etagOf({ ...v, now: 2 }));
@@ -864,6 +1079,16 @@ test('behindHubs: only hubs on an older commit than the newest online one', () =
   assert.deepEqual([...behindHubs([a, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'older commit time: behind');
   assert.deepEqual([...behindHubs([a, { id: 'old' }, { id: 'c', code: { sha: 'def5678', at: 1000 } }])], ['c'], 'missing code field: not flagged');
   assert.deepEqual([...behindHubs([a, { id: 'd', code: { sha: 'abc1234 +changes', at: 2000 } }])], [], 'local edits on the same commit: not behind');
+});
+
+test('cleanQuestions keeps an option preview only as a string, cut to 4000 chars', () => {
+  const [q] = cleanQuestions([{ question: 'Which layout?', options: [
+    { label: 'A', preview: '+--+\n|  |\n+--+' }, { label: 'B', preview: { html: '<b>x</b>' } }, { label: 'C', preview: '' }, { label: 'D', preview: 'x'.repeat(5000) }] }]);
+  assert.equal(q.options[0].preview, '+--+\n|  |\n+--+');
+  assert.ok(!('preview' in q.options[1]), 'non-string preview dropped');
+  assert.ok(!('preview' in q.options[2]), 'empty preview dropped');
+  assert.equal(q.options[3].preview.length, 4000);
+  assert.ok(q.options[3].preview.endsWith('…'));
 });
 
 test('pasted code and terminal output show as code; questions and one-liners do not', () => {
@@ -1048,6 +1273,20 @@ test('Not now: declined For-you items expire, stay one per action, and reach the
   assert.equal(many[1], `- a19 (until ${new Date(now + day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })})`, 'newest first');
 });
 
+test('night prompt: ticked Coming up items are listed so they are not raised again', () => {
+  assert.equal(doneNote([]), '', 'absent without entries');
+  assert.equal(doneNote([{ action: 'Open thing', due: '2026-12-30', done: false }]), '', 'open items left out');
+  const note = doneNote([
+    { action: 'Move anything you still need out of Arc', due: '2026-12-20', done: true, doneAt: 1 },
+    { action: 'Take the Snowflake test', due: '2026-12-29', done: false },
+    { action: 'Fix the  bounced\nemail', due: '2026-12-22', done: true, doneAt: 2 },
+  ]);
+  assert.equal(note, "Already done by the owner, don't raise again:\n- Fix the bounced email (due 2026-12-22)\n- Move anything you still need out of Arc (due 2026-12-20)");
+  const many = doneNote(Array.from({ length: 15 }, (_, i) => ({ action: `a${i}`, due: '2026-12-21', done: true, doneAt: i }))).split('\n');
+  assert.equal(many.length, 11, 'header plus 10 lines');
+  assert.equal(many[1], '- a14 (due 2026-12-21)', 'newest first');
+});
+
 test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {
   const sizes = { '/h/a/g.json': 10e6, '/h/b/g.json': 200e6, '/h/g.json': 1e6 };
   const rows = [
@@ -1104,6 +1343,19 @@ test('dictation engine: HUB_WHISPER_CMD, then whisper.cpp (with a model), faster
   assert.equal(whisperCommand({}, on()), null);
 });
 
+test('whisper install line: uv when it is on PATH, else pipx, else how to get uv (curl, or PowerShell on Windows)', async t => {
+  const { whisperInstall } = await import('./lib.mjs');
+  const { which } = await import('./platform.mjs');
+  const fs = await import('node:fs'), os = await import('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-uv-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ext = process.platform === 'win32' ? '.exe' : '', on = n => fs.writeFileSync(path.join(dir, n + ext), '', { mode: 0o755 });
+  const find = n => which(n, dir);
+  assert.match(whisperInstall(find, false), /^install uv first \(curl -LsSf https:\/\/astral\.sh\/uv\/install\.sh \| sh\).*then uv tool install whisper-ctranslate2$/);
+  assert.match(whisperInstall(find, true), /irm https:\/\/astral\.sh\/uv\/install\.ps1 \| iex/);
+  on('pipx'); assert.equal(whisperInstall(find, false), 'pipx install whisper-ctranslate2');
+  on('uv'); assert.equal(whisperInstall(find, false), 'uv tool install whisper-ctranslate2', 'uv wins over pipx');
+});
+
 test('dictation recorder: records until tapped, sends the audio, puts the text at the cursor; cancel drops it', async () => {
   const { createRecorder } = await import('./public/dictate.js');
   const tracks = [];
@@ -1147,7 +1399,7 @@ n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
   async function hub(name, withWhisper) {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const state = path.join(T, name), home = path.join(T, `${name}-home`); fs.mkdirSync(home);
-    // a throwaway HOME too: the hub adds ~/.local/bin (where pipx puts a real whisper) to its PATH
+    // a throwaway HOME too: the hub adds ~/.local/bin (where uv tool and pipx put a real whisper) to its PATH
     const env = { ...process.env, HOME: home, HUB_PORT: String(port), HUB_STATE: state, PATH: [withWhisper && bin, path.dirname(process.execPath), '/usr/bin', '/bin'].filter(Boolean).join(path.delimiter) };
     delete env.HUB_WHISPER_CMD; delete env.HUB_WHISPER_MODEL;
     const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env, stdio: 'ignore' }); hubs.push(h);
@@ -1173,6 +1425,26 @@ n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
   assert.equal((await fetch(`${no.base}info`).then(r => r.json())).transcribe, false);
   r = await post(no.base, 'fake audio');
   assert.deepEqual([r.status, await r.json()], [501, { error: 'no-whisper' }]);
+});
+
+test('a private copy (HUB_STATE=elsewhere) never runs ./bootstrap.sh, even when the setup files changed', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-setup-'));
+  let h; t.after(() => { h?.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const repo = path.join(T, 'repo'), state = path.join(T, 'state'), home = path.join(T, 'home'), marker = path.join(T, 'ran');
+  for (const d of [repo, state, home]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(repo, 'bootstrap.sh'), 'echo real\n');
+  const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  for (const a of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
+  fs.writeFileSync(path.join(state, 'setup.json'), JSON.stringify({ applied: 'old', at: 0, ok: true })); // differs from the repo's fingerprint: the main hub would run it
+  const fake = path.join(T, 'fake-bootstrap.sh'); fs.writeFileSync(fake, `touch '${marker}'\n`);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const env = { ...process.env, HOME: home, HUB_PORT: String(port), HUB_STATE: state, HUB_DIR: repo, HUB_BOOTSTRAP_SCRIPT: fake, HUB_SETUP_DELAY_MS: '200' };
+  h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env, stdio: 'ignore' });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  await new Promise(r => setTimeout(r, 2000));
+  assert.equal(fs.existsSync(marker), false, 'the private copy ran the bootstrap script');
 });
 
 test('hub push: rebase conflicts only in graphify-out/ take the remote graph and push; any other conflict aborts as before', async t => {
@@ -1287,7 +1559,14 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   assert.equal(day.length, 4);
   assert.equal(upcomingAdd(two, [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
   assert.equal(upcomingAdd(two, [{ action: terse.replace('too', 'again'), due: '2026-12-30' }]).length, 2);
-  assert.equal(upcomingAdd([{ ...two[0], done: true }], [{ action: terse.replace('too', 'again'), due: '2026-12-29' }]).length, 2);
+  // a night re-raising a task the owner ticked, in new words, on the same day: still one ticked item (2026-12-21's Arc pair)
+  const arc = upcomingAdd([{ ...upcomingAdd([], [{ action: 'Move anything you still need out of Arc', due: '2026-12-22' }])[0], done: true, doneAt: 5 }],
+    [{ action: 'Export or move anything you still need out of Arc', due: '2026-12-22' }]);
+  assert.deepEqual(arc.map(x => [x.done, x.doneAt]), [[true, 5]]);
+  // and the tick survives when the open copy came first in the file
+  assert.deepEqual(upcomingAdd([{ ...arc[0], done: false }, { ...arc[0], id: 'x', action: 'Move anything you still need out of Arc' }], []).map(x => x.done), [true]);
+  // filler words don't hide the same task: 2026-12-21's two Snowflake wordings
+  assert.equal(similarAction(full, 'Take the Snowflake HackerRank coding test, and do the 20-minute voice interview with it'), true);
   assert.equal(similarAction('', ''), false);
 });
 
@@ -1377,4 +1656,188 @@ test('writeJSON still saves when Windows refuses the rename because another prog
   assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { new: true });
   assert.deepEqual(fs.readdirSync(dir), ['t.json'], 'no .tmp file is left behind');
   fs.rmSync(dir, { recursive: true });
+});
+
+test('testIntegrity: a night agent that weakens tests gets flagged; a normal change with a new test does not', async () => {
+  const { testIntegrity } = await import('./lib.mjs');
+  const diff = (file, lines) => `diff --git a/${file} b/${file}\nindex 1..2 100644\n--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,1 @@\n${lines.join('\n')}\n`;
+  const one = (ns, patch) => testIntegrity(ns, patch).map(x => `${x.file}: ${x.what}`);
+  assert.deepEqual(one('D\tsrc/__tests__/a.js\nD\tsrc/util.js', `diff --git a/src/__tests__/a.js b/src/__tests__/a.js\ndeleted file mode 100644\n--- a/src/__tests__/a.js\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-expect(a).toBe(1)\n-assert(b)\n`),
+    ['src/__tests__/a.js: test file deleted'], 'a deleted test is one finding, not also "assertions removed"');
+  for (const f of ['tests/x.py', 'a/test_x.py', 'x_test.go', 'b.spec.tsx', 'c.test.cjs', 'hub/test.mjs']) assert.equal(one(`D\t${f}`, '').length, 1, f);
+  for (const line of ['+it.skip("x", () => {})', '+describe.only("x")', '+xit("x")', '+xdescribe("x")', '+test.todo("x")', '+@pytest.mark.skip(reason="flaky")', '+\tt.Skip("later")'])
+    assert.match(one('M\ttests/a.test.js', diff('tests/a.test.js', [line]))[0], /test turned off or narrowed/, line);
+  assert.deepEqual(one('M\tsrc/iter.rs', diff('src/iter.rs', ['+let x = it.skip(1);'])), [], 'skip outside a test file is ordinary code');
+  assert.deepEqual(one('M\ta.test.js', diff('a.test.js', ['-  expect(x).toBe(2)', '-  assert.equal(y, 3)'])), ['a.test.js: 2 assertions removed, none added']);
+  assert.deepEqual(one('M\ta.test.js', diff('a.test.js', ['-  expect(x).toBe(2)', '+  expect(x).toBe(3)'])), [], 'a changed assertion is fine');
+  for (const [f, line] of [['package.json', '+    "test": "node --test || true",'], ['.github/workflows/ci.yml', '+    continue-on-error: true'], ['bin/check.sh', '+npm test || true']])
+    assert.match(one(`M\t${f}`, diff(f, [line])).at(-1), /failure now ignored/, f);
+  assert.deepEqual(one('M\tsrc/a.js', diff('src/a.js', ['+x = y || true'])), [], '|| true in app code is ordinary code');
+  assert.deepEqual(one('M\t.claude/settings.local.json\nA\t.husky/pre-commit\nM\t.github/workflows/ci.yml', ''),
+    ['.claude/settings.local.json: Claude settings changed', '.husky/pre-commit: git hook changed', '.github/workflows/ci.yml: CI workflow changed']);
+  const normal = `${diff('src/a.js', ['-return 1', '+return 2'])}diff --git a/src/a.test.js b/src/a.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/src/a.test.js\n@@ -0,0 +1,2 @@\n+test("a", () => {\n+  expect(a()).toBe(2) })\n`;
+  assert.deepEqual(one('M\tsrc/a.js\nA\tsrc/a.test.js', normal), []);
+  assert.equal(testIntegrity(Array.from({ length: 20 }, (_, i) => `D\ttests/t${i}.py`).join('\n'), '').length, 8, 'capped at 8');
+  assert.deepEqual(testIntegrity('', ''), []);
+});
+
+test('a markdown file becomes a printable page: heading is the title, no raw HTML, pictures from its own folder, secrets refused', () => {
+  const dir = path.resolve('/notes/trip'), file = path.join(dir, 'plan.md');
+  const { title, html } = mdDoc(file, () => 'Intro line\n\n## The **real** plan\n\n<script>alert(1)</script>\n\nhi <img src=x onerror=alert(1)>\n\n![map](pics/map%201.png) ![web](https://example.com/a.png)\n\n# Later heading');
+  assert.equal(title, 'The real plan', 'first heading, markdown marks stripped');
+  assert.ok(html.includes('<title>The real plan</title>'));
+  assert.ok(!/<script|onerror/i.test(html), 'raw HTML dropped');
+  assert.ok(html.includes(`src="${pathToFileURL(path.join(dir, 'pics', 'map 1.png')).href}"`), 'relative picture points into the file\'s folder');
+  assert.ok(html.includes('src="https://example.com/a.png"'), 'web pictures untouched');
+  assert.ok(html.includes('max-width:760px'), 'the report\'s page style');
+  assert.equal(mdDoc(file, () => 'no heading here').title, 'plan.md');
+  let read = false;
+  assert.throws(() => mdDoc(path.resolve('/home/me/.ssh/notes.md'), () => { read = true; return ''; }), /secret/);
+  assert.equal(read, false, 'a secret file is never opened');
+  assert.equal(mdDoc(path.resolve('/home/me/.ssh/notes.md'), () => '# ok', true).title, 'ok', 'revealed: allowed');
+});
+
+test('pdfPageArgs: page is a whole number from 1, width clamped to 400..2400', async () => {
+  const { pdfPageArgs, pdfInfo, popplerInstall } = await import('./lib.mjs');
+  assert.deepEqual(pdfPageArgs('3', '1170'), { page: 3, width: 1170 });
+  assert.deepEqual(pdfPageArgs('1', '10'), { page: 1, width: 400 }, 'too narrow');
+  assert.deepEqual(pdfPageArgs('1', '99999'), { page: 1, width: 2400 }, 'too wide');
+  assert.deepEqual(pdfPageArgs('2', null), { page: 2, width: 1200 }, 'no width: a default');
+  assert.deepEqual(pdfPageArgs('2', 'abc'), { page: 2, width: 1200 });
+  for (const bad of [null, '', '0', '-1', '1.5', '1e3', 'x', ' 2', '100001']) assert.equal(pdfPageArgs(bad, '800'), null, String(bad));
+  assert.deepEqual(pdfInfo('Title: x\nPages:           29\nPage size:       595.276 x 841.89 pts (A4)\n'), { pages: 29, width: 595, height: 842 });
+  assert.deepEqual(pdfInfo('garbage'), { pages: 0, width: 612, height: 792 });
+  const has = (...l) => c => l.includes(c);
+  assert.equal(popplerInstall(has('apt-get'), 'linux'), 'sudo apt install poppler-utils');
+  assert.equal(popplerInstall(has(), 'darwin'), 'brew install poppler');
+  assert.match(popplerInstall(has(), 'win32'), /winget install oschwartz10612\.Poppler/);
+});
+
+// a hand-written PDF with n blank pages (xref offsets computed, so poppler reads it without repairing)
+function tinyPdf(n) {
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${Array.from({ length: n }, (_, i) => `${i + 3} 0 R`).join(' ')}] /Count ${n} >>`,
+    ...Array.from({ length: n }, () => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>')];
+  let s = '%PDF-1.4\n'; const at = [];
+  objs.forEach((o, i) => { at.push(s.length); s += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const x = s.length;
+  s += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+  return s;
+}
+
+test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { timeout: 30_000 }, async t => {
+  const { spawn, spawnSync } = await import('node:child_process');
+  if (spawnSync('pdftoppm', ['-v']).error) return t.skip('pdftoppm (poppler-utils) is not installed');
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pdfpage-')), state = path.join(T, 'state'), doc = path.join(T, 'two.pdf');
+  fs.mkdirSync(state); fs.writeFileSync(doc, tinyPdf(2));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/fs/`, q = `path=${encodeURIComponent(doc)}`;
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual(await (await fetch(`${base}pdfinfo?${q}`)).json(), { pages: 2, width: 200, height: 300 });
+  for (let i = 0; i < 2; i++) { // the second time comes from the cache
+    const r = await fetch(`${base}pdfpage?${q}&page=2&w=500`);
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/png');
+    const png = Buffer.from(await r.arrayBuffer());
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(png.readUInt32BE(16), 500, 'scaled to the asked width');
+  }
+  assert.equal((await fetch(`${base}pdfpage?${q}&page=3&w=500`)).status, 404, 'no page 3');
+  assert.equal((await fetch(`${base}pdfpage?${q}&page=0`)).status, 400);
+  assert.equal((await fetch(`${base}pdfinfo?path=${encodeURIComponent(path.join(T, 'state'))}`)).status, 400, 'a folder');
+});
+
+test('statusLine: a project\'s .hub/status.txt shows its first non-empty line, cut to 120 characters', () => {
+  assert.equal(statusLine(undefined), null, 'no file');
+  assert.equal(statusLine('\n  \r\n'), null, 'only blank lines');
+  assert.equal(statusLine('\n\n  145 sent · 58 rejected  \r\nsecond line'), '145 sent · 58 rejected', 'blank lines first, then trimmed');
+  const cut = statusLine('x'.repeat(200));
+  assert.equal(cut.length, 120);
+  assert.ok(cut.endsWith('…'));
+  assert.equal(statusLine('y'.repeat(120)), 'y'.repeat(120), 'exactly 120 is kept whole');
+  assert.equal(statusLine('<b>hi</b>'), '<b>hi</b>', 'plain text, left as typed (the app sets it as text, never HTML)');
+});
+
+test('mergeProjects: a project on several machines shows the newest status line', () => {
+  const [row] = mergeProjects([{ device: 'a', online: true, data: [{ name: 'p', path: '/a/p', origin: 'git@github.com:o/p.git', status: { text: 'old', at: 1 } }] },
+    { device: 'b', online: true, data: [{ name: 'p', path: '/b/p', origin: 'https://github.com/o/p', status: { text: 'new', at: 2 } }] }]);
+  assert.deepEqual(row.status, { text: 'new', at: 2 });
+});
+
+test('Until it’s done: the reply’s last line decides, then the to-do list; never past the cap', () => {
+  const open = [{ text: 'page 3', status: 'in_progress' }, { text: 'page 4', status: 'pending' }], closed = [{ text: 'all', status: 'completed' }];
+  assert.equal(untilDoneNext('Translated pages 1-40.\nSTATUS: DONE', open, 5), 'stop', 'DONE wins over open todos');
+  assert.equal(untilDoneNext('Stuck.\nSTATUS: BLOCKED: the PDF is password protected', open, 5), 'stop');
+  assert.equal(untilDoneNext('Did 40 of 296.\nSTATUS: MORE', [], 3), 'continue');
+  assert.equal(untilDoneNext('Did 40 of 296.\n**STATUS: MORE**\n\n', null, 1), 'continue', 'bold marks and trailing blank lines');
+  assert.equal(untilDoneNext('Did 40 of 296.\nSTATUS: MORE', open, 0), 'stop', 'out of turns');
+  assert.equal(untilDoneNext('Did 40 of 296.', open, 2), 'continue', 'no STATUS line, open todos');
+  assert.equal(untilDoneNext('Did 40 of 296.', closed, 2), 'stop', 'no STATUS line, every todo finished');
+  assert.equal(untilDoneNext('Did 40 of 296.', undefined, 2), 'stop', 'no STATUS line, no todos');
+  assert.equal(untilDoneNext('STATUS: MORE\nThen I noticed it was all done.', undefined, 2), 'stop', 'a STATUS line that is not the last line does not count');
+  assert.equal(untilDoneNext('STATUS: DONE\nOne more thing.', open, 2), 'continue', '…so the open todos decide');
+  assert.deepEqual(replyStatus('All 296 pages.\n\n`STATUS: DONE`'), { word: 'DONE', line: 'STATUS: DONE', rest: 'All 296 pages.' });
+  assert.equal(replyStatus('STATUS: BLOCKED: need the key').rest, '', 'a reply that is only the line');
+  assert.equal(replyStatus('the status: more or less fine'), null);
+});
+
+test('Until it’s done: a fake agent that says MORE twice then DONE gets exactly 3 turns and 1 notification; BLOCKED notifies as needs you; Stop switches it off', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-untildone-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}'); // a used profile: the hub's one account
+  // fake claude: logged in; each -p run counts itself, keeps the system prompt it got, says MORE twice then DONE (BLOCKED when asked to)
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+in=$(cat)
+n=$(( $(cat "${T}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${T}/count"
+prev=; for a in "$@"; do [ "$prev" = --append-system-prompt ] && printf '%s' "$a" > "${T}/prompt-$n"; prev="$a"; done
+if echo "$in" | grep -q BLOCKME; then s='BLOCKED: need the PDF password'; elif [ $n -lt 3 ]; then s=MORE; else s=DONE; fi
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Did part %s.\\\\nSTATUS: %s"}]}}\\n' $n "$s"
+printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"}\\n' $n "$s"
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual((await fetch(`${base}info`).then(r => r.json())).ready, ['personal']);
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const settle = async (id, turns) => { // the thread is idle with this many turns
+    for (let i = 0; ; i++) {
+      const th = await call(`threads/${id}`);
+      if (th.status === 'idle' && th.turns.length === turns && !th.queue?.length) return th;
+      assert.ok(i < 300, `thread stuck: ${th.status}, ${th.turns.length} turns`); await new Promise(r => setTimeout(r, 100));
+    }
+  };
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  const made = await call('threads', 'POST', { text: 'Translate the whole book', untilDone: true });
+  let th = await settle(made.id, 6);
+  assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '3', 'exactly 3 turns');
+  assert.deepEqual(th.turns.filter(x => x.role === 'user').map(x => x.text), ['Translate the whole book', KEEP_GOING, KEEP_GOING]);
+  assert.deepEqual(th.turns.filter(x => x.role === 'assistant').map(x => [x.status, x.untilDone]), [['done', true], ['done', true], ['done', true]]);
+  assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
+  for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(notes(), ['hub · done'], 'one notification, for the last turn');
+  // switched on again: a fresh 5; BLOCKED ends it with a "needs you" buzz
+  assert.deepEqual(await call(`threads/${made.id}`, 'PATCH', { untilDone: true }), { untilDone: { on: true, left: 5 } });
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'BLOCKME next chapter' });
+  th = await settle(made.id, 8);
+  assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '4');
+  assert.deepEqual(th.untilDone, { on: false, left: 5 });
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(notes(), ['hub · done', 'hub · needs you']);
+  // Stop switches it off; with it off a turn's instructions don't carry the line
+  await call(`threads/${made.id}`, 'PATCH', { untilDone: true });
+  await call(`threads/${made.id}/stop`, 'POST');
+  assert.deepEqual((await call(`threads/${made.id}`)).untilDone, { on: false, left: 5 });
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'one more' });
+  await settle(made.id, 10);
+  assert.ok(!fs.readFileSync(path.join(T, 'prompt-5'), 'utf8').includes(UNTIL_DONE_NOTE));
 });

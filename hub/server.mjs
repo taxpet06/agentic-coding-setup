@@ -16,7 +16,6 @@ import * as lib from './lib.mjs';
 import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
-import { Marked } from './public/vendor/marked.js';
 
 const execFileP = promisify(execFile);
 // windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
@@ -71,7 +70,7 @@ function commands() {
 let HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents.';
 // file explorer: what can be shown in the app, and what counts as a secret (needs a deliberate Reveal)
 const VIEW_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', pdf: 'application/pdf' };
-const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
+const { SECRET_FILE, md, esc, REPORT_CSS } = lib;
 const TEXT_CAP = 1_000_000;
 const IMG = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const HUB_CLI = path.join(import.meta.dirname, 'cli.mjs');
@@ -95,6 +94,8 @@ function memoryPrefs() {
 }
 const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
+// the thread's own notes, plus the long-job line while "Until it's done" is on (never at night: that has its own steps)
+const standing = (text, t, family) => lib.withNotes(lib.withNotes(text, t.notes, family), t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', family);
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
@@ -316,9 +317,9 @@ for (const f of fs.readdirSync(THREADS)) {
   }
   threads.set(t.id, t);
 }
-const saveTimers = new Map();
-function saveThread(t, now = false) {
-  t.updatedAt = Date.now();
+const saveTimers = new Map(), recentFilesCache = {};
+function saveThread(t, now = false, touch = true) { // touch: false for bookkeeping (read state) that mustn't reorder the lists
+  if (touch) t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
   const w = () => {
     saveTimers.delete(t.id);
@@ -334,10 +335,10 @@ const summary = t => {
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
   return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), serverNow: Date.now() });
+const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -369,7 +370,7 @@ function emit(id, ev) {
   for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`);
   if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
-function addItem(t, turn, item) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item }); }
+function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
 // a new name reaches every open screen at once (header and lists), without redrawing the conversation;
 // not saveThread: a rename isn't activity, so it doesn't count as an update
@@ -419,7 +420,54 @@ async function refreshCi() {
     ciCache.set(p.path, { at: Date.now(), ci: runs ? lib.ciSummary(runs) : ciCache.get(p.path)?.ci ?? null }); // a failed call keeps the last answer
   }
 }
-const projectsWithCi = () => projects().map(p => ciCache.get(p.path)?.ci ? { ...p, ci: ciCache.get(p.path).ci } : p);
+// the Files tab's finder: each project's files from git (tracked + untracked, not ignored), cached a minute; a repo that fails gives none
+const lsCache = new Map(); // path → { at, list: Promise<string[]> }
+function lsFiles(dir) {
+  const c = lsCache.get(dir);
+  if (c && Date.now() - c.at < 60_000) return c.list;
+  const list = run('git', ['-C', dir, 'ls-files', '-co', '--exclude-standard', '-z'], { timeout: 5000, maxBuffer: 64 << 20, env: GIT_RO })
+    .then(r => r.stdout.split('\0').filter(x => x && !x.endsWith('/')), () => []);
+  lsCache.set(dir, { at: Date.now(), list });
+  return list;
+}
+async function findFiles(q) {
+  const home = path.resolve(HOME), seen = new Set(), all = [];
+  const per = await Promise.all(projects().filter(p => p.path && path.resolve(p.path) !== home).map(async p => ({ p, rels: await lsFiles(p.path) })));
+  for (const { p, rels } of per) for (const rel of rels) {
+    const abs = path.join(p.path, rel);
+    if (!seen.has(abs)) { seen.add(abs); all.push({ project: p.name, rel, path: abs }); } // a repo inside another project lists once
+  }
+  // shortcut: only the first 2000 matches (name matches first) get a stat, so the newest-first order is within those; raise it if a real search misses
+  const hits = await Promise.all(lib.findFiles(all, q, 2000).map(e => fsp.stat(e.path).then(st => st.isFile() ? { ...e, mtime: st.mtimeMs, size: st.size } : null, () => null)));
+  return lib.findFiles(hits.filter(Boolean), q);
+}
+// a project's own `.hub/<name>` file (see HUB.md): only its first 4 KB, as text, with its modified time; null when missing
+function hubFile(dir, name) {
+  let fd;
+  try {
+    fd = fs.openSync(path.join(dir, '.hub', name), 'r');
+    const st = fs.fstatSync(fd), buf = Buffer.alloc(Math.min(st.size, 4096));
+    return { text: buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)), at: st.mtimeMs };
+  } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+function statusOf(dir) {
+  const f = hubFile(dir, 'status.txt'), text = f && lib.statusLine(f.text);
+  return text ? { text, at: f.at } : null;
+}
+// its topic words (.hub/words.txt) for Auto routing, read again only when the file's modified time changes
+const wordsCache = new Map(); // path → { at, words }
+function withWords(p) {
+  let at = null;
+  try { at = fs.statSync(path.join(p.path, '.hub', 'words.txt')).mtimeMs; } catch {}
+  if (at === null) { wordsCache.delete(p.path); return p; }
+  let c = wordsCache.get(p.path);
+  if (c?.at !== at) { const f = hubFile(p.path, 'words.txt'); c = { at, words: f ? lib.topicWords(f.text) : [] }; wordsCache.set(p.path, c); }
+  return c.words.length ? { ...p, words: c.words } : p;
+}
+const projectsWithCi = () => projects().map(p => {
+  const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
+  return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
+});
 // "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
@@ -486,7 +534,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', lib.withNotes(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t.notes, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -608,9 +656,9 @@ async function runTurn(t, turn, force) {
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
     await hubNoteReady;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
-    const hint = family !== 'codex' ? '' : lib.withNotes((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
+    const hint = family !== 'codex' ? '' : standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
-      + `[${hubNote(t, cwd)}]\n\n`, t.notes, 'codex');
+      + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
     const slash = family !== 'codex' && userTurn.text.startsWith('/'); // a command only runs as the first thing in the prompt
     const imgs = family === 'codex' ? images : [];
@@ -658,7 +706,7 @@ function parseSettings(p) {
 
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
-function enqueue(t, p, { front = false, images, files, check = false } = {}) {
+function enqueue(t, p, { front = false, images, files, check = false, auto = false } = {}) {
   if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
@@ -677,7 +725,15 @@ function enqueue(t, p, { front = false, images, files, check = false } = {}) {
   files ??= [];
   const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}) };
   if (front) t.queue.unshift(q); else t.queue.push(q);
+  // the owner stepping in once the loop has gone on by itself ends it (the message that starts the job keeps it on)
+  if (!auto && t.untilDone?.on && t.untilDone.left < lib.UNTIL_DONE_TURNS) setUntilDone(t, false);
   drain(t);
+}
+// "Until it's done": { on, left } on the thread record; on starts a fresh 5, off keeps the count for the record. Every open screen hears at once
+function setUntilDone(t, on, left = on ? lib.UNTIL_DONE_TURNS : t.untilDone?.left ?? 0) {
+  t.untilDone = { on, left };
+  saveThread(t, true);
+  emit(t.id, { type: 'untilDone', untilDone: t.untilDone });
 }
 // attachments arrive as base64 from the app (already downscaled there); they live in STATE/uploads/<thread>/
 // attachments arrive as base64 from the app: images (already downscaled there) and any other file, kept under its own name.
@@ -729,16 +785,17 @@ function startTurn(t, text, force, images = [], files = [], attach) {
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
   t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
-  let practice = false; // LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
+  let practice = false, via = null; // via: the topic word Auto routed on. LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
   if (t.auto && !t.project) {
-    const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects());
+    const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects().map(withWords));
     if (m) t.project = { name: m.name, path: m.path };
+    via = m?.word;
     practice = m?.path === PRACTICE && !fs.existsSync(PRACTICE);
   }
   const turn = { id: crypto.randomUUID(), role: 'assistant', provider: null, status: 'running', items: [], startedAt: now, lastOutputAt: now,
-    model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null };
+    model: t.model ?? null, codexModel: t.codexModel ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, ...(t.untilDone?.on ? { untilDone: true } : {}) };
   t.turns.push(turn);
-  if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
+  if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}${via ? `, from the word “${via}”` : ''}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
   saveThread(t, true);
   emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
@@ -765,12 +822,24 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       // a review thread merges night branches in other repos too: push those after, one at a time
       pushed.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
       if (card) pushed.then(() => pushState(where)).then(st => { Object.assign(card, st); patchItem(t, turn, card); }).catch(() => {});
-      const last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
+      let last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
       const proj = (t.project?.name ?? 'hub').split('/').pop();
-      const verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
+      let verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
+      // "Until it's done": a finished turn with work left (and nothing the owner queued) goes on by itself, without a buzz;
+      // any other ending switches it off and notifies as usual, BLOCKED as "needs you" with its reason
+      let keepGoing = false;
+      if (t.untilDone?.on && !t.night) {
+        const reply = turn.items.findLast(i => i.kind === 'text')?.text ?? '';
+        const todos = turn.items.findLast(i => i.kind === 'tool' && i.name === 'TodoWrite' && i.view?.todos)?.view.todos;
+        keepGoing = turn.status === 'done' && !t.queue?.length && lib.untilDoneNext(reply, todos, t.untilDone.left) === 'continue';
+        const st = lib.replyStatus(reply);
+        if (turn.status === 'done' && st?.word === 'BLOCKED') { verb = 'needs you'; last = st.line; }
+        if (keepGoing) setUntilDone(t, true, t.untilDone.left - 1);
+        else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
+      }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
-      try { drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }
   })();
@@ -851,7 +920,7 @@ async function attachFile(req, res) {
   await fsp.mkdir(path.dirname(stored), { recursive: true });
   await fsp.copyFile(src, stored);
   addItem(t, turn, { kind: 'file', id, name, size: st.size, src, stored, caption: str(p.caption, 300)?.trim() || undefined,
-    image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') });
+    image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') }, { versions: lib.fileVersions(t, fs.existsSync) });
   return json(res, 200, { name, size: st.size });
 }
 async function askApproval(req, res) {
@@ -924,6 +993,8 @@ async function syncSubs() { // catch up on phones that signed up while this mach
   for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
 async function notify(payload) {
+  log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
+  payload = { ...payload, badge: lib.unreadCount([...threads.values()].map(summary)) }; // the app icon's number (sw.js)
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
@@ -1023,6 +1094,12 @@ const SHORTCUTSF = path.join(STATE, 'shortcuts.json');
 function shortcutsFile() {
   try { return JSON.parse(fs.readFileSync(SHORTCUTSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'shortcuts.json isn’t valid JSON; fix or delete it.'); }
 }
+// starred files on this machine: [{ device, path, name }], newest first, at most 30 (lib.editStars). Same rule as shortcuts:
+// a file that doesn't parse is an error, so a star can't wipe the rest.
+const STARSF = path.join(STATE, 'stars.json');
+function starsFile() {
+  try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
+}
 const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
@@ -1048,7 +1125,7 @@ const STEPS = {
 Write .night/upkeep.md: every update (name, old → new, changelog link), and what you left alone and why.` },
   bugs: { title: 'Hunt bugs and slow spots', desc: 'Every screen at phone and desktop size, compared with the night before; fixes what it’s sure of', prompt: prev => `Hunt for bugs in the Hub app (hub/) and fix the ones you are sure of.
 1. \`npm ci\` in hub/ if node_modules is missing, then \`npm test\`.
-2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
+2. Start a private copy of the app from this worktree: \`HUB_PORT=7799 HUB_STATE=$PWD/.night/hub-state HUB_DIR=$PWD node hub/server.mjs > .night/hub.log 2>&1 &\` and open http://localhost:7799 with agent-browser (use the agent-browser skill). Stop it when you are done.
 3. Go through every screen at phone size (390x844) and desktop size (1280x800): machines, threads, a thread, projects, accounts, files, night shift. Save screenshots to .night/shots/<screen>-<phone|desktop>.png.${prev ? ` Last night's are in ${prev}: compare them and call out anything that changed or broke.` : ''} Look for layout breaks, overflow, unreadable text, broken states and console errors.
 4. Look for slow spots: work done on every request or poll in hub/server.mjs, big repaints in hub/public/app.js, anything that grows without bound. Measure before and after any fix.
 5. Fix what you are confident about, with a test in hub/test.mjs where the logic is testable, and re-run \`npm test\`.
@@ -1083,7 +1160,7 @@ Finish with a short summary in plain words for the morning report: what you did,
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${(d => d ? `\n\n${d}` : '')(lib.declinedNote(declined(), r.tz))}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming())].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
@@ -1112,6 +1189,11 @@ async function commitStep(dir, title, base) {
     }
   }
   const ch = base ? await changesSince(dir, base).catch(() => null) : null;
+  if (base) { // tests deleted, skipped or loosened to get green: flagged in the morning report
+    const [ns, patch] = await Promise.all([['diff', '--name-status', `${base}..HEAD`], ['diff', '-U0', `${base}..HEAD`]].map(a => git(dir, a).catch(() => '')));
+    const found = lib.testIntegrity(ns, patch.slice(0, 2_000_000));
+    if (found.length) out.integrity = found;
+  }
   return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, head: await gitHead(dir), ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };
 }
 // ideas any step left in .night/ideas.json join the backlog (and tonight's queue); the file is moved aside so they land once
@@ -1288,8 +1370,6 @@ function nightBrief() {
 }
 
 // the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
-const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML in the report
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 async function writeReport(r) {
   const dir = path.join(NIGHT, r.key), shots = path.join(dir, 'shots');
   fs.mkdirSync(shots, { recursive: true });
@@ -1307,6 +1387,7 @@ async function writeReport(r) {
 <p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
 ${s.commit?.error ? `<p class="warn">${esc(s.commit.error)}</p>` : ''}
+${(s.commit?.integrity ?? []).map(x => `<p class="check">Check: ${esc(x.file)}: ${esc(x.what)}</p>`).join('')}
 <div class="md">${md.parse(s.summary || '_No summary._')}</div>
 ${(s.notes ?? []).length ? `<ul class="notes">${s.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
 ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f, n++)).join('')}
@@ -1315,13 +1396,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
   const skipped = r.steps.filter(s => s.status === 'skipped');
   const forYou = r.steps.flatMap(s => (s.forYou ?? []).map(x => ({ ...x, from: s.title })));
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
-<style>body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
-h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
-.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
-section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
-figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
-code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
-pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}</style>
+<style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
@@ -1337,6 +1412,31 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
   try { await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', path.join(dir, 'report.pdf')]); r.pdf = path.join(dir, 'report.pdf'); }
   catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
   finally { await abRun(['close']).catch(() => {}); }
+}
+
+// any markdown file as a PDF (the file viewer's PDF button): kept under uploads/pdf by path + mtime, so a second tap is instant
+const abMissing = () => `agent-browser isn't installed on ${me.id}, so it can't make PDFs. To add it, run: npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`;
+let printing = Promise.resolve(); // one print at a time: agent-browser drives one browser
+async function mdPdf(f, reveal) {
+  let doc;
+  try { doc = lib.mdDoc(f, () => fs.readFileSync(f, 'utf8'), reveal); } catch (e) { throw new HttpError(e.code === 403 ? 403 : 404, e.code === 403 ? e.message : `Can't open ${f}: ${e.code}`); }
+  const key = crypto.createHash('sha256').update(`${f}\0${fs.statSync(f).mtimeMs}`).digest('hex').slice(0, 20);
+  const out = path.join(UPLOADS, 'pdf', key, `${fileName(doc.title).slice(0, 80)}.pdf`);
+  if (fs.existsSync(out)) return out;
+  const ab = command('agent-browser');
+  if (!ab) throw new HttpError(503, abMissing());
+  const job = printing.then(async () => {
+    if (fs.existsSync(out)) return out; // the same file was queued twice
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const html = path.join(os.tmpdir(), `hub-pdf-${key}.html`);
+    fs.writeFileSync(html, doc.html);
+    const abRun = args => run(ab.cmd, [...ab.pre, '--session', 'hub-pdf', ...args], { timeout: 90_000, shell: ab.shell });
+    try { await abRun(['open', pathToFileURL(html).href]); await abRun(['pdf', out]); return out; }
+    catch (e) { log('pdf', String(e.stderr || e.message).trim()); throw new HttpError(500, 'Couldn’t print the PDF. agent-browser failed; the hub log has its error.'); }
+    finally { await abRun(['close']).catch(() => {}); fs.rmSync(html, { force: true }); }
+  });
+  printing = job.catch(() => {});
+  return job;
 }
 
 // Ready for tonight? What the hub already knows, as plain-word checks for the Night tab. Read-only: installs and changes nothing.
@@ -1566,7 +1666,12 @@ async function body(req, max = 1_000_000) {
 
 // ---------- dictation where the browser has no speech recognition: its recording, transcribed by a local Whisper ----------
 // The audio stays on this machine. One at a time: Whisper on a CPU takes every core it can get.
-function whisper() { return lib.whisperCommand(process.env, which); }
+// looked up at most once a minute: which() stats every PATH folder, ~40 ms on WSL with Windows folders on PATH, and /info is polled
+let whisperAt = 0, whisperCmd = null;
+function whisper() {
+  if (Date.now() - whisperAt > 60_000) { whisperCmd = lib.whisperCommand(process.env, which); whisperAt = Date.now(); }
+  return whisperCmd;
+}
 const AUDIO_EXT = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
 let transcribing = false;
 function runTo(cmd, args, opts) {
@@ -1682,6 +1787,73 @@ async function local(req, res, parts) {
       return json(res, 200, { ...info, kind, text: buf.toString('utf8'), truncated: st.size > TEXT_CAP });
     } finally { await fh.close(); }
   }
+  // ---- "What changed": two versions of a file as a line diff; a PDF's words come from pdftotext ----
+  if (a === 'fs' && b === 'diff' && m === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const text = async key => { // the same checks as fs/raw: a file, not a secret unless revealed
+      const f = path.resolve(str(q.get(key), 4000) ?? '');
+      let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+      if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+      if (SECRET_FILE.test(f) && q.get('reveal') !== '1') throw new HttpError(403, 'This looks like a secret. Reveal it first.');
+      if (path.extname(f).toLowerCase() === '.pdf') {
+        try { return (await run('pdftotext', ['-layout', f, '-'], { timeout: 20_000, maxBuffer: 32 << 20 })).stdout
+          .replace(/[ \t]+$/gm, '').replace(/\f/g, '').replace(/(\S) {2,}/g, '$1   '); } // table columns that moved by a space aren't a change
+        catch (e) {
+          if (e.code === 'ENOENT') throw new HttpError(501, `pdftotext isn't installed on ${me.id} (poppler-utils), so PDF versions can't be compared here.`);
+          throw new HttpError(422, `pdftotext couldn't read this PDF: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+        }
+      }
+      if (st.size > TEXT_CAP) throw new HttpError(413, 'This file is too big to compare.');
+      const buf = await fsp.readFile(f);
+      if (buf.subarray(0, 8000).includes(0)) throw new HttpError(415, `${path.basename(f)} isn't text, so its versions can't be compared line by line.`);
+      return buf.toString('utf8');
+    };
+    const [was, now] = await Promise.all([text('a'), text('b')]);
+    const lines = lib.lineDiff(was, now);
+    if (!lines) throw new HttpError(413, `Too big to compare: over ${lib.DIFF_MAX} lines.`);
+    return json(res, 200, { lines });
+  }
+  // ---- a PDF as page pictures (the phone viewer: iPhone Safari's own PDF frame shows one page and scrolls badly) ----
+  if (a === 'fs' && (b === 'pdfinfo' || b === 'pdfpage') && m === 'GET') {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const f = path.resolve(str(q.get('path'), 4000) ?? '');
+    let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+    if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+    if (path.extname(f).toLowerCase() !== '.pdf') throw new HttpError(400, 'Only PDF files have pages');
+    if (SECRET_FILE.test(f) && q.get('reveal') !== '1') throw new HttpError(403, 'This looks like a secret. Reveal it first.');
+    const poppler = async (cmd, args) => {
+      try { return (await run(cmd, args, { timeout: 20_000, maxBuffer: 1 << 20 })).stdout; }
+      catch (e) {
+        if (e.code === 'ENOENT') throw new HttpError(501, `${cmd} isn't installed on ${me.id} (poppler-utils), so PDFs show in the simple viewer.`);
+        if (e.code === 99) throw new HttpError(404, 'This PDF has no such page.'); // pdftoppm: "Wrong page range given"
+        throw new HttpError(422, `${cmd} couldn't read this PDF: ${String(e.stderr || e.message).trim().split('\n')[0]}`);
+      }
+    };
+    if (b === 'pdfinfo') return json(res, 200, lib.pdfInfo(await poppler('pdfinfo', [f])));
+    const want = lib.pdfPageArgs(q.get('page'), q.get('w'));
+    if (!want) throw new HttpError(400, 'The page is a whole number from 1.');
+    // kept by path + mtime + page + width, so opening it again is instant; a changed PDF gets new keys
+    // shortcut: old pages stay in the temp folder until the OS clears it; add a sweep if it ever grows large
+    const dir = path.join(os.tmpdir(), 'hub-pdfpages');
+    const key = crypto.createHash('sha256').update(`${f}\0${st.mtimeMs}\0${want.page}\0${want.width}`).digest('hex').slice(0, 32);
+    const png = path.join(dir, `${key}.png`);
+    if (!fs.existsSync(png)) {
+      fs.mkdirSync(dir, { recursive: true });
+      const part = path.join(dir, `${key}-${process.pid}-${crypto.randomUUID()}`); // pdftoppm adds .png; renamed in whole, so a reader never sees half a file
+      try {
+        await poppler('pdftoppm', ['-png', '-f', String(want.page), '-l', String(want.page), '-scale-to-x', String(want.width), '-scale-to-y', '-1', '-singlefile', f, part]);
+        fs.renameSync(`${part}.png`, png);
+      } finally { fs.rmSync(`${part}.png`, { force: true }); }
+    }
+    const size = fs.statSync(png).size;
+    res.writeHead(200, { 'content-type': 'image/png', 'content-length': size, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' });
+    return fs.createReadStream(png).on('error', () => res.destroy()).pipe(res);
+  }
+  if (a === 'fs' && b === 'pdf' && m === 'POST') {
+    const p = await body(req), f = path.resolve(str(p.path, 4000) ?? '');
+    if (!/\.(md|markdown)$/i.test(f)) throw new HttpError(400, 'Only markdown files turn into a PDF');
+    return json(res, 200, { path: await mdPdf(f, p.reveal === true) });
+  }
   if (a === 'fs' && !b && m === 'GET') {
     const q = new URL(req.url, 'http://x').searchParams;
     const want = q.get('path') || HOME, hidden = q.get('hidden') === '1';
@@ -1795,6 +1967,29 @@ async function local(req, res, parts) {
     writeJSON(SHORTCUTSF, all, 0o600);
     return json(res, 200, r.list);
   }
+  if (a === 'stars' && !b && m === 'GET') return json(res, 200, starsFile().map(x => fs.existsSync(x.path) ? x : { ...x, gone: true }));
+  if (a === 'stars' && !b && m === 'POST') {
+    const q = await body(req);
+    const f = path.resolve(str(q.path, 4000) ?? '');
+    if (!q.remove) { // the same checks as fs/raw; unstarring skips them, so a moved or deleted file can still be taken off
+      let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
+      if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+    }
+    const r = lib.editStars(starsFile(), me.id, f, !!q.remove);
+    if (r.error) throw new HttpError(400, r.error);
+    writeJSON(STARSF, r.list, 0o600);
+    return json(res, 200, r.list);
+  }
+  if (a === 'files' && b === 'recent' && m === 'GET') { // the Files tab; rebuilt only when a thread changed, so the tab opens at once
+    const key = [...threads.values()].map(t => `${t.id}${t.updatedAt}${t.title}`).join();
+    if (recentFilesCache.key !== key) Object.assign(recentFilesCache, { key, list: lib.recentFiles(threads.values(), fs.existsSync) });
+    return tagged(req, res, recentFilesCache.list);
+  }
+  if (a === 'files' && b === 'find' && m === 'GET') { // the Files tab's finder, across this machine's projects
+    const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim();
+    if (q.length < 2 || q.length > 100) throw new HttpError(400, 'Type 2 to 100 characters.');
+    return json(res, 200, await findFiles(q));
+  }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
     const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
@@ -1810,6 +2005,7 @@ async function local(req, res, parts) {
     }
     const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
       project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text) }); // autoTitle: autoName may replace it
+    if (p.untilDone === true) t.untilDone = { on: true, left: lib.UNTIL_DONE_TURNS }; // switched on in the new-thread form
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
   }
@@ -1817,7 +2013,13 @@ async function local(req, res, parts) {
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
   if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
   if (t && !c && m === 'PATCH') { // rename; a name you gave survives editing the first message
-    const title = str((await body(req)).title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
+    const p = await body(req);
+    if (typeof p.untilDone === 'boolean') { // the "Until it's done" switch, saved at once (not with the next message)
+      if (t.night) throw new HttpError(400, 'Night threads already work until the morning.');
+      if (p.untilDone !== !!t.untilDone?.on) setUntilDone(t, p.untilDone);
+      return json(res, 200, { untilDone: t.untilDone });
+    }
+    const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120);
     if (!title) throw new HttpError(400, 'A thread needs a name.');
     t.title = title; t.renamed = true;
     writeTitle(t);
@@ -1830,6 +2032,7 @@ async function local(req, res, parts) {
     await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
     return json(res, 200, { ok: true });
   }
+  if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device
   if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);
@@ -1880,7 +2083,7 @@ async function local(req, res, parts) {
   if (t && c === 'fork' && m === 'POST') { // a new thread with this one's history; its first turn gets a recap
     const f = { ...structuredClone(t), id: crypto.randomUUID(), title: `${t.title} (fork)`.slice(0, 80), createdAt: Date.now(), updatedAt: Date.now(),
       status: 'idle', queue: [], sessions: { claude: null, codex: null }, forked: true };
-    delete f.rewound;
+    delete f.rewound; delete f.untilDone; // a fork starts with the switch off
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
@@ -1890,6 +2093,7 @@ async function local(req, res, parts) {
   if (t && c === 'stop' && m === 'POST') {
     const job = running.get(t.id);
     if (job) { job.stopped = true; if (job.child) killTree(job.child); }
+    if (t.untilDone?.on) setUntilDone(t, false); // Stop means stop: no "keep going" after it
     return json(res, 200, { ok: true });
   }
   if (t && c === 'events' && m === 'GET') {
@@ -1966,7 +2170,7 @@ const server = http.createServer(async (req, res) => {
     return await local(req, res, parts);
   } catch (e) {
     if (!(e instanceof HttpError)) log('error', req.method, req.url, e);
-    if (!res.headersSent) json(res, e.code ?? 500, { error: e.message });
+    if (!res.headersSent) json(res, e instanceof HttpError ? e.code : 500, { error: e.message }); // a Node error's code is a word (EACCES), not a status: it crashed the hub
   }
 });
 server.requestTimeout = 0; // event streams
@@ -2031,7 +2235,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
 // every 5 minutes, and at once when a hub that just pushed it says so (/api/update)
 let lastPull = Date.now();
 setInterval(async () => {
-  if (running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return;
+  if (!MAIN_HUB || running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
   pullWanted = false; lastPull = Date.now();
   try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); await readCode(); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
 }, 10_000).unref();
@@ -2101,7 +2305,7 @@ function setupBrief() {
   return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, ...(s.ok ? {} : { tail: s.tail }) };
 }
 async function setupTick() {
-  if (applying) return;
+  if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
   let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
   const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing), night: tonight?.status === 'running', win: WIN });
   if (!due) return;
@@ -2123,4 +2327,4 @@ async function setupTick() {
   applying = false; publishStatus();
   for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } // messages sent meanwhile
 }
-setTimeout(setupTick, 30_000).unref(); setInterval(setupTick, 60_000).unref();
+setTimeout(setupTick, Number(process.env.HUB_SETUP_DELAY_MS) || 30_000).unref(); setInterval(setupTick, 60_000).unref(); // tests shorten the first wait

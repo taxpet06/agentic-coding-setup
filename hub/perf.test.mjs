@@ -3,6 +3,8 @@
 // Needs agent-browser (skipped, with a note, where it isn't installed). npm test runs it on its own, after the other files, so they
 // don't share the CPU with it. Opening a thread and coming back was measured too, but took the run to 89 s; the menu alone is ~50 s.
 // Headless Chrome draws without a GPU, so this sees main-thread stalls (script, style, layout), not a phone GPU choking on blur.
+// So it also checks the cause of iPhone lag directly (DESIGN.md, Motion, now enforced here): in each theme's first pass it drags a
+// bubble ~120 px and lets go, and fails when JS set a scale, filter, backdrop-filter or box-shadow on one element more than 3 times.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,9 +18,11 @@ const themes = [...app.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
 // The longest frame gap a theme may have (median of 3 runs), at 4x CPU slowdown. Measured 2026-12-19 on dell-wsl, longest gap in ms:
-// dark 17, light 17, aero 17, dorfic 33, dorfic-dark 17, sumi 17, sumi-dark 17, orrery 17, riso 17 (one frame is 17).
+// dark 17, light 17, aero 17, dorfic 33, dorfic-dark 17, sumi 17, sumi-dark 17, orrery 17, riso 17, borealis 17, borealis-day 17 (2026-12-21) (one frame is 17).
 // 1.5x the worst (33) is 50: three frames in a row may go missing, four fail.
 const BUDGET_MS = 50;
+// How many times JS may set a scale, filter, backdrop-filter or box-shadow on one element in one open-drag-close (a one-off is fine).
+const SCALE_LIMIT = 3;
 
 test('every theme opens and closes the menu without a long stutter, on a 4x slower CPU',
   { skip: !hasBrowser && 'agent-browser is not installed, so the stutter check is skipped (npm i -g agent-browser && agent-browser install)', timeout: 120_000 }, async t => {
@@ -58,19 +62,47 @@ test('every theme opens and closes the menu without a long stutter, on a 4x slow
   } catch {}
   if (!throttled) t.diagnostic('could not slow the CPU through DevTools, so this ran at full speed');
 
-  const run = () => ab('eval', `(async () => {
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // drag: also watch every inline style change (DESIGN.md, Motion) and drag a bubble ~120 px and let go mid-way. A scale, filter,
+  // backdrop-filter or box-shadow set from JS on the same element more than SCALE_LIMIT times is a per-frame change: iPhone Safari
+  // redraws that layer every frame (lag, blurry icons) while Chrome here hides it. Moving (translate) never counts.
+  const run = (drag = false) => ab('eval', `(async () => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(requestAnimationFrame), drag = ${drag};
     const until = async (f, what) => { const s = performance.now(); while (!f()) { if (performance.now() - s > 8000) throw new Error('timed out waiting for ' + what); await sleep(16); } };
-    const gaps = [], tasks = []; let prev = 0, on = true;
+    const gaps = [], tasks = []; let prev = 0, on = true, dragged = 0;
     const tick = now => { if (prev) gaps.push(now - prev); prev = now; if (on) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
     const po = new PerformanceObserver(l => tasks.push(...l.getEntries().map(e => e.duration))); po.observe({ type: 'longtask' });
+    const changes = new Map(), probe = document.createElement('div').style, off = x => Math.abs(parseFloat(x) / (String(x).endsWith('%') ? 100 : 1) - 1) > 0.001;
+    const read = v => { probe.cssText = v || ''; let fns = []; return {
+      scale: (probe.scale.split(/\\s+/).some(x => x !== 'none' && x && off(x)) || (fns = [...probe.transform.matchAll(/(scale\\w*|matrix(?:3d)?)\\(([^)]*)\\)/g)]).some(([, f, a]) => {
+        const n = a.split(',').map(x => x.trim()); // a matrix's scale is the length of its axes; translate and rotate alone leave it at 1
+        return f === 'matrix' ? off(Math.hypot(n[0], n[1])) || off(Math.hypot(n[2], n[3]))
+          : f === 'matrix3d' ? off(Math.hypot(n[0], n[1], n[2])) || off(Math.hypot(n[4], n[5], n[6])) : n.some(off); })) && probe.scale + ' ' + fns.map(m => m[0]).join(' '), // the scale alone ('' when it's 1), so a move doesn't count
+      filter: probe.filter, 'backdrop-filter': probe.backdropFilter || probe.webkitBackdropFilter, 'box-shadow': probe.boxShadow }; };
+    const mo = drag && new MutationObserver(recs => {
+      const by = new Map(); for (const r of recs) (by.get(r.target) ?? by.set(r.target, []).get(r.target)).push(r.oldValue);
+      for (const [el, vals] of by) { vals.push(el.getAttribute('style')); // each record's old value, then where it ended up
+        for (let i = 1; i < vals.length; i++) { if (vals[i] === vals[i - 1]) continue;
+          const a = read(vals[i - 1]), b = read(vals[i]), c = changes.get(el) ?? changes.set(el, {}).get(el);
+          for (const k in b) if (a[k] !== b[k] && (k !== 'scale' || b[k])) c[k] = (c[k] ?? 0) + 1; } }
+    });
+    mo && mo.observe(document, { subtree: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true });
     [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent).click();
-    await until(() => document.querySelector('.orbit.on'), 'the menu to open'); await sleep(800); // the bubbles spring out and settle
+    await until(() => document.querySelector('.orbit.on'), 'the menu to open');
+    if (drag) { // a real drag through the app's own handlers: down, ~120 px toward the middle over a few frames, let go
+      await sleep(300);
+      const a = document.querySelectorAll('.orbit-node')[2], r = a.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const dx = (x < innerWidth / 2 ? 1 : -1) * 120, ev = (type, i) => a.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x + dx * i, clientY: y }));
+      ev('pointerdown', 0);
+      for (let i = 1; i <= 8; i++) { await frame(); ev('pointermove', i / 8); }
+      await frame(); dragged = Math.round(Math.abs(a.getBoundingClientRect().left - r.left)); // proof the drag took
+      ev('pointerup', 1); await sleep(500); // it springs back home
+    } else await sleep(800); // the bubbles spring out and settle
     document.querySelector('.orbit-core').click(); await until(() => !document.querySelector('.orbit'), 'the menu to close'); await sleep(100);
-    on = false; po.disconnect();
-    const max = a => Math.round(Math.max(0, ...a));
-    return { gap: max(gaps), dropped: gaps.filter(g => g > 50).length, longTasks: tasks.length, longest: max(tasks) };
+    on = false; po.disconnect(); mo && mo.disconnect();
+    const max = a => Math.round(Math.max(0, ...a)), name = el => el.tagName.toLowerCase() + [...el.classList].map(c => '.' + c).join('') + (el.textContent.trim() ? ' "' + el.textContent.trim().slice(0, 24) + '"' : '');
+    const scaled = [...changes].flatMap(([el, c]) => Object.entries(c).filter(([, n]) => n > ${SCALE_LIMIT}).map(([k, n]) => ({ el: name(el), prop: k, n })));
+    return { gap: max(gaps), dropped: gaps.filter(g => g > 50).length, longTasks: tasks.length, longest: max(tasks), scaled, dragged };
   })()`).result;
 
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -78,14 +110,18 @@ test('every theme opens and closes the menu without a long stutter, on a 4x slow
   ab('eval', `localStorage.setItem('hub.motion', 'full'); document.documentElement.dataset.motion = 'full'; 1`); // the animations really play
   for (const theme of themes) {
     ab('eval', `localStorage.setItem('hub.theme', ${JSON.stringify(theme)}); hubTheme(${JSON.stringify(theme)}); 1`);
-    run(); // warm-up: the first paint of this theme's layers
+    const w = run(true); // warm-up (the first paint of this theme's layers), with the drag and the style watch
+    if (w.dragged < 80) failures.push(`${theme}: dragging a bubble 120 px moved it only ${w.dragged} px, so the style watch saw no real drag`);
+    for (const c of w.scaled)
+      failures.push(`${theme}: <${c.el}> had its ${c.prop} changed from JavaScript ${c.n} times (more than ${SCALE_LIMIT}) while the menu opened, a bubble was dragged and the menu closed`);
     const runs = [run(), run(), run()], r = { theme };
-    for (const k of Object.keys(runs[0])) r[k] = med(runs.map(x => x[k]));
-    rows.push(r);
+    for (const k of ['gap', 'dropped', 'longTasks', 'longest']) r[k] = med(runs.map(x => x[k]));
+    r.dragged = w.dragged; rows.push(r);
     t.diagnostic(`perf ${JSON.stringify(r)}`);
     if (r.gap > BUDGET_MS) failures.push(`${theme}: a ${r.gap} ms frame gap opening and closing the menu, over the ${BUDGET_MS} ms budget`);
   }
   const errs = ab('errors').errors.map(e => e.text.split('\n')[0]);
   assert.equal(errs.length, 0, `page errors during the stutter check: ${errs.join(' | ')}`);
-  assert.equal(failures.length, 0, `A theme stutters${throttled ? ' (CPU slowed 4x)' : ''}:\n${failures.join('\n')}`);
+  assert.equal(failures.length, 0, `A theme stutters${throttled ? ' (CPU slowed 4x)' : ''}:\n${failures.join('\n')}` +
+    (failures.some(f => f.includes('from JavaScript')) ? `\nGrow, shrink, blur and shadow with a CSS transition or animation; JavaScript only moves things (translate). See DESIGN.md, Motion.` : ''));
 });
