@@ -1189,6 +1189,26 @@ n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
   assert.deepEqual([r.status, await r.json()], [501, { error: 'no-whisper' }]);
 });
 
+test('a private copy (HUB_STATE=elsewhere) never runs ./bootstrap.sh, even when the setup files changed', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-setup-'));
+  let h; t.after(() => { h?.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const repo = path.join(T, 'repo'), state = path.join(T, 'state'), home = path.join(T, 'home'), marker = path.join(T, 'ran');
+  for (const d of [repo, state, home]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(repo, 'bootstrap.sh'), 'echo real\n');
+  const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  for (const a of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
+  fs.writeFileSync(path.join(state, 'setup.json'), JSON.stringify({ applied: 'old', at: 0, ok: true })); // differs from the repo's fingerprint: the main hub would run it
+  const fake = path.join(T, 'fake-bootstrap.sh'); fs.writeFileSync(fake, `touch '${marker}'\n`);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const env = { ...process.env, HOME: home, HUB_PORT: String(port), HUB_STATE: state, HUB_DIR: repo, HUB_BOOTSTRAP_SCRIPT: fake, HUB_SETUP_DELAY_MS: '200' };
+  h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env, stdio: 'ignore' });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  await new Promise(r => setTimeout(r, 2000));
+  assert.equal(fs.existsSync(marker), false, 'the private copy ran the bootstrap script');
+});
+
 test('hub push: rebase conflicts only in graphify-out/ take the remote graph and push; any other conflict aborts as before', async t => {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const { spawnSync } = await import('node:child_process');

@@ -2128,4 +2128,4 @@ async function setupTick() {
   applying = false; publishStatus();
   for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } // messages sent meanwhile
 }
-setTimeout(setupTick, 30_000).unref(); setInterval(setupTick, 60_000).unref();
+setTimeout(setupTick, Number(process.env.HUB_SETUP_DELAY_MS) || 30_000).unref(); setInterval(setupTick, 60_000).unref(); // tests shorten the first wait
