@@ -346,6 +346,7 @@ export function mergeProjects(perDevice) {
       if (!byKey.has(key)) byKey.set(key, { key, name: p.name, origin: p.origin, copies: [] });
       byKey.get(key).copies.push({ device, online: !!online && !stale, name: p.name, path: p.path, graph: p.graph });
       if (p.ci && !(byKey.get(key).ci?.failing >= p.ci.failing)) byKey.get(key).ci = p.ci; // one line per project however many machines report it
+      if (p.status && !(byKey.get(key).status?.at >= p.status.at)) byKey.get(key).status = p.status; // the newest copy's status line
     }
   for (const r of byKey.values()) { // named after a copy that's reachable, and reachable copies first
     r.copies.sort((a, b) => b.online - a.online);
@@ -665,6 +666,11 @@ export function gitSync(text) {
   const [head = '', ...rest] = String(text).split('\n');
   const upstream = /\[gone\]/.test(head) ? null : head.match(/\.\.\.(\S+)/)?.[1] ?? null;
   return { changed: rest.filter(Boolean).length, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
+}
+// a project's `.hub/status.txt` → its first non-empty line, cut to max characters with an ellipsis; null when there's none
+export function statusLine(text, max = 120) {
+  const l = String(text ?? '').split(/\r?\n/).map(x => x.trim()).find(Boolean);
+  return !l ? null : l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
 }
 // `gh run list --json conclusion,status,workflowName,createdAt,url` (newest first) → the current failing streak, or null.
 // A newer success ends it; runs still going (no conclusion yet) and cancelled/skipped ones don't count either way.

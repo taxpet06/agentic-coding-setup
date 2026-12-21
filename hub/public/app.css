@@ -1049,7 +1049,8 @@ details.nstep > summary:active { background: var(--press); }
 .night-m .chip { gap: 6px; }
 h3.sub { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 16px 4px 6px; }
 h3.sub .num { font-weight: 400; color: var(--text-3); }
-.row .meta.wrap { white-space: normal; }
+.row .meta.wrap { white-space: normal; overflow-wrap: anywhere; }
+.row .meta .when { white-space: nowrap; color: var(--text-3); } /* the age stays one phrase, quieter than the status */
 /* Memory screen: a note wraps in full; Pick up sits under it, its label lined up with the text */
 .mem-t { overflow-wrap: anywhere; }
 .row.mem .act { margin: 4px 0 -6px -8px; }

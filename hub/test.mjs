@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1628,4 +1628,21 @@ test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { tim
   assert.equal((await fetch(`${base}pdfpage?${q}&page=3&w=500`)).status, 404, 'no page 3');
   assert.equal((await fetch(`${base}pdfpage?${q}&page=0`)).status, 400);
   assert.equal((await fetch(`${base}pdfinfo?path=${encodeURIComponent(path.join(T, 'state'))}`)).status, 400, 'a folder');
+});
+
+test('statusLine: a project\'s .hub/status.txt shows its first non-empty line, cut to 120 characters', () => {
+  assert.equal(statusLine(undefined), null, 'no file');
+  assert.equal(statusLine('\n  \r\n'), null, 'only blank lines');
+  assert.equal(statusLine('\n\n  145 sent · 58 rejected  \r\nsecond line'), '145 sent · 58 rejected', 'blank lines first, then trimmed');
+  const cut = statusLine('x'.repeat(200));
+  assert.equal(cut.length, 120);
+  assert.ok(cut.endsWith('…'));
+  assert.equal(statusLine('y'.repeat(120)), 'y'.repeat(120), 'exactly 120 is kept whole');
+  assert.equal(statusLine('<b>hi</b>'), '<b>hi</b>', 'plain text, left as typed (the app sets it as text, never HTML)');
+});
+
+test('mergeProjects: a project on several machines shows the newest status line', () => {
+  const [row] = mergeProjects([{ device: 'a', online: true, data: [{ name: 'p', path: '/a/p', origin: 'git@github.com:o/p.git', status: { text: 'old', at: 1 } }] },
+    { device: 'b', online: true, data: [{ name: 'p', path: '/b/p', origin: 'https://github.com/o/p', status: { text: 'new', at: 2 } }] }]);
+  assert.deepEqual(row.status, { text: 'new', at: 2 });
 });

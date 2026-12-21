@@ -418,7 +418,20 @@ async function refreshCi() {
     ciCache.set(p.path, { at: Date.now(), ci: runs ? lib.ciSummary(runs) : ciCache.get(p.path)?.ci ?? null }); // a failed call keeps the last answer
   }
 }
-const projectsWithCi = () => projects().map(p => ciCache.get(p.path)?.ci ? { ...p, ci: ciCache.get(p.path).ci } : p);
+// the project's own status line (.hub/status.txt, see HUB.md): only its first 4 KB are read, and it's plain text
+function statusOf(dir) {
+  let fd;
+  try {
+    fd = fs.openSync(path.join(dir, '.hub', 'status.txt'), 'r');
+    const st = fs.fstatSync(fd), buf = Buffer.alloc(Math.min(st.size, 4096));
+    const text = lib.statusLine(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+    return text && { text, at: st.mtimeMs };
+  } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+const projectsWithCi = () => projects().map(p => {
+  const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
+  return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
+});
 // "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
