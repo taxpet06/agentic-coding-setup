@@ -1855,8 +1855,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     return h('div', { class: 'qcard pending', role: 'group', 'aria-label': 'Claude asks' },
       h('div', { class: 'hd' }, icon('ask', 'sm'), h('b', {}, it.questions.length > 1 ? `Claude has ${it.questions.length} questions` : 'Claude asks')),
       it.questions.map((q, i) => {
+        // an option's preview (a mock-up or code sketch) shows under the list for the option last tapped or focused; text only
+        const pv = q.options.some(o => o.preview) ? h('pre', { class: 'qpreview', tabindex: '0', 'aria-label': 'Preview' }) : null;
+        const preview = o => { if (pv) { pv.textContent = o.preview ?? ''; pv.hidden = !o.preview; } };
         const opts = q.options.map(o => {
-          const b = h('button', { class: 'opt', type: 'button', 'aria-pressed': String(d[i].picked.has(o.label)), onclick: () => {
+          const b = h('button', { class: 'opt', type: 'button', 'aria-pressed': String(d[i].picked.has(o.label)), onfocus: () => preview(o), onclick: () => {
+            preview(o);
             if (q.multiSelect) d[i].picked.has(o.label) ? d[i].picked.delete(o.label) : d[i].picked.add(o.label);
             else { d[i].picked.clear(); d[i].picked.add(o.label); d[i].other = ''; other.value = ''; }
             for (const x of opts) x.setAttribute('aria-pressed', String(d[i].picked.has(x.dataset.v)));
@@ -1865,10 +1869,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
           b.dataset.v = o.label;
           return b;
         });
+        if (q.options.length) preview(q.options.find(o => d[i].picked.has(o.label)) ?? q.options[0]);
         const other = h('input', { type: 'text', class: 'other', placeholder: q.options.length ? 'Or write your own…' : 'Your answer', value: d[i].other, 'aria-label': `Your own answer to: ${q.question}`,
           oninput: () => { d[i].other = other.value; if (!q.multiSelect && other.value.trim()) { d[i].picked.clear(); for (const x of opts) x.setAttribute('aria-pressed', 'false'); } submit.disabled = !ready(); } });
         return h('fieldset', { class: `qq-set${q.multiSelect ? ' multi' : ''}` }, h('legend', {}, q.header ? h('span', { class: 'qh' }, q.header) : null, h('span', { class: 'qt' }, q.question),
-          q.multiSelect ? h('span', { class: 'qm' }, 'Pick any') : null), h('div', { class: 'opts-list' }, opts), other);
+          q.multiSelect ? h('span', { class: 'qm' }, 'Pick any') : null), h('div', { class: 'opts-list' }, opts), pv, other);
       }),
       h('div', { class: 'btns' }, skip, submit));
   }

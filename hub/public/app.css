@@ -510,6 +510,9 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .opt[aria-pressed="true"] .mark { background: var(--accent); box-shadow: none; color: var(--on-accent); }
 .qcard input.other { width: 100%; min-height: 44px; border-radius: 12px; border: 1px solid var(--seam-strong); background: var(--panel); padding: 10px 12px; }
 .qcard input.other:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.qpreview { margin: 0; max-height: 50vh; overflow: auto; padding: 10px 12px; border-radius: var(--r-row); background: var(--code-bg); box-shadow: inset 0 0 0 1px var(--seam);
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre; color: var(--text); overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.qpreview[hidden] { display: none; }
 .qcard .btns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
 .qcard .qa { display: grid; gap: 2px; font-size: 14px; }
 .qcard .qa .qq { color: var(--text-2); }
