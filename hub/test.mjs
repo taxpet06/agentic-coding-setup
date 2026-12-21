@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
 import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -24,6 +24,22 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
 });
 
+test('unread: a reply finished after the owner last opened the thread, or an agent waits on them; never night threads', () => {
+  const done = { id: 'a', status: 'idle', lastStatus: 'done', waiting: 0, endedAt: 2000, seenAt: null, night: false };
+  assert.equal(isUnread(done), true, 'never opened, reply finished');
+  assert.equal(isUnread({ ...done, seenAt: 3000 }), false, 'opened after it finished');
+  assert.equal(isUnread({ ...done, seenAt: 1000 }), true, 'a newer reply since the last look');
+  assert.equal(isUnread({ ...done, status: 'running' }), false, 'running: not finished yet');
+  assert.equal(isUnread({ ...done, status: 'running', waiting: 1, seenAt: 3000 }), true, 'waiting on the owner counts, even mid-turn and after a look');
+  assert.equal(isUnread({ ...done, night: true }), false, 'night threads: the morning report covers them');
+  assert.equal(isUnread({ ...done, endedAt: null }), false, 'a new thread with no finished turn');
+  // a full record (the open thread) reads the same way, from its turns
+  const rec = { status: 'idle', seenAt: 1500, turns: [{ role: 'user', at: 900 }, { role: 'assistant', status: 'done', endedAt: 1000, items: [] }, { role: 'user', at: 1900 }, { role: 'assistant', status: 'done', endedAt: 2000, items: [] }] };
+  assert.equal(isUnread(rec), true);
+  assert.equal(isUnread({ ...rec, seenAt: 2500 }), false);
+  assert.equal(unreadCount([done, { ...done, seenAt: 3000 }, { ...done, night: true }, { ...done, waiting: 2, status: 'running' }]), 2);
+  assert.equal(unreadCount(null), 0);
+});
 test('hidden themes drop out of the picker, but never the one in use or the fallback', () => {
   const keys = ['dark', 'light', 'aero', 'sumi', 'sumi-dark', 'orrery', 'riso'];
   assert.deepEqual(visibleThemes(keys, [], ['auto']), keys, 'nothing hidden');
@@ -874,6 +890,30 @@ test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_00
   const r = await fetch(`${base}files/recent`);
   assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /json/);
   assert.deepEqual(await r.json(), [{ name: 'cv.pdf', caption: null, size: 4, path: doc, at: 7, thread: 'x', title: 'CV', night: false }]);
+});
+
+test('POST /threads/<id>/seen marks a thread read for every device without reordering the list; unknown id is 404', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-seen-')), state = path.join(T, 'state');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'Done one', status: 'idle', updatedAt: 9, turns: [
+    { id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const [before] = await (await fetch(`${base}threads`)).json();
+  assert.deepEqual([before.seenAt, before.endedAt, before.night, isUnread(before)], [null, 8, false, true]);
+  const r = await fetch(`${base}threads/x/seen`, { method: 'POST' });
+  assert.equal(r.status, 200);
+  const [after] = await (await fetch(`${base}threads`)).json();
+  assert.ok(after.seenAt >= Date.now() - 5000); assert.equal(isUnread(after), false);
+  assert.equal(after.updatedAt, 9, 'reading a thread does not move it up the list');
+  const [viaDevice] = await (await fetch(`${base}d/${(await (await fetch(`${base}info`)).json()).id}/threads`)).json();
+  assert.equal(viaDevice.seenAt, after.seenAt, 'the device path answers the same');
+  assert.equal((await fetch(`${base}threads/nope/seen`, { method: 'POST' })).status, 404);
 });
 
 test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove', () => {

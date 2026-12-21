@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -811,6 +811,7 @@ async function allThreads() {
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
     const inMsgs = found?.key === searchKey() ? found.hits : null;
     const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
+    setBadge(list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
@@ -832,6 +833,8 @@ async function allThreads() {
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, () => renaming() || load());
+  // desktop: the sidebar's live streams update these rows at once (a thread read on another device loses its dot), between the 5 s polls
+  onMachineStatus(null, () => { if (list && sideAll && !renaming()) { list = sideAll; paint(); } });
 }
 // a project's GitHub Actions runs keep failing (lib.ciSummary, from its hub): the red line opens the newest failed run,
 // and Fix with an agent opens a new thread in that project with the ask typed in
@@ -959,6 +962,11 @@ function stateBadge(t, mark = true, device) {
 }
 // the leading mark in a list row is the state's symbol
 const leadMark = t => h('span', { class: `lead ${stateOf(t)}`, title: STATE_WORD[stateOf(t)] }, stateIcon(stateOf(t)));
+// unread reply (or an agent waiting on the owner): a dot in the accent before the title; its label puts "unread" in the row's name for screen readers
+// (one inline span with the title: titles are 2-line clamps, where a separate dot would become its own column)
+const titled = t => isUnread(t) ? h('span', {}, h('span', { class: 'unread', role: 'img', 'aria-label': 'unread' }), t.title) : t.title;
+// the Home Screen icon's number: every machine's unread threads (iOS shows it only for a Home Screen app with notifications on)
+const setBadge = list => { const n = unreadCount(list); if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); };
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -985,7 +993,7 @@ function folder(key, list, row, current, name = key) {
   const saved = store.get(`hub.fold.${key}`, null);
   const d = h('details', { class: 'tfolder', open: saved == null ? !!active : saved === '1' },
     h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
-      h('span', { class: 'fb' }, h('span', { class: 'fn' }, name ? short(name) : 'No project'),
+      h('span', { class: 'fb' }, h('span', { class: 'fn' }, list.some(isUnread) ? h('span', { class: 'unread', role: 'img', 'aria-label': 'unread inside' }) : null, name ? short(name) : 'No project'),
         h('span', { class: 'fm num' }, [`${list.length} threads`, name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
       asks.length ? h('span', { class: 'st-badge ask' }, stateIcon('ask'), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
         : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
@@ -996,7 +1004,7 @@ function folder(key, list, row, current, name = key) {
 const projTag = name => h('span', { class: 'proj' }, short(name)); // the part of a row's meta line that gives way on a phone
 function threadRow(id, t, inFolder = false, where = false, machine = where) {
   const live = t.waiting || t.status === 'running';
-  const name = h('div', { class: 'name' }, t.title);
+  const name = h('div', { class: 'name' }, titled(t));
   const link = h('a', { class: `row${stateClass(t)}`, href: `#/d/${encodeURIComponent(id)}/t/${t.id}`, style: { '--c': acctColor(t.provider) } },
     leadMark(t),
     h('div', { class: 'body' },
@@ -1959,7 +1967,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
 
   let es, retry = 0, left = false;
-  onCleanup(() => { left = true; clearTimeout(retry); es.close(); });
+  // read state (every device): opening the thread, a reply finishing while it's on screen, or coming back to it
+  const markSeen = () => { if (!left && t && document.visibilityState === 'visible') api(`${dev(id)}threads/${tid}/seen`, { method: 'POST' }).then(r => { if (t && r?.seenAt) t.seenAt = r.seenAt; }, () => {}); };
+  const back = () => isUnread(t) && markSeen();
+  document.addEventListener('visibilitychange', back);
+  onCleanup(() => { left = true; clearTimeout(retry); es.close(); document.removeEventListener('visibilitychange', back); });
   const connect = () => {
     es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
     es.onmessage = onEvent;
@@ -1982,7 +1994,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const ev = JSON.parse(e.data);
     syncClock(id, ev.thread?.serverNow);
     connection.hidden = true;
-    if (ev.type === 'snapshot') { t = ev.thread; live = ''; paintAll(); return; }
+    if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = ''; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
@@ -1993,7 +2005,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         if (turn.status !== 'running') live = '';
         repaintTurn(turn);
       }
+      const was = t.status;
       Object.assign(t, ev.thread, { turns: t.turns });
+      if (was === 'running' && t.status !== 'running') markSeen();
       paintBand();
       where.textContent = whereText();
       return;
@@ -2409,9 +2423,10 @@ async function paintSide(fetch = true) {
       sideAll ??= [];
     }
     if (renaming()) return;
+    setBadge(sideAll);
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
     const row = (t, inFolder) => {
-      const title = h('span', { class: 't' }, t.title), on = t.id === at.tid;
+      const title = h('span', { class: 't' }, titled(t)), on = t.id === at.tid;
       return h('div', { class: `side-t${on ? ' on' : ''}${stateClass(t)}`, style: { '--c': acctColor(t.provider) } },
         h('a', { class: 'side-tl', href: `#/d/${encodeURIComponent(t.device)}/t/${t.id}`, 'aria-current': on ? 'page' : null },
           leadMark(t),

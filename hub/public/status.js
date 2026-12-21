@@ -7,6 +7,11 @@ export function stateOf(t) {
   return waiting ? 'ask' : t.status === 'running' ? 'run' : status === 'failed' ? 'failed'
     : status === 'stopped' || status === 'interrupted' ? 'stopped' : status === 'done' ? 'done' : 'idle';
 }
+// unread: a reply finished after the owner last opened the thread (seenAt, shared by every device), or an agent waits on them.
+// Works on a list summary (endedAt, waiting) and on a full record (turns). Night threads never count: the morning report covers them
+const lastEnd = t => t.endedAt ?? (Array.isArray(t.turns) ? t.turns.findLast(x => x.endedAt)?.endedAt : 0) ?? 0;
+export const isUnread = t => !!t && !t.night && (stateOf(t) === 'ask' || (t.status !== 'running' && lastEnd(t) > (t.seenAt ?? 0)));
+export const unreadCount = threads => (threads ?? []).filter(isUnread).length;
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;

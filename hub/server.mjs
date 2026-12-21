@@ -316,8 +316,8 @@ for (const f of fs.readdirSync(THREADS)) {
   threads.set(t.id, t);
 }
 const saveTimers = new Map(), recentFilesCache = {};
-function saveThread(t, now = false) {
-  t.updatedAt = Date.now();
+function saveThread(t, now = false, touch = true) { // touch: false for bookkeeping (read state) that mustn't reorder the lists
+  if (touch) t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
   const w = () => {
     saveTimers.delete(t.id);
@@ -333,7 +333,7 @@ const summary = t => {
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
   return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
 const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), serverNow: Date.now() });
@@ -936,6 +936,7 @@ async function syncSubs() { // catch up on phones that signed up while this mach
   for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
 async function notify(payload) {
+  payload = { ...payload, badge: lib.unreadCount([...threads.values()].map(summary)) }; // the app icon's number (sw.js)
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
@@ -1961,6 +1962,7 @@ async function local(req, res, parts) {
     await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
     return json(res, 200, { ok: true });
   }
+  if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device
   if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);

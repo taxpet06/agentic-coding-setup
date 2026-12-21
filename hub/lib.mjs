@@ -117,7 +117,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode } from './public/status.js';
+export { looksLikeLeetCode, unreadCount } from './public/status.js';
 
 export const LIMIT_RE = /usage limit|rate limit|limit reached|hit your (usage )?limit|out of (credits|usage)|quota|\b429\b/i;
 

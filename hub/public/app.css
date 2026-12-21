@@ -138,6 +138,8 @@ h2.section { font-size: 15px; font-weight: 600; color: var(--text); margin: 28px
 a.row:active, button.row:active { background: var(--press); }
 .row .body { flex: 1; min-width: 0; }
 .row .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* unread reply: a small dot in the theme's accent before the title (rows, sidebar rows, a folder holding one) */
+.unread { display: inline-block; width: 9px; height: 9px; margin: 0 7px 0 1px; border-radius: 50%; background: var(--accent); vertical-align: 0.06em; }
 .row .meta { color: var(--text-2); font-size: 14px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .meta .proj { display: inline-block; max-width: 45%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; } /* a long project name gives way, not the account and age after it */
 .row .chev { color: var(--text-3); }
