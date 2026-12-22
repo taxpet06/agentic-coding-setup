@@ -19,8 +19,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { WIN, HOME, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand } from './lib.mjs';
+import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -52,17 +52,20 @@ async function fail(msg) {
 
 // ---------- index ----------
 const SKIP = new Set(['node_modules', 'snap', 'AppData', 'Library']);
-function* repos(dir = HOME, depth = 0) {
+const real = p => { try { return fs.realpathSync.native(p); } catch { return p; } };
+const isHome = p => sameDir(real(p), real(HOME));
+// the home folder itself is never a project (its graph would map everything in it), unless roots.txt names it: homeToo
+function* repos(dir = HOME, depth = 0, homeToo = false) {
   // ponytail: skips dot-dirs, node_modules, snap, AppData/Library; depth 5 covers ~/Github/org/repo/sub; raise if repos live deeper
   let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-  if (ents.some(e => e.name === '.git')) yield dir; // .git dir, or a file for worktrees and submodules; nested repos still count
+  if (ents.some(e => e.name === '.git') && isRepo(dir) && (homeToo || !isHome(dir))) yield dir; // nested repos still count
   if (depth >= 5) return;
   for (const e of ents.sort((a, b) => (a.name < b.name ? -1 : 1)))
     if (e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$') && !SKIP.has(e.name)) yield* repos(path.join(dir, e.name), depth + 1);
 }
 // projects outside ~ (made with `hub project`, the app's folder browser) are remembered here and indexed too
 const ROOTS = path.join(H, 'roots.txt');
-const roots = () => { try { return fs.readFileSync(ROOTS, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+const roots = () => { try { return fs.readFileSync(ROOTS, 'utf8').split('\n').map(r => r.trim()).filter(Boolean).map(r => (isHome(r) ? HOME : path.resolve(r))); } catch { return []; } };
 const inHome = p => { const r = path.relative(HOME, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 const nameOf = p => (inHome(p) ? path.relative(HOME, p) : p.replace(/^[\\/]+/, '')).split(path.sep).join('/');
 const slugOf = p => nameOf(p).replace(/[\/:]/g, '_');
@@ -70,12 +73,15 @@ function graphOne(p, gf = command('graphify')) {
   if (!gf) return false;
   const own = fs.existsSync(path.join(p, 'graphify-out', 'graph.json'));
   // outside the repo when it has no graph yet: nothing new to commit
-  return run(gf.cmd, [...gf.pre, ...(own ? ['update', p] : ['extract', p, '--code-only', '--out', path.join(H, 'graphs', slugOf(p))])], { timeout: 600_000, shell: gf.shell }).ok;
+  const from = Date.now();
+  const { ok } = run(gf.cmd, [...gf.pre, ...(own ? ['update', p] : ['extract', p, '--code-only', '--out', path.join(H, 'graphs', slugOf(p))])], { timeout: 600_000, shell: gf.shell });
+  fs.appendFileSync(path.join(H, 'bg.log'), `${new Date().toISOString()} graph ${p}: ${ok ? '' : 'failed after '}${((Date.now() - from) / 1000).toFixed(1)} s\n`);
+  return ok;
 }
 function scan(graph) {
   const gf = graph === '--graph' ? command('graphify') : null;
   const rows = [], seen = new Set();
-  for (const p of [...repos(), ...roots().filter(r => fs.existsSync(r)).flatMap(r => [...repos(r, 3)])]) {
+  for (const p of [...repos(), ...roots().filter(r => fs.existsSync(r)).flatMap(r => [...repos(r, 3, isHome(r))])]) {
     if (seen.has(p)) continue; seen.add(p);
     const slug = slugOf(p);
     if (gf) graphOne(p, gf);
@@ -266,6 +272,8 @@ const tsSelf = () => { try { return JSON.parse(run('tailscale', ['status', '--js
 async function project(dir, { local = false } = {}) {
   const p = path.resolve(dir), steps = [];
   if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${p} is not a folder`);
+  // everything in it would go into the first commit, and from there to GitHub
+  if (isHome(p) && !(isRepo(p) && git(p, ['rev-parse', '-q', '--verify', 'HEAD']).ok)) throw new Error('That is your whole home folder. Pick a folder inside it.');
   if (!git(p, ['rev-parse', '--is-inside-work-tree']).ok || path.resolve(git(p, ['rev-parse', '--show-toplevel']).out) !== p) {
     if (!git(p, ['init', '-q', '-b', 'main']).ok) throw new Error(`git init failed in ${p}`);
     steps.push('Started a git repository');
@@ -402,6 +410,15 @@ const DOCTOR = [
       : `echo '{ "login": "<your tailnet login>" }' > ~/.claude/hub/owner.json  (or run hub app before tagging this machine tag:hub)`)],
   ['Project index', () => { const n = fs.existsSync(INDEX) ? fs.readFileSync(INDEX, 'utf8').split('\n').filter(Boolean).length : 0;
     return res(n > 0, n ? `${n} projects in ${INDEX}` : `${INDEX} is missing or empty`, 'hub scan'); }],
+  ['Code maps', () => {
+    const dir = path.join(H, 'graphs'), emptyGit = path.join(HOME, '.git');
+    const read = f => { try { return fs.readdirSync(f, { withFileTypes: true }); } catch { return null; } };
+    const rows = fs.existsSync(INDEX) ? indexed() : [];
+    const left = leftoverGraphs((read(dir) ?? []).filter(e => e.isDirectory()).map(e => e.name), rows.map(([, p]) => slugOf(p)), roots().map(slugOf)).map(d => path.join(dir, d));
+    const bytes = left.flatMap(d => fs.readdirSync(d, { recursive: true }).map(f => path.join(d, f))).reduce((n, f) => { const s = fs.lstatSync(f, { throwIfNoEntry: false }); return n + (s?.isFile() ? s.size : 0); }, 0);
+    return [left.length ? res('warn', `${left.length} in ${dir} belong${left.length > 1 ? '' : 's'} to no project any more (${sizeText(bytes)})`, removeCommand(left, WIN)) : res(true, 'every one belongs to a project'),
+      ...(read(emptyGit)?.length === 0 ? [{ label: 'Home folder', ...res('warn', `${emptyGit} is an empty folder, so some tools take your whole home folder for a git repo`, WIN ? `rmdir "${emptyGit}"` : 'rmdir ~/.git') }] : [])];
+  }],
   ['Accounts', () => {
     const homes = fs.readdirSync(HOME, { withFileTypes: true }).filter(e => e.isDirectory() && /^\.(claude-[\w.-]+|codex(-[\w.-]+)?)$/.test(e.name)).map(e => e.name).sort();
     if (!homes.length) return res(false, 'no ~/.claude-<name> or ~/.codex account folders', `${bootstrap}, then run claude-personal and /login`);

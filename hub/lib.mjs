@@ -1023,6 +1023,17 @@ export function repoCheck(text) {
   return { ok, detail: parts.map(([, d]) => d).join('; ') };
 }
 
+// the same folder, however it is written (a trailing slash, and on Windows the case or slash style)
+export const sameDir = (a, b, p = path) => p.relative(p.resolve(a), p.resolve(b)) === '';
+// `hub doctor`: the folders in ~/.claude/hub/graphs that no project uses. All arguments are folder slugs (cli.mjs slugOf).
+// Anything under a folder in roots.txt (a whole drive too: D:\ is D__) is kept, as its drive may not be mounted; with no index at all, nothing can be told
+export const leftoverGraphs = (dirs, projects, roots) => projects.length
+  ? dirs.filter(d => !projects.includes(d) && !roots.some(r => d === r || d.startsWith(`${r.replace(/_+$/, '')}_`))) : [];
+// the command that removes these folders, quoted so a strange folder name is never run as code
+export const removeCommand = (dirs, win = false) => win
+  ? `Remove-Item -Recurse -Force -LiteralPath ${dirs.map(d => `'${d.replace(/'/g, "''")}'`).join(', ')}`
+  : `rm -rf -- ${dirs.map(d => `'${d.replace(/'/g, `'\\''`)}'`).join(' ')}`;
+
 // `hub doctor`: [{ label, ok: true | 'warn' | false, detail, fix }] → one line per check (the fix only when it isn't OK)
 // and exit code 1 when anything FAILs
 export function doctorReport(results) {

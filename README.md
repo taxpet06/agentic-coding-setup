@@ -145,7 +145,7 @@ Running Hubs update themselves: a push to this repo reaches every machine within
 - **The phone can't connect**: check Tailscale is signed in, HTTPS certificates are on, and `hub app` is running (`hub app logs` shows why not).
 - **A push didn't happen**: the reason is shown at the next session start; check `HUB_PUSH_ONLY` and the secret guard.
 - **No PDF or screenshots in the night report**: run `agent-browser install --with-deps` on that machine.
-- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task, the repo's long-path setting and its skill links), each with the command that fixes it. Paste its output when asking for help.
+- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, leftover code maps, an empty `~/.git`, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task, the repo's long-path setting and its skill links), each with the command that fixes it. Paste its output when asking for help.
 - **Check an install**: `hub doctor`, `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
 
 ## Privacy and licenses

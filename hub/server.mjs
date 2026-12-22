@@ -14,7 +14,7 @@ import zlib from 'node:zlib';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
+import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
 import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
@@ -1182,7 +1182,8 @@ const STARSF = path.join(STATE, 'stars.json');
 function starsFile() {
   try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
 }
-const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p));
+// a thread keeps its shortcuts after its folder leaves the index (the home folder did)
+const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p) || [...threads.values()].some(t => t.project?.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
@@ -2263,13 +2264,13 @@ async function local(req, res, parts) {
     const known = new Map(projects().map(x => [path.resolve(x.path), x]));
     const withFiles = q.get('files') === '1';
     const entries = ents.filter(e => (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false })?.isDirectory())) && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
-      .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: fs.existsSync(path.join(full, '.git')) }; })
+      .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: isRepo(full) }; })
       .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true }));
     const root = path.parse(dir).root, crumbs = [];
     for (let d = dir; ; d = path.dirname(d)) { crumbs.unshift({ name: d === root ? (WIN ? root.slice(0, 2) : '/') : path.basename(d), path: d }); if (d === root) break; }
     if (WIN) crumbs.unshift({ name: 'This PC', path: 'drives' });
     return json(res, 200, { path: dir, home: HOME, parent: dir === root ? (WIN ? 'drives' : null) : path.dirname(dir), crumbs, entries,
-      project: known.get(dir)?.name ?? null, git: fs.existsSync(path.join(dir, '.git')), files: ents.filter(e => e.isFile()).length,
+      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile()).length,
       fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile() && (hidden || !e.name.startsWith('.'))).map(async e => {
         const st = await fsp.stat(path.join(dir, e.name)).catch(() => null);
         return { name: e.name, path: path.join(dir, e.name), size: st?.size ?? null, mtime: st?.mtimeMs ?? null };

@@ -8,6 +8,12 @@ import { promisify } from 'node:util';
 export const WIN = process.platform === 'win32';
 export const HOME = os.homedir();
 
+// a git repo: .git is a file (worktrees, submodules) or a folder with a HEAD in it. An empty .git folder is not one
+export const isRepo = dir => {
+  const g = path.join(dir, '.git');
+  return !!fs.statSync(g, { throwIfNoEntry: false })?.isFile() || fs.existsSync(path.join(g, 'HEAD'));
+};
+
 // services and logon tasks start with a bare PATH; add the usual user tool dirs after whatever PATH says
 export function widenPath() {
   const dirs = [path.join(HOME, '.local', 'bin'), path.join(HOME, '.n', 'bin'), path.join(HOME, '.local', 'node', 'bin'), path.dirname(process.execPath)];

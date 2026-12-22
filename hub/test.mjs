@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2858,6 +2858,88 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     const c = card(th); assert.deepEqual([c.push, c.pushError, c.pushTo, c.head], ['pushed', undefined, undefined, git('-C', remote, 'rev-parse', '--short', 'main')]);
   }
   assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
+});
+
+// ---------- what counts as a project ----------
+test('sameDir, leftoverGraphs and removeCommand', () => {
+  assert.ok(sameDir('/home/ann', '/home/ann/', path.posix)); assert.ok(!sameDir('/home/ann', '/home/ann/x', path.posix)); assert.ok(!sameDir('/home/ann', '/home/Ann', path.posix));
+  assert.ok(sameDir('C:\\Users\\Ann', 'c:/users/ann/', path.win32)); assert.ok(!sameDir('C:\\Users\\Ann', 'D:\\Users\\Ann', path.win32));
+  const dirs = ['app', 'gone', 'mnt_usb_app', 'mnt_usb_app_sub', 'mnt_usb_apple', 'D__work'];
+  assert.deepEqual(leftoverGraphs(dirs, ['app'], ['mnt_usb_app', 'D__']), ['gone', 'mnt_usb_apple']);
+  assert.deepEqual(leftoverGraphs(dirs, [], []), [], 'no index: nothing can be told');
+  assert.equal(removeCommand(["/g/it's $(x)", '/g/b']), `rm -rf -- '/g/it'\\''s $(x)' '/g/b'`);
+  assert.equal(removeCommand(["C:\\g\\it's", 'C:\\g\\b'], true), "Remove-Item -Recurse -Force -LiteralPath 'C:\\g\\it''s', 'C:\\g\\b'");
+});
+
+test('hub scan: real repos only, never the home folder unless roots.txt names it; graph times; the doctor lines', { skip: process.platform === 'win32' && 'uses a fake graphify shell script', timeout: 120_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-scan-'))), home = path.join(T, 'home'), H = path.join(home, '.claude', 'hub'), bin = path.join(T, 'bin');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  for (const d of [H, bin, path.join(home, '.git'), path.join(home, 'empty', '.git')]) fs.mkdirSync(d, { recursive: true });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), HUB_NTFY_TOPIC: '', GIT_CEILING_DIRECTORIES: T, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); };
+  const hub = (h, ...a) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env: { ...env, HOME: h }, timeout: 60_000 });
+  const listed = (h = home, ...a) => { const r = hub(h, 'scan', ...a); assert.equal(r.status, 0, r.stderr); return fs.readFileSync(path.join(H, 'projects.tsv'), 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')[1]).sort(); };
+  const doctor = label => JSON.parse(hub(home, 'doctor', '--json').stdout).find(c => c.label === label);
+  const app = path.join(home, 'app'), sub = path.join(app, 'lib', 'sub'), tree = path.join(home, 'tree'), inside = [app, sub, tree].sort();
+  git('init', '-q', app); git('-C', app, 'commit', '-q', '--allow-empty', '-m', 'x'); git('init', '-q', sub); git('-C', app, 'worktree', 'add', '-q', tree);
+  assert.ok(fs.statSync(path.join(tree, '.git')).isFile());
+
+  // an empty .git, at home or anywhere else, is no project; doctor says how to clear the one at home
+  assert.deepEqual(listed(), inside);
+  assert.deepEqual([doctor('Home folder').ok, doctor('Home folder').fix], ['warn', 'rmdir ~/.git']);
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${home}\n`); assert.deepEqual(listed(), inside, 'named in roots.txt, but not a repo');
+  fs.rmSync(path.join(H, 'roots.txt'));
+  const refused = hub(home, 'project', home, '--local'); assert.equal(refused.status, 1); assert.match(refused.stderr, /whole home folder/); assert.deepEqual(fs.readdirSync(path.join(home, '.git')), []);
+
+  // a real repo at home stays out, by any path to it, until roots.txt names it
+  git('init', '-q', home); assert.equal(doctor('Home folder'), undefined);
+  assert.deepEqual(listed(), inside);
+  fs.symlinkSync(home, path.join(T, 'link')); hub(path.join(T, 'link'), 'scan');
+  assert.ok(!fs.readFileSync(path.join(H, 'projects.tsv'), 'utf8').split('\n').some(l => l.split('\t')[1] === path.join(T, 'link')));
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${T}\n`); assert.deepEqual(listed(), inside, 'a root above home does not bring it in');
+  assert.equal(hub(home, 'project', home, '--local').status, 1, 'a repo with no commits yet would commit everything');
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${home}/\r\n`); assert.deepEqual(listed(), [home, ...inside]);
+
+  assert.deepEqual(hub(home, 'find', 'sub').stdout.trim().split('\t').slice(0, 2), ['app/lib/sub', sub]);
+
+  // graphs: one line each with its time; a folder no project uses is a leftover, one on an unplugged drive is not
+  const fake = code => fs.writeFileSync(path.join(bin, 'graphify'), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+  const times = () => fs.readFileSync(path.join(H, 'bg.log'), 'utf8').split('\n').filter(l => / graph /.test(l));
+  fs.writeFileSync(path.join(H, 'roots.txt'), '/nowhere/usb/work\n');
+  fake(0); listed(home, '--graph'); assert.equal(times().length, 3); assert.match(times()[0], /^\d{4}-\S+Z graph \/.*: \d+\.\d s$/);
+  fake(1); listed(home, '--graph'); assert.equal(times().length, 6); assert.match(times()[5], /: failed after \d+\.\d s$/);
+  const maps = path.join(H, 'graphs'), put = (d, n) => { fs.mkdirSync(path.join(maps, d, 'cache'), { recursive: true }); fs.writeFileSync(path.join(maps, d, 'cache', 'graph.json'), Buffer.alloc(n)); };
+  put('app', 10); put('app_lib_sub', 10); put('nowhere_usb_work', 10); put('nowhere_usb_work_inner', 10);
+  assert.equal(doctor('Code maps').ok, true);
+  put('gone', 3e6); const m = doctor('Code maps');
+  assert.deepEqual([m.ok, m.fix], ['warn', `rm -rf -- '${path.join(maps, 'gone')}'`]); assert.match(m.detail, /^1 in .* belongs to no project any more \(3 MB\)$/);
+  assert.ok(fs.existsSync(path.join(maps, 'gone')), 'doctor removes nothing');
+  assert.equal(spawnSync('bash', ['-c', m.fix]).status, 0); assert.equal(doctor('Code maps').ok, true); assert.ok(fs.existsSync(path.join(maps, 'app')));
+});
+
+test('without a home-folder row: home threads, their shortcuts, files outside projects, stars and the folder browser still work', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn, execFileSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nohome-')), state = path.join(T, 'state'), repo = path.join(T, 'cv'), note = path.join(T, 'note.txt');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true }); fs.mkdirSync(path.join(T, '.git')); fs.writeFileSync(note, 'hello');
+  execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `cv\t${repo}\t-\t-\n`);
+  fs.writeFileSync(path.join(state, 'shortcuts.json'), JSON.stringify({ [T]: [{ text: 'tidy up' }] }));
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'Old', status: 'idle', updatedAt: 9, project: { name: 'home/ann', path: T }, turns: [] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  for (let i = 0; !(await call('info').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const get = async p => { const r = await call(p); assert.equal(r.status, 200, p); return r.json(); }, at = encodeURIComponent;
+  assert.equal((await get('threads/x')).project.path, T);
+  assert.equal((await get(`shortcuts?project=${at(T)}`))[0].text, 'tidy up');
+  assert.equal((await call(`shortcuts?project=${at('/etc')}`)).status, 404);
+  assert.equal(await (await call(`fs/raw?path=${at(note)}`)).text(), 'hello');
+  assert.equal((await call('stars', { path: note })).status, 200); assert.equal((await get('stars')).length, 1);
+  assert.deepEqual((await get('projects')).map(p => p.name), ['cv']);
+  const dir = await get(`fs?path=${at(T)}`); assert.deepEqual([dir.project, dir.git], [null, false]);
+  assert.deepEqual([dir.entries.find(e => e.name === 'cv')].map(e => [e.project, e.git]), [['cv', true]]);
 });
 
 // ---------- backup: always a throwaway HOME and HUB_BACKUP_DIR, never the owner's data ----------
