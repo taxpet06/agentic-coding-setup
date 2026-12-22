@@ -1945,6 +1945,147 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="riso"][data-shade="dark"] .orbit-node[aria-current="page"] .bub { color: #13162c; }
 :root[data-theme="riso"][data-shade="dark"] .orbit-node .lbl { text-shadow: 0 0 6px #13162c, 0 0 2px #13162c; }
 
+/* ================= Kintsugi theme (Settings, per device) =================
+   Broken porcelain mended with gold. White glaze, cobalt painting, and a gold seam wherever two pieces meet: two breaks run
+   across the page from its edges, and the rows of a list are joined by the same uneven gold line. The one moving thing is
+   light catching the upper break (opacity only). Gold is decoration, never a state: running stays blue, needs-you amber. */
+:root[data-theme="kintsugi"] {
+  color-scheme: light;
+  --bg: #f3f6fb;
+  --housing: #e9eef7;
+  --housing-2: #dde5f3;
+  --led: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #e8eef8;
+  --seam: rgba(27, 55, 156, 0.12);
+  --seam-strong: rgba(27, 55, 156, 0.24);
+  --text: #13204d;
+  --text-2: #46537f;
+  --text-3: #56628a;
+  --press: rgba(27, 55, 156, 0.06);
+  --user: #dfe7f8;
+  --code-bg: #ecf1fa;
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0a5fc4;
+  --ok: #0d6b3c;
+  --bad: #b81f2d;
+  --warn: #7d5100;
+  --accent: #2142ad;
+  --on-accent: #ffffff;
+  --link: #2142ad;
+  --gold: #b88220;
+  --kin-a: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cdefs%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='420' y2='560'%3E%3Cstop offset='0.0' stop-color='%23b27a17'/%3E%3Cstop offset='0.25' stop-color='%23e3b64a'/%3E%3Cstop offset='0.5' stop-color='%23a86f12'/%3E%3Cstop offset='0.75' stop-color='%23edc968'/%3E%3Cstop offset='1.0' stop-color='%23b07818'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M420 150L398 161L376 171L352 176L335 197L320 218L300 236L294 259L282 279L268 299L262 322L274 349L289 374L306 398L305 422L299 446L296 470L322 482L347 495L372 509L397 524L420 540Z' fill='%232546b8' fill-opacity='0.06'/%3E%3Cpath d='M420 150L398 161L376 171L352 176L335 197L320 218L300 236L294 259L282 279L268 299L262 322L274 349L289 374L306 398L328 387L351 377L372 364L396 368L420 372Z' fill='%232546b8' fill-opacity='0.05'/%3E%3Cpath d='M419.1 148.3L396.7 157.9L375.1 167.8L350.5 173.7L333.7 195.3L317.5 216L297.7 234.6L291.5 258L279.4 277.7L265.5 297.8L259.8 322.3L271.8 350L287.2 375.2L304.3 398.6L303.5 422.1L296.3 445.4L294.7 470.8L321.3 483.4L346.1 497.2L371.5 510.1L395.5 525.3L418.9 541.6L421.1 538.4L397.8 521.8L373.2 507.1L348.3 493.1L322.5 480.7L297.3 469.2L301.6 446.5L307.3 422.7L307.7 397.4L290.9 372.8L276.3 347.7L264.2 321.7L269.9 299.8L284.4 281.1L297.4 260.5L302.3 237.4L322.4 220.5L337.2 198L353.5 178.3L377.1 174.2L399.8 164.3L420.9 151.7ZM353.5 175.5L345.7 151.6L332.6 130.2L319.1 109.9L327.7 90.4L334.4 69.6L338.5 47.9L323.2 27.1L312.2 3.9L311.8 4.1L322.6 27.4L337.5 48.1L332.8 69.2L326.3 89.8L316.9 110.1L330.7 131.4L341.7 153.3L350.5 176.5ZM261.5 320.3L234.7 328L206.7 330.8L179.5 339.1L157.7 359.2L136.8 379.7L119.6 403.2L89.4 403.6L60.5 415.8L30 415.9L30 416.1L60.6 416.4L89.6 404.8L120.4 404.8L138 380.8L158.9 360.3L180.5 340.9L207.4 334.8L235.4 331.7L262.5 323.7ZM306.5 399.1L329 388.7L351.1 377.4L372.3 365.5L395.7 369.6L419.7 373.6L420.3 370.4L396.3 366.5L371.7 362.5L350.2 375.7L327.8 386.2L305.5 396.9ZM181.2 339.2L163.8 313.6L150.3 285.7L124 276.9L98.1 267.8L97.9 268.2L123.8 277.5L149.7 286.3L161.7 314.9L178.8 340.8Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --kin-b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cdefs%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='420' y2='560'%3E%3Cstop offset='0.0' stop-color='%23b27a17'/%3E%3Cstop offset='0.25' stop-color='%23e3b64a'/%3E%3Cstop offset='0.5' stop-color='%23a86f12'/%3E%3Cstop offset='0.75' stop-color='%23edc968'/%3E%3Cstop offset='1.0' stop-color='%23b07818'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 232L25 242L50 251L74 262L92 277L102 298L124 310L136 330L141 357L143 384L152 410L179 424L201 445L226 462L234 487L248 509L254 535L262 560L0 560Z' fill='%232546b8' fill-opacity='0.06'/%3E%3Cpath d='M0 232L25 242L50 251L74 262L92 277L102 298L124 310L136 330L114 345L89 357L66 372L44 368L22 369L0 366Z' fill='%232546b8' fill-opacity='0.05'/%3E%3Cpath d='M-0.8 234.2L23.6 244.7L49 252.8L72.3 264.8L89.6 278.6L101 299.7L122.6 311.3L133.7 330.8L139.7 356.9L140.6 384.6L149.8 412L178.1 425.2L199.5 447L224.7 463L231.9 487.9L245.9 510.4L252.6 535.5L260.7 560.4L263.3 559.6L255.7 534.7L250.8 508.4L235.9 485.9L227.3 461L202.5 443.3L180 422.6L154.2 408L144.9 383.7L142.9 356.5L138.3 329.2L125.7 308L103.5 297.3L94.7 274.6L75.7 259.2L50.6 248.9L26 238.6L0.8 229.8ZM75.2 261.5L65.7 238.4L51.9 217.7L40.9 195.9L46.9 173.8L46.5 150.4L52.7 127.9L40.5 106.6L29.5 85.1L22.1 62L21.9 62L28.8 85.4L39.7 107.1L51.3 128.1L44.1 150L44.7 173.5L39.1 196.1L50.1 218.7L62.6 240.1L72.8 262.5ZM152.5 412L180.3 404.1L209.5 401.1L236.2 389.9L256.8 396.3L277.5 405L300.1 409L322.8 399.9L346.9 395.7L367.9 382.1L392 378.2L392 377.8L367.6 381.3L346.6 394.9L322.5 398.9L299.9 407L278.2 402.9L257.4 394.7L235.8 386.1L208.6 397.7L179.8 401.4L151.5 408ZM135.4 329.1L112.7 344L87.7 355.2L65.7 370.9L44.3 366.8L22 367.8L0.1 364.9L-0.1 367.1L21.9 369.5L44.1 369.6L66.3 373.1L89.5 358.4L114.3 346.9L136.6 330.9ZM225.7 463.3L251.5 469.9L275.6 481.1L299.7 492.3L316.7 514.9L329.8 540.1L330.2 539.9L317.2 514.6L300.3 491.7L276.4 479.4L252.3 468L226.3 460.7Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --kin-glint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cpath d='M419.1 148.3L396.7 157.9L375.1 167.8L350.5 173.7L333.7 195.3L317.5 216L297.7 234.6L291.5 258L279.4 277.7L265.5 297.8L259.8 322.3L271.8 350L287.2 375.2L304.3 398.6L303.5 422.1L296.3 445.4L294.7 470.8L321.3 483.4L346.1 497.2L371.5 510.1L395.5 525.3L418.9 541.6L421.1 538.4L397.8 521.8L373.2 507.1L348.3 493.1L322.5 480.7L297.3 469.2L301.6 446.5L307.3 422.7L307.7 397.4L290.9 372.8L276.3 347.7L264.2 321.7L269.9 299.8L284.4 281.1L297.4 260.5L302.3 237.4L322.4 220.5L337.2 198L353.5 178.3L377.1 174.2L399.8 164.3L420.9 151.7ZM353.5 175.5L345.7 151.6L332.6 130.2L319.1 109.9L327.7 90.4L334.4 69.6L338.5 47.9L323.2 27.1L312.2 3.9L311.8 4.1L322.6 27.4L337.5 48.1L332.8 69.2L326.3 89.8L316.9 110.1L330.7 131.4L341.7 153.3L350.5 176.5ZM261.5 320.3L234.7 328L206.7 330.8L179.5 339.1L157.7 359.2L136.8 379.7L119.6 403.2L89.4 403.6L60.5 415.8L30 415.9L30 416.1L60.6 416.4L89.6 404.8L120.4 404.8L138 380.8L158.9 360.3L180.5 340.9L207.4 334.8L235.4 331.7L262.5 323.7ZM306.5 399.1L329 388.7L351.1 377.4L372.3 365.5L395.7 369.6L419.7 373.6L420.3 370.4L396.3 366.5L371.7 362.5L350.2 375.7L327.8 386.2L305.5 396.9ZM181.2 339.2L163.8 313.6L150.3 285.7L124 276.9L98.1 267.8L97.9 268.2L123.8 277.5L149.7 286.3L161.7 314.9L178.8 340.8Z' fill='%23fff0b8'/%3E%3C/svg%3E");
+  --kin-seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 5' preserveAspectRatio='none'%3E%3Cpath d='M0 2.5L33 1.6L67 2.7L100 2.1L133 2.9L167 2.9L200 1.0L233 0.8L267 3.6L300 1.7L333 1.6L367 4.2L400 2.4L433 3.6L467 2.4L500 3.0L533 1.3L567 3.0L600 3.8L633 2.6L667 3.3L700 3.1L733 1.0L767 3.4L800 2.5' fill='none' stroke='%23c08a26' stroke-opacity='0.6' stroke-width='1.25' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --logo-tile: url(#hub-kin-tile);
+  --logo-ring: rgba(27, 55, 156, 0.2);
+  --logo-arms: url(#hub-kin-arms);
+  --logo-core: url(#hub-kin-drop);
+  --orbit-link: rgba(184, 130, 32, 0.75);
+  --orbit-flow: #d9a63a;
+  --orbit-ring: rgba(184, 130, 32, 0.7);
+}
+:root[data-theme="kintsugi"] body { background: var(--bg); }
+/* the two breaks; the top edge stays exactly the window-controls colour (index.html TOPS) */
+:root[data-theme="kintsugi"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(180deg, var(--bg) 0 44px, transparent 110px),
+    var(--kin-a) right top calc(var(--top) + 40px) / min(420px, 56vw) auto no-repeat,
+    var(--kin-b) var(--side, 0px) 100% / min(420px, 56vw) auto no-repeat;
+}
+:root[data-theme="kintsugi"] body::after {
+  content: ""; position: fixed; top: calc(var(--top) + 40px); right: 0; width: min(420px, 56vw); aspect-ratio: 3 / 4; z-index: -1; pointer-events: none;
+  background: var(--kin-glint) 0 0 / 100% auto no-repeat; opacity: 0;
+  -webkit-mask: linear-gradient(115deg, transparent 20%, #000 50%, transparent 80%); mask: linear-gradient(115deg, transparent 20%, #000 50%, transparent 80%);
+  animation: kin-glint 7s ease-in-out infinite;
+}
+@keyframes kin-glint { 0%, 35%, 100% { opacity: 0; } 65% { opacity: 0.95; } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="kintsugi"]:not([data-motion="full"]) body::after { animation: none; } }
+/* reading: a conversation gets the bare glaze */
+:root[data-theme="kintsugi"] body:has(.screen.has-composer)::before { background: none; }
+:root[data-theme="kintsugi"] body:has(.screen.has-composer)::after { content: none; }
+:root[data-theme="kintsugi"] * { scrollbar-color: var(--seam-strong) transparent; }
+:root[data-theme="kintsugi"] ::selection { background: rgba(217, 166, 58, 0.38); }
+
+/* surfaces: glazed pieces with a thin painted edge; rows in a list are mended to each other in gold */
+:root[data-theme="kintsugi"] :is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam); }
+:root[data-theme="kintsugi"] .group > * + * { box-shadow: none; background-image: var(--kin-seam); background-repeat: no-repeat; background-size: 100% 5px; background-position: 0 -1px; }
+:root[data-theme="kintsugi"] .composer .box:focus-within { box-shadow: inset 0 0 0 1.5px var(--gold); }
+:root[data-theme="kintsugi"] .bar.scrolled { border-bottom-color: var(--seam-strong); }
+:root[data-theme="kintsugi"] .bar:not(.scrolled) { background: none; }
+:root[data-theme="kintsugi"] body.wide #side { border-right-color: var(--seam); }
+:root[data-theme="kintsugi"] .side-t.on { background: var(--panel); box-shadow: inset 0 0 0 1px var(--gold); }
+:root[data-theme="kintsugi"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="kintsugi"] .composer .box textarea { background: none; }
+:root[data-theme="kintsugi"] .logo-btn::before { background-color: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); }
+
+/* controls: glazed cobalt with a gilt rim for what acts, plain porcelain for the rest */
+:root[data-theme="kintsugi"] .btn:not(.quiet, .danger, [aria-pressed="true"]) { box-shadow: inset 0 0 0 1.5px var(--gilt, #dcae4c); }
+:root[data-theme="kintsugi"] :where(.btn.quiet, .chip, .note-pick, .jump) { background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="kintsugi"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 0 0 1.5px var(--gilt, #dcae4c); }
+:root[data-theme="kintsugi"] .switch:not(:checked) { background: var(--seam-strong); }
+:root[data-theme="kintsugi"] .switch:checked { background: #2142ad; box-shadow: inset 0 0 0 1.5px #dcae4c; }
+:root[data-theme="kintsugi"] .switch::after { background: #ffffff; }
+
+/* sections menu: porcelain discs with a gilt rim, hung on gold seams; the current one is painted cobalt */
+:root[data-theme="kintsugi"] .orbit-veil { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+:root[data-theme="kintsugi"] .orbit-links path:not(.flow) { stroke-width: 2.5; }
+:root[data-theme="kintsugi"] .orbit-node .bub { box-shadow: inset 0 0 0 1.5px #dcae4c, 0 10px 22px -10px var(--kin-shade, rgba(19, 32, 77, 0.4)); }
+:root[data-theme="kintsugi"] .orbit-node[aria-current="page"] .bub { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 0 0 3px #dcae4c, 0 10px 22px -10px var(--kin-shade, rgba(19, 32, 77, 0.4)); }
+:root[data-theme="kintsugi"] .orbit-node .lbl { color: var(--text); text-shadow: 0 0 6px var(--bg), 0 0 2px var(--bg); }
+:root[data-theme="kintsugi"] .orbit-node:focus-visible .bub { outline-color: var(--accent); }
+:root[data-theme="kintsugi"] .orbit-core { box-shadow: 0 14px 28px -10px var(--kin-shade, rgba(19, 32, 77, 0.4)); }
+
+/* ---- Kintsugi dark: the same repair on a cobalt-glazed bowl. The glaze and the painting trade places: deep blue surfaces,
+   porcelain-white actions, and brighter gold. Only tokens change; every rule above applies. */
+:root[data-theme="kintsugi"][data-shade="dark"] {
+  color-scheme: dark;
+  --bg: #0b1748;
+  --housing: #0e1c55;
+  --housing-2: #1a2c70;
+  --led: #122262;
+  --panel: #122262;
+  --panel-2: #1e3179;
+  --seam: rgba(190, 206, 255, 0.13);
+  --seam-strong: rgba(190, 206, 255, 0.26);
+  --text: #f3f6ff;
+  --text-2: #b9c5ec;
+  --text-3: #a0aedd;
+  --press: rgba(190, 206, 255, 0.08);
+  --user: #213791;
+  --code-bg: #0e1c55;
+  --personal: #f0a94c;
+  --school: #b9a8ff;
+  --codex: #4fdcc4;
+  --live: #6fcbff;
+  --ok: #58dc96;
+  --bad: #ff8a8a;
+  --warn: #ffd84f;
+  --accent: #f3f6ff;
+  --on-accent: #142a7c;
+  --link: #a8c4ff;
+  --gold: #e2b95a;
+  --gilt: #e2b95a;
+  --kin-shade: rgba(2, 6, 28, 0.8);
+  --kin-a: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cdefs%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='420' y2='560'%3E%3Cstop offset='0.0' stop-color='%23c9942f'/%3E%3Cstop offset='0.25' stop-color='%23f6dc8e'/%3E%3Cstop offset='0.5' stop-color='%23c08a28'/%3E%3Cstop offset='0.75' stop-color='%23ffebae'/%3E%3Cstop offset='1.0' stop-color='%23cf9c3a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M420 150L398 161L376 171L352 176L335 197L320 218L300 236L294 259L282 279L268 299L262 322L274 349L289 374L306 398L305 422L299 446L296 470L322 482L347 495L372 509L397 524L420 540Z' fill='%239db4ff' fill-opacity='0.06'/%3E%3Cpath d='M420 150L398 161L376 171L352 176L335 197L320 218L300 236L294 259L282 279L268 299L262 322L274 349L289 374L306 398L328 387L351 377L372 364L396 368L420 372Z' fill='%239db4ff' fill-opacity='0.05'/%3E%3Cpath d='M419.1 148.3L396.7 157.9L375.1 167.8L350.5 173.7L333.7 195.3L317.5 216L297.7 234.6L291.5 258L279.4 277.7L265.5 297.8L259.8 322.3L271.8 350L287.2 375.2L304.3 398.6L303.5 422.1L296.3 445.4L294.7 470.8L321.3 483.4L346.1 497.2L371.5 510.1L395.5 525.3L418.9 541.6L421.1 538.4L397.8 521.8L373.2 507.1L348.3 493.1L322.5 480.7L297.3 469.2L301.6 446.5L307.3 422.7L307.7 397.4L290.9 372.8L276.3 347.7L264.2 321.7L269.9 299.8L284.4 281.1L297.4 260.5L302.3 237.4L322.4 220.5L337.2 198L353.5 178.3L377.1 174.2L399.8 164.3L420.9 151.7ZM353.5 175.5L345.7 151.6L332.6 130.2L319.1 109.9L327.7 90.4L334.4 69.6L338.5 47.9L323.2 27.1L312.2 3.9L311.8 4.1L322.6 27.4L337.5 48.1L332.8 69.2L326.3 89.8L316.9 110.1L330.7 131.4L341.7 153.3L350.5 176.5ZM261.5 320.3L234.7 328L206.7 330.8L179.5 339.1L157.7 359.2L136.8 379.7L119.6 403.2L89.4 403.6L60.5 415.8L30 415.9L30 416.1L60.6 416.4L89.6 404.8L120.4 404.8L138 380.8L158.9 360.3L180.5 340.9L207.4 334.8L235.4 331.7L262.5 323.7ZM306.5 399.1L329 388.7L351.1 377.4L372.3 365.5L395.7 369.6L419.7 373.6L420.3 370.4L396.3 366.5L371.7 362.5L350.2 375.7L327.8 386.2L305.5 396.9ZM181.2 339.2L163.8 313.6L150.3 285.7L124 276.9L98.1 267.8L97.9 268.2L123.8 277.5L149.7 286.3L161.7 314.9L178.8 340.8Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --kin-b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cdefs%3E%3ClinearGradient id='g' gradientUnits='userSpaceOnUse' x1='0' y1='0' x2='420' y2='560'%3E%3Cstop offset='0.0' stop-color='%23c9942f'/%3E%3Cstop offset='0.25' stop-color='%23f6dc8e'/%3E%3Cstop offset='0.5' stop-color='%23c08a28'/%3E%3Cstop offset='0.75' stop-color='%23ffebae'/%3E%3Cstop offset='1.0' stop-color='%23cf9c3a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 232L25 242L50 251L74 262L92 277L102 298L124 310L136 330L141 357L143 384L152 410L179 424L201 445L226 462L234 487L248 509L254 535L262 560L0 560Z' fill='%239db4ff' fill-opacity='0.06'/%3E%3Cpath d='M0 232L25 242L50 251L74 262L92 277L102 298L124 310L136 330L114 345L89 357L66 372L44 368L22 369L0 366Z' fill='%239db4ff' fill-opacity='0.05'/%3E%3Cpath d='M-0.8 234.2L23.6 244.7L49 252.8L72.3 264.8L89.6 278.6L101 299.7L122.6 311.3L133.7 330.8L139.7 356.9L140.6 384.6L149.8 412L178.1 425.2L199.5 447L224.7 463L231.9 487.9L245.9 510.4L252.6 535.5L260.7 560.4L263.3 559.6L255.7 534.7L250.8 508.4L235.9 485.9L227.3 461L202.5 443.3L180 422.6L154.2 408L144.9 383.7L142.9 356.5L138.3 329.2L125.7 308L103.5 297.3L94.7 274.6L75.7 259.2L50.6 248.9L26 238.6L0.8 229.8ZM75.2 261.5L65.7 238.4L51.9 217.7L40.9 195.9L46.9 173.8L46.5 150.4L52.7 127.9L40.5 106.6L29.5 85.1L22.1 62L21.9 62L28.8 85.4L39.7 107.1L51.3 128.1L44.1 150L44.7 173.5L39.1 196.1L50.1 218.7L62.6 240.1L72.8 262.5ZM152.5 412L180.3 404.1L209.5 401.1L236.2 389.9L256.8 396.3L277.5 405L300.1 409L322.8 399.9L346.9 395.7L367.9 382.1L392 378.2L392 377.8L367.6 381.3L346.6 394.9L322.5 398.9L299.9 407L278.2 402.9L257.4 394.7L235.8 386.1L208.6 397.7L179.8 401.4L151.5 408ZM135.4 329.1L112.7 344L87.7 355.2L65.7 370.9L44.3 366.8L22 367.8L0.1 364.9L-0.1 367.1L21.9 369.5L44.1 369.6L66.3 373.1L89.5 358.4L114.3 346.9L136.6 330.9ZM225.7 463.3L251.5 469.9L275.6 481.1L299.7 492.3L316.7 514.9L329.8 540.1L330.2 539.9L317.2 514.6L300.3 491.7L276.4 479.4L252.3 468L226.3 460.7Z' fill='url(%23g)'/%3E%3C/svg%3E");
+  --kin-glint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 560'%3E%3Cpath d='M419.1 148.3L396.7 157.9L375.1 167.8L350.5 173.7L333.7 195.3L317.5 216L297.7 234.6L291.5 258L279.4 277.7L265.5 297.8L259.8 322.3L271.8 350L287.2 375.2L304.3 398.6L303.5 422.1L296.3 445.4L294.7 470.8L321.3 483.4L346.1 497.2L371.5 510.1L395.5 525.3L418.9 541.6L421.1 538.4L397.8 521.8L373.2 507.1L348.3 493.1L322.5 480.7L297.3 469.2L301.6 446.5L307.3 422.7L307.7 397.4L290.9 372.8L276.3 347.7L264.2 321.7L269.9 299.8L284.4 281.1L297.4 260.5L302.3 237.4L322.4 220.5L337.2 198L353.5 178.3L377.1 174.2L399.8 164.3L420.9 151.7ZM353.5 175.5L345.7 151.6L332.6 130.2L319.1 109.9L327.7 90.4L334.4 69.6L338.5 47.9L323.2 27.1L312.2 3.9L311.8 4.1L322.6 27.4L337.5 48.1L332.8 69.2L326.3 89.8L316.9 110.1L330.7 131.4L341.7 153.3L350.5 176.5ZM261.5 320.3L234.7 328L206.7 330.8L179.5 339.1L157.7 359.2L136.8 379.7L119.6 403.2L89.4 403.6L60.5 415.8L30 415.9L30 416.1L60.6 416.4L89.6 404.8L120.4 404.8L138 380.8L158.9 360.3L180.5 340.9L207.4 334.8L235.4 331.7L262.5 323.7ZM306.5 399.1L329 388.7L351.1 377.4L372.3 365.5L395.7 369.6L419.7 373.6L420.3 370.4L396.3 366.5L371.7 362.5L350.2 375.7L327.8 386.2L305.5 396.9ZM181.2 339.2L163.8 313.6L150.3 285.7L124 276.9L98.1 267.8L97.9 268.2L123.8 277.5L149.7 286.3L161.7 314.9L178.8 340.8Z' fill='%23fffbe6'/%3E%3C/svg%3E");
+  --kin-seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 5' preserveAspectRatio='none'%3E%3Cpath d='M0 2.5L33 1.6L67 2.7L100 2.1L133 2.9L167 2.9L200 1.0L233 0.8L267 3.6L300 1.7L333 1.6L367 4.2L400 2.4L433 3.6L467 2.4L500 3.0L533 1.3L567 3.0L600 3.8L633 2.6L667 3.3L700 3.1L733 1.0L767 3.4L800 2.5' fill='none' stroke='%23e2b95a' stroke-opacity='0.5' stroke-width='1.25' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --logo-tile: url(#hub-kin-tile-dark);
+  --logo-ring: rgba(190, 206, 255, 0.28);
+  --logo-arms: url(#hub-kin-arms-dark);
+  --orbit-link: rgba(226, 185, 90, 0.65);
+  --orbit-flow: #ffe6a3;
+  --orbit-ring: rgba(226, 185, 90, 0.7);
+}
+:root[data-theme="kintsugi"][data-shade="dark"] .switch:checked { background: #3f66e8; }
+:root[data-theme="kintsugi"][data-shade="dark"] .seg.sort { background: var(--housing); box-shadow: inset 0 0 0 1px var(--seam); }
+:root[data-theme="kintsugi"][data-shade="dark"] .seg.sort button[aria-selected="true"] { background: #2a429a; }
+
 /* ================= Doodle theme (Settings, per device) ==========
 
    The hand-drawn animated cursor as an app: fat jagged ink lines, white fills, a teal scribble and a red pencil. Everything
