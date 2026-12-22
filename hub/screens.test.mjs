@@ -54,3 +54,107 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
       btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return more.offsetParent ? 'stayed open' : row.map(b => b.textContent).join();`), 'Download,More,Ask the agent');
   });
 });
+
+test('a message sent without a connection waits, survives a reload, and arrives exactly once', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-outbox-')), session = `hub-outbox-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: logged in, answers at once; never a real agent turn
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  // the page's connection, kept across reloads. off: every API call fails; lost: a POST reaches the hub but its answer doesn't come back
+  fs.writeFileSync(path.join(T, 'net.js'), `{ const real = window.fetch; window.fetch = async (u, o) => {
+    const net = localStorage.getItem('test.net'), api = String(u).startsWith('/api/');
+    if (api && net === 'off') throw new TypeError('test: offline');
+    const r = await real(u, o);
+    if (api && net === 'lost' && o?.method === 'POST' && /threads(\\/[^/]+\\/messages)?$/.test(u)) { localStorage.setItem('test.net', 'off'); throw new TypeError('test: reply lost'); }
+    return r;
+  }; }`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 });
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));
+    const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const net = v => localStorage.setItem('test.net', v), back = () => { net('on'); dispatchEvent(new Event('online')); };
+    const rows = () => [...document.querySelectorAll('.out-line')].map(x => x.textContent), left = () => Object.keys(localStorage).filter(k => k.startsWith('hub.outbox.')).length;
+    const shown = s => [...document.querySelectorAll('.msg-user')].filter(x => x.textContent === s).length;
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]');
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const send = async v => { await until(box); type(box(), v); box().form.requestSubmit(); };
+    const press = s => [...document.querySelectorAll('.out-acts button')].find(b => b.textContent === s).click(); ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  // connection: close, since the browser calls block this process long enough for a kept socket to go stale
+  const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const said = async id => { const x = await call(`threads/${id}`); return [...x.turns.filter(y => y.role === 'user'), ...x.queue].map(y => y.text); };
+  const self = (await call('devices')).find(d => d.self).id, { id } = await call('threads', { text: 'start' });
+  const at = `#/d/${encodeURIComponent(self)}/t/${id}`, WAITING = 'Waiting for connection. Sends when Hub is open.';
+  ab('open', `${base}${at}`, '--init-script', path.join(T, 'net.js')); ab('set', 'viewport', '390', '844');
+
+  await t.test('the sidebar never prints "null" when no sign-in is about to run out', () => {
+    assert.equal(page(`await until(() => document.querySelector('.side-top .brand')); return document.querySelector('.side-top').textContent.includes('null');`), false);
+  });
+  await t.test('no connection: a waiting row, still there after a reload, then exactly one message', async () => {
+    assert.deepEqual(page(`await until(() => shown('start')); net('off'); await send('from the bus'); await until(() => rows().length); await send('and one more'); await until(() => rows().length === 2);
+      return [rows(), box().value];`), [[WAITING, WAITING], '']);
+    ab('reload');
+    assert.deepEqual(page(`await until(() => rows().length); return [rows(), left()];`), [[WAITING, WAITING], 2]);
+    assert.deepEqual(await said(id), ['start']);
+    // from here on, every frame shows the message exactly once: no gap and no double as the row turns into the real one
+    assert.deepEqual(page(`await until(() => shown('start')); const seen = new Set(); let on = true; (function look() { seen.add(shown('from the bus')); if (on) requestAnimationFrame(look); })();
+      back(); await until(() => !left() && shown('and one more')); await wait(500); on = false; return [[...seen], rows(), shown('from the bus'), shown('and one more')];`), [[1], [], 1, 1]);
+    assert.deepEqual(await said(id), ['start', 'from the bus', 'and one more']);
+  });
+  await t.test('the hub took the message but its answer was lost: still one message', async () => {
+    page(`net('lost'); await send('lost reply'); await until(() => localStorage.getItem('test.net') === 'off'); await wait(300);`);
+    ab('reload');
+    page(`await until(() => shown('start')); back(); await until(() => !left()); await wait(300);`);
+    assert.deepEqual((await said(id)).filter(x => x === 'lost reply'), ['lost reply']);
+    assert.deepEqual(page(`return [shown('lost reply'), rows(), left()];`), [1, [], 0]);
+  });
+  await t.test('Edit puts the text back in the box; after 24 hours it asks; a removed thread keeps the text', async () => {
+    assert.deepEqual(page(`net('off'); await send('fix me'); await until(() => rows().length); press('Edit'); await until(() => box().value); const v = box().value; type(box(), ''); return [v, rows(), left()];`), ['fix me', [], 0]);
+    assert.match(page(`await send('old one'); await until(() => rows().length); const k = Object.keys(localStorage).find(k => k.startsWith('hub.outbox.'));
+      localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), at: Date.now() - 25 * 3600_000 })); back(); await until(() => /Not sent/.test(rows()[0])); await wait(500); return rows()[0];`), /^Not sent\. It waited over 24 hours/);
+    assert.ok(!(await said(id)).includes('old one'));
+    page(`press('Send now'); await until(() => !left());`);
+    assert.equal((await said(id)).filter(x => x === 'old one').length, 1);
+    for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100); await new Promise(r => setTimeout(r, 100)); }
+    page(`net('off'); await send('too late'); await until(() => rows().length);`);
+    await fetch(`${base}api/threads/${id}`, { method: 'DELETE', headers: { connection: 'close' } });
+    assert.deepEqual(page(`back(); await until(() => /Not sent/.test(rows()[0])); location.hash = '#/threads'; await until(() => document.querySelector('.out-list .name'));
+      const r = [rows()[0], document.querySelector('.out-list .name').textContent]; press('Edit in a new thread'); await until(() => document.querySelector('form.new textarea')); return [...r, document.querySelector('form.new textarea').value, left()];`),
+      ['Not sent. This thread was archived or deleted.', 'too late', 'too late', 0]);
+  });
+  await t.test('a new thread waits at the top of Threads with its settings and starts once, even when its answer was lost', async () => {
+    const before = (await call('threads')).length, form = `const f = document.querySelector('form.new'), area = f.querySelector('textarea[aria-label="Message"]');`;
+    assert.deepEqual(page(`${form} type(area, 'brand new idea'); const e = f.querySelector('select[aria-label="Effort"]'); e.value = 'high'; e.dispatchEvent(new Event('change'));
+      net('off'); f.requestSubmit(); await until(() => rows().length); return [location.hash, rows()];`), ['#/threads', [WAITING]]);
+    page(`press('Edit'); await until(() => document.querySelector('form.new')); ${form} type(area, area.value + ', edited'); f.requestSubmit(); await until(() => rows().length); back(); await until(() => !left());`);
+    const made = (await call('threads')).filter(x => x.clientId);
+    assert.deepEqual(made.map(x => [x.title, x.effort]), [['brand new idea, edited', 'high']]);
+    assert.deepEqual(page(`const link = () => document.querySelector('main a.row[href$="${made[0].id}"]'); await until(link); const r = rows(); link().click(); await until(() => shown('brand new idea, edited')); return [r, shown('brand new idea, edited')];`), [[], 1]);
+    page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}?new=`)}; await until(() => document.querySelector('form.new')); ${form} type(area, 'started or not'); net('lost'); f.requestSubmit();
+      await until(() => localStorage.getItem('test.net') === 'off'); await wait(300); back(); await until(() => !left()); await wait(300);`);
+    assert.equal((await call('threads')).length, before + 2);
+  });
+  await t.test('a message with a file stays in the box, and sending it again after a lost answer adds nothing', async () => {
+    const { id: other } = await call('threads', { text: 'files here' });
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/${other}`)}; await until(() => shown('files here'));
+      const d = new DataTransfer(); d.items.add(new File(['hi'], 'a.txt', { type: 'text/plain' })); const i = document.querySelector('.composer input[type=file]'); i.files = d.files; i.dispatchEvent(new Event('change')); await until(() => document.querySelector('.composer .thumb'));
+      net('lost'); await send('with a file'); await until(() => document.querySelector('.toast')); const r = [document.querySelector('.toast').textContent, box().value, document.querySelectorAll('.composer .thumb').length, left()];
+      net('on'); await until(() => !document.querySelector('.send').disabled); box().form.requestSubmit(); await until(() => !box().value); return [...r, box().value];`),
+      ['No connection. Your message is still here.', 'with a file', 1, 0, '']);
+    assert.equal((await said(other)).filter(x => x === 'with a file').length, 1);
+  });
+});

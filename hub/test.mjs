@@ -2677,3 +2677,74 @@ test('the main hub backs itself up once a day and logs a failure once; a private
   stop = await start(b.state); await new Promise(r => setTimeout(r, 2000)); await stop();
   assert.equal(fs.statSync(b.file(b.day)).mtimeMs, at, 'one a day');
 });
+
+// ---------- clientId: the app may send a message twice when it never got the first answer ----------
+test('the same clientId twice, at once, after a restart, or for a new thread gives one message and one thread', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-clientid-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: answers at once, except HOLD, which keeps the thread busy so later messages queue
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+in=$(cat); case "$in" in *HOLD*) exec sleep 30;; esac
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  let h;
+  const start = async () => {
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+    for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  };
+  const stop = () => new Promise(r => { h.once('exit', r); h.kill(); });
+  t.after(async () => { if (h.exitCode === null && h.signalCode === null) await stop(); fs.rmSync(T, { recursive: true, force: true }); });
+  const call = async (p, method = 'GET', body) => { const r = await fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { ...(await r.json()), http: r.status }; };
+  const count = async () => (await fetch(`${base}threads`).then(r => r.json())).length;
+  const said = async id => { const x = await call(`threads/${id}`); return [...x.turns.filter(y => y.role === 'user'), ...x.queue].map(y => y.text); };
+  const idle = async id => { for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100, 'thread stuck'); await new Promise(r => setTimeout(r, 100)); } };
+  await start();
+
+  // new threads: at once, then again
+  const first = { text: 'first', clientId: 'thread-00000001' };
+  const two = await Promise.all([call('threads', 'POST', first), call('threads', 'POST', first)]);
+  assert.equal(two[0].id, two[1].id); assert.equal(await count(), 1);
+  const id = two[0].id; await idle(id);
+  assert.equal((await call('threads', 'POST', first)).id, id);
+  assert.deepEqual(await said(id), ['first']);
+  // messages: again after it ran, and two at once
+  const m = { text: 'second', clientId: 'message-0000001' };
+  assert.equal((await call(`threads/${id}/messages`, 'POST', m)).http, 202); await idle(id);
+  assert.equal((await call(`threads/${id}/messages`, 'POST', m)).http, 202);
+  const hold = { text: 'HOLD', clientId: 'message-0000002' };
+  assert.deepEqual((await Promise.all([1, 2].map(() => call(`threads/${id}/messages`, 'POST', hold)))).map(x => x.http), [202, 202]);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // the double-tap check still holds for a different clientId, and for none
+  for (const clientId of ['message-0000003', undefined]) assert.equal((await call(`threads/${id}/messages`, 'POST', { text: 'HOLD', clientId })).http, 409);
+  // queued: found there too, and one the owner removed stays removed
+  const q = { text: 'queued', clientId: 'message-0000004' };
+  for (let i = 0; i < 2; i++) await call(`threads/${id}/messages`, 'POST', q);
+  const { queue } = await call(`threads/${id}`);
+  assert.deepEqual(queue.map(x => x.clientId), [q.clientId]);
+  await call(`threads/${id}/queue/${queue[0].id}`, 'DELETE');
+  await call(`threads/${id}/messages`, 'POST', q);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // a fork is its own thread: the old id still answers with the original
+  await call(`threads/${id}/fork`, 'POST');
+  assert.equal((await call('threads', 'POST', first)).id, id); assert.equal(await count(), 2);
+  for (const clientId of ['short', 'has spaces in it', 'x'.repeat(65), 12345678, {}]) {
+    assert.equal((await call(`threads/${id}/messages`, 'POST', { text: 'bad', clientId })).http, 400);
+    assert.equal((await call('threads', 'POST', { text: 'bad', clientId })).http, 400);
+  }
+
+  await stop(); await start();
+  assert.equal((await call('threads', 'POST', first)).id, id); assert.equal(await count(), 2);
+  for (const x of [m, hold, q]) assert.equal((await call(`threads/${id}/messages`, 'POST', x)).http, 202);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // without a clientId: as before
+  await call('threads', 'POST', { text: 'old app' }); await call('threads', 'POST', { text: 'old app' });
+  assert.equal(await count(), 4);
+});

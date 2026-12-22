@@ -459,6 +459,16 @@ body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .qb { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--text-2); }
 .qb:active { background: var(--press); }
 
+/* a message waiting for a connection: its line and buttons, under the bubble or in the Threads list */
+.out-line { color: var(--warn); font-size: 13px; }
+.out-line.bad { color: var(--bad); }
+.out-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.msg-user-wrap > .out-line { text-align: right; }
+.out-list { margin: 0 0 16px; }
+.out-list .out-line { margin-top: 2px; }
+.out-list .out-acts { margin-top: 8px; }
+body:not(.wide) .out-acts .btn { min-height: 44px; }
+
 /* ---------- states ---------- */
 .empty { padding: 28px 16px; text-align: center; color: var(--text-2); }
 .empty p { margin: 6px auto; max-width: 34ch; }

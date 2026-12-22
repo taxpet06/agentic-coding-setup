@@ -339,7 +339,7 @@ const summary = t => {
   const last = t.turns.at(-1);
   const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
-  return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  return { id: t.id, clientId: t.clientId, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
@@ -744,11 +744,23 @@ function parseSettings(p) {
   return out;
 }
 
+// The app's own random id for a message or a new thread. A phone that lost the reply sends the same id again and gets the
+// first result, not a second copy. It lives on the queued item, then the turn; t.gone keeps the ids of removed and rewound ones.
+function clientIdOf(p) {
+  if (p.clientId == null) return null; // an older app
+  if (typeof p.clientId !== 'string' || !/^[\w-]{8,64}$/.test(p.clientId)) throw new HttpError(400, 'clientId must be 8 to 64 letters, digits, - or _.');
+  return p.clientId;
+}
+const alreadySent = (t, cid) => !!cid && (t.gone?.includes(cid) || [...(t.queue ?? []), ...t.turns].some(x => x.clientId === cid));
+const forget = (t, dropped) => { const ids = dropped.map(x => x.clientId).filter(Boolean); if (ids.length) t.gone = [...(t.gone ?? []), ...ids].slice(-100); };
+
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
 function enqueue(t, p, { front = false, images, files, check = false, auto = false } = {}) {
   if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
+  const clientId = clientIdOf(p);
+  if (alreadySent(t, clientId)) return;
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
   const settings = parseSettings(p);
   if (!str(p.text)?.trim() && !p.images?.length && !images?.length && !files?.length) throw new HttpError(400, 'Message is empty.');
@@ -763,7 +775,7 @@ function enqueue(t, p, { front = false, images, files, check = false, auto = fal
   }
   if (!images) ({ images, files } = saveAttachments(t, p.images));
   files ??= [];
-  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}) };
+  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}), ...(clientId ? { clientId } : {}) };
   if (front) t.queue.unshift(q); else t.queue.push(q);
   // the owner stepping in once the loop has gone on by itself ends it (the message that starts the job keeps it on)
   if (!auto && t.untilDone?.on && t.untilDone.left < lib.UNTIL_DONE_TURNS) setUntilDone(t, false);
@@ -806,7 +818,7 @@ function drain(t) {
   Object.assign(t, q.settings);
   queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
-  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach);
+  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach, q.clientId);
 }
 
 // the practice folder: plain copy of the template (CLAUDE.md doubles as Codex's AGENTS.md), then `hub project` like the Projects tab
@@ -819,12 +831,12 @@ async function makePractice(t, turn) {
   addItem(t, turn, { kind: 'note', text: `Made your practice folder ~/leetcode: ${r.steps.join('; ')}` });
 }
 
-function startTurn(t, text, force, images = [], files = [], attach) {
+function startTurn(t, text, force, images = [], files = [], attach, clientId) {
   if (running.has(t.id)) throw new HttpError(409, 'This thread is still working. Stop it first, or wait.');
   if (!text?.trim()) throw new HttpError(400, 'Message is empty.');
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
-  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
+  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}), ...(clientId ? { clientId } : {}) });
   let practice = false, via = null; // via: the topic word Auto routed on. LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
   if (t.auto && !t.project) {
     const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects().map(withWords));
@@ -2205,7 +2217,9 @@ async function local(req, res, parts) {
     return json(res, 200, q.length < 3 ? [] : lib.searchThreads(threads.values(), q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) })));
   }
   if (a === 'threads' && !b && m === 'POST') {
-    const p = await body(req, 60_000_000);
+    const p = await body(req, 60_000_000), clientId = clientIdOf(p);
+    const first = clientId && [...threads.values()].find(x => x.clientId === clientId); // nothing awaits from here on, so two copies at once can't both miss it
+    if (first) return json(res, 201, first);
     const text = lib.unwrapLinks(str(p.text)); // so the title shows the real link too
     let project = null;
     if (p.project) {
@@ -2213,7 +2227,7 @@ async function local(req, res, parts) {
       if (!project) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
     }
     const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
-      project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text) }); // autoTitle: autoName may replace it
+      project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text), ...(clientId ? { clientId } : {}) }); // autoTitle: autoName may replace it
     if (p.untilDone === true) t.untilDone = { on: true, left: lib.UNTIL_DONE_TURNS }; // switched on in the new-thread form
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
@@ -2244,6 +2258,7 @@ async function local(req, res, parts) {
   if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device
   if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
+    forget(t, (t.queue ?? []).filter(q => q.id === parts[3]));
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);
     queueChanged(t);
     return json(res, 200, { queue: t.queue });
@@ -2267,6 +2282,7 @@ async function local(req, res, parts) {
     const text = p.text === undefined ? orig.text : str(p.text)?.trim();
     if (!text) throw new HttpError(400, 'Message is empty.');
     const removed = t.turns.splice(i); // kept on disk, not shown
+    forget(t, removed);
     fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
     if (i === 0 && !t.renamed) { t.title = lib.titleOf(text); t.autoTitle = true; }
@@ -2292,7 +2308,7 @@ async function local(req, res, parts) {
   if (t && c === 'fork' && m === 'POST') { // a new thread with this one's history; its first turn gets a recap
     const f = { ...structuredClone(t), id: crypto.randomUUID(), title: `${t.title} (fork)`.slice(0, 80), createdAt: Date.now(), updatedAt: Date.now(),
       status: 'idle', queue: [], sessions: { claude: null, codex: null }, forked: true };
-    delete f.rewound; delete f.untilDone; // a fork starts with the switch off
+    delete f.clientId; delete f.gone; delete f.rewound; delete f.untilDone; // a fork starts with the switch off
     delete f.night; delete f.account; delete f.alsoPush; // and is always a daytime thread
     if (t.night) {
       delete f.providerChoice; // the night picked it, not the owner

@@ -85,8 +85,8 @@ const saved = {
 };
 
 // ---------- data ----------
-async function api(path, { method = 'GET', body } = {}) {
-  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+async function api(path, { method = 'GET', body, timeout } = {}) {
+  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: timeout ? AbortSignal.timeout?.(timeout) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status });
   const device = /^d\/([^/]+)\//.exec(path)?.[1];
@@ -96,6 +96,113 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 const dev = id => `d/${encodeURIComponent(id)}/`;
 const short = name => (name ?? 'hub').split('/').pop();
+
+// ---------- outbox: a text message or new thread the hub never answered waits on this device and is sent again ----------
+// One localStorage key per message, so two open tabs never overwrite each other's. Its clientId makes resending safe: the hub
+// answers a repeat with the first result. { clientId, device, tid (null: a new thread), body, at }, then `sent` (the thread's id;
+// the row stays until the real message is on screen) or `error` (never sent by itself again: the owner decides).
+const OUT = 'hub.outbox.', OUT_DAY = 24 * 3600_000;
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); // randomUUID needs https
+const outChanged = () => dispatchEvent(new Event('outbox'));
+const outbox = {
+  get: id => { try { return JSON.parse(localStorage.getItem(OUT + id)); } catch { return null; } },
+  list: () => { try { return Object.keys(localStorage).filter(k => k.startsWith(OUT)).map(k => outbox.get(k.slice(OUT.length))).filter(Boolean).sort((a, b) => a.at - b.at); } catch { return []; } },
+  put: e => { try { localStorage.setItem(OUT + e.clientId, JSON.stringify(e)); } catch { return false; } outChanged(); return true; },
+  drop: id => { try { localStorage.removeItem(OUT + id); } catch {} outChanged(); },
+};
+addEventListener('storage', e => { if (!e.key || e.key.startsWith(OUT)) outChanged(); }); // another tab sent or edited one
+const onOutbox = f => { addEventListener('outbox', f); onCleanup(() => removeEventListener('outbox', f)); };
+const waitingIn = (device, tid) => outbox.list().some(e => e.device === device && e.tid === tid && !e.sent && !e.error);
+const noReply = err => !err.status || [502, 503, 504].includes(err.status);
+async function post({ device, tid, clientId, body }, images = []) {
+  const r = await api(`${dev(device)}threads${tid ? `/${tid}/messages` : ''}`, { method: 'POST', body: { ...body, clientId, images }, timeout: images.length ? 0 : 15_000 });
+  if (!r.id) throw new Error('The hub’s answer was cut off.'); // the connection dropped partway, or a Wi-Fi login page answered
+  return r;
+}
+// one tab at a time. shortcut: without Web Locks (plain http) two tabs may both send; the clientId still keeps it to one message
+const locked = (f, wait) => navigator.locks ? navigator.locks.request('hub-outbox', wait ? {} : { ifAvailable: true }, l => l && f()) : f();
+const flushOutbox = wait => locked(async () => {
+  for (const e of outbox.list()) if (e.sent && Date.now() - e.sentAt > 60_000) outbox.drop(e.clientId);
+  const tried = new Set(), off = new Set(); // a machine that doesn't answer is left alone until the next round
+  for (let e; (e = outbox.list().find(x => !x.sent && !x.error && !tried.has(x.clientId) && !off.has(x.device)));) {
+    tried.add(e.clientId);
+    if (Date.now() - e.at > OUT_DAY) { outbox.put({ ...e, error: 'It waited over 24 hours, so it’s up to you.' }); continue; }
+    let next;
+    try { next = { ...e, sent: (await post(e)).id, sentAt: Date.now() }; }
+    catch (err) {
+      if (noReply(err)) { off.add(e.device); continue; }
+      const gone = !!e.tid && err.message === 'No such thread';
+      next = { ...e, gone, status: err.status, error: gone ? 'This thread was archived or deleted.' : err.message };
+    }
+    if (outbox.get(e.clientId)) outbox.put(next); // already gone: the open thread showed the real message first
+  }
+}, wait);
+const kickOutbox = () => { if (document.visibilityState === 'visible' && outbox.list().length) flushOutbox(); };
+addEventListener('online', kickOutbox);
+addEventListener('pageshow', kickOutbox);
+document.addEventListener('visibilitychange', kickOutbox);
+setInterval(kickOutbox, 15_000);
+// Sends now and returns the hub's answer; null means it waits in the outbox. Throws what the box should say: a refusal, or no
+// connection for a message with files. held: the box's memory, so pressing Send again on the same message keeps its clientId
+async function sendOrWait(device, tid, body, images = [], held = {}) {
+  const sig = JSON.stringify([body, images.map(f => [f.name, f.data.length])]);
+  if (held.sig !== sig) Object.assign(held, { sig, clientId: newId() });
+  const e = { clientId: held.clientId, device, tid, body, at: Date.now() }, behind = tid && waitingIn(device, tid); // older ones go first
+  if (behind && !images.length && outbox.put(e)) { held.sig = null; flushOutbox(true); return null; }
+  try {
+    if (behind) { await flushOutbox(true); if (waitingIn(device, tid)) throw new Error('No connection.'); }
+    const r = await post(e, images);
+    held.sig = null;
+    return r;
+  } catch (err) {
+    if (!noReply(err)) throw err;
+    if (images.length) throw new Error('No connection. Your message is still here.');
+    if (!outbox.put(e)) throw err; // no room on this device: the text stays in the box
+    held.sig = null;
+    return null;
+  }
+}
+// Edit: take it out of the outbox, unless it is being sent this moment
+async function takeBack(e) {
+  const ok = await locked(() => { const x = outbox.get(e.clientId); if (!x || x.sent) return false; outbox.drop(e.clientId); return true; });
+  if (!ok) toast(ok === false ? 'That one was just sent.' : 'Sending it right now. Try Edit again in a moment.');
+  return ok;
+}
+let putBack = null; // { device, body }: the settings the next new-thread form on that machine starts with
+async function editInNewForm(e) {
+  if (!(await takeBack(e))) return;
+  const k = `${e.device}/new`, was = saved.get(k).trimEnd(), hash = `#/d/${encodeURIComponent(e.device)}?new=${encodeURIComponent(e.body.project ?? '')}`;
+  saved.set(k, was ? `${was}\n${e.body.text}` : e.body.text);
+  putBack = e;
+  if (location.hash === hash) route(); else location.hash = hash;
+}
+// the line under a waiting message, and its buttons
+const outLine = e => h('div', { class: `out-line${e.error ? ' bad' : ''}`, role: 'status' }, e.sent ? 'Sending…' : e.error ? `Not sent. ${e.error}` : 'Waiting for connection. Sends when Hub is open.');
+const outActs = (e, edit) => e.sent ? null : h('div', { class: 'out-acts' },
+  e.gone ? null : h('button', { class: 'btn quiet sm', type: 'button', onclick: async ev => {
+    const b = ev.currentTarget, x = outbox.get(e.clientId);
+    if (!x || x.sent) return;
+    b.disabled = true;
+    if (x.error) outbox.put({ ...x, at: Date.now(), error: undefined, status: undefined, body: x.status === 409 ? { ...x.body, again: true } : x.body });
+    await flushOutbox(true);
+    const y = outbox.get(e.clientId);
+    if (y && !y.sent && !y.error) toast('Still no connection. Your message is safe here.');
+    b.disabled = false;
+  } }, 'Send now'),
+  h('button', { class: 'btn quiet sm', type: 'button', onclick: () => edit(e) }, e.gone ? 'Edit in a new thread' : 'Edit'));
+// the Threads screens: waiting new threads, and messages whose thread is gone, above the list until the real thread is in it
+function paintOutbox(el, device, threads) {
+  const here = new Set((threads ?? []).flatMap(t => [t.id, t.clientId]).filter(Boolean));
+  const mine = outbox.list().filter(e => (!e.tid || e.gone) && (!device || e.device === device)), isHere = e => here.has(e.clientId) || here.has(e.sent);
+  const left = mine.filter(e => !isHere(e)), key = JSON.stringify(left.map(e => [e, ago(e.at)]));
+  if (el.dataset.key !== key) {
+    el.dataset.key = key; el.hidden = !left.length;
+    el.replaceChildren(h('div', { class: 'group' }, left.map(e => h('div', { class: 'row top' }, h('span', { class: 'lead' }, icon(e.error ? 'alert' : 'send', `sm st-ic ${e.error ? 'failed' : ''}`)),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, e.body.text.trim()), h('div', { class: 'meta num' }, ...joinDots([device ? null : onMachine(e.device), e.body.project ? projTag(e.body.project) : null, ago(e.at)])),
+        outLine(e), outActs(e, editInNewForm))))));
+  }
+  for (const e of mine) if (isHere(e)) outbox.drop(e.clientId);
+}
 // reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 // \u00a0: a countdown never breaks inside "3h 29m"
@@ -386,11 +493,13 @@ async function device(id, params) {
   let info = devicesCache?.find(d => d.id === id)?.info;
   let projects = null, threads = null;
   const sub = h('p', { class: 'subtitle num' }, '');
-  const composerSlot = h('div');
+  const composerSlot = h('div'), waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const plus = navIcon('plus', 'New thread', () => openComposer());
   const label = NAV.find(n => n[0] === tab)[1];
-  mount(h('main', { class: 'screen' }, bar({ mid: label, end: [plus] }), h('h1', { class: 'title' }, label), sub, composerSlot, content));
+  mount(h('main', { class: 'screen' }, bar({ mid: label, end: [plus] }), h('h1', { class: 'title' }, label), sub, composerSlot, waitEl, content));
+  const paintWait = () => tab === 'threads' && paintOutbox(waitEl, id, threads);
+  paintWait(); onOutbox(() => { paintWait(); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
 
   function openComposer(project, focus = true) {
     // projects used by recent threads lead the picker
@@ -405,6 +514,7 @@ async function device(id, params) {
     sub.textContent = `${id} · ${info.os ?? ''} · ${info.running ? `${info.running} running` : 'idle'}${info.remoteControl ? ' · Remote Control on' : ''}`;
     if (tab === 'threads') {
       if (!threads) return;
+      paintWait();
       content.replaceChildren(...(threads.length ? [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(threads, (t, f) => threadRow(id, t, f)))]
         : [h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
           h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
@@ -780,9 +890,12 @@ async function allThreads() {
     list && paint();
   });
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
+  const waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
   const news = h('section', { class: 'whats-new', hidden: true, 'aria-label': 'What’s new' });
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, news, coming, tb.el, content));
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, waitEl, news, coming, tb.el, content));
+  paintOutbox(waitEl, null, list);
+  onOutbox(() => { paintOutbox(waitEl, null, list); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
   newsP.then(r => r && !r.seen && !closed && paintNews(news, r));
   // Coming up: dated For-you items each hub keeps (/api/upcoming), shared by every device. Asked once a minute, not every 5 s.
   // A tick dims the row (untick to undo); done ones leave on the next load.
@@ -820,7 +933,7 @@ async function allThreads() {
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
     const inMsgs = found?.key === searchKey() ? found.hits : null;
     const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
-    setBadge(list);
+    setBadge(list); paintOutbox(waitEl, null, list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
@@ -1110,6 +1223,13 @@ function settingSelects(t, id) {
   const untilDone = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!t?.untilDone?.on, 'aria-label': 'Until it’s done' });
   return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes, untilDone };
 }
+// what a message carries of its pickers, and the way back into them (Edit on a waiting message)
+const chosen = (prov, set) => ({ provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value });
+function useChosen(prov, set, body) {
+  if (body.provider !== undefined) prov.value = body.provider;
+  if (body.codexModel) set.codexModel.dataset.want = body.codexModel;
+  for (const k of ['model', 'effort', 'mode', 'routing', 'notes', 'codexModel']) if (body[k] !== undefined) set[k].value = body[k];
+}
 function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
   if (value) sel.dataset.want = value;
   sel.replaceChildren(h('option', { value: '' }, 'Default (config.toml)'), ...(infoOf(id)?.codexModels ?? []).map(m => h('option', { value: m.id, selected: m.id === value }, m.label)));
@@ -1270,7 +1390,9 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
   const mic = dictation(text);
+  if (putBack?.device === id) { useChosen(prov, set, putBack.body); set.untilDone.checked = !!putBack.body.untilDone; putBack = null; }
   const { opts, paint: paintOpts } = settingsLine(prov, set, id);
+  const held = {};
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); }).catch(() => {});
   const f = h('form', { class: 'new', onsubmit: async e => {
     e.preventDefault();
@@ -1278,9 +1400,9 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     if (!text.value.trim() && !att.count()) return text.focus();
     send.disabled = true;
     try {
-      const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, untilDone: set.untilDone.checked, images: att.take() } });
+      const t = await sendOrWait(id, null, { text: text.value, project: proj.value || undefined, ...chosen(prov, set), untilDone: set.untilDone.checked }, att.take(), held);
       saved.set(dkey, '');
+      if (!t) { if (f.isConnected) location.hash = '#/threads'; return; } // it waits at the top of Threads
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
   } },
@@ -1512,7 +1634,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   const drafts = new Map(); // question id -> answers being picked, so a repaint keeps them
   const unfolded = new Set(); // long pasted messages the owner opened, so a repaint keeps them open
-  const turnsEl = h('div', { class: 'turns' });
+  const turnsEl = h('div', { class: 'turns' }), outEl = h('div', { class: 'turns' });
   const bandWhat = h('div', { class: 'what num' }, 'Loading…');
   const band = h('div', { class: 'band', role: 'status' }, bandWhat);
   const connection = h('p', { class: 'connection', role: 'status', hidden: true }, 'Reconnecting… updates may be delayed.');
@@ -1566,7 +1688,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
+  // before the thread has loaded (opened offline) the pickers only show defaults: send just the ones touched, or the defaults would replace the thread's own
+  const untouched = chosen(prov, set);
+  const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
@@ -1616,10 +1740,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   function endEdit() { mic.cancel(); editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, ...chosen(prov, set) } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
+  const held = {};
   // the hub refused an exact repeat of the last message (409): say so here, keep the text, and let the owner send it anyway
   const dupText = h('span', {}, '');
   const dupBar = h('div', { class: 'editing', role: 'status', hidden: true }, dupText,
@@ -1647,7 +1772,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     busy = true; send.disabled = true; dupBar.hidden = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await sendText(text, { images: att.take(), ...(again ? { again: true } : {}) });
+      await sendText(text, again ? { again: true } : {}, att.take(), held);
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
       if (picking) endPick();
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
@@ -1706,7 +1831,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
-  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
+  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl, outEl), jump, form);
   let follow = true, autoScroll = false, stickFrame = 0;
   const onScroll = () => {
     const bottom = nearBottom();
@@ -1730,6 +1855,31 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
   turnsEl.addEventListener('load', () => { if (follow) pin(); }, true);
+
+  // messages waiting for a connection sit under the last turn, in the place the real one takes; both change in one paint
+  const outSeen = new Set(); let outKey = '[]';
+  function paintOut() {
+    const there = new Set([...(t?.turns ?? []), ...(t?.queue ?? [])].map(x => x.clientId).filter(Boolean));
+    const latest = new Set([t?.turns.findLast(x => x.role === 'user'), ...(t?.queue ?? [])].map(x => x?.text)); // a hub on older code doesn't keep the clientId
+    const isHere = e => there.has(e.clientId) || (e.sent && latest.has(e.body.text.trim()));
+    const mine = outbox.list().filter(e => e.device === id && e.tid === tid), left = mine.filter(e => !isHere(e)), key = JSON.stringify(left);
+    if (key !== outKey) {
+      outKey = key;
+      stick(() => outEl.replaceChildren(...left.map(e => h('div', { class: `msg-user-wrap${primed && !outSeen.has(e.clientId) ? ' enter' : ''}` },
+        h('div', { class: `msg-user${looksLikeCode(e.body.text) ? ' code' : ''}` }, e.body.text), outLine(e), outActs(e, editWaiting)))));
+      for (const e of left) outSeen.add(e.clientId);
+    }
+    for (const e of mine) if (isHere(e)) outbox.drop(e.clientId);
+  }
+  async function editWaiting(e) {
+    if (e.gone) return editInNewForm(e);
+    if (!(await takeBack(e))) return;
+    if (editing) endEdit();
+    useChosen(prov, set, e.body); paintOpts();
+    input.value = input.value.trim() ? `${input.value}\n${e.body.text}` : e.body.text;
+    saved.set(dkey, input.value); grow(); paintSend(); input.focus();
+  }
+  paintOut(); onOutbox(paintOut);
 
   // while a turn runs, Stop is always there; Send joins it (as "queue") once there's something to send
   function paintSend() {
@@ -2002,12 +2152,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const start = hit ? Math.min(at, startOf()) : startOf(); // a search hit older than the window: draw from it onward
     from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
+    for (const x of t.turns) if (outSeen.has(x.clientId)) seen.add(x.id); // it was already here as a waiting row: no entrance
     stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
-    paintOpts(); paintQueue(); paintBand();
+    paintOpts(); paintQueue(); paintBand(); paintOut();
   }
 
   let es, retry = 0, left = false;
@@ -2041,7 +2192,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = ''; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
-    if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
+    if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); paintOut(); return; }
     if (ev.type === 'untilDone') { t.untilDone = ev.untilDone; set.untilDone.checked = !!ev.untilDone.on; paintOpts(); paintBand(); return; }
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
@@ -2531,9 +2682,9 @@ async function paintSide(fetch = true) {
     sideTop.replaceChildren(
       h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
-      board ? meters(board) : null,
+      board ? meters(board) : '', // '' and not null: replaceChildren would print the word
       board?.providers.some(p => board.accounts[p.id]?.signIn) ? h('div', { class: 'signins' }, board.providers.map(p => [p, board.accounts[p.id]?.signIn]).filter(([, s]) => s)
-        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : null);
+        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : '');
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
@@ -2990,4 +3141,5 @@ if (previewKey) {
   new ResizeObserver(() => document.documentElement.style.setProperty('--pv', `${bn.offsetHeight}px`)).observe(bn);
 } else if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
+kickOutbox();
 window.hubStarted = true; // the first screen is drawn: index.html's start-up safety net stands down
