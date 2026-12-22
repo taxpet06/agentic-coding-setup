@@ -862,6 +862,12 @@ export const probeTimeout = (os, answered) => (!answered && /^(ios|android)$/i.t
 export const proxyHeaders = h => ({ 'content-type': 'application/json', 'cache-control': 'no-store',
   ...Object.fromEntries(['content-type', 'cache-control', 'etag', 'vary', 'content-encoding', 'content-length', 'content-disposition', 'content-security-policy', 'x-content-type-options'].filter(k => h[k]).map(k => [k, h[k]])) });
 // Work the other hub may take minutes over (its own limits go up to 5): once connected, wait for it instead of giving up after 10 s
+// the newest reason `hub push` wrote to ~/.claude/hub/failed about this repo since the file was `from` bytes long, or null.
+// failed, seen: Buffers of the file now, and of what failed.seen gained meanwhile (a session start moves everything there and empties the file)
+export function failedReason(dir, failed, from, seen = Buffer.alloc(0)) {
+  const added = seen.length ? `${seen.subarray(from)}\n${failed}` : String(failed.length < from ? failed : failed.subarray(from));
+  return added.split('\n').map(l => l.replace(/^\S+ \S+ /, '')).filter(l => l.startsWith(`${dir}: `)).at(-1)?.slice(dir.length + 2) ?? null;
+}
 export const slowRoute = rest => /^(projects|scan|transcribe|sync|doctor|night\/check|fs\/(pdf|pdfinfo|pdfpage|diff|reveal))(\/|\?|$)/.test(rest);
 
 // Answer with the last value at once; once it is maxAge old, reload it behind the answer, one load at a time.

@@ -402,8 +402,9 @@ function projects() {
 const GIT_RO = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }; // status doesn't take the index lock or rewrite it
 async function syncOf(p) {
   const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
-  return out && { ...lib.gitSync(out.stdout), pushable: !!p.origin && lib.pushOnly().test(p.origin) };
+  return out && { ...lib.gitSync(out.stdout), pushable: canPush(p) };
 }
+const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
 function syncStates() {
   if (syncCache && Date.now() - syncCache.at < 60_000) return syncCache.data;
@@ -479,17 +480,42 @@ const projectsWithCi = () => projects().map(p => {
   const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
   return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
 });
-// "Push now": what the after-turn push does (hub push: commit, bring in new commits, push), for one indexed project
+// call before a push; the function it returns gives the reason that push failed (null: none was written)
+const FAILEDF = path.join(STATE, 'failed');
+function watchFailed(where) {
+  const size = f => fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0, read = f => { try { return fs.readFileSync(f); } catch { return Buffer.alloc(0); } };
+  const from = size(FAILEDF), seenFrom = size(`${FAILEDF}.seen`);
+  return () => lib.failedReason(where, read(FAILEDF), from, read(`${FAILEDF}.seen`).subarray(seenFrom));
+}
+// after a push: where the repo stands now goes on its cards, `card` (the turn that just ended) and every one still saying
+// "Not pushed" in any thread, saved and on every open screen
+async function settleCards(where, reason, card) {
+  const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
+  Object.assign(st, { pushError: st.push === 'unpushed' ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
+  for (const t of threads.values()) {
+    if ((t.project?.path ?? HUB_DIR) !== where) continue;
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => i === card || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
+    if (!hits.length) continue;
+    for (const [, i] of hits) Object.assign(i, st);
+    saveThread(t, true, false);
+    for (const [turn, i] of hits) emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(i), item: i });
+  }
+  return st;
+}
+// "Push now" and a card's "Try again": what the after-turn push does (hub push: commit, bring in new commits, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
   if (!p) throw new HttpError(404, 'That project isn’t in this machine’s index.');
   const st = await syncOf(p);
   if (!st?.pushable) throw new HttpError(403, 'Only your own GitHub repos are pushed from here.');
-  const log = path.join(STATE, 'failed'), from = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+  const reason = watchFailed(p.path);
+  let error;
   pushing++;
-  try { await run(process.execPath, [HUB_CLI, 'push', p.path], { timeout: 300_000 }).catch(() => {}); } finally { pushing--; }
-  let added = ''; try { added = fs.readFileSync(log, 'utf8').slice(from); } catch {}
-  const error = added.split('\n').filter(l => l.includes(`${p.path}:`)).map(l => l.replace(/^\S+ \S+ /, '').replace(`${p.path}: `, '')).at(-1) ?? null;
+  try {
+    await run(process.execPath, [HUB_CLI, 'push', p.path], { timeout: 300_000 }).catch(() => {});
+    error = reason();
+    await settleCards(p.path, error);
+  } finally { pushing--; }
   const state = await syncOf(p);
   if (syncCache) syncCache.data = syncCache.data.then(all => ({ ...all, [p.path]: state }));
   return { state, error };
@@ -831,10 +857,10 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       // commit + push the repo (own repos only), then say on the card whether it made it
       pushing++;
       const pushRepo = p => new Promise(r => { const c = spawn(process.execPath, [HUB_CLI, 'push', p], { detached: true, windowsHide: true, stdio: 'ignore' }); c.on('close', r); c.on('error', r); c.unref(); });
-      const pushed = pushRepo(where);
+      const reason = watchFailed(where), pushed = pushRepo(where);
+      const settled = pushed.then(() => settleCards(where, reason(), card)).catch(e => { log('push state failed', e.message); return null; });
       // a review thread merges night branches in other repos too: push those after, one at a time
-      pushed.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
-      if (card) pushed.then(() => pushState(where)).then(st => { Object.assign(card, st); patchItem(t, turn, card); }).catch(() => {});
+      settled.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
       let last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
       const proj = (t.project?.name ?? 'hub').split('/').pop();
       let verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
@@ -851,7 +877,7 @@ function startTurn(t, text, force, images = [], files = [], attach) {
         else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
       }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(st => notify({ title: `${proj} · ${verb}${st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : ''}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` })); // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
       try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }

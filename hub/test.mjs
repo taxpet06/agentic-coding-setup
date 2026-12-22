@@ -1957,7 +1957,7 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
   assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
   for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);
-  await new Promise(r => setTimeout(r, 300));
+  for (let i = 0; i < 100 && notes().length < 1; i++) await new Promise(r => setTimeout(r, 100)); // it goes out after the push
   assert.deepEqual(notes(), ['hub · done'], 'one notification, for the last turn');
   // switched on again: a fresh 5; BLOCKED ends it with a "needs you" buzz
   assert.deepEqual(await call(`threads/${made.id}`, 'PATCH', { untilDone: true }), { untilDone: { on: true, left: 5 } });
@@ -1965,7 +1965,7 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   th = await settle(made.id, 8);
   assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '4');
   assert.deepEqual(th.untilDone, { on: false, left: 5 });
-  await new Promise(r => setTimeout(r, 300));
+  for (let i = 0; i < 100 && notes().length < 2; i++) await new Promise(r => setTimeout(r, 100)); // it goes out after the push
   assert.deepEqual(notes(), ['hub · done', 'hub · needs you']);
   // Stop switches it off; with it off a turn's instructions don't carry the line
   await call(`threads/${made.id}`, 'PATCH', { untilDone: true });
@@ -2034,8 +2034,9 @@ console.log('{"type":"result","is_error":false,"result":"Did it."}');
   assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /to-do list with the TodoWrite tool/);
   assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /daytime fork.*night\/2026-12-20/, 'told that the night rules are over');
   assert.equal(isUnread((await call('threads')).find(x => x.id === made.id)), true);
-  await new Promise(r => setTimeout(r, 300));
-  assert.deepEqual((fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)), ['repo · needs you', 'repo · done']);
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  for (let i = 0; i < 100 && notes().length < 2; i++) await new Promise(r => setTimeout(r, 100)); // the second goes out after the push
+  assert.deepEqual(notes(), ['repo · needs you', 'repo · done']);
   assert.equal(JSON.parse(fs.readFileSync(path.join(T, 'said.json'), 'utf8')).allow, true);
 });
 
@@ -2320,4 +2321,84 @@ test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, asy
   n.auth({ loggedIn: true, loginExpiresAt: expires(3) }); await n.start(); await settled(300);
   assert.equal((await n.call('info')).accounts.personal.signIn.soon, true);
   assert.ok(!fs.existsSync(path.join(n.state, 'signin-reminders.json')));
+});
+
+test('failedReason: the newest line about this repo, also when a session start emptied the file meanwhile', async () => {
+  const { failedReason } = await import('./lib.mjs');
+  const line = (dir, why) => `2026-01-02 03:04 ${dir}: ${why}\n`, B = s => Buffer.from(s);
+  const old = line('/r/é', 'old'), mine = line('/r/é', 'first') + line('/r/é/sub', 'not ours') + line('/r/é', 'push rejected') + line('/other', 'x');
+  assert.equal(failedReason('/r/é', B(old + mine), B(old).length), 'push rejected');
+  assert.equal(failedReason('/r/é', B(old), B(old).length), null, 'nothing new');
+  assert.equal(failedReason('/r/é', B(line('/r/é', 'new')), 500), 'new', 'the file got shorter');
+  assert.equal(failedReason('/r/é', B(''), 500), null);
+  assert.equal(failedReason('/r/é', B(''), B(old).length, B(old + mine)), 'push rejected', 'our line was already moved to failed.seen');
+  assert.equal(failedReason('/r/é', B(''), B(old).length, B(old)), null, 'only an old line was moved');
+});
+
+test('pushWhy: each message hub push writes has its plain sentence; anything else is shown as it is', async () => {
+  const { pushWhy } = await import('./public/status.js'), fs = await import('node:fs'), path = await import('node:path');
+  const known = [['pull conflicts with remote, resolve by hand', /different changes to the same lines/], ["couldn't reach GitHub, will retry on the next push", /couldn’t be reached/], ['push rejected', /refused the push/],
+    ['secret-looking file would be committed (.env a.pem); gitignore it', /password or key: \.env a\.pem\.$/], ['commit failed (pre-commit hook?)', /couldn’t be saved as a commit/], ['mid-rebase, left alone', /half finished/], ['mid-merge, left alone', /half finished/]];
+  const cli = fs.readFileSync(path.join(import.meta.dirname, 'cli.mjs'), 'utf8');
+  for (const [msg, want] of known) { assert.match(pushWhy(msg), want); assert.ok(cli.includes(`\${r}: ${msg.split(' (')[0]}`), `cli.mjs still writes "${msg}"`); }
+  assert.equal(pushWhy('left out of the public repo: x'), 'left out of the public repo: x');
+  assert.equal(pushWhy(undefined), '');
+});
+
+test('a turn whose push fails keeps the reason and says so in its one notification; Try again turns the saved cards to pushed', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notpushed-')));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'app'), remote = path.join(T, 'app.git');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(home, '.claude'), state, path.join(T, 'hubdir')]) fs.mkdirSync(d, { recursive: true });
+  fs.symlinkSync(state, path.join(home, '.claude', 'hub')); // hub push writes `failed` under HOME; still a private copy to the hub
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const env = { ...process.env, HOME: home, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', HUB_PUSH_ONLY: '.', HUB_NTFY_TOPIC: '', HUB_DIR: path.join(T, 'hubdir'), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, repo); git('-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); git('-C', repo, 'add', '-A'); git('-C', repo, 'commit', '-qm', 'base'); git('-C', repo, 'push', '-q', '-u', 'origin', 'main');
+  // the remote takes a second, empties `failed` like a session start would, and says no
+  const failed = path.join(state, 'failed'), hook = path.join(remote, 'hooks', 'pre-receive');
+  fs.writeFileSync(failed, `2026-01-02 03:04 ${repo}: an old problem that is not this one\n`);
+  fs.writeFileSync(hook, `#!/bin/sh\nsleep 1\ncat '${failed}' >> '${failed}.seen'\n: > '${failed}'\nexit 1\n`, { mode: 0o755 });
+  const index = path.join(state, 'projects.tsv'), listed = `app\t${repo}\t${remote}\t-\n`; fs.writeFileSync(index, listed);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null; echo more >> new.txt
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}'
+echo '{"type":"result","is_error":false,"result":"Did it."}'
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...env, HUB_PORT: String(port) }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
+  await until('hub up', () => fetch(`${base}info`).then(r => r.ok, () => false));
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  const card = th => th.turns.at(-1).items?.find(i => i.kind === 'changes'), get = id => call(`threads/${id}`), onDisk = id => JSON.parse(fs.readFileSync(path.join(state, 'threads', `${id}.json`), 'utf8'));
+  const turn = async () => {
+    const { id } = await call('threads', 'POST', { text: 'do it', project: 'app' });
+    const idle = await until('idle', async () => { const th = await get(id); return th.status === 'idle' && card(th) && th; });
+    assert.equal(card(idle).push, 'pending', 'idle before the push is through');
+    return { id, card: await until('push result', async () => { const c = card(await get(id)); return c.push !== 'pending' && c; }) };
+  };
+  const one = await turn();
+  assert.deepEqual([one.card.push, one.card.pushError, one.card.pushTo], ['unpushed', 'push rejected', { name: 'app', path: repo }]);
+  await until('notification', () => notes().length);
+  assert.deepEqual(notes(), ['app · done, not pushed'], 'one notification');
+  fs.writeFileSync(index, `app\t${repo}\t-\t-\n`); // not one the push route takes: the reason, but nothing to try again with
+  const two = await turn();
+  assert.deepEqual([two.card.pushError, two.card.pushTo], ['push rejected', undefined]);
+  fs.writeFileSync(index, listed);
+  assert.equal((await call('sync/push', 'POST', { path: repo })).error, 'push rejected');
+  assert.equal(card(await get(one.id)).push, 'unpushed');
+  fs.rmSync(hook);
+  const at = (await get(one.id)).updatedAt;
+  assert.equal((await call('sync/push', 'POST', { path: repo })).error, null);
+  for (const { id } of [one, two]) for (const th of [await get(id), onDisk(id)]) {
+    const c = card(th); assert.deepEqual([c.push, c.pushError, c.pushTo, c.head], ['pushed', undefined, undefined, git('-C', remote, 'rev-parse', '--short', 'main')]);
+  }
+  assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
 });

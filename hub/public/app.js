@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -852,6 +852,11 @@ function ciActs(ci, c) {
     h('a', { class: 'act bad', href: ci.url, target: '_blank', rel: 'noopener' }, icon('alert', 'sm'), `GitHub runs failing ×${ci.failing} since ${day}`),
     h('button', { class: 'act', type: 'button', onclick: () => { saved.set(`${c.device}/new`, ask); location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; } }, 'Fix with an agent')];
 }
+// a push that failed: a new thread in that project with the ask typed in, not sent (a changes card, a Projects row)
+const fixPush = (device, { name, path }, error, cls) => h('button', { class: cls, type: 'button', onclick: () => {
+  saved.set(`${device}/new`, `Pushing ${name} (${path}) to GitHub failed${error ? `: ${error}` : ', and no reason was recorded'}. Find out why, explain it to me in plain words, and fix it. Keep all the work from both sides and never force-push. If both sides changed the same lines, ask me before choosing between the two versions.`);
+  location.hash = `#/d/${encodeURIComponent(device)}?new=${encodeURIComponent(name)}`;
+} }, 'Fix with an agent');
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
   let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
@@ -881,7 +886,7 @@ async function allProjects() {
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
           r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, `updated ${since(r.status.at)}`)) : null,
           h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
-          behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${err}` : l.text}`)),
+          behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${pushWhy(err)}` : l.text}`)),
           m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
         r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
         icon(r.live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
@@ -898,7 +903,7 @@ async function allProjects() {
       // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
       const starred = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3)
         .map(f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name)));
-      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...starred];
+      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...behind.filter(x => x.err).map(({ c, err }) => fixPush(c.device, c, err, 'act')), ...starred];
       const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
@@ -1458,12 +1463,13 @@ function copyButton(text) {
   return b;
 }
 // what the turn changed in its repo, and whether hub push got it to GitHub
-function changesCard(it) {
+const retrying = new Set(); // 'device\npath' of each Try again in flight, so a repaint keeps the button busy
+function changesCard(it, device, repaint) {
   const n = it.files.length + (it.more ?? 0);
   const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), `Pushed${it.head ? ` ${it.head}` : ''}`],
     unpushed: ['Not pushed'], local: ['Local only'] }[it.push] ?? [];
   const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
-  return h('details', { class: 'changes', open: it.files.length <= 4 },
+  const card = h('details', { class: 'changes', open: it.files.length <= 4 },
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
       h('span', { class: `ps ${it.push}` }, push)),
@@ -1472,6 +1478,20 @@ function changesCard(it) {
       f.new ? h('span', { class: 'new' }, 'new') : null,
       h('span', { class: 'num c' }, f.add ? h('span', { class: 'plus' }, `+${f.add}`) : null, f.del ? h('span', { class: 'minus' }, ` −${f.del}`) : null))),
       it.more ? h('div', { class: 'f more' }, `${it.more} more`) : null));
+  if (it.push !== 'unpushed' || !(it.pushError || it.pushTo)) return card; // no reason and nothing to retry (or saved by an older hub): just "Not pushed"
+  const to = it.pushTo, k = `${device}\n${to?.path}`, busy = retrying.has(k);
+  return h('div', { class: 'unpushed-card' }, card,
+    it.pushError ? h('p', {}, pushWhy(it.pushError)) : null,
+    to ? h('div', { class: 'acts-row' },
+      h('button', { class: 'btn quiet sm', type: 'button', disabled: busy, onclick: async () => {
+        retrying.add(k); repaint();
+        try { // the hub saves the new state on the thread and sends it to every open screen
+          const { state, error } = await api(`${dev(device)}sync/push`, { method: 'POST', body: { path: to.path } });
+          toast(error ? 'Still not pushed' : state?.ahead || state?.changed ? 'Some work is still not pushed' : `Pushed ${short(to.name)}`);
+        } catch (e) { toast(e.message); }
+        retrying.delete(k); repaint();
+      } }, busy ? 'Pushing…' : 'Try again'),
+      fixPush(device, to, it.pushError, 'btn quiet sm')) : null);
 }
 const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']); // drawn as labels, the plan card, question cards and file cards // drawn as the skill labels and the plan card instead
 
@@ -1794,7 +1814,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
       else if (it.kind === 'approval') el.append(approvalCard(it));
       else if (it.kind === 'question') el.append(questionCard(it));
-      else if (it.kind === 'changes') el.append(changesCard(it));
+      else if (it.kind === 'changes') el.append(changesCard(it, id, () => repaintTurn(turn)));
       else if (it.kind === 'file') el.append(fileCard(it));
       else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));

@@ -377,6 +377,12 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .changes .ps { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12.5px; color: var(--text-2); }
 .changes .ps.pushed { color: var(--ok); }
 .changes .ps.unpushed { color: var(--warn); }
+/* why it wasn't pushed, and what to do about it: outside the fold, so a closed card still says it */
+.unpushed-card { margin: 4px 0 14px; }
+.unpushed-card > details.changes { margin: 0; }
+.unpushed-card > p { margin: 8px 12px 0; color: var(--text-2); font-size: 14px; overflow-wrap: anywhere; }
+.unpushed-card > .acts-row { flex-wrap: wrap; margin: 8px 0 0; }
+body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .changes .files { padding: 0 12px 8px 34px; }
 .changes .f { display: flex; align-items: baseline; gap: 8px; min-height: 26px; font-family: var(--mono); font-size: 12.5px; }
 .changes .f .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }

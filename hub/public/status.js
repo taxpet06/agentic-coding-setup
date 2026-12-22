@@ -28,6 +28,19 @@ export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null }
   const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && 'local only'].filter(Boolean).join(', ');
   return { text, warn: !!(changed || ahead || !upstream) };
 }
+// why a push failed (hub/cli.mjs's line in ~/.claude/hub/failed) in one plain sentence; a line it doesn't know is shown as it is
+const PUSH_WHY = [
+  [/^pull conflicts with remote/, 'GitHub has different changes to the same lines, so the two versions need combining.'],
+  [/^couldn't reach GitHub/, 'GitHub couldn’t be reached.'],
+  [/^push rejected/, 'GitHub refused the push.'],
+  [/^secret-looking file would be committed \((.*)\)/, 'Held back because a file looks like it holds a password or key: $1.'],
+  [/^commit failed/, 'The changes couldn’t be saved as a commit, maybe because a check in the project stopped it.'],
+  [/^mid-(?:rebase|merge)/, 'An earlier attempt to combine changes was left half finished.'],
+];
+export function pushWhy(error) {
+  const hit = PUSH_WHY.find(([re]) => re.test(error ?? ''));
+  return hit ? hit[1].replace('$1', () => hit[0].exec(error)[1]) : error ?? '';
+}
 // online hubs ({ id, code }) on an older commit than the newest one: their Machines card says 'behind'. One shared sha, or no code field (older hub): nobody
 export function behindHubs(hubs) {
   const known = hubs.filter(d => d.code?.sha);
