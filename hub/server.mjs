@@ -45,6 +45,8 @@ const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
 const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
+// Claude only: Codex has no TodoWrite, and the plan card draws nothing else
+const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
 // manual skill routing: this overrides the global "load stack-router first" instruction for the thread
 const MANUAL_SKILLS = 'Skill routing is manual in this conversation: do not load stack-router or any other skill on your own, even where CLAUDE.md or a hook says to. Use a skill only when the user invokes it by name (for example /impeccable) or explicitly asks for it.';
 // what every agent should know about where its user is
@@ -534,6 +536,8 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
       // 2.1.348+ -p restores a damaged .claude.json from its newest backup instead of exiting; older versions ignore it
       CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1',
+      // newer models get no to-do tool unless asked; the second one picks TodoWrite (what the plan card reads) over the Task* tools
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_ENABLE_TASKS: '0',
     };
     args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE, ...lib.nightDeny(t, NIGHT_DENY)];
     if (resumeId) args.push('--resume', resumeId);
@@ -542,7 +546,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', standing(`${hubNote(t, cwd)}\n\n${PLAN_NOTE}${t.routing === 'manual' ? `\n\n${MANUAL_SKILLS}` : ''}`, t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');

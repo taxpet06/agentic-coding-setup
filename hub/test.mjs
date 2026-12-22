@@ -1881,7 +1881,7 @@ test('forking a night thread gives a daytime one: asks, notifies, shows unread, 
   fs.writeFileSync(fake, `import fs from 'node:fs';
 const args = process.argv.slice(2);
 if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(); }
-fs.writeFileSync(${JSON.stringify(path.join(T, 'run.json'))}, JSON.stringify({ args, cwd: process.cwd() }));
+fs.writeFileSync(${JSON.stringify(path.join(T, 'run.json'))}, JSON.stringify({ args, cwd: process.cwd(), todo: [process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, process.env.CLAUDE_CODE_ENABLE_TASKS] }));
 console.log('{"type":"system","subtype":"init","session_id":"s1"}');
 const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
 const said = await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) }).then(r => r.json());
@@ -1897,7 +1897,7 @@ console.log('{"type":"result","is_error":false,"result":"Did it."}');
     turns: [{ id: 'u', role: 'user', text: '[Night shift on dell. The owner is asleep]', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
   night('n', tree); night('lost', path.join(T, 'no-such-tree'));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: hubDir, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, CLAUDE_CODE_ENABLE_TODO_TOOLS: undefined, CLAUDE_CODE_ENABLE_TASKS: undefined, HUB_DIR: hubDir, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
   t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
@@ -1922,6 +1922,8 @@ console.log('{"type":"result","is_error":false,"result":"Did it."}');
   const got = JSON.parse(fs.readFileSync(path.join(T, 'run.json'), 'utf8'));
   assert.equal(fs.realpathSync(got.cwd), fs.realpathSync(repo));
   assert.ok(!got.args.includes('--disallowedTools'), 'no night tool list');
+  assert.deepEqual(got.todo, ['1', '0'], 'Claude is given TodoWrite, which the plan card draws');
+  assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /to-do list with the TodoWrite tool/);
   assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /daytime fork.*night\/2026-12-20/, 'told that the night rules are over');
   assert.equal(isUnread((await call('threads')).find(x => x.id === made.id)), true);
   await new Promise(r => setTimeout(r, 300));
