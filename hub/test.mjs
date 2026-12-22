@@ -2563,3 +2563,117 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   }
   assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
 });
+
+// ---------- backup: always a throwaway HOME and HUB_BACKUP_DIR, never the owner's data ----------
+async function backupBox(t) {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-backup-'));
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const home = path.join(T, 'home'), state = path.join(home, '.claude', 'hub'), dest = path.join(T, 'HubBackup'), bin = path.join(T, 'bin');
+  const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
+  for (const [f, s] of Object.entries({
+    'threads/a.json': '{"id":"a","turns":[]}', 'threads/b.json': '{"id":"b","turns":[]}', 'threads/archive/c.json': '{"id":"c"}', 'threads/a.json.99.tmp': '{"half',
+    'memory/notes.md': '# notes', 'memory/everything.json': '{}', 'memory/graphify-out/graph.json': '{}', 'night.json': '{}', 'upcoming.json': '[]', 'shortcuts.json': '{}', 'projects.tsv': 'x\t/x\t-\t-\n',
+    'push.json': 'secret', 'accounts.json': '{}', 'agent.log': 'x', 'agent.pid': '1', 'night/k/report.md': 'x', 'uploads/a/p.jpg': 'x',
+  })) put(path.join(state, f), s);
+  fs.mkdirSync(bin);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, HUB_BACKUP_DIR: dest, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const hub = (...a) => { const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const { today } = await import('./backup.mjs');
+  const live = () => fs.readdirSync(state, { recursive: true }).filter(f => fs.statSync(path.join(state, f)).isFile()).sort().map(f => [f, fs.readFileSync(path.join(state, f), 'utf8')]);
+  return { fs, spawnSync, T, home, state, dest, bin, env, put, hub, live, day: today(), file: d => path.join(dest, `hub-${d}.tar.gz`) };
+}
+const noTar = process.platform === 'win32' && 'backups are made on WSL only';
+
+test('hub backup / restore: only the chosen files, back again in a new folder, live data untouched', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  let r = b.hub('backup'); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /1 kept.*Attachments are not included/);
+  assert.deepEqual(fs.readdirSync(b.dest), [`hub-${b.day}.tar.gz`], 'no temporary file left');
+  assert.match(b.hub('backup', 'list').out, new RegExp(`^${b.day}  under 1 MB$`, 'm'));
+  const before = b.live(), out = path.join(b.home, '.claude', `hub-restored-${b.day}`);
+  r = b.hub('restore', b.day); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /2 conversations, 1 archived/); assert.match(r.out, /Attachments .* not in backups/);
+  assert.deepEqual(fs.readdirSync(out, { recursive: true }).filter(f => fs.statSync(path.join(out, f)).isFile()).sort(),
+    ['memory/notes.md', 'night.json', 'projects.tsv', 'shortcuts.json', 'threads/a.json', 'threads/archive/c.json', 'threads/b.json', 'upcoming.json']);
+  assert.deepEqual(b.live(), before);
+  const again = b.hub('restore', b.day); assert.equal(again.code, 1); assert.match(again.err, /already exists/);
+  // the printed steps, run as printed (all but stopping and starting the hub): the backup is live, the newer data is set aside, the rest stays
+  b.put(path.join(b.state, 'threads', 'a.json'), '{"id":"newer"}'); b.put(path.join(b.state, 'threads', 'later.json'), '{}');
+  const steps = r.out.split('\n').filter(l => /^ {5}mkdir/.test(l)); assert.equal(steps.length, 2);
+  for (const s of steps) { const x = b.spawnSync('bash', ['-c', s], { env: b.env, encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); }
+  assert.deepEqual(b.live().filter(([f]) => f !== 'threads/a.json.99.tmp'), before.filter(([f]) => f !== 'threads/a.json.99.tmp'));
+  const aside = fs.readdirSync(path.join(b.home, '.claude')).find(f => f.startsWith('hub-before-restore-'));
+  assert.equal(fs.readFileSync(path.join(b.home, '.claude', aside, 'threads', 'a.json'), 'utf8'), '{"id":"newer"}');
+});
+
+test('hub backup: keeps 7, leaves other files alone, and a failed one costs nothing', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  for (let d = 1; d <= 9; d++) b.put(b.file(`2020-01-0${d}`), `old ${d}`);
+  const others = ['hub-2020-01-01.tar.gz.bak', 'hub-2020-1-1.tar.gz', 'my-hub-2020-01-01.tar.gz', 'photo.jpg', `hub-2020-01-01.tar.gz.${process.pid}.tmp`]; // the last: a backup still being written
+  for (const f of others) b.put(path.join(b.dest, f), 'mine');
+  const seen = () => fs.readdirSync(b.dest).sort().map(f => [f, fs.readFileSync(path.join(b.dest, f), 'utf8')]);
+  const before = seen(), realTar = b.spawnSync('which', ['tar'], { encoding: 'utf8' }).stdout.trim();
+  const fake = s => fs.writeFileSync(path.join(b.bin, 'tar'), `#!/bin/sh\ncase "$1" in -czf) ${s};; esac\nexec ${realTar} "$@"\n`, { mode: 0o755 });
+  fake('echo part > "$2"; echo "No space left on device" >&2; exit 2');
+  let r = b.hub('backup'); assert.equal(r.code, 1); assert.match(r.err, /No space left/); assert.deepEqual(seen(), before);
+  fake('echo garbage > "$2"; exit 0'); // tar says fine, the file isn't
+  r = b.hub('backup'); assert.equal(r.code, 1); assert.deepEqual(seen(), before);
+  fs.rmSync(path.join(b.bin, 'tar'));
+  const dead = b.spawnSync(process.execPath, ['-e', '']).pid; b.put(path.join(b.dest, `hub-2020-01-02.tar.gz.${dead}.tmp`), 'cut off');
+  r = b.hub('backup'); assert.equal(r.code, 0, r.err);
+  assert.deepEqual(fs.readdirSync(b.dest).sort(), [...others, ...[4, 5, 6, 7, 8, 9].map(d => `hub-2020-01-0${d}.tar.gz`), `hub-${b.day}.tar.gz`].sort());
+  // an emptied hub never replaces a good backup
+  const good = fs.readFileSync(b.file(b.day)); fs.rmSync(path.join(b.state, 'threads'), { recursive: true });
+  assert.match(b.hub('backup').out, /nothing to back up/); assert.deepEqual(fs.readFileSync(b.file(b.day)), good);
+});
+
+test('hub restore refuses bad dates, paths that lead out, links, and names a damaged conversation', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  for (const d of ['', '../../x', '2026-1-1', '2026-01-01/..', 'today']) { const r = b.hub('restore', d); assert.equal(r.code, 1); assert.match(r.err, /usage: hub restore/); }
+  assert.match(b.hub('restore', '2020-01-01').err, /no backup for/);
+  const src = path.join(b.T, 'src', 'in'); b.put(path.join(src, 'threads', 'x.json'), '{}'); b.put(path.join(b.T, 'src', 'evil.json'), '{}'); b.put(path.join(src, 'push.json'), 'x');
+  const pack = (d, ...a) => { fs.mkdirSync(b.dest, { recursive: true }); const r = b.spawnSync('tar', ['-czPf', b.file(d), '-C', src, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  pack('2020-01-01', '../evil.json'); pack('2020-01-02', path.join(b.T, 'src', 'evil.json')); pack('2020-01-03', 'threads/../../evil.json'); pack('2020-01-04', 'push.json');
+  fs.symlinkSync('/etc', path.join(src, 'threads', 'link')); pack('2020-01-05', 'threads');
+  for (let i = 1; i <= 5; i++) { const r = b.hub('restore', `2020-01-0${i}`); assert.equal(r.code, 1); assert.match(r.err, /nothing was unpacked/); }
+  assert.deepEqual(fs.readdirSync(path.join(b.home, '.claude')), ['hub']);
+  b.put(path.join(b.state, 'threads', 'b.json'), '{"half'); assert.equal(b.hub('backup').code, 0);
+  const r = b.hub('restore', b.day); assert.equal(r.code, 1); assert.match(r.err, /1 damaged.*threads\/b\.json/);
+});
+
+test('hub doctor: the Backup line, and no destination for a made-up HOME', { skip: noTar, timeout: 120_000 }, async t => {
+  const b = await backupBox(t), line = () => JSON.parse(b.hub('doctor', '--json').out).find(c => c.label === 'Backup');
+  const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return d; }, { today } = await import('./backup.mjs');
+  assert.deepEqual([line().ok, line().fix], ['warn', 'hub backup']);
+  b.put(b.file(today(ago(4))), Buffer.alloc(5e6)); assert.deepEqual([line().ok, line().detail], ['warn', '4 days ago, 5 MB, 1 kept']);
+  b.put(b.file(today(ago(3))), 'x'); assert.equal(line().ok, true);
+  b.put(b.file(b.day), Buffer.alloc(5e6)); assert.deepEqual([line().ok, line().detail], [true, 'today, 5 MB, 3 kept']);
+  delete b.env.HUB_BACKUP_DIR; // this home isn't the user's real one, so even on WSL the real folder is out of reach
+  assert.deepEqual([line().ok, line().detail], [true, 'not set up on this machine']);
+  for (const a of [['backup'], ['backup', 'list'], ['restore', b.day]]) { const r = b.hub(...a); assert.equal(r.code, 0); assert.match(r.out, /not set up on this machine/); }
+});
+
+test('the main hub backs itself up once a day and logs a failure once; a private copy never does', { skip: noTar, timeout: 60_000 }, async t => {
+  const b = await backupBox(t), { fs } = b, net = await import('node:net'), { spawn } = await import('node:child_process');
+  const start = async (state, extra = {}) => {
+    const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...b.env, HUB_DIR: b.T, HUB_PORT: String(port), HUB_STATE: state, HUB_BACKUP_DELAY_MS: '100', ...extra }, stdio: 'ignore' });
+    const stop = async () => { if (h.exitCode === null && h.signalCode === null) { h.kill(); await new Promise(r => h.once('exit', r)); } };
+    t.after(stop);
+    for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+    return stop;
+  };
+  const until = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 100)); assert.ok(f()); };
+  const copy = path.join(b.T, 'copy'); fs.cpSync(b.state, copy, { recursive: true });
+  let stop = await start(copy); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fs.existsSync(b.dest), false, 'the private copy made a backup');
+  const nowhere = path.join(b.T, 'not', 'mounted'), fails = () => (fs.readFileSync(path.join(b.state, 'agent.log'), 'utf8').match(/daily backup failed/g) ?? []).length;
+  stop = await start(b.state, { HUB_BACKUP_DIR: nowhere }); await until(() => fails() === 1); await stop();
+  stop = await start(b.state, { HUB_BACKUP_DIR: nowhere }); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fails(), 1, 'a restart on the same day logs it again');
+  stop = await start(b.state); await until(() => fs.existsSync(b.file(b.day))); await stop();
+  const at = fs.statSync(b.file(b.day)).mtimeMs;
+  stop = await start(b.state); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fs.statSync(b.file(b.day)).mtimeMs, at, 'one a day');
+});

@@ -91,12 +91,14 @@ const wslIO = {
   isWsl: () => { if (process.env.WSL_DISTRO_NAME) return true; try { return /microsoft/i.test(fs.readFileSync('/proc/version', 'utf8')); } catch { return false; } },
   powershell: () => which('powershell.exe') ? 'powershell.exe' : POWERSHELL,
   // the Windows profile folder as a Linux path, e.g. /mnt/c/Users/Ann
-  winHome: async ps => {
-    const win = (await execFileP(ps, ['-NoProfile', '-Command', '$env:USERPROFILE'], { timeout: 5000 })).stdout.trim();
-    if (!win) throw new Error('no USERPROFILE');
-    return (await execFileP('wslpath', ['-u', win], { timeout: 5000 })).stdout.trim();
-  },
+  winHome: ps => winFolder('USERPROFILE', ps),
 };
+// a Windows folder from its environment variable, as a Linux path (WSL only)
+export async function winFolder(name, ps = wslIO.powershell(), timeout = 5000) {
+  const win = (await execFileP(ps, ['-NoProfile', '-Command', `$env:${name}`], { timeout })).stdout.trim();
+  if (!win) throw new Error(`no ${name}`);
+  return (await execFileP('wslpath', ['-u', win], { timeout })).stdout.trim();
+}
 let wslCache;
 export const wslNote = () => wslCache ??= wslNoteFrom(wslIO);
 export async function wslNoteFrom(io) {

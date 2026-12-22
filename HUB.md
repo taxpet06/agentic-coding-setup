@@ -16,7 +16,7 @@ Two ways in from your iPhone, both built on the same index, graphs and git sync:
 | On the phone | Hub → **Threads** tab → **+** → "do X for battlefield" (project and account default to Auto). Follow-ups go in the same thread |
 | Sync problems on your phone too (optional) | ntfy iOS app, subscribe to a long random topic, `export HUB_NTFY_TOPIC=<topic>` in `~/.bashrc` |
 
-Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs]`, `hub scan [--graph]`, `hub find <word>`, `hub pull`, `hub push <repo>...`, `hub serve`, `hub selftest`, `hub doctor` (read-only setup check: one OK / WARN / FAIL line per check, each with its fix). State lives in `~/.claude/hub/`: `projects.tsv` (index), `threads/`, `accounts.json` (limits and usage), `push.json` (VAPID keys and phone subscriptions, mode 600), `failed` (sync problems shown to the next session).
+Commands (Linux, macOS and Windows; `hub` is `hub/cli.mjs`): `hub app [stop|logs]`, `hub scan [--graph]`, `hub find <word>`, `hub pull`, `hub push <repo>...`, `hub serve`, `hub backup [list]`, `hub restore <date>`, `hub selftest`, `hub doctor` (read-only setup check: one OK / WARN / FAIL line per check, each with its fix). State lives in `~/.claude/hub/`: `projects.tsv` (index), `threads/`, `accounts.json` (limits and usage), `push.json` (VAPID keys and phone subscriptions, mode 600), `failed` (sync problems shown to the next session).
 
 ## Use it from a computer
 
@@ -171,6 +171,18 @@ Verified on dell-linux (2026-11-17), all with real CLIs except where noted:
 - `hub selftest` covers git sync and `hub/test.mjs`.
 
 Not verified yet: proxying to a second hub (no other machine was online), and push notifications on a real iPhone (that needs the HTTPS step above).
+
+## Backup (WSL only)
+
+Once a day, shortly after it starts or when the day changes, the main hub packs its own data into `hub-<date>.tar.gz` in the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.
+
+- **In it**: conversations (`threads/`, archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `shortcuts.json`, `projects.tsv`.
+- **Not in it**: attachments (`uploads/`: photos and files sent in conversations), night folders, keys and sign-ins (`push.json`, `accounts.json`), logs, graphs.
+- **What it survives**: a broken or deleted WSL disk. It does **not** survive this PC's drive dying, because the backup is on that same drive.
+- **By hand**: `hub backup` makes one now, `hub backup list` shows dates and sizes. `hub restore <date>` unpacks one into a new folder, `~/.claude/hub-restored-<date>`, checks it and prints the steps for swapping it in. It never touches live data.
+- **After losing the WSL disk**: restore soon. A new hub with new conversations makes its own daily backups, and after 7 of them the old ones are gone. (A hub with no conversations makes none.)
+- **When it fails**: it tries again every hour and writes one line a day to `hub app logs`; `hub doctor` warns once the newest is over 3 days old.
+- Conversations are private: backups are never put in a repo or sent anywhere. On machines without WSL nothing is backed up, and `hub doctor` says "not set up on this machine".
 
 ## Open-source alternatives (not installed)
 

@@ -96,6 +96,8 @@ hub project <folder>        # git init + private GitHub repo + index + graph (--
 hub app [stop|logs]         # run the Hub app as a background service
 hub serve                   # Claude Code Remote Control, for the Claude iOS app
 hub pull | hub push <repo>  # manual sync, if you ever need it
+hub backup [list]           # copy the Hub's data to the Windows side now (WSL), or list the copies
+hub restore <date>          # unpack a copy into a new folder; live data stays as it is
 hub selftest                # sync guard tests and the app's logic tests
 hub doctor                  # read-only setup check: OK / WARN / FAIL per item, with the fix
 ```
@@ -110,6 +112,10 @@ hub doctor                  # read-only setup check: OK / WARN / FAIL per item, 
 - **Night work waits for you.** It lives on branches without an upstream, so the sync never pushes it, and overnight permission prompts are declined rather than left waiting.
 
 Failures land in `~/.claude/hub/failed` and are shown at the start of the next session (and on your phone through ntfy, if you set `HUB_NTFY_TOPIC`).
+
+## Backup
+
+On WSL, the Hub copies its conversations, notes and lists to `%LOCALAPPDATA%\HubBackup` on the Windows side once a day and keeps 7 days. That covers a broken WSL disk, not a dead drive, and attachments aren't included. `hub restore <date>` unpacks one next to your live data. Details: [HUB.md → Backup](HUB.md#backup-wsl-only).
 
 ## Repository layout
 
@@ -144,4 +150,4 @@ Running Hubs update themselves: a push to this repo reaches every machine within
 
 ## Privacy and licenses
 
-Login state, tokens, conversations, usage data and per-machine Hub state stay in your home folder and are never captured here. Third-party skill packs, MCP servers, CLIs and services keep their own licenses and terms.
+Login state, tokens, conversations, usage data and per-machine Hub state stay in your home folder (on WSL, with a daily backup in your Windows user folder) and are never captured here. Third-party skill packs, MCP servers, CLIs and services keep their own licenses and terms.

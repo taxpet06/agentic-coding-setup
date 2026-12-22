@@ -9,6 +9,8 @@
 //   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
+//   hub backup [list]    copy the hub's conversations, notes and lists to the Windows side (WSL only); list: what is there
+//   hub restore <date>   unpack one day's backup into a new folder and say how to swap it in
 //   hub doctor           check this machine's setup (read-only): one line per check, with its fix
 //   hub selftest         sanity-check push/secret guard against a throwaway repo, then the app's logic tests
 //   hub hook-start|hook-touch|hook-stop   Claude Code hooks (claude/settings.json)
@@ -19,6 +21,7 @@ import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
 import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand } from './lib.mjs';
+import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -338,6 +341,42 @@ async function selftest() {
   console.log('hub app logic tests ok\nselftest ok');
 }
 
+// ---------- backup ----------
+const NO_BACKUP = 'Backup: not set up on this machine (it needs WSL on a Windows PC)';
+async function backup(arg) {
+  if (arg && !['list', '--daily'].includes(arg)) throw new Error('usage: hub backup [list]');
+  const dir = await backupDir(H, { save: true });
+  if (!dir) return console.log(NO_BACKUP);
+  if (arg === 'list') {
+    const all = listBackups(dir);
+    return console.log(all.length ? `${all.map(b => `${b.day}  ${sizeText(b.size)}`).join('\n')}\nin ${dir}` : `no backups yet in ${dir}`);
+  }
+  if (arg === '--daily' && listBackups(dir).some(b => b.day === today())) return; // the hub asks after every start
+  const r = makeBackup(H, dir);
+  console.log(r ? `Backup made: ${r.day}, ${sizeText(r.size)}, ${r.kept} kept in ${dir}. Attachments are not included.` : 'No conversations here, so there is nothing to back up.');
+}
+async function restore(day) {
+  const dir = await backupDir(H, { save: true });
+  if (!dir) return console.log(NO_BACKUP);
+  const r = restoreBackup(dir, day, path.join(HOME, '.claude', `hub-restored-${day}`));
+  const from = `~/.claude/hub-restored-${day}`, aside = `~/.claude/hub-before-restore-${Date.now()}`;
+  console.log(`Unpacked ${day} into ${from}: ${r.threads} conversations, ${r.archived} archived.
+Also there: ${r.items.filter(i => i !== 'threads').join(', ') || 'nothing else'}.
+Attachments (photos and files sent in conversations) are not in backups.
+Your live data was not touched.
+
+To use this copy instead of what the hub has now:
+  1. Wait until no conversation is working, then stop the hub:
+     hub app stop
+  2. Move the current data aside (nothing is deleted):
+     mkdir -p ${aside}/memory && cd ~/.claude/hub && for f in ${r.items.join(' ')}; do [ ! -e $f ] || mv $f ${aside}/$f; done
+  3. Put the backup in its place:
+     mkdir -p ~/.claude/hub && cp -a ${from}/. ~/.claude/hub/
+  4. Start the hub again:
+     hub app`);
+  if (r.damaged.length) throw new Error(`\nWARNING: ${r.damaged.length} damaged in this backup, so look at another day too: ${r.damaged.join(', ')}`);
+}
+
 // ---------- hub doctor ----------
 // Read-only: each check returns { ok: true | 'warn' | false, detail, fix } (or a list of them); nothing is written
 // except Agent tools' cache of the newest versions (tool-versions.json).
@@ -407,6 +446,13 @@ const DOCTOR = [
     if (r.ok === true && /behind/.test(r.detail)) r.ok = 'warn'; // the running hub pulls it, but this copy is old until then
     return res(r.ok, r.detail, r.ok === false ? `${g} pull --rebase` : /uncommitted/.test(r.detail) ? `${g} status, then commit the changes or put them aside with ${g} stash -u`
       : /behind/.test(r.detail) ? `${g} pull --ff-only` : /not pushed/.test(r.detail) ? `${g} push` : `${g} branch -u origin/main`);
+  }],
+  ['Backup', async () => {
+    let all; try { const dir = await backupDir(H); if (!dir) return res(true, 'not set up on this machine'); all = listBackups(dir); }
+    catch (e) { return res('warn', `can't read the backup folder on the Windows side (${e.message.split('\n')[0]})`, 'run wsl --shutdown in Windows, open WSL again, then hub backup'); }
+    if (!all.length) return hasThreads(H) ? res('warn', 'none yet', 'hub backup') : res(true, 'no conversations to back up yet');
+    const days = Math.round((Date.parse(today()) - Date.parse(all[0].day)) / 86_400_000);
+    return res(days > 3 ? 'warn' : true, `${days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 ? `${days} days ago` : all[0].day}, ${sizeText(all[0].size)}, ${all.length} kept`, 'hub backup');
   }],
   ['agent-browser', () => { const f = which('agent-browser');
     return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
@@ -511,9 +557,12 @@ switch (cmd) {
     if (list.size) bg('push', ...list);
     break;
   }
+  case 'backup': case 'restore':
+    try { await (cmd === 'backup' ? backup : restore)(rest[0]); } catch (e) { console.error(e.message); process.exit(1); }
+    break;
   case 'selftest': await selftest(); break;
   case 'doctor': await doctor(rest.includes('--json')); break;
   default:
-    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 14).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 16).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(cmd ? 1 : 0);
 }

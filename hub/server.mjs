@@ -15,6 +15,7 @@ import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
 import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
+import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -110,7 +111,7 @@ fs.writeFileSync(path.join(STATE, 'agent.pid'), String(process.pid));
 const SYSTEMD = !!process.env.INVOCATION_ID;
 delete process.env.INVOCATION_ID;
 // the hub's own code as it was at start-up; self-update (end of file) and /api/version, which answers from the first request, compare against it
-const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
+const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'backup.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
 const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
 const bornStamp = codeStamp();
 
@@ -2445,6 +2446,22 @@ setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
 setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
+// The daily backup (backup.mjs), in its own process so a slow Windows disk never stalls the app. A failed one is tried again
+// every hour and logged once a day, across restarts too (backup.json).
+const BACKUPF = path.join(STATE, 'backup.json');
+let backedUp = null, backupNext = 0;
+async function backupTick() {
+  const day = today();
+  if (!MAIN_HUB || backedUp === day || Date.now() < backupNext) return; // a private copy must never replace the real backups
+  backupNext = Date.now() + 60 * MIN;
+  try { await run(process.execPath, [HUB_CLI, 'backup', '--daily'], { timeout: 15 * MIN }); backedUp = day; } catch (e) {
+    const kept = readJSON(BACKUPF, {});
+    if (kept.failed === day) return;
+    log('daily backup failed; trying again every hour:', e.killed ? 'it took over 15 minutes' : String(e.stderr || e.message).trim().split('\n')[0]);
+    try { writeJSON(BACKUPF, { ...kept, failed: day }); } catch {} // a full disk: the line above may repeat
+  }
+}
+setTimeout(backupTick, Number(process.env.HUB_BACKUP_DELAY_MS) || 45_000).unref(); setInterval(backupTick, 60_000).unref(); // tests shorten the first wait
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 // turns the last restart cut off: one buzz each, so the phone hears about them (me.id is known by now, for the link)
 for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · interrupted`, body: 'The hub restarted mid-turn. Tap to continue.', tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
