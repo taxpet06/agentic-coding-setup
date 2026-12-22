@@ -697,6 +697,8 @@ function nightScreen(id, params) {
           h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
+      // does the branch still merge? one line per repo, worked out by the hub (lib.mjs mergeLine)
+      ...(live ? [] : data.merge ?? []).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
       reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,

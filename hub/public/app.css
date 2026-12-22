@@ -1037,6 +1037,9 @@ input[type="time"] { min-width: 0; }
 .mcard .setup .checks > .row { padding-left: 0; padding-right: 0; }
 .mcard .setup .acts-row { margin: 4px 0 0 21px; }
 .hint.bad { color: var(--bad); }
+.merge-ln { margin: 8px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.merge-ln b { font-weight: 600; }
+.merge-ln.warn { color: var(--warn); }
 details.nstep > summary { min-height: 56px; }
 details.nstep > summary .chev { transition: transform 160ms var(--ease); }
 details.nstep[open] > summary .chev { transform: rotate(90deg); }

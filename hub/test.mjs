@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1180,6 +1180,39 @@ test('Review and merge lists the steps the owner left out, with their commit ran
   assert.equal(reviewPrompt(r, trees, [...Array(100).fill('x'), 'a'], hub), plain, 'only the first 100 ids are read');
 });
 
+test('the merge the hub tried: git’s answer, the test run’s output, and the report’s line', () => {
+  const id = 'a'.repeat(40);
+  assert.deepEqual(parseMergeTree(0, `${id}\0`), { state: 'clean', tree: id });
+  assert.deepEqual(parseMergeTree(1, `${id}\0hub/app.css\0a b é.txt\0`), { state: 'conflict', files: ['hub/app.css', 'a b é.txt'] });
+  for (const [code, out] of [[1, ''], [128, ''], [null, undefined], [129, `${id}\0`]]) assert.equal(parseMergeTree(code, out), null, 'no answer is never clean, and exit 1 alone is no clash');
+
+  const bad = (name, why, pad = '') => `${pad}not ok 1 - ${name}\n${pad}  ---\n${pad}  duration_ms: 1\n${pad}  type: 'test'\n${pad}  location: 'x'\n${pad}  failureType: '${why}'\n${pad}  ...\n`;
+  const tap = `ok 1 - fine\n${bad('inner \\# 2 \\\\ x', 'testCodeFailure', '    ')}${bad('outer', 'subtestsFailed')}${bad('kid', 'cancelledByParent', '    ')}${bad('slow', 'testTimeoutFailure')}not ok 9 - later # TODO\n# pass 3\n# fail 3\n`;
+  assert.deepEqual(parseTap(tap), { pass: 3, fail: 2, names: ['inner # 2 \\ x', 'slow'] });
+  assert.deepEqual(parseTap('# pass 145\n# fail 0\n# pass 1\n'), { pass: 146, fail: 0, names: [] }, 'npm test is two runs');
+  assert.equal(parseTap('npm error nope'), null);
+
+  const line = (c, o) => { const x = mergeLine({ files: [], uncommitted: [], ...c }, o); return [x.text, x.warn]; };
+  assert.deepEqual(line({ state: 'clean' }), ['Merges cleanly', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [] } }), ['Merges cleanly · 146 tests pass', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [], old: true } }), ['Merges cleanly · 146 tests passed before the latest change', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 145, fail: 1, names: ['x y'] } }), ['Merges cleanly · 1 test fails: x y', true]);
+  assert.deepEqual(line({ state: 'clean', tests: { running: 1000 } }, { now: 2000 }), ['Merges cleanly · running the tests…', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { running: 1000 } }, { now: 3_600_000 }), ['Merges cleanly · the tests didn’t finish: the hub restarted', true]);
+  assert.deepEqual(line({ state: 'conflict', files: ['hub/public/app.css', 'hub/public/app.js'], tests: { pass: 1, fail: 0, old: true } }), ['Clashes with main in app.css, app.js', true]);
+  assert.deepEqual(line({ state: 'conflict', files: ['a/SKILL.md', 'b/SKILL.md'] }), ['Clashes with main in a/SKILL.md, b/SKILL.md', true], 'the same name twice: whole paths');
+  assert.deepEqual(line({ state: 'conflict', files: [...'abcdefg'] }), ['Clashes with main in a, b, c, d, e and 2 more', true]);
+  assert.deepEqual(line({ state: 'none', uncommitted: ['x/jobs.csv', 'notes/'] }), ['2 files were never committed: jobs.csv, notes', true]);
+  assert.deepEqual(line({ state: 'unknown', error: 'not a git repository' }), ['Not checked: not a git repository', true]);
+
+  const r = { key: 'k', branch: 'night/k', report: '/r', trees: { '/h': '/w' }, steps: [{ id: 'a', title: 'A', base: 'b', commit: { commits: 1, head: 'h' } }],
+    mergeCheck: { '/h': { state: 'conflict', files: ['hub/public/app.css'], uncommitted: [], live: 'c'.repeat(40), branch: 'd'.repeat(40) } } };
+  const say = drop => reviewPrompt(r, [['/h', '/w']], drop, '/h');
+  assert.match(say(), /already tried this merge.*\n- \/h \(main at cccccccccc, night branch at dddddddddd\): Clashes with main in hub\/public\/app\.css\n/);
+  assert.match(say(), /ask me before merging/); assert.doesNotMatch(say(), /full branch/);
+  assert.match(say(['a']), /covered the full branch, including the steps I left out/);
+});
+
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
   const run = { trees: { '/live/hub': '/n/work/hub-abc' } }, there = d => d === '/n/work/hub-abc';
   const at = (key, rest, r = run, ex = there) => previewFile(key, rest, r, '/live/hub', ex);
@@ -2153,7 +2186,7 @@ test('neverStarted, sameError, plainError, startTest: when Claude didn’t start
 
 // a private hub in a throwaway home with a throwaway repo and a fake claude. T/mode says how each account starts: 'fail', 'limit',
 // 'fail-once' or 'ok' (T/mode-<account> wins). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
-async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false }) {
+async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false, env = () => ({}) }) {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn, spawnSync } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightpause-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
@@ -2187,13 +2220,13 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const start = async () => {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     base = `http://127.0.0.1:${port}/api/`;
-    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), ...env(T) }, stdio: 'ignore' });
     for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   };
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
   const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
-  return { start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+  return { T, repo, start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
     run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
@@ -2264,6 +2297,84 @@ test('a pause with no try left before the cutoff ends the night with the real re
   await n.call('night/start', 'POST');
   const v = await n.until(x => x.run?.status === 'reported');
   assert.match(v.run.why, /^Claude couldn’t start: /);
+});
+
+// a night with nothing left to do but end: its work is already on the branch in a worktree, and the hub finishes it on its first tick
+async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_000, env = {} }) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, env: T => ({ HUB_MERGE_TEST: `sh '${T}/suite.sh'`, ...env }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout; };
+  const put = (dir, f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  const commit = (dir, f, text) => { put(dir, f, text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  fs.writeFileSync(path.join(n.T, 'suite.sh'), `echo "$PWD" > '${n.T}/tested'; env | grep '^HUB_' > '${n.T}/hubenv'; ls > '${n.T}/merged'\n${suite}\n`);
+  commit(n.repo, 'hub/app.css', 'one\n'); commit(n.repo, 'hub/app.js', 'one\n');
+  const night = path.join(n.state, 'night', '2026-12-20'), tree = path.join(night, 'work', 'repo-1');
+  git(n.repo, 'worktree', 'add', '-q', '-b', 'night/2026-12-20', tree);
+  work({ n, tree, put: (f, x) => put(tree, f, x), commit: (f, x) => commit(tree, f, x), live: (f, x) => commit(n.repo, f, x) });
+  // the owner's half-done work in the live checkout: one file staged, one not
+  put(n.repo, 'staged.txt', 's'); git(n.repo, 'add', 'staged.txt'); put(n.repo, 'loose.txt', 'l');
+  const trees = { [n.repo]: tree }, broken = path.join(n.T, 'broken');
+  fs.mkdirSync(broken); trees[broken] = tree; // not a git repo: git fails there
+  fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key: '2026-12-20', state: n.state, branch: 'night/2026-12-20', status: 'running', stop: true, startAt: Date.now() - 9e6, wakeAt: Date.now() + wake, tz: 'UTC', cap: 50, rounds: 3, trees,
+    steps: [{ id: 's', kind: 'task', title: 'Nicer page', status: 'done', base: 'x', commit: { commits: 1, head: 'h' } }] }));
+  const live = () => [['rev-parse', 'HEAD'], ['symbolic-ref', 'HEAD'], ['ls-files', '-s'], ['status', '--porcelain'], ['diff'], ['stash', 'list']].map(a => git(n.repo, ...a));
+  const before = live();
+  n.mode('ok'); await n.start();
+  const lines = async () => (await n.call('night?key=2026-12-20')).merge.map(x => x.text), saved = () => n.json(n.run()).mergeCheck[n.repo];
+  await n.until(x => x.merge.length && !x.merge[0].text.includes('running') && n.json(n.run()).mergeCheck);
+  for (let i = 0; fs.existsSync(path.join(night, 'merge-check')); i++) { assert.ok(i < 100, 'the temporary worktree stayed'); await settled(100); }
+  assert.deepEqual(live(), before, 'the live checkout is as it was');
+  assert.equal(git(n.repo, 'worktree', 'list').trim().split('\n').length, 2, 'only the live checkout and the night’s own worktree');
+  assert.match((await lines())[1], /^Not checked: not a git repository/);
+  const report = () => fs.readFileSync(path.join(night, 'report.html'), 'utf8');
+  for (let i = 0; report().includes('running the tests'); i++) { assert.ok(i < 300, 'the report was not written again'); await settled(100); }
+  return { n, tree, lines, saved, report, commit: (f, x) => commit(n.repo, f, x), git, tested: () => n.read('tested') };
+}
+
+test('a night’s end tries the merge: clean with tests, failing tests, a time limit, and too close to wake-up', { timeout: 120_000 }, async t => {
+  const work = x => { x.commit('hub/app.css', 'two\n'); x.live('hub/other.js', 'new on main\n'); };
+  const [ok, bad, slow, late] = await Promise.all([
+    mergeNight(t, { work, suite: 'echo "# pass 146"' }),
+    mergeNight(t, { work, suite: `printf "not ok 3 - the menu opens\\n  ---\\n  failureType: 'testCodeFailure'\\n# pass 145\\n"; exit 1` }),
+    mergeNight(t, { work, suite: 'sleep 60', env: { HUB_MERGE_TEST_MS: '700' } }),
+    mergeNight(t, { work, wake: 10 * 60_000 }),
+  ]);
+  assert.equal((await ok.lines())[0], 'Merges cleanly · 146 tests pass');
+  assert.match(ok.tested()[0], /\/night\/2026-12-20\/merge-check\/hub$/);
+  assert.deepEqual(ok.n.read('merged'), ['app.css', 'app.js', 'other.js'], 'the merged files, main’s newest included');
+  assert.deepEqual(ok.n.read('hubenv'), [], 'nothing points the tests at the live hub');
+  assert.match(ok.report(), /<p class="merge"><b>repo<\/b>: Merges cleanly · 146 tests pass<\/p>/);
+  assert.equal((await bad.lines())[0], 'Merges cleanly · 1 test fails: the menu opens');
+  assert.match(bad.report(), /<p class="merge warn"><b>repo<\/b>: Merges cleanly · 1 test fails/);
+  assert.equal((await slow.lines())[0], 'Merges cleanly · the tests didn’t finish: they took over 10 minutes');
+  assert.equal((await late.lines())[0], 'Merges cleanly'); assert.deepEqual(late.tested(), [], 'no time for the tests');
+
+  // main moves afterwards: the merge is tried again, the test result says it is from before
+  const was = ok.saved();
+  ok.commit('later.txt', 'x');
+  assert.equal((await ok.lines())[0], 'Merges cleanly · 146 tests passed before the latest change');
+  ok.commit('hub/app.css', 'three\n');
+  assert.equal((await ok.lines())[0], 'Clashes with main in app.css');
+  assert.deepEqual(ok.saved(), was, 'the night’s own check stays in run.json, with both ids'); assert.ok(was.live && was.branch);
+  const made = await ok.n.call('night/review', 'POST', { key: '2026-12-20', drop: ['s'] });
+  const said = (await ok.n.call(`threads/${made.id}`)).turns[0].text;
+  assert.match(said, /Clashes with main in hub\/app\.css/); assert.match(said, /covered the full branch/);
+  assert.equal(ok.tested().length, 1, 'reading and reviewing never start the tests again');
+  // merged by hand and cleaned up: nothing left to say about that repo
+  ok.git(ok.n.repo, 'worktree', 'remove', '--force', ok.tree); ok.git(ok.n.repo, 'branch', '-D', 'night/2026-12-20');
+  assert.deepEqual((await ok.lines()).map(x => x.slice(0, 11)), ['Not checked'], 'only the broken repo’s line is left');
+});
+
+test('a night’s end names clashing and uncommitted files, and a private copy never starts the tests', { timeout: 120_000 }, async t => {
+  const [clash, copy, left] = await Promise.all([
+    mergeNight(t, { work: x => { for (const f of ['hub/app.css', 'hub/app.js']) { x.commit(f, 'night\n'); x.live(f, 'day\n'); } x.commit('fine.txt', 'x'); x.put('Doodle list é.csv', 'x'); } }),
+    mergeNight(t, { main: false, work: x => x.commit('hub/app.css', 'two\n'), suite: 'echo "# pass 1"' }),
+    mergeNight(t, { work: x => x.put('jobs.csv', 'x') }),
+  ]);
+  assert.equal((await clash.lines())[0], 'Clashes with main in app.css, app.js · 1 file was never committed: Doodle list é.csv');
+  assert.deepEqual(clash.saved().files, ['hub/app.css', 'hub/app.js']); assert.deepEqual(clash.tested(), []);
+  assert.equal((await copy.lines())[0], 'Merges cleanly'); assert.deepEqual(copy.tested(), [], 'a copy never starts npm test');
+  assert.equal((await left.lines())[0], '1 file was never committed: jobs.csv', 'no commits, but files left behind');
 });
 
 test('the test before bedtime: one notification when no account starts, none after a restart, a warning when only one fails', { timeout: 90_000 }, async t => {

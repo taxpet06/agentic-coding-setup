@@ -516,6 +516,53 @@ export function parseIdeas(text) {
   return (Array.isArray(j) ? j : []).filter(x => typeof x?.title === 'string' && x.title.trim()).slice(0, 6)
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
+// ---- the merge the hub tries when a night ends (server.mjs tryMerge, testMerge), without touching the live checkout ----
+// `git merge-tree --write-tree -z --name-only --no-messages`: the merged tree's id, then the clashing files, NUL-separated.
+// Exit 1 also means "no such commit" (nothing printed then), so only a tree id proves the merge was really tried.
+export function parseMergeTree(code, out) {
+  const [tree, ...files] = String(out ?? '').split('\0');
+  if ((code !== 0 && code !== 1) || !/^[0-9a-f]{40,64}$/.test(tree)) return null;
+  return code ? { state: 'conflict', files: files.filter(Boolean) } : { state: 'clean', tree };
+}
+// `node --test`'s TAP output (one or more runs) → what npm test counts as passed, and the tests that failed themselves
+// (not the parent that only failed because of them, nor the ones cancelled with it)
+export function parseTap(out) {
+  const names = [], lines = String(out ?? '').split('\n');
+  let pass = 0, seen = false;
+  lines.forEach((l, i) => {
+    const n = l.match(/^# pass (\d+)$/);
+    if (n) { pass += Number(n[1]); seen = true; }
+    const m = l.match(/^\s*not ok \d+ - (.*)$/);
+    if (!m || /(^|[^\\])# (TODO|SKIP)\b/.test(m[1])) return;
+    const why = lines.slice(i + 1, i + 8).find(x => /^\s*failureType:/.test(x)) ?? '';
+    if (!/subtestsFailed|cancelledByParent/.test(why)) names.push(m[1].replace(/\\([\\#])/g, '$1'));
+  });
+  return seen ? { pass, fail: names.length, names } : null;
+}
+// one repo's merge check as the report's line: { text, warn }. full: whole paths and every name, for the review thread
+export const MERGE_TEST_MIN = 10;
+export function mergeLine(c, { full = false, now = Date.now() } = {}) {
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  const list = files => {
+    const base = files.map(f => f.replace(/\/$/, '').split('/').pop()), max = full ? files.length : 5;
+    const shown = files.slice(0, max).map((f, i) => full || base.indexOf(base[i]) !== base.lastIndexOf(base[i]) ? f : base[i]);
+    return shown.join(', ') + (files.length > max ? ` and ${files.length - max} more` : '');
+  };
+  const parts = [], t = c.tests;
+  let warn = c.state !== 'clean' && c.state !== 'none';
+  if (c.state === 'clean') parts.push('Merges cleanly');
+  else if (c.state === 'conflict') parts.push(`Clashes with main${c.files.length ? ` in ${list(c.files)}` : ''}`);
+  else if (c.state !== 'none') parts.push(`Not checked: ${c.error}`);
+  if (c.state === 'clean' && t) {
+    const was = t.old ? ' before the latest change' : '';
+    if (t.running && now - t.running < (MERGE_TEST_MIN + 5) * 60_000) parts.push('running the tests…');
+    else if (t.running || t.error) { parts.push(`the tests didn’t finish: ${t.error ?? 'the hub restarted'}`); warn = true; }
+    else if (t.fail) { parts.push(`${n(t.fail, t.old ? 'test failed' : 'test fails', t.old ? 'tests failed' : 'tests fail')}${was}: ${list(t.names)}`); warn = true; }
+    else parts.push(`${n(t.pass, t.old ? 'test passed' : 'test passes', t.old ? 'tests passed' : 'tests pass')}${was}`);
+  }
+  if (c.uncommitted?.length) { parts.push(`${n(c.uncommitted.length, 'file was', 'files were')} never committed: ${list(c.uncommitted)}`); warn = true; }
+  return { text: parts.join(' · '), warn };
+}
 // the morning 'Review and merge' thread's first message. drop: step ids the owner switched off on the report
 // (untrusted: only this run's steps that made commits count). A step's commits are base..head in its own worktree;
 // steps from before head was recorded are found by the subject line commitStep gives them.
@@ -525,8 +572,10 @@ export function droppedSteps(r, drop) {
   return (r.steps ?? []).filter(s => ids.has(s.id) && s.commit?.commits > 0);
 }
 export function reviewPrompt(r, trees, drop, hubDir) {
-  const text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
-  const out = droppedSteps(r, drop);
+  let text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
+  const out = droppedSteps(r, drop), sha = x => x ? x.slice(0, 10) : 'unknown';
+  const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
+  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
   if (!out.length) return text;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
@@ -1167,6 +1216,7 @@ h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:
 section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
 figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
 code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+.merge{margin:2px 0}.merge.warn{color:#a16207}
 pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}`;
 // a markdown file as that page: its first heading is the title, relative pictures point at the file's own folder.
 // read() runs only after the secret check, so a key file is never even opened.

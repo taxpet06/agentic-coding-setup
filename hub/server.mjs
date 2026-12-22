@@ -1377,6 +1377,89 @@ async function nextStep(r, now) {
   if (!pick.wait) return finishNight(r, Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
   if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
 }
+// ---- the merge, tried when a night ends so clashes show in the report. The live checkout is only read: nothing there is checked
+// out, merged, committed or stashed (git merge-tree writes loose objects only) ----
+const gitWhy = e => e.killed ? 'git took too long' : (String(e.stderr || e.message).trim().split('\n').find(l => /^(fatal|error):/.test(l)) ?? String(e.stderr || e.message).trim().split('\n')[0]).replace(/^(fatal|error): /, '');
+const mergeSeen = new Map(); // worktree + both commit ids → the check, so the polled Night screen redoes one only when a commit moved
+// null: nothing to merge and nothing left behind. saved: the night's own check, still right while both ids are the same
+async function tryMerge(repo, dir, branch, saved) {
+  const c = { live: null, branch: null, state: 'unknown', files: [], uncommitted: [] };
+  try {
+    [c.live, c.branch] = (await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`])])).map(s => s.trim());
+    if (!c.branch) { if (!fs.existsSync(dir)) return null; throw new Error(`the branch ${branch} is gone`); } // merged and cleaned up, or lost
+    if (saved && saved.state !== 'unknown' && saved.live === c.live && saved.branch === c.branch) return saved;
+    const key = `${dir}\n${c.live}\n${c.branch}`;
+    if (mergeSeen.has(key)) return mergeSeen.get(key);
+    if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
+    let out = null;
+    if (Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]))) {
+      const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', c.live, c.branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
+      const m = lib.parseMergeTree(x.code, x.stdout);
+      if (!m) throw new Error(x.why ?? 'git gave no result');
+      out = Object.assign(c, m);
+    } else if (c.uncommitted.length) out = Object.assign(c, { state: 'none' });
+    if (mergeSeen.size > 200) mergeSeen.clear();
+    mergeSeen.set(key, out);
+    return out;
+  } catch (e) { return Object.assign(c, { error: gitWhy(e) }); }
+}
+// the run with its merge check as things stand now, for the Night screen and the review thread (never saved: testMerge may still be writing)
+async function mergeNow(r) {
+  if (!r?.mergeCheck) return r;
+  const now = await Promise.all(Object.entries(r.mergeCheck).map(async ([repo, saved]) => {
+    let c = await tryMerge(repo, r.trees[repo], r.branch, saved);
+    if (c && c !== saved && saved.tests) c = { ...c, tests: { ...saved.tests, old: c.live !== saved.live || c.branch !== saved.branch } };
+    return [repo, c];
+  }));
+  return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
+}
+const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => ({ name: projects().find(x => x.path === repo)?.name ?? path.basename(repo), ...lib.mergeLine(c) }));
+// npm test on the merged result, in a throwaway worktree. Only the machine's real hub may: the tests start private hub copies
+// that finish nights of their own, so a copy that tested too would start the tests again forever.
+const MERGE_TEST = process.env.HUB_MERGE_TEST || 'npm ci --no-fund --no-audit && npm test'; // tests inject a harmless command and a short limit
+const MERGE_TEST_MS = Number(process.env.HUB_MERGE_TEST_MS) || lib.MERGE_TEST_MIN * MIN;
+let mergeJob = null; // the check that is running: { child }
+const mergeTree = key => path.join(NIGHT, key, 'merge-check');
+async function dropMergeTree(dir) {
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // retries: a stopped test may still be writing
+  await git(HUB_DIR, ['worktree', 'remove', '--force', dir]).catch(() => {}); // the folder is gone; this takes git's note of it out
+}
+const canTest = r => MAIN_HUB && !mergeJob && r.mergeCheck?.[HUB_DIR]?.state === 'clean' && r.wakeAt - Date.now() >= 12 * MIN;
+function runMergeTest(cwd, job) {
+  return new Promise(done => {
+    // no HUB_* (HUB_DIR would point the tests at the live hub, HUB_NTFY_TOPIC would buzz the phone); TAP is the format parseTap reads
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('HUB_'))), NODE_OPTIONS: '--test-reporter=tap' };
+    const child = job.child = spawn(MERGE_TEST, { ...childOpts, cwd, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', late = false, code = null;
+    for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { out = (out + d).slice(-8_000_000); });
+    const timer = setTimeout(() => { late = true; killTree(child); }, MERGE_TEST_MS);
+    const end = () => {
+      clearTimeout(timer);
+      if (late) return done({ error: `they took over ${lib.MERGE_TEST_MIN} minutes` });
+      const t = lib.parseTap(out);
+      if (t && (code === 0) === !t.fail) return done(t);
+      done({ error: out.split('\n').find(l => /^npm (error|ERR!) (?!code|errno)/.test(l))?.replace(/^npm (error|ERR!) /, '').slice(0, 200) || `they stopped early (exit ${code})` });
+    };
+    child.on('error', e => { clearTimeout(timer); done({ error: e.message }); });
+    child.on('exit', c => { code = c; setTimeout(end, 2000); }); // something it left running may hold the pipe open, so 'close' might never come
+    child.on('close', end);
+  });
+}
+async function testMerge(r) {
+  const c = r.mergeCheck[HUB_DIR], dir = mergeTree(r.key), job = mergeJob = {};
+  try {
+    await dropMergeTree(dir);
+    const commit = (await git(HUB_DIR, ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`, 'commit-tree', c.tree, '-p', c.live, '-p', c.branch, '-m', 'night merge check'])).trim();
+    await run('git', ['-C', HUB_DIR, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--detach', dir, commit], { timeout: 120_000 });
+    c.tests = await runMergeTest(path.join(dir, 'hub'), job);
+  } catch (e) { c.tests = { error: gitWhy(e) }; }
+  finally { await dropMergeTree(dir).catch(e => log('merge check cleanup', e.message)); mergeJob = null; }
+  saveRun(r);
+  log(`night shift ${r.key} merge check: ${lib.mergeLine(c).text}`);
+  await writeReport(r).catch(e => log('night report', e));
+  saveRun(r);
+}
+if (MAIN_HUB) for (const k of nightKeys()) if (fs.existsSync(mergeTree(k))) dropMergeTree(mergeTree(k)).catch(e => log('merge check cleanup', e.message)); // a restart cut it off
 async function finishNight(r, why) {
   if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
@@ -1384,9 +1467,13 @@ async function finishNight(r, why) {
   Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
+  r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
+  const test = canTest(r);
+  if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
   saveRun(r);
   log(`night shift ${r.key} done: ${why}`);
+  if (test) testMerge(r).catch(e => log('merge check', e)); // not awaited: the report is out, and is written again with the result
 }
 let nightBusy = false;
 async function nightTick(now = Date.now()) {
@@ -1413,7 +1500,7 @@ async function nightTick(now = Date.now()) {
     else if (next.start) startNight(w.key, w.wakeAt, now);
     else if (s.enabled && lib.bedtimeDue(now, w, night.bedtime?.key)) bedtimeTest(w).catch(e => log('bedtime test', e));
   } catch (e) { log('night', e); }
-  finally { nightBusy = false; stayAwake(tonight?.status === 'running' && ours(tonight)); } // also starts it again after a restart mid-night
+  finally { nightBusy = false; stayAwake(!!mergeJob || (tonight?.status === 'running' && ours(tonight))); } // also starts it again after a restart mid-night
 }
 // 45 minutes before a scheduled night, once: does Claude start at all? One tiny request per ready Claude account, while the
 // owner is still up to fix it. Saved (night.json) before the buzz, so a restart never sends it twice.
@@ -1503,6 +1590,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
 ${forYou.length ? `<section class="step"><h2>For you</h2><ul>${forYou.map(x => `<li>${esc(x.action)} <span class="meta">(${esc(x.from)}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`).join('')}</ul></section>` : ''}
+${mergeLines(r).map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
@@ -1606,10 +1694,10 @@ async function nightApi(req, res, [b, c]) {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
-    const r = key && (tonight?.key === key ? tonight : nightRun(key));
+    const r = await mergeNow(key && (tonight?.key === key ? tonight : nightRun(key)));
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), declined: declined(), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, merge: mergeLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -1721,7 +1809,7 @@ async function nightApi(req, res, [b, c]) {
     if (!r) throw new HttpError(404, 'No such night');
     const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
-    const text = lib.reviewPrompt(r, trees, q.drop, HUB_DIR);
+    const text = lib.reviewPrompt(await mergeNow(r), trees, q.drop, HUB_DIR);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn
@@ -2364,6 +2452,7 @@ for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'h
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const [, job] of running) if (job.child) killTree(job.child);
+  if (mergeJob?.child) killTree(mergeJob.child);
   stayAwake(false);
   flush();
   process.exit(0);
@@ -2405,7 +2494,7 @@ const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mti
 let installing = false, failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (installing || applying || now === bornStamp || !steady || running.size || pushing) return; // applying: a restart would cut ./bootstrap.sh off
+  if (installing || applying || now === bornStamp || !steady || running.size || pushing || mergeJob) return; // applying, mergeJob: a restart would cut ./bootstrap.sh or the merge check off
   const lock = lockStamp();
   if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
     if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
@@ -2446,7 +2535,7 @@ function setupBrief() {
 async function setupTick() {
   if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
   let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
-  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing), night: tonight?.status === 'running', win: WIN });
+  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing || mergeJob), night: tonight?.status === 'running', win: WIN });
   if (!due) return;
   if (due !== 'run') { writeJSON(SETUPF, { applied: current, at: Date.now(), ok: due === 'record', ...(due === 'manual' ? { manual: true } : {}) }); return publishStatus(); }
   applying = Date.now(); publishStatus();
