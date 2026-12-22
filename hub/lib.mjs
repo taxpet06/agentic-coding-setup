@@ -575,10 +575,17 @@ export function doneNote(list) {
   const done = (Array.isArray(list) ? list : []).filter(x => x?.done && x.action).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)).slice(0, 10);
   return done.length ? `Already done by the owner, don't raise again:\n${done.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (due ${x.due})`).join('\n')}` : '';
 }
+// the night prompt's paragraph about open Coming-up items ('' when none): up to 15, soonest first, the text uncut, since
+// repeating it exactly is what keeps a task one item (upcomingAdd)
+export function openNote(list) {
+  const open = (Array.isArray(list) ? list : []).filter(x => x && !x.done && x.action && x.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 15);
+  return open.length ? `Already on the owner's screen, with reminders. Don't list one of these again in For you, in any wording, unless something about it changed; if it did, copy its text exactly and give the new date:\n${open.map(x => `- ${x.action.replace(/\s+/g, ' ')} (due ${x.due})`).join('\n')}` : '';
+}
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
-// punctuation) is one item, keeping its earliest due date; so are two items on the same day and repo with similar
-// wording (similarAction), keeping the longer text, done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
+// punctuation) is one item, taking the due date a newer night gives it (the earliest within one night); so are two items
+// on the same day with similar wording (similarAction) unless they name two different repos, keeping the longer text and
+// the known repo. Done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
 const DAY = 86_400_000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
@@ -597,10 +604,12 @@ export function upcomingAdd(list, items, from = {}) {
     .map(x => ({ id: upcomingId(x.action), action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [] }));
   const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [];
   for (const x of [...(Array.isArray(list) ? list : []).filter(Boolean), ...fresh]) {
-    const have = out.find(y => ids(y).some(k => ids(x).includes(k))
-      || (y.due === x.due && (y.repo ?? null) === (x.repo ?? null) && similarAction(y.action, x.action))); // done too: a night re-raising a ticked task in new words stays ticked
+    const exact = out.find(y => ids(y).some(k => ids(x).includes(k))); // before any look-alike, so a moved date lands on its own item
+    const have = exact ?? out.find(y => y.due === x.due && (!y.repo || !x.repo || y.repo === x.repo) && similarAction(y.action, x.action)); // done too: a night re-raising a ticked task in new words stays ticked
     if (!have) { out.push({ ...x }); continue; }
-    if (x.due < have.due) have.due = x.due;
+    if (exact && (x.night ?? '') > (have.night ?? '')) Object.assign(have, { due: x.due, night: x.night, from: x.from }); // night keys sort by date
+    else if (x.due < have.due) have.due = x.due;
+    if (!have.repo && x.repo) Object.assign(have, { repo: x.repo, project: x.project ?? null });
     // keeps its id (done/reminder clicks point at it) but takes the fuller wording
     if (!ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
     if (x.done && !have.done) Object.assign(have, { done: true, doneAt: x.doneAt });

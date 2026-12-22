@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1313,6 +1313,19 @@ test('night prompt: ticked Coming up items are listed so they are not raised aga
   assert.equal(many[1], '- a14 (due 2026-12-21)', 'newest first');
 });
 
+test('night prompt: open Coming up items are listed so they are not written again in other words', () => {
+  assert.equal(openNote([]), '', 'absent without entries');
+  assert.equal(openNote([{ action: 'Ticked', due: '2026-12-30', done: true }]), '', 'ticked items left out');
+  const long = `Send the ${'very '.repeat(60)}long form`;
+  const [head, ...lines] = openNote([{ action: long, due: '2027-01-06' }, { action: 'Ticked', due: '2026-12-01', done: true }, { action: 'Take the Snowflake test', due: '2026-12-29', done: false }]).split('\n');
+  assert.match(head, /^Already on the owner's screen.*Don't list one of these again.*unless something about it changed.*copy its text exactly and give the new date:$/);
+  assert.deepEqual(lines, ['- Take the Snowflake test (due 2026-12-29)', `- ${long} (due 2027-01-06)`], 'soonest first, text uncut');
+  assert.equal(upcomingId(forYouFrom(`For you:\n${lines[1]}`).items[0].action), upcomingId(long), 'a copied line is the same item');
+  const many = openNote(Array.from({ length: 20 }, (_, i) => ({ action: `a${i}`, due: `2027-01-${31 - i}` }))).split('\n');
+  assert.equal(many.length, 16, 'header plus 15 lines');
+  assert.deepEqual([many[1], many[15]], ['- a19 (due 2027-01-12)', '- a5 (due 2027-01-26)']);
+});
+
 test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {
   const sizes = { '/h/a/g.json': 10e6, '/h/b/g.json': 200e6, '/h/g.json': 1e6 };
   const rows = [
@@ -1654,9 +1667,9 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   list = upcomingAdd(list, [{ action: 'take the  Snowflake test.', due: '2026-12-28' }], { night: '2026-12-19' });
   assert.equal(list.length, 1);
   assert.equal(list[0].id, upcomingId('Take the Snowflake test'));
-  assert.deepEqual([list[0].due, list[0].night, list[0].done], ['2026-12-28', '2026-12-18', false]);
+  assert.deepEqual([list[0].due, list[0].night, list[0].done], ['2026-12-28', '2026-12-19', false]);
   list = upcomingAdd(list, [{ action: 'Take the Snowflake test', due: '2027-01-02' }]);
-  assert.equal(list[0].due, '2026-12-28'); // a later date never moves it back
+  assert.equal(list[0].due, '2026-12-28'); // a later date with no newer night behind it doesn't move it
   const at = (d, h) => Date.parse(`${d}T${String(h).padStart(2, '0')}:00:00Z`);
   assert.equal(upcomingLive(list, at('2027-01-04', 12)).length, 1);
   assert.equal(upcomingLive(list, at('2027-01-05', 12)).length, 0); // 8 days past due
@@ -1691,7 +1704,7 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   const day = upcomingAdd([], [{ action: 'Pay the electricity bill', due: '2027-01-05' }, { action: 'Book the dentist appointment', due: '2027-01-05' },
     { action: 'Send the Amazon cover letter', due: '2027-01-05' }, { action: 'Send the rent payment', due: '2027-01-05' }]);
   assert.equal(day.length, 4);
-  assert.equal(upcomingAdd(two, [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
+  assert.equal(upcomingAdd([{ ...two[0], repo: '/home/x/site' }], [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
   assert.equal(upcomingAdd(two, [{ action: terse.replace('too', 'again'), due: '2026-12-30' }]).length, 2);
   // a night re-raising a task the owner ticked, in new words, on the same day: still one ticked item (2026-12-21's Arc pair)
   const arc = upcomingAdd([{ ...upcomingAdd([], [{ action: 'Move anything you still need out of Arc', due: '2026-12-22' }])[0], done: true, doneAt: 5 }],
@@ -1702,6 +1715,32 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   // filler words don't hide the same task: 2026-12-21's two Snowflake wordings
   assert.equal(similarAction(full, 'Take the Snowflake HackerRank coding test, and do the 20-minute voice interview with it'), true);
   assert.equal(similarAction('', ''), false);
+});
+
+test('Coming up: a newer night moves an exact repeat to its date; a repo and no repo can be one task, two repos never', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), text = 'Take the Snowflake coding test', from = night => ({ night, from: `step ${night}` });
+  const first = { ...upcomingAdd([], [{ action: text, due: '2026-12-24' }], from('2026-12-20'))[0], remindedAt: ['2026-12-24:2'] };
+  const moved = upcomingAdd([first], [{ action: `${text}.`, due: '2026-12-31' }], from('2026-12-22-1842'));
+  assert.deepEqual(moved.map(x => [x.id, x.due, x.night]), [[first.id, '2026-12-31', '2026-12-22-1842']]);
+  assert.deepEqual(['2026-12-24', '2026-12-29', '2026-12-31'].map(d => upcomingReminders(moved, at(d)).map(x => x.slot)), [[], ['2026-12-31:2'], ['2026-12-31:0']], 'reminders follow the new date');
+  assert.deepEqual(upcomingAdd(moved, []), moved, 'reading the list back changes nothing');
+  assert.equal(upcomingAdd(moved, [{ action: text, due: '2027-01-02' }], from('2026-12-22-1842'))[0].due, '2026-12-31', 'same night: the earlier date');
+  assert.equal(upcomingAdd(moved, [{ action: text, due: '2026-12-30' }], from('2026-12-23'))[0].due, '2026-12-30', 'a newer night can move it earlier too');
+  const ticked = upcomingAdd([{ ...first, done: true, doneAt: 5 }], [{ action: text, due: '2026-12-31' }], from('2026-12-22'));
+  assert.deepEqual(ticked.map(x => [x.done, x.doneAt]), [[true, 5]], 'ticked stays ticked');
+  // the new date is also a look-alike's date: the exact item still gets it
+  const pair = [{ ...upcomingAdd([], [{ action: 'Take the Snowflake coding test online', due: '2026-12-31' }], from('2026-12-20'))[0] }, first];
+  assert.deepEqual(upcomingAdd(pair, [{ action: text, due: '2026-12-31' }], from('2026-12-22')).map(x => x.due), ['2026-12-31', '2026-12-31']);
+
+  const short = { action: 'Apply to the Acme summer internship', due: '2027-02-21' }, full = { ...short, action: 'Apply to the Acme summer internship in Tampere' };
+  const A = { repo: '/home/x/jobs', project: 'jobs' }, B = { repo: '/home/x/site', project: 'site' };
+  for (const [one, two] of [[short, { ...full, ...A }], [{ ...short, ...A }, full]])
+    assert.deepEqual(upcomingAdd(upcomingAdd([], [one]), [two]).map(x => [x.action, x.repo, x.project]), [[full.action, A.repo, A.project]], 'one item, the known repo kept');
+  assert.equal(upcomingAdd(upcomingAdd([], [{ ...short, ...A }]), [{ ...full, ...B }]).length, 2, 'two repos stay apart');
+  assert.deepEqual(upcomingAdd([], [short, { ...full, ...A }, { ...full, action: `${full.action} office`, ...B }]).map(x => x.repo), [A.repo, B.repo], 'no repo in between does not join them');
+  // one company, one date, two tasks
+  const two = [{ action: text, due: '2026-12-29' }, { action: 'Do the Snowflake voice interview', due: '2026-12-29', ...A }];
+  assert.equal(upcomingAdd([], two).length, 2);
 });
 
 test('What\'s new: only commits that touch hub/ or HUB.md, "night: " dropped, newest first, capped', () => {
@@ -2186,6 +2225,17 @@ test('a night where Claude can’t start pauses, survives a restart, and ends wi
   assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
   assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
   assert.equal(v.run.why, 'Every step is done.');
+});
+
+test('a night agent is told what is already open on Coming up', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  const due = expires(9).slice(0, 10), item = (action, done) => ({ ...upcomingAdd([], [{ action, due }])[0], done, doneAt: done ? Date.now() : null });
+  fs.writeFileSync(path.join(n.state, 'upcoming.json'), JSON.stringify([item('Pay the WORD-OPEN electricity bill', false), item('Book the WORD-TICKED dentist', true)]));
+  n.mode('ok'); await n.start();
+  await n.call('night/start', 'POST');
+  await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.read('ran'), ['WORD-TICKED', 'WORD-OPEN', 'WORD-A'], 'done list, open list, then the task');
 });
 
 test('one odd failed start doesn’t pause the night', { timeout: 60_000 }, async t => {
