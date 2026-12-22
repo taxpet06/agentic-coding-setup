@@ -620,6 +620,12 @@ export function tonightTask({ text, thread }) {
   return { title: titleOf(task.split('\n')[0]), prompt: `${task}\n\nFrom thread ${thread.id} (record: ~/.claude/hub/threads/${thread.id}.json); read it first.`,
     project: thread.project?.name ?? null, path: thread.project?.path ?? null };
 }
+// finished tasks kept only for what still reads them (builtTitles, importIdeas): the full text stays in that night's run.json.
+// Queued, running and failed ones keep everything.
+const DONE_KEYS = ['id', 'title', 'source', 'status', 'at', 'night', 'project'];
+export function trimTasks(tasks) {
+  return tasks.map(t => t.status === 'done' ? Object.fromEntries(DONE_KEYS.filter(k => t[k] !== undefined).map(k => [k, t[k]])) : t);
+}
 // what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
 export function builtTitles(tasks, max = 60, chars = 4000) {
   const out = [], have = new Set();

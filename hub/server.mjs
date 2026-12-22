@@ -1115,6 +1115,10 @@ const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.exis
 // Only the machine's real hub (default STATE) runs nights on schedule; a private copy (HUB_STATE=…, like the bug-hunt
 // step's) may hold a copy of the real night.json and run.json, so it neither starts a night nor drives one it didn't start.
 const MAIN_STATE = path.join(HOME, '.claude/hub'), MAIN_HUB = path.resolve(STATE) === path.resolve(MAIN_STATE);
+if (MAIN_HUB) { // tasks finished before trimming existed
+  const tasks = lib.trimTasks(night.tasks);
+  if (JSON.stringify(tasks) !== JSON.stringify(night.tasks)) { night.tasks = tasks; saveNight(); }
+}
 const ours = r => path.resolve(r.state ?? MAIN_STATE) === path.resolve(STATE);
 let nightSaid = false;
 const nightSay = why => { if (!nightSaid) log(`night shift: ${why}`); nightSaid = true; };
@@ -1292,7 +1296,7 @@ async function finishStep(r, step) {
     if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
   }
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
-  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; saveNight(); }
+  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
   saveRun(r);
 }
 async function nextStep(r, now) {

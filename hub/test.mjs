@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -1116,6 +1116,17 @@ test('the ideas step hears what the backlog already holds: newest first, deduped
   assert.ok(builtTitles(long).join('; ').length <= 4000);
   assert.equal(builtTitles(long)[0].slice(0, 2), '99');
   assert.deepEqual(builtTitles([]), []);
+});
+
+test('trimTasks: a finished night task keeps only what is still read; the rest keep everything', () => {
+  const full = status => ({ id: status, title: `T ${status}`, why: 'w', prompt: 'p', source: 'agent', status, at: 1, from: 'k0', night: 'k1', repo: '/r', project: 'r', account: 'claude' });
+  const before = ['done', 'failed', 'queued', 'running'].map(full), after = trimTasks(before);
+  assert.deepEqual(after[0], { id: 'done', title: 'T done', source: 'agent', status: 'done', at: 1, night: 'k1', project: 'r' });
+  assert.deepEqual(after.slice(1), before.slice(1));
+  assert.equal(before[0].prompt, 'p', 'the input is left alone');
+  assert.deepEqual(Object.keys(trimTasks([{ id: 'a', title: 'A', status: 'done', prompt: 'p' }])[0]), ['id', 'title', 'status'], 'no empty keys');
+  assert.deepEqual(trimTasks(after), after, 'trimming twice changes nothing');
+  assert.deepEqual(builtTitles(after), builtTitles(before), 'the ideas step still hears the same titles');
 });
 
 test('what the owner turned down at Review and merge: deduped, newest first, capped, and told to the ideas step only when there is any', () => {
