@@ -1181,6 +1181,62 @@ test('thread titles cut at a word boundary with an ellipsis, and only when too l
   assert.equal(titleOf(undefined), '');
 });
 
+test('another hub that dies mid-reply, or answers with something that isn’t JSON, never hangs or crashes this one', { timeout: 40_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-peer-')), bin = path.join(T, 'bin'), home = path.join(T, 'home');
+  fs.mkdirSync(bin); fs.mkdirSync(home);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  // a stand-in tailscale: this machine, and one peer at 127.0.0.2 that the test plays
+  const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, HostName: name, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  fs.writeFileSync(path.join(T, 'status.json'), JSON.stringify({ Self: node('me', '127.0.0.3'), Peer: { a: node('peer', '127.0.0.2') }, User: { 1: { LoginName: 'o@x' } } }));
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat "${T}/status.json"\nexit 1\n`, { mode: 0o755 });
+  let info = 'half';
+  const peer = http.createServer((q, r) => {
+    if (q.url === '/api/info' && info === 'half') { r.writeHead(200, { 'content-length': 100 }); r.write('{"a":'); return setTimeout(() => r.destroy(), 30); }
+    if (q.url === '/api/info') return r.end(info);
+    r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write('data: 1\n\n'); setTimeout(() => r.destroy(), 100); // a stream cut off by a restart
+  });
+  await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => { h.kill(); peer.closeAllConnections(); peer.close(); fs.rmSync(T, { recursive: true, force: true }); });
+  const get = (p, ms = 5000) => fetch(`http://127.0.0.1:${port}/api/${p}`, { signal: AbortSignal.timeout(ms) });
+  for (let i = 0; !(await get('version').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const row = async () => (await get('devices?fresh=1').then(r => r.json())).find(d => d.id === 'peer');
+  assert.equal((await row()).hub, false, 'cut off mid-reply: the machine list still answers, without it');
+  info = '<html>'; assert.equal((await row()).hub, false, 'not JSON: the hub survives');
+  info = '{"id":"peer"}'; assert.equal((await row()).hub, true, 'and finds it again once it answers properly');
+  const s = await get('d/peer/events');
+  await assert.rejects(s.text(), e => e.name !== 'TimeoutError', 'its cut-off event stream ends here too, so the app reconnects');
+  assert.equal(h.exitCode, null);
+});
+
+test('opening a long thread lands on its newest message, from a scrolled screen too', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  if (spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status !== 0) return t.skip('agent-browser is not installed');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-land-')), session = `hub-land-${process.pid}`, at = Date.now();
+  fs.mkdirSync(path.join(T, 'threads'));
+  for (const id of ['one', 'two']) fs.writeFileSync(path.join(T, 'threads', `${id}.json`), JSON.stringify({ id, title: id, auto: true, project: null, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, queue: [],
+    turns: Array.from({ length: 8 }, (_, i) => [{ id: `u${i}`, role: 'user', text: `Question ${i}`, at }, { id: `a${i}`, role: 'assistant', provider: null, status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'A paragraph.\n\n'.repeat(20) }] }]).flat() }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: T }, stdio: 'ignore' });
+  const ab = (...args) => JSON.parse(spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }).stdout.trim().split('\n').at(-1));
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/`;
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+  const left = ab('eval', `(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), d = document.documentElement, out = [];
+    for (const id of ['one', 'two', 'one', 'two']) { location.hash = '#/d/${encodeURIComponent(self)}/t/' + id; await w(1000); out.push(Math.round(d.scrollHeight - innerHeight - scrollY)); }
+    scrollBy(0, -900); await w(300); const y = scrollY, box = document.querySelector('form.composer textarea'); // reading further up: a growing message box must not pull the page down
+    box.value = 'a\\nb\\nc\\nd'; box.dispatchEvent(new Event('input', { bubbles: true })); await w(300);
+    return { out, pulled: scrollY - y, tall: d.scrollHeight > 3 * innerHeight }; })()`).data.result;
+  assert.ok(left.tall, 'the thread is long enough to scroll');
+  assert.ok(left.out.every(px => px <= 5), `opened this many px above the newest message: ${left.out}`);
+  assert.equal(left.pulled, 0, 'a reader who scrolled up stays where they are');
+});
+
 test('cleanTitle: a model answer becomes a short title, or null to keep the old one', () => {
   assert.equal(cleanTitle('Hermes VPS and Hermes Agent setup\n'), 'Hermes VPS and Hermes Agent setup');
   assert.equal(cleanTitle('"Convert Hedges CV to PDF."'), 'Convert Hedges CV to PDF');
@@ -1822,6 +1878,7 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   assert.deepEqual(th.turns.filter(x => x.role === 'assistant').map(x => [x.status, x.untilDone]), [['done', true], ['done', true], ['done', true]]);
   assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
   assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
+  assert.equal(th.sessions.codex, null, 'a Claude session is never saved as Codex’s');
   for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);
   await new Promise(r => setTimeout(r, 300));
   assert.deepEqual(notes(), ['hub · done'], 'one notification, for the last turn');

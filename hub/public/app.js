@@ -119,12 +119,14 @@ function watchMachine(id, keep = false) {
   return release;
 }
 function openStream(id) {
-  let stream, closed = false;
+  let stream, closed = false, retry = 0;
   const connect = () => {
-    stream?.close();
+    stream?.close(); clearTimeout(retry);
     if (closed) return;
     stream = new EventSource(`/api/${dev(id)}events`);
     const current = stream;
+    // an HTTP error (a 502 or 503 while that hub restarts) ends an EventSource for good: ask again
+    stream.onerror = () => { if (!closed && current === stream && current.readyState === EventSource.CLOSED) { clearTimeout(retry); retry = setTimeout(connect, 3000); } };
     stream.onmessage = e => {
       if (closed || stream !== current) return;
       const data = JSON.parse(e.data);
@@ -146,7 +148,7 @@ function openStream(id) {
   addEventListener('online', resume);
   connect();
   return { users: 0, revive: () => { if (stream.readyState === EventSource.CLOSED) connect(); },
-    close: () => { closed = true; stream.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
+    close: () => { closed = true; clearTimeout(retry); stream.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
 }
 function onMachineStatus(id, refresh) {
   const listener = e => { if (!id || e.detail.id === id) refresh(); };
@@ -1460,7 +1462,7 @@ function changesCard(it) {
       h('span', { class: `ps ${it.push}` }, push)),
     h('div', { class: 'files' }, it.files.map(f => h('div', { class: 'f' },
       h('span', { class: 'p' }, h('span', { class: 'dir' }, dir(f.path)), base(f.path)),
-      f.new ? h('span', { class: 'new' }, 'new') : null,
+      f.new ? h('span', { class: 'fresh' }, 'new') : null,
       h('span', { class: 'num c' }, f.add ? h('span', { class: 'plus' }, `+${f.add}`) : null, f.del ? h('span', { class: 'minus' }, ` −${f.del}`) : null))),
       it.more ? h('div', { class: 'f more' }, `${it.more} more`) : null));
 }
@@ -1676,18 +1678,22 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
   mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
-  let follow = true, autoScroll = false, stickFrame = 0;
+  let follow = true, autoScroll = false, stickFrame = 0, lastY = scrollY;
   const onScroll = () => {
     const bottom = nearBottom();
     if (bottom) follow = true;
-    else if (!autoScroll) follow = false;
+    else if (!autoScroll && scrollY < lastY) follow = false; // only moving up is the reader leaving: route()'s own jump to the top reports here too, after the thread is drawn
+    lastY = scrollY;
     jump.hidden = bottom;
   };
   addEventListener('scroll', onScroll, { passive: true });
   onCleanup(() => { removeEventListener('scroll', onScroll); cancelAnimationFrame(stickFrame); });
   input.value = saved.get(dkey); grow();
   att.bind(input, form);
-  const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${form.offsetHeight}px`));
+  const ro = new ResizeObserver(() => {
+    document.documentElement.style.setProperty('--composer-h', `${form.offsetHeight}px`);
+    if (follow && t) pin(); // the suggestions row appearing makes the page taller: stay on the latest message
+  });
   ro.observe(form); onCleanup(() => ro.disconnect());
 
   const nearBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;

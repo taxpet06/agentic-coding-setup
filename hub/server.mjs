@@ -124,7 +124,11 @@ function getJSON(url, timeout = 2500, { method = 'GET', body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(url, { method, timeout, headers: { 'content-type': 'application/json' } }, res => {
       let s = ''; res.setEncoding('utf8'); res.on('data', c => (s += c));
-      res.on('end', () => (res.statusCode < 300 ? resolve(s ? JSON.parse(s) : null) : reject(new Error(`${res.statusCode}`))));
+      res.on('end', () => { // a throw in here would take the whole hub down
+        if (res.statusCode >= 300) return reject(new Error(`${res.statusCode}`));
+        try { resolve(s ? JSON.parse(s) : null); } catch (e) { reject(e); }
+      });
+      res.on('close', () => reject(new Error('cut off'))); // it went away mid-reply: no 'end' ever comes (after an 'end' this does nothing)
     });
     req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
     req.end(body ? JSON.stringify(body) : undefined);
@@ -565,9 +569,10 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       for (const ev of (isClaude ? lib.parseClaude : lib.parseCodex)(line)) {
         if (ev.kind === 'session') {
           sessionId = ev.id;
-          if (isClaude) t.sessions.claude = { id: ev.id, profile: p, seen: t.sessions.claude?.seen ?? 0 };
-          if (isClaude && Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
-          else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
+          if (isClaude) {
+            t.sessions.claude = { id: ev.id, profile: p, seen: t.sessions.claude?.seen ?? 0 };
+            if (Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
+          } else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
           saveThread(t);
         } else if (ev.kind === 'text') addItem(t, turn, { kind: 'text', text: ev.text });
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
@@ -884,8 +889,9 @@ async function changesSince(cwd, base, before = new Set()) {
   });
   for (const f of await untracked(cwd)) {
     if (before.has(f)) continue;
-    const text = await fsp.readFile(path.join(cwd, f), 'utf8').catch(() => null);
-    files.push({ path: f, add: text == null || text.length > 2_000_000 ? null : text.split('\n').length - (text.endsWith('\n') ? 1 : 0), del: 0, new: true });
+    const full = path.join(cwd, f), st = await fsp.stat(full).catch(() => null);
+    const text = st?.isFile() && st.size <= 2_000_000 ? await fsp.readFile(full, 'utf8').catch(() => null) : null; // a new video or data file isn't read just to count its lines
+    files.push({ path: f, add: text == null ? null : text.split('\n').length - (text.endsWith('\n') ? 1 : 0), del: 0, new: true });
   }
   return { files: files.slice(0, 200), more: Math.max(0, files.length - 200), add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0) };
 }
@@ -2109,6 +2115,7 @@ function proxy(req, res, peer, rest) {
     up.setTimeout(0); // event streams stay open; the peer pings
     res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': pres.headers.etag ? 'no-cache' : 'no-store', ...(pres.headers.etag && { etag: pres.headers.etag }) });
     pres.pipe(res);
+    pres.on('close', () => { if (!pres.complete) res.destroy(); }); // the peer went away mid-reply: pipe() would leave the browser on a dead stream, never reconnecting
   });
   up.on('timeout', () => up.destroy(new Error('timeout')));
   up.on('error', e => { if (!res.headersSent) json(res, 502, { error: `${peer.id} did not answer (${e.message})` }); else res.end(); });
