@@ -9,7 +9,7 @@ import { Marked } from './public/vendor/marked.js';
 // ~/.codex, ~/.codex-<name> are Codex accounts. Only the family decides routing; there can be any number of each.
 export const familyOf = id => (id === 'codex' || String(id).startsWith('codex-') ? 'codex' : 'claude');
 // Claude model ids for --model ('' = the account's settings.json default). Codex keeps its config.toml model.
-export const MODELS = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+export const MODELS = ['claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']; // same levels for claude --effort and codex model_reasoning_effort
 // Claude --permission-mode values that make sense unattended ('manual' would just deny every prompt)
 // 'manual' asks: each permission prompt goes to the phone through approve.mjs
