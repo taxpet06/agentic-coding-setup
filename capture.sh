@@ -5,14 +5,15 @@ R="$(cd "$(dirname "$0")" && pwd)"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN= ;; esac
 cp ~/.claude/CLAUDE.md ~/.claude/settings.json "$R/claude/"
 if [ -z "$WIN" ]; then
-  # gsd-* come from the installer; design-taste-frontend is cloned by bootstrap.sh (a real folder until it has run)
-  sync_dir() { rsync -a --delete --exclude='gsd-*' --exclude=synced --exclude=/design-taste-frontend "$1/" "$2/"; }
+  # gsd-* come from the installer; design-taste-frontend is cloned by bootstrap.sh (a real folder until it has run);
+  # /.trash is where Claude itself puts replaced skills
+  sync_dir() { rsync -a --delete --exclude='gsd-*' --exclude=synced --exclude=/design-taste-frontend --exclude=/.trash "$1/" "$2/"; }
   mirror() { rsync -a --delete "$1/" "$2/"; }
 else
   # Windows (Git Bash has no rsync): the live skills are copies of what the repo keeps as links, checked out here as
   # small text files. Leave those alone, so a commit never swaps a link for a folder or deletes it.
   LINKS=$(git -C "$R" ls-files -s | awk '$1==120000{print $4}')
-  keep() { case ${1##*/} in gsd-*|synced) return 0 ;; esac; grep -qxF "${1#$R/}" <<<"$LINKS"; }
+  keep() { case ${1##*/} in gsd-*|synced|.trash) return 0 ;; esac; grep -qxF "${1#$R/}" <<<"$LINKS"; }
   # shortcut: gsd-*/synced are skipped at the top level only (rsync skips them at any depth); fine for skill folders
   sync_dir() {
     local e

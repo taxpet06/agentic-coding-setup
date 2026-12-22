@@ -2754,3 +2754,36 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   await call('threads', 'POST', { text: 'old app' }); await call('threads', 'POST', { text: 'old app' });
   assert.equal(await count(), 4);
 });
+
+test('setup scripts: a .trash folder in the skills is neither captured nor installed; skills, dotfiles and links still are', { skip: process.platform === 'win32' && 'needs rsync and real links' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-trash-')); t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const root = path.join(import.meta.dirname, '..');
+  const put = (...p) => { const f = path.join(T, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); };
+  const run = (script, env = {}) => { const r = spawnSync('bash', ['-c', script], { env: { ...process.env, HOME: path.join(T, 'home'), ...env }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const skills = d => { put(d, 'good', 'SKILL.md'); put(d, 'good', '.dot'); put(d, '.trash', 'old', 'SKILL.md'); fs.symlinkSync('../../.agents/skills/x', path.join(T, d, 'link')); }; // dangling, like the repo's own links
+  const copied = (d, link = true) => { assert.deepEqual(fs.readdirSync(path.join(T, d)).sort(), link ? ['good', 'link'] : ['good'], d); assert.ok(fs.existsSync(path.join(T, d, 'good', '.dot')), d); };
+  // capture.sh whole, in a throwaway home and repo; the second round fakes Git Bash through uname
+  skills('home/.claude/skills'); put('home', '.agents/skills/good/SKILL.md'); put('home', '.codex/skills/good/SKILL.md'); put('home', '.codex/rules/r');
+  for (const f of ['.claude/CLAUDE.md', '.claude/settings.json', '.codex/AGENTS.md', '.codex/config.toml', '.codex/hooks.json']) put('home', f);
+  put('bin', 'uname'); fs.writeFileSync(path.join(T, 'bin', 'uname'), '#!/bin/sh\necho MINGW64_NT\n', { mode: 0o755 }); fs.chmodSync(path.join(T, 'bin', 'uname'), 0o755);
+  for (const [repo, env] of [['linux', {}], ['windows', { PATH: `${path.join(T, 'bin')}${path.delimiter}${process.env.PATH}` }]]) {
+    for (const d of ['claude/skills', 'agents-skills', 'codex/rules', 'codex/skills']) put(repo, d, 'deleted', 'SKILL.md');
+    fs.copyFileSync(path.join(root, 'capture.sh'), path.join(T, repo, 'capture.sh'));
+    if (repo === 'windows') { // there the repo's links are kept, not copied: the link is already in it
+      fs.symlinkSync('../../.agents/skills/x', path.join(T, repo, 'claude/skills/link'));
+      run(`git init -q '${T}/windows' && git -C '${T}/windows' add claude/skills/link`);
+    }
+    run(`bash '${T}/${repo}/capture.sh'`, env);
+    copied(`${repo}/claude/skills`);
+  }
+  // bootstrap.sh installs far too much to run here: only its copy function, both branches
+  const fn = fs.readFileSync(path.join(root, 'bootstrap.sh'), 'utf8').match(/^copy_tree\(\) \{[\s\S]*?^\}/m)[0];
+  skills('repo/skills');
+  for (const WIN of ['', '1']) {
+    fs.mkdirSync(path.join(T, `out${WIN}`));
+    run(`set -uo pipefail; R='${T}/repo'; LINKS=skills/link; WIN=${WIN}\n${fn}\ncopy_tree "$R/skills" '${T}/out${WIN}'`);
+    copied(`out${WIN}`, !WIN);
+  }
+});
