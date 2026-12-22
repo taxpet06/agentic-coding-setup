@@ -96,7 +96,7 @@ function memoryPrefs() {
 const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
 // the thread's own notes, plus the long-job line while "Until it's done" is on (never at night: that has its own steps)
-const standing = (text, t, family) => lib.withNotes(lib.withNotes(text, t.notes, family), t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', family);
+const standing = (text, t, family) => [t.notes, t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', t.wasNight ? lib.wasNightNote(t.wasNight) : ''].reduce((s, n) => lib.withNotes(s, n, family), text);
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
@@ -2098,6 +2098,16 @@ async function local(req, res, parts) {
     const f = { ...structuredClone(t), id: crypto.randomUUID(), title: `${t.title} (fork)`.slice(0, 80), createdAt: Date.now(), updatedAt: Date.now(),
       status: 'idle', queue: [], sessions: { claude: null, codex: null }, forked: true };
     delete f.rewound; delete f.untilDone; // a fork starts with the switch off
+    delete f.night; delete f.account; delete f.alsoPush; // and is always a daytime thread
+    if (t.night) {
+      delete f.providerChoice; // the night picked it, not the owner
+      // the worktree goes once the night is merged: work in the real repo; a night no longer on disk leaves the hub repo
+      const r = nightRun(t.night), repo = Object.entries(r?.trees ?? {}).find(([, d]) => d === t.project?.path)?.[0];
+      if (repo && fs.existsSync(repo)) f.project = { name: projects().find(x => x.path === repo)?.name ?? path.basename(repo), path: repo };
+      else if (!fs.existsSync(t.project?.path ?? '')) f.project = null;
+      f.wasNight = { at: f.createdAt, repo: f.project?.path ?? null, branch: r?.branch ?? null };
+      f.seenAt = f.createdAt; // night threads are never marked unread, so the copy starts read
+    }
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);

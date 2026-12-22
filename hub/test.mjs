@@ -861,6 +861,8 @@ test('recent files: gone files skipped, the copy before the original, newest fir
   assert.equal(recentFiles(Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, updatedAt: i, turns: [{ items: [file('x', `/p${i}`)] }] })), () => true, 3).length, 3, 'capped');
   const review = { id: 'r', updatedAt: 1, turns: [{ role: 'user', text: "Review the night shift's work from 2026-12-19: ..." }, { role: 'assistant', items: [file('c.png', '/up/c.png')] }] };
   assert.equal(recentFiles([review], exists)[0].night, true, 'the Review and merge thread counts as night');
+  const dayFork = { id: 'df', wasNight: { at: 50 }, updatedAt: 60, turns: [...night.turns, { role: 'assistant', startedAt: 55, items: [file('d.txt', '/up/d.txt')] }] };
+  assert.deepEqual(recentFiles([dayFork], exists).map(f => [f.name, f.night]), [['c.png', true], ['d.txt', false]], 'a daytime fork: copied files are night, its own are day');
   assert.deepEqual(recentFiles([], exists), []);
 });
 
@@ -1847,6 +1849,67 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   await call(`threads/${made.id}/messages`, 'POST', { text: 'one more' });
   await settle(made.id, 10);
   assert.ok(!fs.readFileSync(path.join(T, 'prompt-5'), 'utf8').includes(UNTIL_DONE_NOTE));
+});
+
+test('forking a night thread gives a daytime one: asks, notifies, shows unread, any account, in the real repo', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightfork-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'repo'), hubDir = path.join(T, 'hubrepo');
+  const tree = path.join(state, 'night', '2026-12-20', 'work', 'repo-abc123'); // never made: the night was merged, its worktree is gone
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads'), path.dirname(path.dirname(tree)), repo, hubDir]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: keeps its arguments and folder, then asks the hub for permission the way mcp.mjs does
+  const fake = path.join(T, 'fake.mjs');
+  fs.writeFileSync(fake, `import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(); }
+fs.writeFileSync(${JSON.stringify(path.join(T, 'run.json'))}, JSON.stringify({ args, cwd: process.cwd() }));
+console.log('{"type":"system","subtype":"init","session_id":"s1"}');
+const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
+const said = await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) }).then(r => r.json());
+fs.writeFileSync(${JSON.stringify(path.join(T, 'said.json'))}, JSON.stringify(said));
+console.log('{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}');
+console.log('{"type":"result","is_error":false,"result":"Did it."}');
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  const run = { key: '2026-12-20', branch: 'night/2026-12-20', status: 'done', notified: true, startAt: Date.now(), wakeAt: Date.now(), cap: 50, rounds: 0, steps: [], trees: { [repo]: tree } };
+  fs.writeFileSync(path.join(state, 'night', '2026-12-20', 'run.json'), JSON.stringify(run));
+  const night = (id, dir) => fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: 'Night · x', status: 'idle', updatedAt: 9, night: '2026-12-20', account: 'school', providerChoice: 'school', provider: 'school', alsoPush: ['/x'],
+    project: { name: 'repo · night', path: dir }, sessions: { claude: null, codex: null }, queue: [],
+    turns: [{ id: 'u', role: 'user', text: '[Night shift on dell. The owner is asleep]', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
+  night('n', tree); night('lost', path.join(T, 'no-such-tree'));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: hubDir, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+
+  const made = await call('threads/n/fork', 'POST');
+  assert.equal(made.night, false); assert.equal(isUnread(made), false, 'a fresh fork is not unread');
+  let f = await call(`threads/${made.id}`);
+  for (const k of ['night', 'account', 'alsoPush', 'providerChoice']) assert.ok(!(k in f), `${k} is dropped`);
+  assert.deepEqual(f.project, { name: 'repo', path: repo });
+  assert.equal((await call('threads/n')).night, '2026-12-20', 'the original stays a night thread');
+  assert.equal((await call(`threads/${(await call('threads/lost/fork', 'POST')).id}`)).project, null, 'no such tree in run.json and the folder is gone: the hub repo');
+
+  // the pinned account (school) isn't here, so this turn only runs because the pin is gone
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'carry on' });
+  let ask;
+  for (let i = 0; !ask; i++) { ask = (await call(`threads/${made.id}`)).turns.at(-1).items?.find(x => x.kind === 'approval'); assert.ok(i < 300, 'never asked'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(ask.status, 'pending', 'waits for the owner instead of declining');
+  await call(`threads/${made.id}/approvals/${ask.id}`, 'POST', { allow: true });
+  for (let i = 0; ; i++) { f = await call(`threads/${made.id}`); if (f.status === 'idle' && f.turns.length === 4) break; assert.ok(i < 300, 'thread stuck'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(f.turns.at(-1).status, 'done', JSON.stringify(f.turns.at(-1).items));
+  const got = JSON.parse(fs.readFileSync(path.join(T, 'run.json'), 'utf8'));
+  assert.equal(fs.realpathSync(got.cwd), fs.realpathSync(repo));
+  assert.ok(!got.args.includes('--disallowedTools'), 'no night tool list');
+  assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /daytime fork.*night\/2026-12-20/, 'told that the night rules are over');
+  assert.equal(isUnread((await call('threads')).find(x => x.id === made.id)), true);
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual((fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)), ['repo · needs you', 'repo · done']);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(T, 'said.json'), 'utf8')).allow, true);
 });
 
 test('a reply from another hub keeps its file safety headers, name and cache; without a cache-control it is never stored', async () => {

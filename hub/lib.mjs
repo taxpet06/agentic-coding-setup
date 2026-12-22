@@ -292,6 +292,10 @@ export function parseCodex(line) {
 
 const HANDOFF = 'Hub handoff: this conversation continued with another assistant account while you were away. Here is what happened since you last saw it; the working tree already has those changes.';
 export const FORKED = 'Hub: the user forked this conversation into a new thread, so this is a fresh session. Here is the conversation so far; files on disk are as it left them.';
+// a daytime fork of a night thread: its history still opens with the night's rules, so every turn is told they are over
+export const wasNightNote = w => `This conversation is a daytime fork of a night shift thread. The owner is awake: the night's rules in the history (nobody can answer, work only in the worktree, don't push) no longer apply. ${w.repo
+  ? `Work in ${w.repo}, not in the night's worktree.${w.branch ? ` The night's changes are on the branch ${w.branch} until the owner merges it, so they may not be in this folder yet.` : ''}`
+  : 'The night\'s worktree may be gone.'}`;
 export const REWOUND = 'Hub: the user edited or retried a message, so this is a fresh session. Here is the conversation before it; files on disk keep any changes made since.';
 // turns: [{ role: 'user'|'assistant', provider?, text }]. The catch-up text for an agent that last saw turns[0..seen).
 export function contextFor(turns, seen, intro = HANDOFF) {
@@ -894,8 +898,9 @@ export function recentNotes(threads, n = 5) {
 export function recentFiles(threads, exists, limit = 300) {
   const all = [], versions = new Map();
   for (const t of threads) {
-    const night = !!t.night || /^(\[Night shift|Review the night shift's work)/.test(t.turns?.find(x => x.role === 'user')?.text ?? '');
+    const nightly = !!t.night || /^(\[Night shift|Review the night shift's work)/.test(t.turns?.find(x => x.role === 'user')?.text ?? '');
     for (const turn of t.turns ?? []) for (const i of turn.items ?? []) {
+      const night = nightly && !(t.wasNight && turn.startedAt >= t.wasNight.at); // a daytime fork's own turns are day
       if (i.kind !== 'file') continue;
       const p = [i.stored, i.src].find(x => typeof x === 'string' && x && exists(x));
       const key = `${t.id}\0${String(i.name).toLowerCase()}`;
