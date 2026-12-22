@@ -14,7 +14,7 @@ import zlib from 'node:zlib';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
+import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
 import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
@@ -533,6 +533,9 @@ const newThread = (title, project, extra = {}) => {
 // ---------- running a turn ----------
 const running = new Map(); // threadId -> { child, stopped }
 let applying = false; // when ./bootstrap.sh started (same setup, end of file): no turn starts meanwhile
+let installing = false; // npm ci for new code (self-update, end of file)
+let merging = null; // the night 'Merge now' is merging (runMerge): no turn, night, pull, setup or restart starts meanwhile
+let pulling = false; // the self-update pull is running
 const SETUPF = path.join(STATE, 'setup.json'), BOOTLOG = path.join(STATE, 'bootstrap.log'); // up here: /api/info answers before the end of the file has run
 let pushing = 0; // hub push runs after a turn; a self-restart waits for it (systemd would kill it mid-rebase)
 
@@ -813,13 +816,15 @@ function saveAttachments(t, list) {
 }
 function queueChanged(t) { saveThread(t, true); emit(t.id, { type: 'queue', queue: t.queue }); }
 function drain(t) {
-  if (running.has(t.id) || !t.queue?.length || applying) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file); drained after
+  if (running.has(t.id) || !t.queue?.length || applying || merging) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file), merging: Merge now; drained after
   const q = t.queue.shift();
   Object.assign(t, q.settings);
   queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
   startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach, q.clientId);
 }
+
+const drainAll = () => { for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } }; // messages sent while nothing could start
 
 // the practice folder: plain copy of the template (CLAUDE.md doubles as Codex's AGENTS.md), then `hub project` like the Projects tab
 // (git, a private GitHub repo when gh is logged in, the index, a graph)
@@ -1238,6 +1243,8 @@ async function treeFor(r, repo) {
   r.trees[repo] = dir; saveRun(r);
   return dir;
 }
+// a name to commit with where git has none
+const gitWho = async dir => (await git(dir, ['config', 'user.email']).catch(() => '')).trim() ? [] : ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`];
 // commit what a step left behind (the agent may have committed some itself), then what the step changed since base
 async function commitStep(dir, title, base) {
   const out = {};
@@ -1246,8 +1253,7 @@ async function commitStep(dir, title, base) {
     const secret = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(f => f && SECRET_FILE.test(`/${f}`));
     if (secret.length) { await git(dir, ['reset', '-q']); out.error = `Left uncommitted: ${secret.join(', ')} looks like a secret.`; }
     else {
-      const who = (await git(dir, ['config', 'user.email']).catch(() => '')).trim() ? [] : ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`];
-      await git(dir, [...who, 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
+      await git(dir, [...await gitWho(dir), 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
     }
   }
   const ch = base ? await changesSince(dir, base).catch(() => null) : null;
@@ -1301,6 +1307,7 @@ const KEEP_DAYS = 30;
 async function pruneNights(current) {
   if (!MAIN_HUB) return; // a copy's run.json points at the real worktrees and branches
   for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
+    if (merging) return; // it still has notes to copy; the next round is in 6 hours
     const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
     for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
       if (!fs.existsSync(dir)) continue;
@@ -1396,23 +1403,27 @@ async function nextStep(r, now) {
 // out, merged, committed or stashed (git merge-tree writes loose objects only) ----
 const gitWhy = e => e.killed ? 'git took too long' : (String(e.stderr || e.message).trim().split('\n').find(l => /^(fatal|error):/.test(l)) ?? String(e.stderr || e.message).trim().split('\n')[0]).replace(/^(fatal|error): /, '');
 const mergeSeen = new Map(); // worktree + both commit ids → the check, so the polled Night screen redoes one only when a commit moved
+// the merge worked out beside the checkout → { state: 'clean' | 'conflict', … }; throws git's reason when it couldn't be tried
+async function mergeTreeOf(repo, live, branch) {
+  const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
+  const m = lib.parseMergeTree(x.code, x.stdout);
+  if (!m) throw new Error(x.why ?? 'git gave no result');
+  return m;
+}
 // null: nothing to merge and nothing left behind. saved: the night's own check, still right while both ids are the same
 async function tryMerge(repo, dir, branch, saved) {
   const c = { live: null, branch: null, state: 'unknown', files: [], uncommitted: [] };
   try {
     [c.live, c.branch] = (await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`])])).map(s => s.trim());
     if (!c.branch) { if (!fs.existsSync(dir)) return null; throw new Error(`the branch ${branch} is gone`); } // merged and cleaned up, or lost
-    if (saved && saved.state !== 'unknown' && saved.live === c.live && saved.branch === c.branch) return saved;
+    if (saved && saved.state !== 'unknown' && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
     const key = `${dir}\n${c.live}\n${c.branch}`;
     if (mergeSeen.has(key)) return mergeSeen.get(key);
     if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
     let out = null;
-    if (Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]))) {
-      const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', c.live, c.branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
-      const m = lib.parseMergeTree(x.code, x.stdout);
-      if (!m) throw new Error(x.why ?? 'git gave no result');
-      out = Object.assign(c, m);
-    } else if (c.uncommitted.length) out = Object.assign(c, { state: 'none' });
+    c.commits = Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]));
+    if (c.commits) out = Object.assign(c, await mergeTreeOf(repo, c.live, c.branch));
+    else if (c.uncommitted.length) out = Object.assign(c, { state: 'none' });
     if (mergeSeen.size > 200) mergeSeen.clear();
     mergeSeen.set(key, out);
     return out;
@@ -1428,7 +1439,7 @@ async function mergeNow(r) {
   }));
   return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
 }
-const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => ({ name: projects().find(x => x.path === repo)?.name ?? path.basename(repo), ...lib.mergeLine(c) }));
+const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => { const p = projects().find(x => x.path === repo); return { path: repo, name: p?.name ?? path.basename(repo), push: !!p && canPush(p), ...lib.mergeLine(c) }; });
 // npm test on the merged result, in a throwaway worktree. Only the machine's real hub may: the tests start private hub copies
 // that finish nights of their own, so a copy that tested too would start the tests again forever.
 const MERGE_TEST = process.env.HUB_MERGE_TEST || 'npm ci --no-fund --no-audit && npm test'; // tests inject a harmless command and a short limit
@@ -1506,9 +1517,105 @@ async function finishNight(r, why) {
   log(`night shift ${r.key} done: ${why}`);
   if (test) testMerge(r).catch(e => log('merge check', e)); // not awaited: the report is out, and is written again with the result
 }
+// ---- 'Merge now' on the morning report: the merge without an agent, only when lib.mergeReady says so. Saved in run.json as
+// mergeRun { at, endedAt, repos: { path: { state, commits, live, branch, … } } } after every move, so a restart knows where it was.
+// Nothing here forces, resets, stashes or deletes to get past a problem: it stops and says why. ----
+const MOVED = 'Main changed since the test. Use Review and merge.';
+const setMerge = (r, x, v) => { Object.assign(x, v); saveRun(r); };
+const isMerged = (repo, sha) => git(repo, ['merge-base', '--is-ancestor', sha, 'HEAD']).then(() => true, () => false);
+const statusSum = async repo => crypto.createHash('sha1').update(await git(repo, ['status', '--porcelain', '-z'])).digest('hex');
+async function midMerge(repo) {
+  for (const f of ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) if (fs.existsSync(path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', f])).trim()))) return true;
+  return false;
+}
+async function liveReady(repo) {
+  if (await midMerge(repo)) throw new Error('An earlier merge or rebase is half finished in the live checkout.');
+  const [branch, origin] = (await Promise.all([['HEAD'], ['refs/remotes/origin/HEAD']].map(a => git(repo, ['symbolic-ref', '-q', '--short', ...a]).catch(() => '')))).map(s => s.trim());
+  if (!lib.onMain(branch, origin)) throw new Error(branch ? `The live checkout is on the branch ${branch}, not on main.` : 'The live checkout isn’t on a branch.');
+}
+// take our own unfinished merge back; true: the checkout is where it was before
+async function undoMerge(repo, x) {
+  if ((await git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim() === x.branch) await git(repo, ['merge', '--abort']).catch(e => log('merge now: abort', gitWhy(e)));
+  return await gitHead(repo) === x.before && !(await midMerge(repo)) && await statusSum(repo) === x.was;
+}
+async function mergeRepo(r, repo, x) {
+  await liveReady(repo);
+  if ((await git(repo, ['status', '--porcelain'])).trim()) { // the normal push saves it, with its owner allowlist and secret guard
+    const p = projects().find(y => y.path === repo);
+    if (!p || !canPush(p)) throw new Error('The live checkout has unsaved changes, and the hub only saves your own GitHub projects.');
+    setMerge(r, x, { state: 'saving' });
+    const { error } = await pushNow(repo), left = (await git(repo, ['status', '--porcelain'])).split('\n').filter(Boolean);
+    // files hub push holds back from the public repo may stay beside the merge; anything else left means the save didn't work
+    if (left.length && !(left.every(l => l.startsWith('??')) && /^left out of the public repo/.test(error))) throw new Error(`The unsaved changes in the live checkout couldn’t be saved. ${lib.pushWhy(error)}`.trim());
+  }
+  await locked(path.join(MAIN_STATE, 'sync.lock.d'), async () => {
+    await liveReady(repo);
+    if ((await git(repo, ['status', '--porcelain', '-uno'])).trim()) throw new Error('Files in the live checkout are changing right now. Try again in a minute.');
+    const head = await gitHead(repo);
+    if ((await git(repo, ['rev-parse', `refs/heads/${r.branch}`])).trim() !== x.branch) throw new Error('The night’s branch changed since the test. Use Review and merge.');
+    if (head !== x.live) {
+      const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean);
+      if (!lib.graphOnly(files) || (await mergeTreeOf(repo, head, x.branch)).state !== 'clean') throw new Error(MOVED);
+    }
+    setMerge(r, x, { state: 'merging', before: head, was: await statusSum(repo) });
+    try { await run('git', ['-C', repo, ...await gitWho(repo), 'merge', '-q', '--no-ff', '--no-autostash', '-m', `Merge branch '${r.branch}'`, x.branch], { timeout: 120_000 }); }
+    catch (e) {
+      if (!await undoMerge(repo, x) && !await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is not back as it was, so look at it first.`);
+      if (!await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is back as it was.`);
+    }
+    setMerge(r, x, { state: 'pushing' });
+  });
+}
+// the hub restarted partway: a merge that was made gets its push and tidying, one that wasn't is taken back and reported
+const settleCut = (r, repo, x) => locked(path.join(MAIN_STATE, 'sync.lock.d'), async () => {
+  if (await isMerged(repo, x.branch)) return setMerge(r, x, { state: 'pushing' });
+  if (x.state === 'merging' && !await undoMerge(repo, x)) throw new Error('The hub restarted during the merge and the live checkout is not back as it was, so look at it first.');
+  throw new Error('The hub restarted before it was merged. Nothing changed, so you can try again.');
+});
+async function pushMerged(repo) {
+  const p = projects().find(y => y.path === repo);
+  if (!p || !canPush(p)) return { pushed: null };
+  const { error } = await pushNow(repo).catch(e => ({ error: e.message }));
+  const ahead = await git(repo, ['rev-list', '--count', '@{u}..HEAD']).then(Number, () => null);
+  return ahead === 0 ? { pushed: true } : { pushed: false, why: ahead === null ? 'Its main branch isn’t linked to GitHub.' : lib.pushWhy(error) || 'The push didn’t finish.' };
+}
+// keep the night's small notes, then drop its worktree and branch. Without --force and with -d, so git refuses when something isn't saved or merged
+async function tidyMerged(r, repo) {
+  const dir = r.trees[repo], from = path.join(dir, '.night'), notes = path.join(NIGHT, r.key, 'notes');
+  if (fs.existsSync(dir)) {
+    for (const f of fs.existsSync(from) ? fs.readdirSync(from) : []) {
+      const st = fs.lstatSync(path.join(from, f));
+      if (!f.endsWith('.md') || !st.isFile() || st.size >= 1_000_000) continue;
+      fs.mkdirSync(notes, { recursive: true });
+      const text = fs.readFileSync(path.join(from, f)), to = path.join(notes, f);
+      fs.writeFileSync(fs.existsSync(to) && !fs.readFileSync(to).equals(text) ? path.join(notes, `${path.basename(dir)}-${f}`) : to, text); // two repos with a note of the same name
+    }
+    await run('git', ['-C', repo, 'worktree', 'remove', dir], { timeout: 120_000 });
+  }
+  if ((await git(repo, ['branch', '--list', r.branch])).trim()) await git(repo, ['branch', '-d', r.branch]);
+}
+async function runMerge(r, cut = false) {
+  reported = r; // ticks meanwhile go to this same object (runOf)
+  try {
+    for (const [repo, x] of Object.entries(r.mergeRun.repos)) {
+      if (x.state === 'done' || x.state === 'failed') continue;
+      try {
+        await (cut ? settleCut : mergeRepo)(r, repo, x);
+        setMerge(r, x, await pushMerged(repo));
+        const kept = await tidyMerged(r, repo).then(() => null, gitWhy);
+        setMerge(r, x, { state: 'done', ...(kept ? { kept } : {}) });
+      } catch (e) { setMerge(r, x, { state: 'failed', why: e.cmd ? gitWhy(e) : e.message }); }
+      log(`merge now ${r.key}: ${repo}: ${x.state}${x.why ? `, ${x.why}` : ''}`);
+    }
+  } finally {
+    r.mergeRun.endedAt = Date.now();
+    try { saveRun(r); } finally { merging = null; drainAll(); }
+  }
+}
+if (MAIN_HUB) merging = nightKeys().find(k => { const r = runOf(k); return r?.mergeRun && !r.mergeRun.endedAt && ours(r); }) ?? null; // carried on once the hub is up
 let nightBusy = false;
 async function nightTick(now = Date.now()) {
-  if (nightBusy) return;
+  if (nightBusy || merging) return;
   nightBusy = true;
   try {
     const r = tonight;
@@ -1833,6 +1940,7 @@ async function nightApi(req, res, [b, c]) {
   }
   if (b === 'start' && m === 'POST') { // now, until the next wake-up
     if (tonight?.status === 'running') throw new HttpError(409, 'The night shift is already working.');
+    if (merging) throw new HttpError(409, 'A night is being merged. Try again in a moment.');
     const now = Date.now(), d = lib.zoneParts(now, nightZone()), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone());
     if (w.wakeAt - now < 45 * MIN) throw new HttpError(400, 'Too close to wake-up to start.');
     if (tonight) { tonight.notified = true; saveRun(tonight); }
@@ -1844,6 +1952,26 @@ async function nightApi(req, res, [b, c]) {
     if (tonight?.status !== 'running') throw new HttpError(409, 'The night shift isn’t working.');
     tonight.stop = true; saveRun(tonight); nightTick();
     return json(res, 202, { brief: nightBrief() });
+  }
+  if (b === 'merge' && m === 'POST') { // 'Merge now': no agent, only what lib.mergeReady allows; answers at once, the progress is in the run
+    const q = await body(req), key = str(q.key, 40), r = key && KEY.test(key) && runOf(key);
+    if (!r) throw new HttpError(404, 'No such night');
+    if (!MAIN_HUB || !ours(r)) throw new HttpError(403, 'This is a private copy of the hub, so it can’t merge.');
+    if (merging === key) return json(res, 202, { mergeRun: r.mergeRun ?? null }); // a second tap or a second device joins the one that runs
+    const busy = merging ? 'Another night is being merged.' : lib.mergeBusy({ turns: running.size, pushing: pushing || pulling, installing, setup: applying, testing: mergeJob, night: tonight?.status === 'running' });
+    if (busy) throw new HttpError(409, busy);
+    merging = key; reported = r; // before anything waits, so nothing else can start
+    let go = false;
+    try {
+      const at = await mergeNow(r), plan = lib.mergeReady(at, Array.isArray(q.drop) ? q.drop.slice(0, lib.DROP_MAX) : [], HUB_DIR);
+      if (!plan.ok) throw new HttpError(409, plan.why ? `Merge now is off: ${plan.why}.` : 'Nothing is left to merge.');
+      for (const dir of Object.values(r.trees)) if (fs.existsSync(dir) && (await git(dir, ['status', '--porcelain'])).trim()) throw new HttpError(409, 'Merge now is off: a file was never committed.'); // the check may be hours old
+      const before = Object.entries(r.mergeRun?.repos ?? {}).filter(([, x]) => x.state === 'done');
+      r.mergeRun = { at: Date.now(), endedAt: null, repos: Object.fromEntries([...before, ...plan.repos.map(({ repo, commits }) => [repo, { state: 'waiting', commits, live: at.mergeCheck[repo].live, branch: at.mergeCheck[repo].branch }])]) };
+      saveRun(r); go = true;
+    } finally { if (!go) { merging = null; drainAll(); } }
+    runMerge(r).catch(e => log('merge now', e));
+    return json(res, 202, { mergeRun: r.mergeRun });
   }
   if (b === 'review' && m === 'POST') { // a daytime thread that walks the owner through the branch and merges it
     const q = await body(req), key = str(q.key, 40);
@@ -2493,6 +2621,7 @@ pollUsage(); setInterval(pollUsage, 60_000).unref();
 let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
 setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 // The daily backup (backup.mjs), in its own process so a slow Windows disk never stalls the app. A failed one is tried again
@@ -2529,9 +2658,10 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
 // every 5 minutes, and at once when a hub that just pushed it says so (/api/update)
 let lastPull = Date.now();
 setInterval(async () => {
-  if (!MAIN_HUB || running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
-  pullWanted = false; lastPull = Date.now();
+  if (!MAIN_HUB || running.size || pushing || merging || pulling || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
+  pullWanted = false; lastPull = Date.now(); pulling = true;
   try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); await readCode(); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
+  finally { pulling = false; }
 }, 10_000).unref();
 setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
 
@@ -2557,10 +2687,10 @@ setInterval(() => {
 // for one check (10 s), so a pull that is still writing files isn't picked up half-way.
 let lastStamp = bornStamp;
 const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mtimeMs ?? 0, bornLock = lockStamp();
-let installing = false, failedLock = null, installedLock = bornLock, brokenStamp = null;
+let failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (installing || applying || now === bornStamp || !steady || running.size || pushing || mergeJob) return; // applying, mergeJob: a restart would cut ./bootstrap.sh or the merge check off
+  if (installing || applying || now === bornStamp || !steady || running.size || pushing || mergeJob || merging) return; // applying, mergeJob, merging: a restart would cut ./bootstrap.sh, the merge check or Merge now off
   const lock = lockStamp();
   if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
     if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
@@ -2569,7 +2699,7 @@ setInterval(async () => {
     catch (e) { failedLock = lock; log('self-update npm ci failed; staying on the running code', String(e.stderr || e.message).trim().split('\n')[0]); return; }
     finally { installing = false; }
     installedLock = lock;
-    if (running.size || pushing) return; // a turn started during the install: restart on a later tick
+    if (running.size || pushing || merging) return; // a turn started during the install: restart on a later tick
   }
   // new code that doesn't even parse (a half-saved edit, a merge conflict) would take the hub down for good: keep running this one
   if (now === brokenStamp) return; // already said so; the next change on disk tries again
@@ -2577,7 +2707,7 @@ setInterval(async () => {
     try { await run(process.execPath, ['--check', f], { timeout: 30_000 }); }
     catch (e) { brokenStamp = now; log(`hub code changed on disk but ${path.basename(f)} doesn't parse; staying on the running code:`, String(e.stderr || e.message).split('\n').filter(l => /^\S+:\d+$|Error/.test(l)).join(' ')); return; }
   }
-  if (running.size || pushing) return; // a turn started during the check
+  if (running.size || pushing || merging) return; // a turn started during the check
   log('hub code changed on disk; restarting onto it');
   flush();
   // systemd restarts us on a non-zero exit (Restart=on-failure); anywhere else, start the new hub ourselves first
@@ -2601,7 +2731,7 @@ function setupBrief() {
 async function setupTick() {
   if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
   let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
-  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing || mergeJob), night: tonight?.status === 'running', win: WIN });
+  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing || mergeJob || merging), night: tonight?.status === 'running', win: WIN });
   if (!due) return;
   if (due !== 'run') { writeJSON(SETUPF, { applied: current, at: Date.now(), ok: due === 'record', ...(due === 'manual' ? { manual: true } : {}) }); return publishStatus(); }
   applying = Date.now(); publishStatus();
@@ -2619,6 +2749,6 @@ async function setupTick() {
   writeJSON(SETUPF, { applied: current, at: Date.now(), ok, tail });
   log(`./bootstrap.sh ${ok ? 'done' : 'failed; see bootstrap.log'}`);
   applying = false; publishStatus();
-  for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } // messages sent meanwhile
+  drainAll();
 }
 setTimeout(setupTick, Number(process.env.HUB_SETUP_DELAY_MS) || 30_000).unref(); setInterval(setupTick, 60_000).unref(); // tests shorten the first wait

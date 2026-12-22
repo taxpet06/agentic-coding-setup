@@ -2533,6 +2533,145 @@ test('a night’s end names clashing and uncommitted files, and a private copy n
   assert.equal((await left.lines())[0], '1 file was never committed: jobs.csv', 'no commits, but files left behind');
 });
 
+// ---- Merge now: real git repos and a bare remote, all in a throwaway folder with a throwaway home (nightHub), so nothing here can reach a real one
+async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check = {}, run = {} } = {}) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const put = (dir, f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  const commit = (dir, f, text) => { put(dir, f, text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  const key = '2026-12-20', night = path.join(n.state, 'night', key), other = path.join(n.T, 'recipes'), trees = {}, mergeCheck = {};
+  fs.mkdirSync(other); git(other, 'init', '-q'); fs.mkdirSync(path.join(n.home, '.claude', 'hub'), { recursive: true });
+  for (const [repo, name] of [[n.repo, 'repo'], [other, 'recipes']]) {
+    commit(repo, 'hub/app.js', 'one\n'); commit(repo, 'graphify-out/graph.json', '{}\n');
+    git(n.T, 'init', '-q', '--bare', `${name}.git`); git(repo, 'remote', 'add', 'origin', path.join(n.T, `${name}.git`)); git(repo, 'push', '-q', '-u', 'origin', 'HEAD');
+    const tree = trees[repo] = path.join(night, 'work', `${name}-1`);
+    git(repo, 'worktree', 'add', '-q', '-b', `night/${key}`, tree); fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.night/\n');
+    commit(tree, 'hub/night.js', 'night\n'); commit(tree, 'hub/night2.js', 'night\n');
+    put(tree, '.night/audit.md', `notes of ${name}`); put(tree, '.night/big.md', 'x'.repeat(1_000_001)); put(tree, '.night/shot.png', 'x');
+  }
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), [n.repo, other].map(p => `${path.basename(p)}\t${p}\t${git(p, 'remote', 'get-url', 'origin')}\t-\n`).join(''));
+  const x = { n, other, tree: trees[n.repo], trees, put, commit, git, night };
+  for (const [repo, tree] of Object.entries(trees)) mergeCheck[repo] = { state: 'clean', files: [], uncommitted: [], commits: 2, live: git(repo, 'rev-parse', 'HEAD'), branch: git(tree, 'rev-parse', 'HEAD'), ...(repo === n.repo ? { tests: { pass: 146, fail: 0, names: [] } } : {}), ...check };
+  const heads = { [n.repo]: mergeCheck[n.repo].live, [other]: mergeCheck[other].live };
+  setup(x);
+  fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'reported', notified: true, startAt: Date.now() - 9e6, wakeAt: Date.now() - 1000, endedAt: Date.now() - 2000, tz: 'UTC', cap: 50, trees, mergeCheck,
+    steps: [{ id: 's', kind: 'task', title: 'Nicer page', status: 'done', base: 'x', commit: { commits: 1, head: 'h' } }], ...run }));
+  n.mode(mode); await n.start();
+  const view = () => n.call(`night?key=${key}`), tap = (drop = []) => n.call('night/merge', 'POST', { key, drop });
+  const repos = () => { const j = n.json(path.join(night, 'run.json')).mergeRun?.repos ?? {}; return [j[n.repo], j[other]]; };
+  const ended = async () => { for (let i = 0; !n.json(path.join(night, 'run.json')).mergeRun?.endedAt; i++) { assert.ok(i < 300, `stuck: ${JSON.stringify(repos())}`); await settled(100); } return repos(); };
+  const untouched = repo => { assert.equal(git(repo, 'rev-parse', 'HEAD'), heads[repo]); assert.ok(fs.existsSync(trees[repo])); assert.ok(git(repo, 'branch', '--list', `night/${key}`)); };
+  const remote = repo => git(path.join(n.T, `${path.basename(repo)}.git`), 'rev-parse', 'HEAD');
+  const hook = (dir, name, text) => { const f = path.join(dir, 'hooks', name); fs.writeFileSync(f, `#!/bin/sh\n${text}\n`, { mode: 0o755 }); return f; };
+  return { ...x, fs, path, view, tap, repos, ended, untouched, remote, hook, key };
+}
+const isWin = process.platform === 'win32'; // the fake claude and the git hooks here are shell scripts
+
+test('Merge now: two repos, a double tap, a changed graph and a held-back file: merged, pushed, notes kept, tidied', { skip: isWin, timeout: 120_000 }, async t => {
+  const x = await landNight(t, { setup: x => { x.put(x.n.repo, 'graphify-out/graph.json', '{"new":1}\n'); x.put(x.n.repo, 'holiday.csv', 'private'); } });
+  const v = await x.view(); assert.deepEqual(v.merge.map(m => m.push), [true, true]);
+  x.hook(x.path.join(x.n.repo, '.git'), 'pre-merge-commit', `while [ ! -f '${x.n.T}/go' ]; do sleep 0.1; done`);
+  const taps = await Promise.all([x.tap(), x.tap(), x.tap()]);
+  assert.ok(taps.every(r => !r.error), JSON.stringify(taps));
+  for (let i = 0; x.repos()[0].state !== 'merging'; i++) { assert.ok(i < 200, JSON.stringify(x.repos())); await settled(50); }
+  const at = x.n.json(x.path.join(x.night, 'run.json')).mergeRun.at;
+  assert.equal((await x.tap()).mergeRun.at, at, 'a tap while it works joins it');
+  // nothing else starts meanwhile; a message waits in its queue and goes out afterwards
+  assert.match((await x.n.call('night/start', 'POST')).error, /being merged|Too close/);
+  const th = await x.n.call('threads', 'POST', { text: 'Do WORD-Q', project: 'recipes' });
+  await settled(300); assert.deepEqual(x.n.read('ran'), []);
+  x.fs.writeFileSync(x.path.join(x.n.T, 'go'), '');
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed, a.kept, b.state, b.pushed, b.kept], ['done', true, undefined, 'done', true, undefined]);
+  for (const repo of [x.n.repo, x.other]) {
+    assert.equal(x.git(repo, 'log', '--merges', '--oneline', '--grep', 'night/').split('\n').length, 1, 'merged once');
+    assert.equal(x.remote(repo), x.git(repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.trees[repo])); assert.equal(x.git(repo, 'branch', '--list', 'night/*'), '');
+    assert.equal(x.git(repo, 'stash', 'list'), '');
+  }
+  assert.equal(x.git(x.n.repo, 'status', '--porcelain'), '?? holiday.csv', 'held back, still there');
+  assert.deepEqual(x.fs.readdirSync(x.path.join(x.night, 'notes')).sort(), ['audit.md', 'recipes-1-audit.md']);
+  for (let i = 0; !x.n.read('ran').length; i++) { assert.ok(i < 100, `the waiting message never ran: ${JSON.stringify(th)}`); await settled(100); }
+  assert.equal((await x.tap()).error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
+});
+
+test('Merge now refuses, with the reason, and touches nothing', { skip: isWin, timeout: 120_000 }, async t => {
+  const x = await landNight(t), f = x.path.join(x.night, 'run.json'), was = x.n.json(f), hub = x.n.repo;
+  const says = async (re, change, drop) => { const v = structuredClone(was); change?.(v); x.fs.writeFileSync(f, JSON.stringify(v)); assert.match((await x.tap(drop)).error, re); assert.equal(x.n.json(f).mergeRun, undefined); x.untouched(hub); x.untouched(x.other); };
+  // tests failing, a dropped step, a flagged one. A refused tap keeps the run in memory, so each needs a hub that hasn't seen it
+  const fresh = async (...a) => { await x.n.stop(); await x.n.start(); await says(...a); };
+  await says(/1 test fails/, v => { v.mergeCheck[hub].tests = { pass: 145, fail: 1, names: ['the menu opens'] }; });
+  await fresh(/1 step is switched off/, null, ['s']);
+  await fresh(/weakened the tests/, v => { v.steps[0].commit.integrity = [{ file: 'a.test.js', what: 'skipped' }]; });
+  x.put(x.tree, 'forgotten.txt', 'x'); await fresh(/never committed/); x.fs.rmSync(x.path.join(x.tree, 'forgotten.txt'));
+  // main moved: real changes that still merge, then a clash
+  x.commit(hub, 'hub/day.js', 'day\n');
+  await x.n.stop(); await x.n.start(); assert.match((await x.tap()).error, /something changed since the tests ran/);
+  x.commit(hub, 'hub/night.js', 'day\n');
+  assert.match((await x.tap()).error, /repo clashes with main/); assert.ok(x.fs.existsSync(x.tree));
+});
+
+test('Merge now stops when the live checkout isn’t ready, and the other repo still merges', { skip: isWin, timeout: 120_000 }, async t => {
+  const real = x => x.put(x.n.repo, 'hub/app.js', 'edited by the owner\n');
+  const [moved, secret, branch, half, hooked] = await Promise.all([
+    landNight(t, { setup: real }),
+    landNight(t, { setup: x => { real(x); x.put(x.n.repo, 'hub/auth.json', '{}'); } }),
+    landNight(t, { setup: x => x.git(x.n.repo, 'checkout', '-q', '-b', 'experiment') }),
+    landNight(t, { setup: x => { x.git(x.n.repo, 'checkout', '-q', '-b', 'side'); x.commit(x.n.repo, 'side.txt', 's'); x.git(x.n.repo, 'checkout', '-q', '-'); x.git(x.n.repo, 'merge', '-q', '--no-ff', '--no-commit', 'side'); } }),
+    landNight(t),
+  ]);
+  hooked.hook(hooked.path.join(hooked.n.repo, '.git'), 'pre-merge-commit', 'echo "the project check failed" >&2; exit 1');
+  const ends = await Promise.all([moved, secret, branch, half, hooked].map(async x => { assert.equal((await x.tap()).error, undefined); return x.ended(); }));
+  assert.ok(ends.every(([a, b]) => a.state === 'failed' && b.state === 'done' && b.pushed), JSON.stringify(ends));
+  assert.deepEqual(ends.map(([a]) => a.why), ['Main changed since the test. Use Review and merge.',
+    'The unsaved changes in the live checkout couldn’t be saved. Held back because a file looks like it holds a password or key: hub/auth.json.',
+    'The live checkout is on the branch experiment, not on main.', 'An earlier merge or rebase is half finished in the live checkout.',
+    'Git stopped: the project check failed. The live checkout is back as it was.']);
+  for (const x of [secret, branch, half, hooked]) x.untouched(x.n.repo);
+  assert.equal(moved.git(moved.n.repo, 'show', 'HEAD:hub/app.js'), 'edited by the owner'); assert.ok(moved.fs.existsSync(moved.tree)); // saved, not merged
+  assert.equal(secret.git(secret.n.repo, 'status', '--porcelain'), 'M hub/app.js\n?? hub/auth.json');
+  assert.ok(half.fs.existsSync(half.path.join(half.n.repo, '.git', 'MERGE_HEAD')), 'someone else’s merge is left alone');
+  assert.equal(hooked.git(hooked.n.repo, 'status', '--porcelain'), '');
+  // the reason gone, a second tap does the rest and keeps the first result
+  hooked.fs.rmSync(hooked.path.join(hooked.n.repo, '.git', 'hooks', 'pre-merge-commit'));
+  assert.equal((await hooked.tap()).error, undefined); const [a, b] = await hooked.ended();
+  assert.deepEqual([a.state, a.pushed, b.state], ['done', true, 'done']);
+});
+
+test('Merge now: a refused push is reported and the merge stays; a private copy can’t merge', { skip: isWin, timeout: 90_000 }, async t => {
+  const [x, copy] = await Promise.all([landNight(t), landNight(t, { main: false })]);
+  x.hook(x.path.join(x.n.T, 'repo.git'), 'pre-receive', 'exit 1');
+  assert.equal((await x.tap()).error, undefined);
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed, a.why, b.pushed], ['done', false, 'GitHub refused the push.', true]);
+  assert.equal(x.git(x.n.repo, 'show', 'HEAD:hub/night.js'), 'night'); assert.notEqual(x.remote(x.n.repo), x.git(x.n.repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.tree));
+  assert.match((await copy.tap()).error, /private copy/); copy.untouched(copy.n.repo);
+});
+
+test('Merge now, cut off by a restart: a made merge is pushed and tidied, an unmade one is taken back', { skip: isWin, timeout: 120_000 }, async t => {
+  const cutRun = (x, repo, v) => x.n.edit(x.path.join(x.night, 'run.json'), r => { r.mergeRun = { at: 1, endedAt: null, repos: { [repo]: { commits: 2, live: r.mergeCheck[repo].live, branch: r.mergeCheck[repo].branch, ...v } } }; });
+  // the real thing: the hub and its push are killed while the push hangs
+  const x = await landNight(t);
+  x.hook(x.path.join(x.n.repo, '.git'), 'pre-push', `[ -f '${x.n.T}/go' ] || { echo $PPID > '${x.n.T}/pid'; while [ ! -f '${x.n.T}/go' ]; do sleep 0.1; done; exit 1; }`);
+  assert.equal((await x.tap()).error, undefined);
+  for (let i = 0; !x.n.read('pid').length; i++) { assert.ok(i < 200, JSON.stringify(x.repos())); await settled(50); }
+  assert.equal(x.repos()[0].state, 'pushing');
+  await x.n.stop(); x.fs.writeFileSync(x.path.join(x.n.T, 'go'), ''); await x.n.start();
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed], ['done', true], JSON.stringify(a)); assert.equal(x.remote(x.n.repo), x.git(x.n.repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.tree));
+  assert.equal(b.state, 'failed'); assert.match(b.why, /restarted before it was merged/); x.untouched(x.other);
+  assert.equal((await x.tap()).error, undefined); assert.equal((await x.ended())[1].state, 'done', 'and can be merged with another tap');
+
+  // cut off inside git: its unfinished merge is ours to take back
+  const y = await landNight(t), crypto = await import('node:crypto'); await y.n.stop();
+  const before = y.git(y.n.repo, 'rev-parse', 'HEAD');
+  y.git(y.n.repo, 'merge', '-q', '--no-ff', '--no-commit', 'night/2026-12-20');
+  y.fs.mkdirSync(y.path.join(y.n.state, 'sync.lock.d')); y.fs.writeFileSync(y.path.join(y.n.state, 'sync.lock.d', 'pid'), '999999999'); // the lock its dead owner left
+  cutRun(y, y.n.repo, { state: 'merging', before, was: crypto.createHash('sha1').update('').digest('hex') });
+  await y.n.start(); const [c] = await y.ended();
+  assert.equal(c.state, 'failed'); assert.match(c.why, /Nothing changed/); y.untouched(y.n.repo); assert.equal(y.git(y.n.repo, 'status', '--porcelain'), '');
+});
+
 test('the test before bedtime: one notification when no account starts, none after a restart, a warning when only one fails', { timeout: 90_000 }, async t => {
   const now = Date.now();
   const n = await nightHub(t, { main: true, accounts: ['personal', 'school'], settings: { enabled: true, sleep: utc(now + 30 * 60_000), wake: utc(now + 8 * 3_600_000) } });

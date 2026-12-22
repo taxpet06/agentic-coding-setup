@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -610,11 +610,12 @@ function nightScreen(id, params) {
   let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
   let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
+  let asking = null; // the night whose Merge now question is open
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
   async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); check(); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
   // on open, after a change and on Check again; not every 5 s (it reads git and the disk). A hub without it shows no card.
-  async function check(now = false) { checks = await api(`${dev(id)}night/check`).catch(() => null); if (now || idle()) paint(); }
+  async function check(now = false) { checks = await api(`${dev(id)}night/check`).catch(() => null); if (now || idle()) repaint(); }
   const CHECK_DOT = { true: 'on', warn: 'warn', false: 'bad' };
   function readiness(b) { // before tonight only: not while it works or on a morning report
     if (!checks || !['off', 'scheduled'].includes(b.state)) return [];
@@ -814,16 +815,38 @@ function nightScreen(id, params) {
     const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
     const drop = new Set((() => { try { return JSON.parse(localStorage.getItem(dropKey)) ?? []; } catch { return []; } })().filter(x => changed.has(x)));
     const reviewLabel = () => drop.size ? `Review and merge (${drop.size} left out)` : 'Review and merge';
-    const reviewBtn = !live && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', onclick: async e => {
+    // job: Merge now's own record (run.json mergeRun); merged: it did every repo, so nothing is left to review or keep
+    const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !!job && !busy && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length;
+    const reviewBtn = !live && !merged && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', disabled: busy, onclick: async e => {
       e.target.disabled = true;
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, reviewLabel()) : null;
+    // 'Merge now': the same merge without an agent, only when status.js mergeReady allows it; one tap shows what it will do, the next does it
+    const nowBtn = h('button', { class: 'btn quiet sm', type: 'button', 'aria-expanded': 'false', onclick: () => { asking = asking === r.key ? null : r.key; showNow(); if (asking) nowBox.querySelector('.btn')?.focus({ preventScroll: true }); } }, 'Merge now');
+    const nowOff = h('p', { class: 'hint gap' }), nowBox = h('div', { class: 'group gap', role: 'group', 'aria-label': 'Merge now', onkeydown: e => { if (e.key === 'Escape') { asking = null; showNow(); nowBtn.focus(); } } });
+    function showNow() { // again whenever a Keep switch moves
+      const plan = mergeReady(r, [...drop], data.hub), ask = plan.ok && asking === r.key;
+      nowBtn.hidden = !plan.ok; nowBtn.setAttribute('aria-expanded', String(ask)); nowBox.hidden = !ask;
+      nowOff.hidden = plan.ok || !plan.why || busy; nowOff.textContent = `Merge now is off: ${plan.why}`;
+      if (!ask) return;
+      const lines = plan.repos.map(x => ({ ...x, ...(data.merge ?? []).find(m => m.path === x.repo) }));
+      nowBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Merge this night into main?'),
+          h('div', { class: 'meta wrap' }, lines.every(x => x.push) ? 'It will be pushed to GitHub. No agent looks at it first.' : 'No agent looks at it first.'))),
+        ...lines.map(x => h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, short(x.name)),
+          h('div', { class: 'meta wrap num' }, [`${x.commits} ${x.commits === 1 ? 'commit' : 'commits'}`, x.tests == null ? 'no tests were run' : `${x.tests} ${x.tests === 1 ? 'test' : 'tests'} passed`, x.push ? 'will be pushed to GitHub' : 'stays on this machine'].join(' · '))))),
+        h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: async e => {
+          e.target.disabled = true; e.target.textContent = 'Starting…';
+          try { r.mergeRun = (await api(`${dev(id)}night/merge`, { method: 'POST', body: { key: r.key, drop: [...drop] } })).mergeRun; } catch (err) { toast(err.message); }
+          asking = null; document.activeElement?.blur(); paint(); load(true);
+        } }, lines.some(x => x.push) ? 'Merge and push' : 'Merge'), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { asking = null; showNow(); nowBtn.focus(); } }, 'Cancel')));
+    }
+    if (reviewBtn) showNow();
     // the night changed the app's look: open its front end (/preview/<key>/, served by this hub) in a new tab on desktop, in place on the phone
     const tryIt = data.preview && id === serving ? h('a', { class: 'btn quiet sm', href: `/preview/${r.key}/`, rel: 'noopener', onclick: e => { e.currentTarget.target = document.body.classList.contains('wide') ? '_blank' : ''; } }, 'Try it') : null;
     const keep = s => reviewBtn && changed.has(s.id) ? h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !drop.has(s.id), 'aria-label': `Keep ${s.title}`, onchange: e => {
       e.target.checked ? drop.delete(s.id) : drop.add(s.id);
       try { drop.size ? localStorage.setItem(dropKey, JSON.stringify([...drop])) : localStorage.removeItem(dropKey); } catch {}
-      reviewBtn.textContent = reviewLabel();
+      reviewBtn.textContent = reviewLabel(); showNow();
       const k = keep(s); // repaint just this row (dim, 'left out'), keeping focus on its switch
       e.target.closest('details').replaceWith(stepRow(s, r.tz, k)); k.focus();
     } }) : null;
@@ -833,10 +856,13 @@ function nightScreen(id, params) {
         h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
           h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
-      Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
+      Object.keys(r.trees ?? {}).length && !merged ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       // does the branch still merge? one line per repo, worked out by the hub (lib.mjs mergeLine)
-      ...(live ? [] : data.merge ?? []).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
-      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      ...(live ? [] : data.merge ?? []).filter(x => !job || !job.repos[x.path] || (!busy && job.repos[x.path].state === 'failed')).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
+      // Merge now, while it works and after (also after the reload the merge itself causes)
+      job ? h('div', { role: 'status' }, Object.entries(job.repos).map(([p, x]) => { const l = mergeResult(x); return h('p', { class: `merge-ln num${l.warn ? ' warn' : ''}` }, h('b', {}, short(((projects ?? []).find(y => y.path === p)?.name ?? p).split(/[\\/]/).pop())), `: ${l.text}`); })) : null,
+      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      ...(reviewBtn ? [nowOff, nowBox] : []),
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
       h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
@@ -861,6 +887,7 @@ function nightScreen(id, params) {
   }
   // a For you tick box keeps focus after a tap, and must still take a tick made on another device
   const heldTick = () => document.activeElement?.closest?.('.foryou input')?.dataset.line;
+  function repaint() { const held = heldTick(); paint(); if (held) content.querySelector(`.foryou input[data-line="${CSS.escape(held)}"]`)?.focus({ preventScroll: true }); }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
     const at = ticks;
@@ -873,14 +900,14 @@ function nightScreen(id, params) {
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
       // (a report is thousands of nodes); your own changes always do
       const sig = JSON.stringify({ ...data, now: 0, checks });
-      if (now || (idle() && sig !== shown)) { const held = heldTick(); shown = sig; paint(); if (held) content.querySelector(`.foryou input[data-line="${CSS.escape(held)}"]`)?.focus({ preventScroll: true }); }
+      if (now || (idle() && sig !== shown)) { shown = sig; repaint(); }
     } catch (e) {
       if (data && !idle()) return; // never under a field being typed in; the next poll tries again
       shown = ''; // or an unchanged reply would never paint over the error
       content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message));
     }
   }
-  load(); every(5000, load); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
+  load(); every(5000, load); every(1000, () => data?.run?.mergeRun && !data.run.mergeRun.endedAt && load()); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
 // One toolbar for both: search, and (with more than one machine on) which machine to show. The choice is shared.

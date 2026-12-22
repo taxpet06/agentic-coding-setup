@@ -1039,6 +1039,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 input[type="time"] { min-width: 0; }
 .gap { margin-top: 12px; }
 .acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
+.night-acts { flex-wrap: wrap; }
 /* Night: ready for tonight? one tight line per check under the summary row */
 .checks > .row.top { min-height: 0; padding-top: 9px; padding-bottom: 9px; }
 .checks > .row.top .name { font-size: 15px; }

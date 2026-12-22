@@ -132,7 +132,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, pushWhy } from './public/status.js';
 import { replyStatus } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
@@ -539,6 +539,13 @@ export function parseTap(out) {
   });
   return seen ? { pass, fail: names.length, names } : null;
 }
+// 'Merge now' (server.mjs runMerge): why it can't start this moment, or null
+export const mergeBusy = ({ turns, pushing, installing, setup, testing, night }) => night ? 'The night shift is working.' : turns ? 'An agent is working. Try again when it’s done.'
+  : pushing ? 'A push is running. Try again in a moment.' : installing || setup ? 'The hub is installing an update. Try again in a few minutes.' : testing ? 'The tests are still running on the merged result.' : null;
+// is the checkout on its main branch? branch: the one it's on; origin: what refs/remotes/origin/HEAD points at ('' when unset)
+export const onMain = (branch, origin) => origin ? origin === `origin/${branch}` : ['main', 'master'].includes(branch);
+// main moved since the merge was tested: fine only when nothing but the generated graph changed
+export const graphOnly = files => files.every(f => f.startsWith('graphify-out/'));
 // one repo's merge check as the report's line: { text, warn }. full: whole paths and every name, for the review thread
 export const MERGE_TEST_MIN = 10;
 export function mergeLine(c, { full = false, now = Date.now() } = {}) {

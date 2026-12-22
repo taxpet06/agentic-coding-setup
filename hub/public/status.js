@@ -41,6 +41,43 @@ export function pushWhy(error) {
   const hit = PUSH_WHY.find(([re]) => re.test(error ?? ''));
   return hit ? hit[1].replace('$1', () => hit[0].exec(error)[1]) : error ?? '';
 }
+// The morning report's 'Merge now': may this night be merged without an agent looking at it? r: the run with its merge check as things
+// stand now; drop: step ids switched off with Keep; hub: the hub repo's path, the only one whose merged result is tested.
+// → { ok: true, repos: [{ repo, commits, tests }] } (tests: how many passed, null when none were run) or { ok: false, why } (why null: nothing to merge, so nothing to say)
+export function mergeReady(r, drop, hub) {
+  const off = why => ({ ok: false, why }), n = (k, one, many) => `${k} ${k === 1 ? one : many}`, name = p => p.split(/[\\/]/).pop();
+  if (r?.status !== 'reported') return off('the night hasn’t ended');
+  if (r.mergeRun && !r.mergeRun.endedAt) return off('it is already merging');
+  const checks = Object.entries(r.mergeCheck ?? {}), steps = r.steps ?? [];
+  if (!checks.length) return off(null);
+  const out = steps.filter(s => s.commit?.commits > 0 && (drop ?? []).includes(s.id)).length;
+  if (out) return off(`${n(out, 'step is', 'steps are')} switched off`);
+  if (steps.some(s => s.commit?.error)) return off('a step’s changes couldn’t all be saved');
+  if (steps.some(s => s.commit?.integrity?.length)) return off('a step may have weakened the tests');
+  for (const [repo, c] of checks) {
+    if (c.uncommitted?.length) return off(`${n(c.uncommitted.length, 'file was', 'files were')} never committed`);
+    if (c.state === 'conflict') return off(`${name(repo)} clashes with main`);
+    if (c.state !== 'clean' && c.state !== 'none') return off(`${name(repo)} couldn’t be checked`);
+    if (repo !== hub || c.state !== 'clean') continue;
+    const t = c.tests;
+    if (!t) return off('the tests weren’t run');
+    if (t.running) return off('the tests haven’t finished');
+    if (t.error) return off('the tests didn’t finish');
+    if (t.fail) return off(n(t.fail, 'test fails', 'tests fail'));
+    if (t.old) return off('something changed since the tests ran');
+    if (!t.pass) return off('no test passed');
+  }
+  const repos = checks.filter(([, c]) => c.state === 'clean').map(([repo, c]) => ({ repo, commits: c.commits ?? 0, tests: repo === hub ? c.tests.pass : null }));
+  return repos.length ? { ok: true, repos } : off(null);
+}
+// one repo's line while Merge now works and after it (run.json mergeRun.repos): { text, warn }
+export function mergeResult(x) {
+  const n = `${x.commits} commit${x.commits === 1 ? '' : 's'}`, end = s => /[.!?]$/.test(s) ? s : `${s}.`;
+  if (x.state === 'failed') return { text: `Not merged. ${end(x.why)}`, warn: true };
+  if (x.state !== 'done') return { text: { saving: 'Saving the changes already there…', merging: `Merging ${n}…`, pushing: `Merged ${n}, pushing…` }[x.state] ?? 'Waiting its turn…', warn: false };
+  const text = x.pushed ? `Merged ${n} and pushed` : x.pushed === null ? `Merged ${n}. The hub doesn’t push this project` : `Merged ${n}, but not pushed. ${end(x.why)}`;
+  return { text: x.kept ? `${text.replace(/\.$/, '')}. The night’s copy stayed: ${end(x.kept)}` : text, warn: x.pushed === false || !!x.kept };
+}
 // online hubs ({ id, code }) on an older commit than the newest one: their Machines card says 'behind'. One shared sha, or no code field (older hub): nobody
 export function behindHubs(hubs) {
   const known = hubs.filter(d => d.code?.sha);

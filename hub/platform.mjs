@@ -72,6 +72,20 @@ export function writeJSON(f, v, mode = 0o644) {
     try { if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; fs.writeFileSync(f, s, { mode }); } finally { fs.rmSync(t, { force: true }); }
   }
 }
+// one git job at a time on this machine (hub push, the app's Merge now): a directory, atomic everywhere. Left behind by a
+// process that died: taken over at once when its pid is gone, else after 10 minutes
+export async function locked(lock, f) {
+  const pid = path.join(lock, 'pid');
+  for (;;) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let owner = null; try { owner = Number(fs.readFileSync(pid, 'utf8')); } catch {}
+      try { if ((owner && !alive(owner)) || Date.now() - fs.statSync(lock).mtimeMs > 600_000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } } catch {}
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
+  try { fs.writeFileSync(pid, String(process.pid)); return await f(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
 export const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // run a node script in the background, outliving us (hooks return at once; the work carries on)

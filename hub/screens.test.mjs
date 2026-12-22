@@ -44,6 +44,27 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
       const failed = await until(off); window.fetch = real;
       return !failed ? 'no error shown' : await until(() => !off()) ? 'back' : 'stuck';`), 'back');
   });
+  await t.test('Merge now asks first, names each project, goes away when a step is switched off, and shows the result', () => {
+    assert.deepEqual(page(`const real = window.fetch, posts = [];
+      const run = { key: '2026-01-02', branch: 'night/2026-01-02', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1', '/r/recipes': '/w/2' }, forYou: [],
+        steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 } }], mergeCheck: { '/r/hub': { state: 'clean', commits: 28, tests: { pass: 146, fail: 0 } }, '/r/recipes': { state: 'clean', commits: 1 } } };
+      let merge = [{ path: '/r/hub', name: 'hub', push: true, text: 'Merges cleanly' }, { path: '/r/recipes', name: 'recipes', push: false, text: 'Merges cleanly' }];
+      const reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => {
+        if (/night\\/merge$/.test(u)) { posts.push(JSON.parse(o.body)); merge = []; run.mergeRun = { at: 1, endedAt: 2, repos: { '/r/hub': { state: 'done', commits: 28, pushed: true }, '/r/recipes': { state: 'done', commits: 1, pushed: null } } }; return reply({ mergeRun: run.mergeRun }); }
+        return /night\\?key=/.test(u) ? reply({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge, preview: false, declined: [], now: 1 }) : real(u, o);
+      };
+      try {
+        location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-02`)};
+        const btn = x => [...document.querySelectorAll('#app main .btn')].find(b => b.textContent === x && b.offsetParent), text = () => document.querySelector('#app main').innerText;
+        if (!await until(() => btn('Merge now'))) return 'no button';
+        const keep = () => document.querySelector('.switch[aria-label="Keep A step"]'), out = [];
+        keep().click(); out.push(!!btn('Merge now'), text().includes('Merge now is off: 1 step is switched off')); keep().click();
+        btn('Merge now').click(); out.push([...document.querySelectorAll('[aria-label="Merge now"][role=group] .row .meta')].map(m => m.textContent).join(' / '), posts.length);
+        btn('Merge and push').click(); await until(() => text().includes('Merged 28 commits and pushed'));
+        return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
+      } finally { window.fetch = real; }`), [false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
+  });
   await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
     ab('set', 'viewport', '390', '844');
     const file = path.join(import.meta.dirname, 'package.json');
@@ -184,7 +205,9 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   assert.deepEqual(page(a, `const d = document.querySelector('.foryou details'); const r = [document.querySelector('.foryou').innerText.split('\\n').filter(Boolean), d.open, d.querySelector('summary').innerText]; d.querySelector('summary').click();
     await until(() => d.open); return [...r, [...d.querySelectorAll('.meta, .acts-row button')].map(x => x.innerText)];`),
     [['Pick a colour', '2 steps: One, Two', 'Do it', 'Not now'], false, 'Already sorted by the night (1)', ['Sorted by: Three', 'Do it']]);
-  page(b, `boxes()[0].focus();`); // a focused tick box must not hold the refresh back
+  page(b, `const real = window.fetch; let late = 0; window.fetch = async (u, o) => { const r = await real(u, o); if (/night\\/check$/.test(u)) { await new Promise(r => setTimeout(r, 300)); late++; } return r; };
+    location.hash = '#/threads'; await until(() => !boxes().length); location.hash = ${JSON.stringify(at.slice(at.indexOf('#')))}; await until(() => boxes().length); boxes()[0].focus(); await until(() => late); await new Promise(r => setTimeout(r, 100)); window.fetch = real;`);
+  assert.equal(page(b, `return document.activeElement === boxes()[0];`), true, 'the bedtime check coming back late keeps focus'); // and a focused tick box must not hold the refresh back
   page(a, `boxes()[0].click(); await until(() => boxes()[0].checked);`);
   assert.deepEqual(page(b, `await until(() => boxes()[0].checked); return [boxes().map(x => x.checked), document.activeElement === boxes()[0]];`), [[true, false], true], 'the second browser, without a reload');
   ab(a, 'reload');

@@ -19,7 +19,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
+import { WIN, HOME, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
 import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
@@ -100,18 +100,6 @@ async function pull() {
   }
 }
 
-// ponytail: one global lock (a directory, atomic everywhere); two sessions ending together just queue. Stale after 10 min.
-async function locked(f) {
-  const lock = path.join(H, 'sync.lock.d');
-  for (;;) {
-    try { fs.mkdirSync(lock); break; } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 600_000) fs.rmSync(lock, { recursive: true, force: true }); } catch {}
-      await new Promise(r => setTimeout(r, 500));
-    }
-  }
-  try { return await f(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
-}
 async function pushOne(r) {
   if (!fs.existsSync(r) || !git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) return; // no upstream: nothing to push to
   // only auto-commit to your own repos; shared/org/third-party clones are pull-only
@@ -156,7 +144,7 @@ async function pushOne(r) {
   // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
   if (ahead && isHub) await fetch(`http://127.0.0.1:${PORT}/api/update`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => {});
 }
-const push = repos => locked(async () => { for (const r of repos) await pushOne(r); });
+const push = repos => locked(path.join(H, 'sync.lock.d'), async () => { for (const r of repos) await pushOne(r); });
 
 // ---------- remote control + the app agent ----------
 const pidOf = f => { try { return Number(fs.readFileSync(path.join(H, f), 'utf8')) || null; } catch { return null; } };
