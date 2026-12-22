@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
+import { dueDay, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -956,22 +956,56 @@ async function allThreads() {
   paintOutbox(waitEl, null, list);
   onOutbox(() => { paintOutbox(waitEl, null, list); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
   newsP.then(r => r && !r.seen && !closed && paintNews(news, r));
-  // Coming up: dated For-you items each hub keeps (/api/upcoming), shared by every device. Asked once a minute, not every 5 s.
-  // A tick dims the row (untick to undo); done ones leave on the next load.
-  let upList = [], upAll = false, loads = 0;
+  // Coming up: dated items each hub keeps (/api/upcoming), shared by every device: from the night, a thread, or typed here.
+  // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
+  // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
+  let upList = [], upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false;
   async function loadComing() {
-    const per = await Promise.all(on.map(d => api(`${dev(d)}upcoming`).then(l => l.map(x => ({ ...x, device: d })), () => []))); // an older hub: none
-    if (closed) return;
+    const ask = ++upAsk;
+    const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
+      canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
+    if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
+    canAdd = mine;
     upList = per.flat().filter(x => !x.done).sort((a, b) => a.due.localeCompare(b.due));
     paintComing();
   }
+  const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
+  function editComing(x) { upForm = x; paintComing(); coming.querySelector(x === 'add' ? '.up-form input' : '.up-form input[type="date"]')?.focus(); }
+  function closeComing() { upForm = null; paintComing(); loadComing(); }
+  // the one small form: text and date; Add for a new one, Save and Remove for one that's there
+  function comingForm(x) {
+    const text = h('input', { type: 'text', value: x?.action ?? '', maxlength: Math.max(200, x?.action.length ?? 0), placeholder: x ? null : 'Pay the electricity bill', autocomplete: 'off' });
+    const due = h('input', { type: 'date', value: x?.due ?? '', min: x && x.due < localDay() ? x.due : localDay() });
+    const go = h('button', { class: 'btn sm', type: 'submit' }, x ? 'Save' : 'Add');
+    const run = async (b, f) => { b.disabled = true; try { await f(); upForm = null; paintComing(); loadComing(); } catch (e) { toast(e.message); b.disabled = false; } };
+    return h('form', { class: 'up-form', novalidate: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); closeComing(); } }, onsubmit: e => {
+      e.preventDefault();
+      if (go.disabled) return;
+      const action = text.value.trim();
+      if (!action) { toast('Say what is due'); return text.focus(); }
+      if (!due.value) { toast('Pick a date'); return due.focus(); }
+      run(go, async () => {
+        if (x) return Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } }));
+        const r = await api('upcoming', { method: 'POST', body: { action, due: due.value } });
+        upAll = true; toast(`${r.added ? 'Added' : 'Already there'}, due ${dueDay(r.item.due, localDay())}`);
+      });
+    } },
+      h('label', { class: 'field' }, h('span', {}, 'What is due'), text), h('label', { class: 'field' }, h('span', {}, 'Date'), due),
+      h('div', { class: 'acts-row' }, go, h('button', { class: 'btn quiet sm', type: 'button', onclick: closeComing }, 'Cancel'),
+        x ? h('button', { class: 'btn danger sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
+          const at = `${dev(x.device)}upcoming/${x.id}`;
+          await api(at, { method: 'DELETE' }); upList = upList.filter(y => y !== x);
+          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(loadComing, err => toast(err.message)) });
+        }) }, 'Remove') : null));
+  }
   function paintComing() {
-    coming.hidden = !upList.length;
-    if (!upList.length) return coming.replaceChildren();
-    const today = Date.parse(new Date().toLocaleDateString('en-CA')); // this device's date, as YYYY-MM-DD
+    coming.hidden = !upList.length && !canAdd;
+    upList.sort((a, b) => a.due.localeCompare(b.due));
+    const now = Date.parse(localDay());
     const row = x => {
-      const n = Math.round((Date.parse(x.due) - today) / 86_400_000);
-      const when = n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+      if (upForm === x) return comingForm(x);
+      const n = Math.round((Date.parse(x.due) - now) / 86_400_000);
+      const when = h('span', { class: n < 0 ? 'warn' : null }, n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`), day = dueDay(x.due, localDay());
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
@@ -979,12 +1013,16 @@ async function allThreads() {
           try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; }
           catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
         } })),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta num${n < 0 ? ' warn' : ''}` }, when)),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
+          x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}`, onclick: () => editComing(x) }, when, icon('edit', 'sm')) : when,
+          x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null)),
         h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
     };
-    const shown = upAll ? upList : upList.slice(0, 3);
-    coming.replaceChildren(h('h2', { class: 'section' }, 'Coming up'), h('div', { class: 'group foryou' }, shown.map(row),
-      upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null));
+    const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
+    coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
+        canAdd && !adding ? h('button', { class: 'act', type: 'button', onclick: () => editComing('add') }, icon('plus', 'sm'), 'Add a deadline') : null),
+      ...(shown.length || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
+        upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null)] : []));
   }
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
@@ -1676,7 +1714,7 @@ function changesCard(it, device, repaint) {
       } }, busy ? 'Pushing…' : 'Try again'),
       fixPush(device, to, it.pushError, 'btn quiet sm')) : null);
 }
-const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']); // drawn as labels, the plan card, question cards and file cards // drawn as the skill labels and the plan card instead
+const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline']); // drawn as labels, the plan card, question cards, file cards and deadline lines // drawn as the skill labels and the plan card instead
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
@@ -2017,6 +2055,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       else if (it.kind === 'question') el.append(questionCard(it));
       else if (it.kind === 'changes') el.append(changesCard(it, id, () => repaintTurn(turn)));
       else if (it.kind === 'file') el.append(fileCard(it));
+      else if (it.kind === 'deadline') el.append(deadlineLine(it));
       else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));
       // streamed text was already on screen, so only cards and notes ease in
@@ -2065,6 +2104,15 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
   const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
+  // the agent put a date in Coming up; Undo takes off only what this very line added
+  function deadlineLine(it) {
+    const say = it.undone ? 'Removed from Coming up' : it.added ? 'Added to Coming up' : 'Already in Coming up';
+    return h('p', { class: 'note dl-line' }, h('span', {}, `${say}: ${it.action}, due ${dueDay(it.due, new Date().toLocaleDateString('en-CA'))}`),
+      it.added && !it.undone ? h('button', { class: 'act', type: 'button', 'aria-label': `Undo: ${it.action}`, onclick: async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { Object.assign(it, await api(`${dev(id)}threads/${tid}/deadlines/${it.id}`, { method: 'DELETE' })); b.closest('.dl-line')?.replaceWith(deadlineLine(it)); } catch (err) { toast(err.message); b.disabled = false; }
+      } }, 'Undo') : null);
+  }
   function fileCard(it) {
     const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`, ver = t.versions?.[it.id]; // the agent sent this name before
     return h('div', { class: 'file-card' },

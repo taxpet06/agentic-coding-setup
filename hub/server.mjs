@@ -40,12 +40,13 @@ const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
-const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals and /api/attach
+const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach and /api/deadline
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
-const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
+const DAY_TOOLS = t => t.night ? '' : ',add_deadline'; // a night step lists its deadlines under 'For you'
+const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools + DAY_TOOLS(t) });
 // Claude only: Codex has no TodoWrite, and the plan card draws nothing else
 const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
 // manual skill routing: this overrides the global "load stack-router first" instruction for the thread
@@ -587,7 +588,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const cfg = ['-c', `sandbox_mode="${lib.codexSandbox(t.mode || PERMISSION_MODE)}"`, '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=true'];
     if (t.effort) cfg.push('-c', `model_reasoning_effort="${t.effort}"`);
     if (t.codexModel) cfg.push('-c', `model=${JSON.stringify(t.codexModel)}`);
-    // the hub's attach_file tool, as a Codex MCP server (TOML values; JSON strings and arrays are valid TOML)
+    // the hub's own tools, as a Codex MCP server (TOML values; JSON strings and arrays are valid TOML)
     const tomlEnv = Object.entries(hubEnv(t, turn, 'attach_file')).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(',');
     cfg.push('-c', `mcp_servers.hub.command=${JSON.stringify(process.execPath)}`, '-c', `mcp_servers.hub.args=${JSON.stringify([MCP])}`, '-c', `mcp_servers.hub.env={${tomlEnv}}`,
       '-c', 'mcp_servers.hub.default_tools_approval_mode="approve"'); // with approval_policy=never Codex refuses MCP tools that aren't pre-approved
@@ -986,6 +987,23 @@ async function attachFile(req, res) {
     image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') }, { versions: lib.fileVersions(t, fs.existsSync) });
   return json(res, 200, { name, size: st.size });
 }
+// add_deadline: a daytime thread puts a dated item in Coming up, and a line with Undo in the chat
+async function addDeadline(req, res) {
+  if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
+  const p = await body(req);
+  const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn);
+  if (!t || turn?.status !== 'running') return json(res, 200, { error: 'that turn is no longer running' });
+  if (t.night) return json(res, 200, { error: 'a night step lists its deadlines under "For you:" instead' });
+  const x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
+  if (x.error) return json(res, 200, { error: x.error });
+  const mine = turn.items.filter(i => i.kind === 'deadline');
+  if (mine.length >= 5) return json(res, 200, { error: 'that is 5 in this turn already; tell the owner about the rest' });
+  const id = crypto.randomUUID(), r = lib.upcomingPut(upcoming(), { ...x, made: id, repo: t.project?.path, project: t.project?.name, thread: { id: t.id, title: t.title } });
+  writeJSON(UPCOMINGF, r.list);
+  const { item, added } = r, day = lib.dueDay(item.due, zoneToday());
+  if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
+  return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
+}
 async function askApproval(req, res) {
   if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
   const p = await body(req);
@@ -1150,6 +1168,7 @@ const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
 // upcomingAdd(list, []) folds same-task pairs saved before similar wording merged
+const zoneToday = () => lib.dayKey(Date.now(), nightZone());
 const upcoming = () => lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), Date.now(), nightZone());
 // the new-thread form's shortcuts: { <project path>: [{ text }] }, private to this machine (lib.editShortcuts).
 // A file that doesn't parse is an error, not {}, so a save can't wipe everyone's shortcuts.
@@ -1867,7 +1886,7 @@ async function nightApi(req, res, [b, c]) {
     if (!x) throw new HttpError(404, 'No such item.');
     lib.tickItem(r, x, p.done); saveRun(r);
     const list = upcoming(), twin = lib.upcomingTwin(x, list);
-    if (twin && twin.done !== p.done) { Object.assign(twin, { done: p.done, doneAt: p.done ? Date.now() : null }); writeJSON(UPCOMINGF, list); }
+    if (twin && !twin.removed && twin.done !== p.done) { Object.assign(twin, { done: p.done, doneAt: p.done ? Date.now() : null }); writeJSON(UPCOMINGF, list); }
     return json(res, 200, { ticks: r.ticks });
   }
   if (b === 'tasks' && !c && m === 'POST') {
@@ -2300,13 +2319,36 @@ async function local(req, res, parts) {
     return json(res, 202, { ok: true });
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
-  if (a === 'upcoming' && !b && m === 'GET') return json(res, 200, upcoming());
+  // Coming up. ?v=2 also says this hub can add and edit; an older hub ignores it and sends the bare list, so the app hides the buttons
+  if (a === 'upcoming' && !b && m === 'GET') {
+    const list = upcoming().filter(x => !x.removed);
+    return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
+  }
+  if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
+    const p = await body(req), x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
+    if (x.error) throw new HttpError(400, x.error);
+    const r = lib.upcomingPut(upcoming(), x, true); writeJSON(UPCOMINGF, r.list);
+    return json(res, 200, { item: r.item, added: r.added });
+  }
+  if (a === 'upcoming' && b && (m === 'PATCH' || m === 'DELETE')) { // change the text or the date, or take it off (POST done: false brings it back)
+    const p = m === 'PATCH' ? await body(req) : null;
+    const list = upcoming(), x = list.find(y => y.id === b && !y.removed);
+    if (!x) throw new HttpError(404, 'That one is no longer in Coming up.');
+    if (p) {
+      const e = lib.checkDeadline({ action: p.action, due: p.due === x.due ? undefined : p.due }, zoneToday(), Math.max(200, x.action.length)); // an overdue one can still be reworded
+      if (e.error) throw new HttpError(400, e.error);
+      if (e.action !== undefined && list.some(y => y !== x && !y.removed && lib.upcomingId(y.action) === lib.upcomingId(e.action))) throw new HttpError(409, 'That’s already in Coming up.');
+      lib.upcomingEdit(x, e);
+    } else lib.upcomingRemove(x);
+    writeJSON(UPCOMINGF, list);
+    return json(res, 200, x);
+  }
   if (a === 'upcoming' && b && m === 'POST') { // the tick: done on every device at once
     const done = (await body(req)).done;
     if (typeof done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
     const list = upcoming(), x = list.find(y => y.id === b);
     if (!x) throw new HttpError(404, 'No such item.');
-    Object.assign(x, { done, doneAt: done ? Date.now() : null }); writeJSON(UPCOMINGF, list);
+    Object.assign(x, { done, doneAt: done ? Date.now() : null, removed: undefined }); writeJSON(UPCOMINGF, list);
     for (const k of nightKeys()) { // and its line in each night's report that raised it
       const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.upcomingTwin(y, list) === x);
       if (twins.length) { for (const y of twins) lib.tickItem(r, y, done); saveRun(r); }
@@ -2423,6 +2465,15 @@ async function local(req, res, parts) {
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);
     queueChanged(t);
     return json(res, 200, { queue: t.queue });
+  }
+  if (t && c === 'deadlines' && parts[3] && m === 'DELETE') { // Undo on an 'Added to Coming up' line: only the item that very line created
+    const turn = t.turns.find(x => x.items?.some(i => i.kind === 'deadline' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
+    if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
+    const list = upcoming(), x = list.find(y => y.made === item.id);
+    if (x) { lib.upcomingRemove(x); writeJSON(UPCOMINGF, list); }
+    item.undone = true; saveThread(t, false, false);
+    emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
+    return json(res, 200, item);
   }
   if (t && c === 'approvals' && parts[3] && m === 'POST') {
     const a = approvals.get(parts[3]);
@@ -2547,6 +2598,7 @@ async function servePreview(res, pathname) {
 const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/api/approvals' && req.method === 'POST') return await askApproval(req, res); // our own turns, by token
+    if (req.url === '/api/deadline' && req.method === 'POST') return await addDeadline(req, res);
     if (req.url === '/api/attach' && req.method === 'POST') return await attachFile(req, res);
     if (!(await authorized(req))) return json(res, 403, { error: 'Only the tailnet owner can use this hub.' });
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -2620,7 +2672,7 @@ setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
-setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+setInterval(nightTick, 60_000).unref(); remindUpcoming(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();

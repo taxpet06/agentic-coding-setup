@@ -151,6 +151,22 @@ a.row:active, button.row:active { background: var(--press); }
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
 .foryou .acts-row { margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 .coming { margin-bottom: 16px; } /* Coming up on the Threads screen: room before the search box */
+.coming-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 16px 0 2px 4px; }
+.coming-head h2.section { margin: 0; }
+.coming-head .act { margin-left: auto; min-height: 44px; }
+.coming:not(:has(.group)) { margin-bottom: 4px; } /* nothing due: one quiet button, no title */
+.coming:not(:has(.group)) .coming-head { margin: -12px 0 0; }
+.coming:not(:has(.group)) .coming-head .act { margin-left: -4px; }
+.up-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.up-meta :is(button, a) { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; min-height: 44px; margin: -4px 0; padding: 0; background: none; border: 0; color: var(--text-2); font: inherit; font-size: 14px; }
+.up-meta button { cursor: pointer; }
+.up-meta .warn { color: var(--warn); }
+.up-meta a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-form { display: grid; gap: 10px; padding: 14px; }
+.up-form .acts-row { flex-wrap: wrap; margin-top: 2px; }
+.up-form .danger { margin-left: auto; }
+.dl-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; overflow-wrap: anywhere; }
+.dl-line .act { padding: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .whats-new { margin-bottom: 16px; }
 /* capped and scrolling inside, so a long update never pushes the thread list off a phone screen */
 .whats-new ul { margin: 0; padding: 12px 16px 12px 34px; max-height: min(32vh, 240px); overflow-y: auto; overscroll-behavior: contain; font-size: 15px; line-height: 1.4; }
@@ -210,7 +226,7 @@ a.row:active, button.row:active { background: var(--press); }
 
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; color: var(--text-2); padding-left: 2px; }
-select, input[type="search"], input[type="time"], input[type="text"], textarea {
+select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea {
   width: 100%; min-height: 44px; border-radius: var(--r-ctl); border: 1px solid var(--seam-strong); background: var(--panel); padding: 10px 12px;
   appearance: none; -webkit-appearance: none;
 }
@@ -1036,7 +1052,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row.pair { display: grid; grid-template-columns: 1fr 1fr; }
 .row.col { display: grid; gap: 8px; }
-input[type="time"] { min-width: 0; }
+input:is([type="time"], [type="date"]) { min-width: 0; }
 .gap { margin-top: 12px; }
 .acts-row { display: flex; gap: 8px; margin: 12px 0 0; }
 .night-acts { flex-wrap: wrap; }
@@ -1343,7 +1359,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="aero"] :is(.btn, .round, .chip):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 999px; }
 
 /* fields: white glass with a faint inner shade, the way Aero inputs sat into the surface */
-:root[data-theme="aero"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) {
+:root[data-theme="aero"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) {
   background-color: rgba(255, 255, 255, 0.85); border-color: rgba(16, 80, 150, 0.25); box-shadow: inset 0 1px 2px rgba(8, 60, 120, 0.14);
 }
 :root[data-theme="aero"] .composer .box textarea { background: none; box-shadow: none; }
@@ -1490,7 +1506,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="dorfic"] .seg.sort button { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12.5px; }
 :root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { color: #c24c00; }
 :root[data-theme="dorfic"] :is(.btn, .round, .chip):focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-:root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.88); border-color: rgba(58, 62, 72, 0.22); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14); }
+:root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.88); border-color: rgba(58, 62, 72, 0.22); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14); }
 :root[data-theme="dorfic"] :is(select, input, textarea):focus { border-color: var(--accent); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14), 0 0 0 3px rgba(255, 102, 0, 0.18); }
 :root[data-theme="dorfic"] .composer .box textarea { background: none; box-shadow: none; }
 :root[data-theme="dorfic"] .msg-user { background: linear-gradient(180deg, #ffffff 0%, #fff0e2 100%); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(255, 102, 0, 0.22), 0 4px 12px -6px rgba(110, 50, 0, 0.35); }
@@ -1586,7 +1602,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="dorfic"][data-shade="dark"] .seg.sort { background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.5); }
 :root[data-theme="dorfic"][data-shade="dark"] .seg.sort button[aria-selected="true"] { color: #ff8a3d; }
 :root[data-theme="dorfic"][data-shade="dark"] :is(.btn, .round, .chip):focus-visible { outline-color: #fff; }
-:root[data-theme="dorfic"][data-shade="dark"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.14); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45); }
+:root[data-theme="dorfic"][data-shade="dark"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.14); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45); }
 :root[data-theme="dorfic"][data-shade="dark"] :is(select, input, textarea):focus { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(255, 102, 0, 0.28); }
 :root[data-theme="dorfic"][data-shade="dark"] .msg-user { background: linear-gradient(180deg, rgba(255, 122, 26, 0.18), rgba(255, 102, 0, 0.08)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 122, 26, 0.32); }
 :root[data-theme="dorfic"][data-shade="dark"] .toast { background: linear-gradient(180deg, #2d323d, #1e222c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(255, 122, 26, 0.4), 0 10px 24px -6px rgba(0, 0, 0, 0.7); }
@@ -1679,7 +1695,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="sumi"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 :root[data-theme="sumi"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: var(--on-accent); }
 :root[data-theme="sumi"] .btn[aria-pressed="true"] { background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--text); }
-:root[data-theme="sumi"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="sumi"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="sumi"] .composer .box textarea { background: none; }
 :root[data-theme="sumi"] .switch:not(:checked) { background: rgba(43, 36, 28, 0.14); }
 :root[data-theme="sumi"] .switch::after { background: #fffdf8; box-shadow: 0 0 0 0.5px rgba(43, 36, 28, 0.25), 0 1px 3px rgba(43, 36, 28, 0.35); }
@@ -1827,7 +1843,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="orrery"] .bar:not(.scrolled) { background: none; }
 :root[data-theme="orrery"] body.wide #side { background: var(--housing); border-right-color: var(--seam); }
 :root[data-theme="orrery"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 0 0 1px var(--seam); }
-:root[data-theme="orrery"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="orrery"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="orrery"] .composer .box textarea { background: none; }
 :root[data-theme="orrery"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam); }
 
@@ -1927,7 +1943,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="riso"] .chip:is([aria-pressed="true"], [aria-current="page"]) { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 :root[data-theme="riso"] .chip:is([aria-pressed="true"], [aria-current="page"]) .dot { background: var(--on-accent); }
 :root[data-theme="riso"] .btn[aria-pressed="true"] { background: var(--panel-2); box-shadow: inset 0 0 0 1.5px var(--text); }
-:root[data-theme="riso"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="riso"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="riso"] .composer .box textarea { background: none; }
 :root[data-theme="riso"] .switch:not(:checked) { background: rgba(28, 37, 84, 0.14); }
 :root[data-theme="riso"] .switch::after { background: #fffdf8; box-shadow: 0 0 0 0.5px rgba(28, 37, 84, 0.25), 0 1px 3px rgba(28, 37, 84, 0.35); }
@@ -2126,15 +2142,15 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="doodle"] * { scrollbar-color: var(--seam-strong) transparent; }
 
 /* the drawn frame: border-image, so it takes no layout space and fills only inside the line */
-:root[data-theme="doodle"] :is(:is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note, .msg-user, .skel), :is(.btn.quiet, .chip, .note-pick, .jump, .pk-btn, select, input[type="search"], input[type="time"], input[type="text"], textarea:not(.box textarea)), :is(.btn:not(.quiet, .danger, [aria-pressed="true"]), .chip:is([aria-pressed="true"], [aria-current="page"])), :is(.btn[aria-pressed="true"], .composer .box:focus-within, .new textarea:focus, input:is([type="search"], [type="time"], [type="text"]):focus, .side-t.on), .btn.danger) {
+:root[data-theme="doodle"] :is(:is(.group, .new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note, .msg-user, .skel), :is(.btn.quiet, .chip, .note-pick, .jump, .pk-btn, select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea:not(.box textarea)), :is(.btn:not(.quiet, .danger, [aria-pressed="true"]), .chip:is([aria-pressed="true"], [aria-current="page"])), :is(.btn[aria-pressed="true"], .composer .box:focus-within, .new textarea:focus, input:is([type="search"], [type="time"], [type="date"], [type="text"]):focus, .side-t.on), .btn.danger) {
   --f1: var(--dd-box-1); --f2: var(--dd-box-2); --f3: var(--dd-box-3);
   background: transparent; box-shadow: none; border: 0 solid transparent; border-radius: 0;
   border-image: var(--f1) 10 fill / 10px stretch; animation: dd-boil .48s steps(1) infinite;
 }
 :root[data-theme="doodle"]:root :is(.btn:not(.quiet, .danger, [aria-pressed="true"]), .chip:is([aria-pressed="true"], [aria-current="page"])) { --f1: var(--dd-ink-1); --f2: var(--dd-ink-2); --f3: var(--dd-ink-3); color: var(--on-accent); }
-:root[data-theme="doodle"]:root :is(.btn[aria-pressed="true"], .composer .box:focus-within, .new textarea:focus, input:is([type="search"], [type="time"], [type="text"]):focus, .side-t.on) { --f1: var(--dd-sel-1); --f2: var(--dd-sel-2); --f3: var(--dd-sel-3); color: var(--text); }
+:root[data-theme="doodle"]:root :is(.btn[aria-pressed="true"], .composer .box:focus-within, .new textarea:focus, input:is([type="search"], [type="time"], [type="date"], [type="text"]):focus, .side-t.on) { --f1: var(--dd-sel-1); --f2: var(--dd-sel-2); --f3: var(--dd-sel-3); color: var(--text); }
 :root[data-theme="doodle"]:root .btn.danger { --f1: var(--dd-bad-1); --f2: var(--dd-bad-2); --f3: var(--dd-bad-3); }
-:root[data-theme="doodle"] :is(select, input[type="search"], input[type="time"], input[type="text"]) { padding-inline: 12px; }
+:root[data-theme="doodle"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"]) { padding-inline: 12px; }
 :root[data-theme="doodle"] .composer .box { padding: 4px 6px; }
 :root[data-theme="doodle"] :is(.group > * + *, .foryou > details > * + *) { box-shadow: none; background-image: var(--dd-rule-1); background-repeat: no-repeat; background-size: calc(100% - 24px) 8px; background-position: 12px -3px; }
 :root[data-theme="doodle"] .skel { animation: dd-boil .48s steps(1) infinite, breathe 1.6s ease-in-out infinite; }
@@ -2279,7 +2295,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="borealis"] body.wide #side { background: var(--housing); border-right-color: var(--seam); } /* solid: the curtain drifts in under it */
 :root[data-theme="borealis"] .side-t.on { box-shadow: inset 2px 0 0 #8ff5cf; }
 :root[data-theme="borealis"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 1px 0 rgba(220, 245, 255, 0.07), inset 0 0 0 1px var(--seam); }
-:root[data-theme="borealis"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="borealis"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="borealis"] .composer .box textarea { background: none; }
 :root[data-theme="borealis"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam); }
 
@@ -2437,7 +2453,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="banknote"] .bar.scrolled { background: var(--bg); border-bottom-color: var(--seam-strong); }
 :root[data-theme="banknote"] .bar:not(.scrolled) { background: none; }
 :root[data-theme="banknote"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 0 0 1px var(--seam-strong); }
-:root[data-theme="banknote"] :is(select, input[type="search"], input[type="time"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="banknote"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
 :root[data-theme="banknote"] .composer .box textarea { background: none; }
 :root[data-theme="banknote"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam-strong); }
 /* the security thread: foil that surfaces through the paper in short windows, down the sidebar's edge */

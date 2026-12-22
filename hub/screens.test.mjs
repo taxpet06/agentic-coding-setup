@@ -309,3 +309,45 @@ END
     assert.equal((await call(`threads/${id}`)).turns.filter(x => x.role === 'user').length, 1);
   });
 });
+
+test('Coming up: add, change the date, remove with Undo, Undo in a thread, and no edit buttons on an older hub', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-coming-')), session = `hub-coming-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'), file = path.join(state, 'upcoming.json');
+  fs.mkdirSync(path.join(state, 'threads'));
+  fs.writeFileSync(path.join(state, 'threads', 'bills.json'), JSON.stringify({ id: 'bills', title: 'College bills', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'hi' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'deadline', id: 'm1', item: 'i1', action: 'Pay the tuition bill', due: day(9), added: true }] }] }));
+  fs.writeFileSync(file, '[]');
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+    const field = (k, v) => { document.querySelector('.up-form input[type=' + k + ']').value = v; }; ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  ab('open', `${base}#/threads`); ab('set', 'viewport', '390', '844');
+  // empty: one button and no title; the form refuses to go without a date, and Escape closes it
+  assert.deepEqual(page(`await until(() => btn('Add a deadline')); const out = [document.querySelector('.coming').offsetHeight <= 44, !!document.querySelector('.coming h2')];
+    btn('Add a deadline').click(); field('text', 'Send the form'); btn('Add').click(); await wait(200); out.push(document.querySelector('.toast').textContent);
+    field('date', ${JSON.stringify(day(5))}); btn('Add').click(); await until(() => rows().length); out.push(rows(), document.querySelector('.toast').textContent.startsWith('Added, due ')); return out;`),
+  [true, false, 'Pick a date', ['Send the form in 5 days'], true]);
+  // a tap on the date: move it; then Remove and Undo
+  assert.deepEqual(page(`document.querySelector('.up-meta button').click(); const h = document.activeElement.type; field('date', ${JSON.stringify(day(1))}); btn('Save').click(); await until(() => rows()[0]?.endsWith('tomorrow')); const out = [h, rows()];
+    document.querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => btn('Undo')); out.push(rows()); btn('Undo').click(); await until(() => rows().length); return [...out, rows()];`),
+  ['date', ['Send the form tomorrow'], [], ['Send the form tomorrow']]);
+  // an item from a thread links to it; Undo on the thread's line takes it off
+  fs.writeFileSync(file, JSON.stringify([{ id: 'i1', made: 'm1', action: 'Pay the tuition bill', due: day(9), done: false, remindedAt: [], thread: { id: 'bills', title: 'College bills' } }]));
+  ab('reload');
+  assert.deepEqual(page(`await until(() => rows().length); const out = [rows()]; document.querySelector('.up-meta a').click(); await until(() => btn('Undo')); const line = () => document.querySelector('.dl-line').textContent;
+    out.push(location.hash.endsWith('/t/bills'), line().startsWith('Added to Coming up: Pay the tuition bill, due ')); btn('Undo').click(); await until(() => !btn('Undo')); return [...out, line().startsWith('Removed from Coming up: ')];`),
+  [['Pay the tuition bill in 9 days College bills'], true, true, true]);
+  assert.deepEqual(await fetch(`${base}api/upcoming`).then(r => r.json()), []);
+  // an older hub answers with the bare list: the row is there, its buttons aren't
+  assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => /upcoming\\?v=2$/.test(u) ? new Response(JSON.stringify([{ id: 'x', action: 'From an older hub', due: ${JSON.stringify(day(3))}, done: false }]), { headers: { 'content-type': 'application/json' } }) : real(u, o);
+    location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
+});

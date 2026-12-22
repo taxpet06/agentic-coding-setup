@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, upcomingTwin, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2592,7 +2592,8 @@ test('Merge now: two repos, a double tap, a changed graph and a held-back file: 
   assert.equal(x.git(x.n.repo, 'status', '--porcelain'), '?? holiday.csv', 'held back, still there');
   assert.deepEqual(x.fs.readdirSync(x.path.join(x.night, 'notes')).sort(), ['audit.md', 'recipes-1-audit.md']);
   for (let i = 0; !x.n.read('ran').length; i++) { assert.ok(i < 100, `the waiting message never ran: ${JSON.stringify(th)}`); await settled(100); }
-  assert.equal((await x.tap()).error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
+  let last; for (let i = 0; /^A push is running/.test((last = await x.tap()).error); i++) { assert.ok(i < 100, 'that message’s push never ended'); await settled(100); }
+  assert.equal(last.error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
 });
 
 test('Merge now refuses, with the reason, and touches nothing', { skip: isWin, timeout: 120_000 }, async t => {
@@ -3075,4 +3076,153 @@ test('setup scripts: a .trash folder in the skills is neither captured nor insta
     run(`set -uo pipefail; R='${T}/repo'; LINKS=skills/link; WIN=${WIN}\n${fn}\ncopy_tree "$R/skills" '${T}/out${WIN}'`);
     copied(`out${WIN}`, !WIN);
   }
+});
+
+test('a deadline’s input: a real date, today or later, one line of up to 200 characters', () => {
+  const ok = (action, due) => checkDeadline({ action, due }, '2026-12-22').error ?? 'ok';
+  assert.deepEqual(checkDeadline({ action: ' Pay the bill ', due: '2026-12-22' }, '2026-12-22'), { action: 'Pay the bill', due: '2026-12-22' }, 'today is fine');
+  assert.match(ok('Pay', '2026-12-21'), /passed/);
+  for (const d of ['2027-02-30', '2027-13-01', '27-01-01', 'tomorrow', '', null, 20270101, ['2027-01-01']]) assert.match(ok('Pay', d), /real date/, String(d));
+  assert.equal(ok('Pay', '2028-02-29'), 'ok');
+  for (const a of ['', '  ', null, 5, {}]) assert.match(ok(a, '2027-01-01'), /Say what/, String(a));
+  assert.match(ok('Pay\nthe bill', '2027-01-01'), /one line/); assert.match(ok('x'.repeat(201), '2027-01-01'), /200/); assert.equal(ok('x'.repeat(200), '2027-01-01'), 'ok');
+  assert.deepEqual(checkDeadline({ due: '2027-01-01' }, '2026-12-22'), { due: '2027-01-01' }, 'an edit may send one field');
+  assert.deepEqual([dueDay('2026-12-29', '2026-12-22'), dueDay('2027-01-05', '2026-12-22'), dueDay('2027-12-29', '2026-12-22')], ['Dec 29', 'Jan 5', 'Dec 29, 2027']);
+});
+
+test('a deadline from a thread or the owner: folds into one that is there, comes back after a tick, look-alikes the owner typed stay', () => {
+  const thread = { id: 't1', title: 'College bills' }, bill = { action: 'Pay the December tuition bill', due: '2027-01-05', project: 'money', repo: '/r/money', thread, made: 'm1' };
+  const a = upcomingPut([], bill);
+  assert.equal(a.added, true); assert.deepEqual([a.item.thread, a.item.project, a.item.made, a.item.due], [thread, 'money', 'm1', '2027-01-05']);
+  assert.deepEqual(upcomingAdd(a.list, []), a.list, 'reading it back changes nothing');
+  const again = upcomingPut(a.list, { ...bill, action: 'pay the december tuition bill.', made: 'm2' });
+  assert.deepEqual([again.added, again.list.length, again.item.made], [false, 1, 'm1'], 'the item keeps the line that created it');
+  const similar = upcomingPut(a.list, { ...bill, action: 'Pay the December tuition bill online', made: 'm2' });
+  assert.deepEqual([similar.added, similar.list.length], [false, 1]);
+  // ticked: the same date is still done; a later one is next month's
+  const done = [{ ...a.item, done: true, doneAt: 5 }];
+  assert.deepEqual([upcomingPut(done, bill)].map(r => [r.added, r.item.done]), [[false, true]]);
+  assert.deepEqual([upcomingPut(done, { ...bill, due: '2027-02-05' })].map(r => [r.added, r.item.done, r.item.due, r.list.length]), [[true, false, '2027-02-05', 1]]);
+  // taken off: a night doesn't bring it back, asking for it again does
+  const off = [upcomingRemove({ ...a.item }, 5)];
+  assert.deepEqual(upcomingAdd(off, [{ action: bill.action, due: '2027-01-06' }], { night: '2026-12-23' }).map(x => [x.done, x.removed]), [[true, true]]);
+  assert.deepEqual([upcomingPut(off, bill)].map(r => [r.added, r.item.done, r.item.removed, r.list.length]), [[true, false, undefined, 1]]);
+  // typed by the owner: the same words are the same item with the new date, a look-alike is its own item and stays one
+  const mine = upcomingPut(a.list, { action: bill.action, due: '2027-01-09' }, true);
+  assert.deepEqual([mine.added, mine.list.length, mine.item.due, mine.item.ownDue], [false, 1, '2027-01-09', true]);
+  const near = upcomingPut(a.list, { action: 'Pay the December tuition bill for my sister', due: '2027-01-05' }, true);
+  assert.equal(near.added, true); assert.equal(upcomingAdd(near.list, []).length, 2);
+  // reworded by the owner, then the first words typed again: two items
+  const re = upcomingPut([upcomingEdit({ ...a.item }, { action: 'Ring the bursar' })], { action: bill.action, due: '2027-02-05' }, true);
+  assert.equal(re.added, true); assert.deepEqual(upcomingAdd(re.list, []).map(x => x.action), ['Ring the bursar', bill.action]); assert.equal(new Set(re.list.map(x => x.id)).size, 2);
+});
+
+test('a date the owner set survives later nights, and moving it starts its reminders over', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), text = 'Take the online coding test', slots = (l, d) => upcomingReminders(l, at(d)).map(x => x.slot);
+  const [x] = upcomingAdd([], [{ action: text, due: '2026-12-29' }], { night: '2026-12-20' }); x.remindedAt = ['2026-12-29:2', '2026-12-29:0'];
+  const moved = [upcomingEdit({ ...x }, { due: '2027-01-05' })];
+  assert.deepEqual([slots(moved, '2026-12-29'), slots(moved, '2027-01-03'), slots(moved, '2027-01-05')], [[], ['2027-01-05:2'], ['2027-01-05:0']]);
+  assert.deepEqual(slots([upcomingEdit({ ...moved[0] }, { due: '2026-12-29' })], '2026-12-29'), ['2026-12-29:0'], 'moved back: due again too');
+  for (const [action, due] of [[text, '2026-12-29'], [text, '2026-12-24'], [`${text}, 90 minutes`, '2026-12-29'], [`${text}, 90 minutes`, '2027-01-05']]) {
+    const l = upcomingAdd(moved, [{ action, due }], { night: '2026-12-23' });
+    assert.deepEqual(l.map(y => y.due), ['2027-01-05'], `${action} ${due}`); assert.deepEqual(upcomingAdd(l, []), l);
+    assert.equal(upcomingTwin({ action, due }, moved), moved[0], 'its line in the morning report still finds it');
+  }
+  const words = [upcomingEdit({ ...x }, { action: 'Coding test' })];
+  assert.deepEqual(upcomingAdd(words, [{ action: text, due: '2026-12-31' }], { night: '2026-12-23' }).map(y => [y.action, y.due]), [['Coding test', '2026-12-31']], 'only the words were the owner’s: a night can still move the date');
+});
+
+// a claude and a codex that start the hub's MCP server exactly as they were told to, send it T/calls.json and write what came back to T/out.json
+async function toolHub(t, opts = {}) {
+  const fs = await import('node:fs'), n = await nightHub(t, opts), f = x => path.join(n.T, x);
+  fs.mkdirSync(path.join(n.home, '.codex'), { recursive: true });
+  fs.writeFileSync(f('agent.mjs'), `import fs from 'node:fs'; import { spawn } from 'node:child_process';
+const T = ${JSON.stringify(n.T)}, [who, ...args] = process.argv.slice(2);
+if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(); }
+if (args[0] === 'login') process.exit(0);
+if (who === 'claude' && !args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+if (who === 'codex' && args[0] !== 'exec') process.exit(1);
+const cfg = k => args.find(a => a.startsWith('mcp_servers.hub.' + k + '='))?.slice(('mcp_servers.hub.' + k + '=').length);
+const hub = who === 'claude' ? JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub
+  : { command: JSON.parse(cfg('command')), args: JSON.parse(cfg('args')), env: Object.fromEntries([...cfg('env').matchAll(/(\\w+)=("(?:[^"\\\\]|\\\\.)*")/g)].map(m => [m[1], JSON.parse(m[2])])) };
+const calls = fs.existsSync(T + '/calls.json') ? JSON.parse(fs.readFileSync(T + '/calls.json')) : [];
+const p = spawn(hub.command, hub.args, { env: { ...process.env, ...hub.env }, stdio: ['pipe', 'pipe', 'inherit'] }), wait = [];
+let buf = ''; p.stdout.on('data', d => { buf += d; for (let i; (i = buf.indexOf('\\n')) >= 0; buf = buf.slice(i + 1)) wait.shift()(JSON.parse(buf.slice(0, i))); });
+const ask = (method, params) => new Promise(r => { wait.push(r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\\n'); });
+const tools = (await ask('tools/list')).result.tools.map(x => x.name), said = [];
+for (const a of calls) { const r = await ask('tools/call', { name: 'add_deadline', arguments: a }); said.push(r.result?.content[0].text ?? r.error.message); }
+const raw = tok => fetch(hub.env.HUB_URL + '/api/deadline', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01' }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
+const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN) };
+fs.writeFileSync(T + '/out.json', JSON.stringify(out)); p.kill();
+if (who === 'claude') { console.log('{"type":"system","subtype":"init","session_id":"s1"}'); console.log('{"type":"result","is_error":false,"result":"ok"}'); }
+else { console.log('{"type":"thread.started","thread_id":"c1"}'); console.log('{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ok"}}'); console.log('{"type":"turn.completed","usage":{}}'); }
+process.exit();
+`);
+  for (const who of ['claude', 'codex']) fs.writeFileSync(path.join(n.bin, who), `#!/bin/sh\nexec "${process.execPath}" "${f('agent.mjs')}" ${who} "$@"\n`, { mode: 0o755 });
+  const turn = async (calls, providerChoice = 'personal') => {
+    fs.rmSync(f('out.json'), { force: true }); fs.writeFileSync(f('calls.json'), JSON.stringify(calls));
+    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice });
+    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
+  };
+  return { ...n, f, turn };
+}
+
+test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its own, at most 5 a turn, a wrong token is refused', { timeout: 60_000 }, async t => {
+  const n = await toolHub(t, { settings: { tz: noonZone() } }); await n.start();
+  const day = k => dayKey(Date.now() + k * 86_400_000, noonZone()), d = k => dueDay(day(k), day(0)), list = () => n.call('upcoming');
+  const bill = { action: 'Pay the December tuition bill', due: day(9) };
+  const one = await n.turn([bill, bill, { action: 'Too late', due: day(-1) }, { action: 'Never', due: '2027-02-30' }]);
+  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline']);
+  assert.deepEqual(one.said, [`Added, due ${d(9)}`, `Already there, due ${d(9)}`, 'Not added: That date has already passed.', 'Not added: That isn’t a real date (YYYY-MM-DD).']);
+  assert.deepEqual(one.wrong, [403, 'Not a hub turn.']);
+  assert.deepEqual(one.lines.map(x => [x.action, x.due, x.added]), [[bill.action, bill.due, true]], 'one line, not one per repeat');
+  assert.deepEqual((await list()).map(x => [x.action, x.due, x.thread]), [[bill.action, bill.due, { id: one.th.id, title: one.th.title }]]);
+
+  // Codex gets the tool too; its repeat is a line without Undo, and undoing it anyway leaves the item alone
+  const two = await n.turn([bill], 'codex');
+  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline'], [`Already there, due ${d(9)}`], [false]]);
+  assert.match((await n.call(`threads/${two.th.id}/deadlines/${two.lines[0].id}`, 'DELETE')).error, /Nothing to undo/);
+  assert.equal((await list()).length, 1);
+  assert.equal((await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE')).undone, true);
+  assert.deepEqual(await list(), []);
+  assert.equal((await n.call(`threads/${one.th.id}`)).turns.at(-1).items.find(x => x.kind === 'deadline').undone, true, 'the line says so after a reload');
+  // the owner typed it back in: the old line's Undo can't reach that one
+  assert.equal((await n.call('upcoming', 'POST', bill)).added, true);
+  await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE'); assert.equal((await list()).length, 1);
+
+  const six = await n.turn(['Book the dentist', 'Renew the passport', 'Send the rent', 'Return the library books', 'Call the landlord', 'Buy train tickets'].map((action, i) => ({ action, due: day(i) })));
+  assert.deepEqual(six.said.map(s => s.split(/[,:]/)[0]), ['Added', 'Added', 'Added', 'Added', 'Added', 'Not added']); assert.equal((await list()).length, 6);
+});
+
+test('a night step has no add_deadline, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
+  const n = await toolHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }); await n.start();
+  await n.call('night/start', 'POST'); await n.until(x => x.run?.status === 'reported');
+  const out = n.json(n.f('out.json'));
+  assert.deepEqual(out.tools, ['approve', 'attach_file']); assert.equal(out.direct[0], 200); assert.match(out.direct[1], /night step/);
+  assert.deepEqual(await n.call('upcoming'), []);
+});
+
+test('Coming up by hand: add, change, remove and bring back; reminders come without a night shift ever set up, and again after a move', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), zone = noonZone(), day = k => dayKey(Date.now() + k * 86_400_000, zone);
+  const n = await nightHub(t, { main: true, env: () => ({ TZ: zone }) });
+  fs.rmSync(n.file); // never switched on, no zone chosen: the machine's own
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  fs.writeFileSync(path.join(n.state, 'upcoming.json'), JSON.stringify([{ id: 'old', action: 'An item from before', due: day(2) }, { id: 'late', action: 'Long overdue', due: day(-3) }])); // none of the newer fields
+  await n.start(); await settled(300);
+  assert.deepEqual(n.notes(), ['Due in 2 days']);
+  await n.stop(); await n.start(); await settled(300); assert.equal(n.notes().length, 1, 'a restart doesn’t repeat it');
+
+  assert.equal((await n.call('upcoming/old', 'PATCH', { due: day(0) })).due, day(0));
+  await n.stop(); await n.start(); await settled(300); assert.deepEqual(n.notes(), ['Due in 2 days', 'Due today'], 'moved: reminded for the new date');
+
+  const v2 = await n.call('upcoming?v=2'); assert.equal(v2.edit, true); assert.equal(v2.list.length, 2); assert.ok(Array.isArray(await n.call('upcoming')), 'an older app still gets a bare list');
+  assert.match((await n.call('upcoming', 'POST', { action: 'No date' })).error, /real date/); assert.match((await n.call('upcoming', 'POST', { due: day(3) })).error, /Say what/);
+  const { item } = await n.call('upcoming', 'POST', { action: 'Send the form', due: day(5) });
+  assert.equal((await n.call('upcoming/late', 'PATCH', { action: 'Reply to them', due: day(-3) })).action, 'Reply to them', 'an overdue one can be reworded');
+  assert.match((await n.call('upcoming/late', 'PATCH', { due: day(-1) })).error, /passed/);
+  assert.match((await n.call('upcoming/late', 'PATCH', { action: 'send the form.' })).error, /already/);
+  await n.call(`upcoming/${item.id}`, 'DELETE'); assert.ok(!(await n.call('upcoming')).some(x => x.id === item.id));
+  assert.match((await n.call(`upcoming/${item.id}`, 'PATCH', { due: day(6) })).error, /no longer/);
+  await n.call(`upcoming/${item.id}`, 'POST', { done: false });
+  assert.deepEqual((await n.call('upcoming')).filter(x => x.id === item.id).map(x => [x.action, x.due, x.done]), [['Send the form', day(5), false]], 'Undo brings it back whole');
 });

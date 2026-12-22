@@ -233,3 +233,6 @@ export function reportText({ hash, theme, dark, auto, w, h, dpr, wide, standalon
 }
 // Settings > Theme: the themes this device lists. Hidden ones drop out, except 'dark' (the fallback) and any theme in use (keep)
 export const visibleThemes = (keys, hidden, keep = []) => keys.filter(k => k === 'dark' || keep.includes(k) || !(Array.isArray(hidden) && hidden.includes(k)));
+// Coming up: a due date (YYYY-MM-DD) as 'Dec 29', with the year once it is far enough off to be mistaken for this one
+export const dueDay = (due, today) => new Date(`${due}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC',
+  ...(Math.abs(Date.parse(due) - Date.parse(today)) > 300 * 86_400_000 && { year: 'numeric' }) });

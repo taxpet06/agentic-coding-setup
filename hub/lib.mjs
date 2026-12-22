@@ -132,7 +132,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, pushWhy } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, pushWhy, dueDay } from './public/status.js';
 import { replyStatus } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
@@ -659,7 +659,10 @@ export function settledFrom(summary) {
   return items.length ? { text: text.join('\n').trim(), items } : { text: String(summary ?? ''), items };
 }
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
-// [{id, action, due, repo, project, from, night, done, doneAt, remindedAt}]; the same action (any case, spacing, end
+// Daytime threads and the owner add to it too (upcomingPut). [{id, action, due, repo, project, from, night, done, doneAt,
+// remindedAt}] and, only when they apply: thread {id, title} it came from, made (the thread line that created it), ownDue /
+// ownText (the owner set the date / the words, so nothing else changes them), movedFrom (dates the owner moved it off),
+// removed (done, and never shown: kept like a tick, so a night doesn't raise it again). The same action (any case, spacing, end
 // punctuation) is one item, taking the due date a newer night gives it (the earliest within one night); so are two items
 // on the same day with similar wording (similarAction) unless they name two different repos, keeping the longer text and
 // the known repo. Done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
@@ -681,7 +684,8 @@ export function similarAction(a, b) {
 // text is the same or similar (similarAction), never across two different repos or due dates (no date and a date differ
 // too), and similar lines of one step stay apart: a step lists two things because they are two things.
 // A step settles an item only if it is done and ended after every step that raised it.
-const joinable = (a, b) => (a.due ?? null) === (b.due ?? null) && (!a.repo || !b.repo || a.repo === b.repo);
+// a Coming up item the owner moved still answers to its old dates (movedFrom), so a night repeating one isn't a second item
+const joinable = (a, b) => ((a.due ?? null) === (b.due ?? null) || !!a.movedFrom?.includes(b.due)) && (!a.repo || !b.repo || a.repo === b.repo);
 const canSettle = (s, x) => s?.status === 'done' && x.by.every(b => b !== s && s.endedAt > b.endedAt);
 function joinItem(x, y) {
   if (y.action.length > x.action.length) x.action = y.action;
@@ -765,22 +769,64 @@ export function upcomingTwin(x, list) {
 // also folds duplicates already in the list, so a pair saved before similar-merging existed collapses on the next add
 export function upcomingAdd(list, items, from = {}) {
   const fresh = (items ?? []).filter(x => x?.due && String(x.action ?? '').trim())
-    .map(x => ({ id: upcomingId(x.action), action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [] }));
-  const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [];
+    .map(x => ({ id: x.id ?? upcomingId(x.action), action: x.action.trim(), due: x.due, repo: x.repo ?? null, project: x.project ?? null, from: from.from ?? null, night: from.night ?? null, done: false, remindedAt: [],
+      ...(x.thread && { thread: x.thread }), ...(x.made && { made: x.made }), ...(x.ownDue && { ownDue: true, ownText: true }) }));
+  const ids = z => [z.id, upcomingId(z.action)].filter(Boolean), out = [], own = z => z.ownDue || z.ownText;
   for (const x of [...(Array.isArray(list) ? list : []).filter(Boolean), ...fresh]) {
-    const exact = out.find(y => ids(y).some(k => ids(x).includes(k))); // before any look-alike, so a moved date lands on its own item
-    const have = exact ?? out.find(y => y.due === x.due && (!y.repo || !x.repo || y.repo === x.repo) && similarAction(y.action, x.action)); // done too: a night re-raising a ticked task in new words stays ticked
+    // what the owner wrote is never folded into a look-alike; only something new may fold into it
+    const apart = y => own(x) || (own(y) && !fresh.includes(x));
+    const exact = out.find(y => y.id === x.id || (apart(y) ? upcomingId(y.action) === upcomingId(x.action) : ids(y).some(k => ids(x).includes(k)))); // before any look-alike, so a moved date lands on its own item
+    const have = exact ?? out.find(y => !apart(y) && joinable(y, x) && similarAction(y.action, x.action)); // done too: a night re-raising a ticked task in new words stays ticked
     if (!have) { out.push({ ...x }); continue; }
-    if (exact && (x.night ?? '') > (have.night ?? '')) Object.assign(have, { due: x.due, night: x.night, from: x.from }); // night keys sort by date
+    if (have.ownDue) { /* the owner's date stays */ }
+    else if (exact && (x.night ?? '') > (have.night ?? '')) Object.assign(have, { due: x.due, night: x.night, from: x.from }); // night keys sort by date
     else if (x.due < have.due) have.due = x.due;
     if (!have.repo && x.repo) Object.assign(have, { repo: x.repo, project: x.project ?? null });
     // keeps its id (done/reminder clicks point at it) but takes the fuller wording
-    if (!ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
+    if (!have.ownText && !ids(have).includes(upcomingId(x.action)) && String(x.action ?? '').length > String(have.action ?? '').length) have.action = x.action;
     if (x.done && !have.done) Object.assign(have, { done: true, doneAt: x.doneAt });
     if (x.remindedAt?.length) have.remindedAt = [...new Set([...(have.remindedAt ?? []), ...x.remindedAt])];
   }
   return out;
 }
+// a deadline typed by the owner or sent by an agent, checked: { action, due } or { error } in plain words.
+// Only the fields given are checked (an edit may send one); today is YYYY-MM-DD in the owner's zone.
+export function checkDeadline({ action, due } = {}, today, max = 200) {
+  const out = {};
+  if (action !== undefined) {
+    out.action = typeof action === 'string' ? action.trim() : '';
+    if (!out.action) return { error: 'Say what is due.' };
+    if (/[\r\n\u2028\u2029]/.test(out.action)) return { error: 'Keep the text on one line.' };
+    if (out.action.length > max) return { error: `Keep the text to ${max} characters or fewer.` };
+  }
+  if (due !== undefined) {
+    const ms = typeof due === 'string' && /^\d{4}-\d\d-\d\d$/.test(due) ? Date.parse(`${due}T00:00:00Z`) : NaN;
+    if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== due) return { error: 'That isn’t a real date (YYYY-MM-DD).' }; // Date.parse rolls Feb 30 over
+    if (due < today) return { error: 'That date has already passed.' };
+    out.due = due;
+  }
+  return out;
+}
+// the owner's change to one item: a new date starts its reminders over
+export function upcomingEdit(x, { action, due }) {
+  if (action !== undefined && action !== x.action) Object.assign(x, { action, ownText: true });
+  if (due !== undefined && due !== x.due) Object.assign(x, { movedFrom: [...new Set([...(x.movedFrom ?? []), x.due])].filter(d => d !== due), due, ownDue: true, remindedAt: [] });
+  return x;
+}
+// one deadline from a daytime thread (upcomingAdd's folding) or, with owner, typed in the app (only the same words are the
+// same item, and the typed date wins). { list, item, added }; added: false when an item was already there.
+export function upcomingPut(list, x, owner = false) {
+  const have = owner ? list.find(u => upcomingId(u.action) === upcomingId(x.action)) : upcomingTwin(x, list);
+  // removed, or ticked and now due again (next month's rent): the old one gives way
+  if (have && (have.removed || (have.done && (owner || x.due > have.due)))) return upcomingPut(list.filter(u => u !== have), x, owner);
+  if (have && owner) { upcomingEdit(have, x).ownDue = true; return { list, item: have, added: false }; }
+  // an item the owner reworded keeps the id of its first words, so those words typed again need an id of their own
+  const id = list.some(u => u.id === upcomingId(x.action)) ? upcomingId(`${x.action} ${Date.now()}`) : undefined;
+  const out = upcomingAdd(list, [{ ...x, id: have ? undefined : id, ownDue: owner }]);
+  return { list: out, item: have ? out.find(u => u.id === have.id) : out.at(-1), added: !have };
+}
+// off the screen, but kept like a tick for its last 7 days; ticking it off again (done: false) brings it back
+export const upcomingRemove = (x, now = Date.now()) => Object.assign(x, { done: true, doneAt: now, removed: true });
 export function upcomingLive(list, now = Date.now(), tz = 'UTC') {
   const today = dayKey(now, tz);
   return (Array.isArray(list) ? list : []).filter(x => x?.id && x.due && addDays(x.due, 7) >= today && !(x.done && now - (x.doneAt ?? now) > 7 * DAY))
