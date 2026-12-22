@@ -18,7 +18,7 @@ const themes = [...app.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
 // The longest frame gap a theme may have (median of 3 runs), at 4x CPU slowdown. Measured 2026-12-19 on dell-wsl, longest gap in ms:
-// dark 17, light 17, aero 17, dorfic 33, dorfic-dark 17, sumi 17, sumi-dark 17, orrery 17, riso 17, borealis 17, borealis-day 17 (2026-12-21) (one frame is 17).
+// dark 17, light 17, aero 17, dorfic 33, dorfic-dark 17, sumi 17, sumi-dark 17, orrery 17, riso 17, borealis 17, borealis-day 17 (2026-12-21), banknote 17, banknote-dark 33 (2026-12-22) (one frame is 17).
 // 1.5x the worst (33) is 50: three frames in a row may go missing, four fail.
 const BUDGET_MS = 50;
 // How many times JS may set a scale, filter, backdrop-filter or box-shadow on one element in one open-drag-close (a one-off is fine).
