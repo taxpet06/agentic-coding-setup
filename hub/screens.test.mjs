@@ -43,4 +43,14 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
       const failed = await until(off); window.fetch = real;
       return !failed ? 'no error shown' : await until(() => !off()) ? 'back' : 'stuck';`), 'back');
   });
+  await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
+    ab('set', 'viewport', '390', '844');
+    const file = path.join(import.meta.dirname, 'package.json');
+    assert.equal(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${encodeURIComponent(file)}`)};
+      if (!await until(() => !document.body.classList.contains('wide') && document.querySelector('.acts-more-btn')?.offsetParent)) return 'no More button';
+      const more = document.querySelector('.acts-more'), btn = document.querySelector('.acts-more-btn'), seen = () => [...document.querySelectorAll('.file-acts .btn')].filter(b => b.offsetParent);
+      const row = seen(); if (new Set(row.map(b => b.offsetTop)).size !== 1 || row.some(b => b.offsetHeight < 44)) return 'not one 44px row';
+      btn.click(); if (!more.offsetParent || seen().length <= row.length) return 'did not open';
+      btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return more.offsetParent ? 'stayed open' : row.map(b => b.textContent).join();`), 'Download,More,Ask the agent');
+  });
 });

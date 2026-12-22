@@ -676,6 +676,26 @@ body.wide .update-note { left: calc(var(--side) + 12px); }
 .file-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .file-acts .grow { flex: 1; }
 .file-acts a.btn { text-decoration: none; }
+.acts-more { display: contents; }
+body.wide .acts-more-btn { display: none; }
+.acts-more-btn .pk-ch { width: 14px; height: 14px; color: var(--text-2); transform: rotate(-90deg); transition: transform 160ms var(--ease); }
+.acts-more-btn[aria-expanded="true"] .pk-ch { transform: rotate(90deg); }
+/* phone: one row; More opens the rest as a list above it, so the row stays under the thumb */
+body:not(.wide) .file-acts .btn { min-height: 44px; }
+body:not(.wide) .file-acts .ask { margin-left: auto; }
+/* still one row where the labels run wide (Dorfic's capitals) or the phone is narrow */
+:root[data-theme="dorfic"] body:not(.wide) .file-acts { gap: 6px; }
+:root[data-theme="dorfic"] body:not(.wide) .file-acts > .btn { padding: 0 8px; letter-spacing: 0.03em; }
+@media (max-width: 380px) {
+  body:not(.wide) .file-acts { gap: 6px; }
+  body:not(.wide) .file-acts > .btn { padding: 0 8px; }
+  :root[data-theme="dorfic"] body:not(.wide) .file-acts > .btn { font-size: 13px; }
+}
+body:not(.wide) .acts-more { display: none; order: -1; flex-basis: 100%; padding: 8px; border-radius: var(--r-row); background: var(--panel-2); }
+body:not(.wide) .acts-more.open { display: grid; }
+body:not(.wide) .acts-more .grow { display: none; }
+body:not(.wide) .file-acts .acts-more .btn { justify-content: flex-start; padding: 0 10px; border-radius: 8px; background: none; box-shadow: none; }
+body:not(.wide) .file-acts .acts-more .btn:is(:active, :focus-visible) { background: var(--press); }
 /* comments on a document: the Comment button that follows a selection, and the tray of notes above the file's actions */
 .cmt-fab { position: absolute; top: 0; left: 0; z-index: 8; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .cmt-tray { display: grid; gap: 4px; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 6px 12px; border-radius: var(--r-row); background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam); }

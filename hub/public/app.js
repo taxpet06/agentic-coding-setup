@@ -2270,13 +2270,20 @@ function fileView(id, params) {
   let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
   const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
   const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Comments on this file' }, cHead, cList, cBox);
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, h('div', { class: 'file-acts' },
-    h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'),
+  // on the phone everything but Download and Ask the agent folds behind More; on desktop .acts-more is laid out as if it weren't there
+  const more = h('div', { class: 'acts-more', id: 'acts-more', onclick: e => { if (e.target.closest('.btn')) fold(true); } },
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
     h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(shown); toast('Path copied'); } catch { toast('Couldn’t copy'); } } }, 'Copy path'),
     h('span', { class: 'grow' }),
-    ...locate(id, shown, p, 'btn quiet sm'),
-    h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
+    ...locate(id, shown, p, 'btn quiet sm'));
+  const moreBtn = h('button', { class: 'btn quiet sm acts-more-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'acts-more', onclick: () => moreBtn.setAttribute('aria-expanded', String(more.classList.toggle('open'))) }, 'More', icon('chev', 'pk-ch'));
+  const fold = refocus => { if (!more.classList.contains('open')) return; more.classList.remove('open'); moreBtn.setAttribute('aria-expanded', 'false'); if (refocus) moreBtn.focus(); };
+  const fileActs = h('div', { class: 'file-acts', onkeydown: e => { if (e.key === 'Escape') fold(true); } },
+    h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'), moreBtn, more,
+    h('button', { class: 'btn sm ask', type: 'button', onclick: () => askAgent() }, 'Ask the agent'));
+  const onOutside = e => { if (!fileActs.contains(e.target)) fold(false); };
+  document.addEventListener('pointerdown', onOutside, true); onCleanup(() => document.removeEventListener('pointerdown', onOutside, true));
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, fileActs));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
     tools, body), acts);
