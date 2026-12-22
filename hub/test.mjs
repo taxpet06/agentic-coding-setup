@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, upcomingTwin, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2203,10 +2203,11 @@ echo x >> "${T}/tries"
 if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
 if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
 if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
-case "$*" in *haiku*) echo ok; exit 0;; esac
+case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
+say="$(cat "${T}/say-$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1)" 2>/dev/null || echo 'Did it.')"
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}'
+printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$say"'"}]}}'
 echo '{"type":"result","is_error":false,"result":"Did it."}'
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); // no tailnet: a main hub here must never pick up real phones and buzz them
@@ -2275,6 +2276,117 @@ test('a night agent is told what is already open on Coming up', { timeout: 60_00
   await n.call('night/start', 'POST');
   await n.until(x => x.run?.status === 'reported');
   assert.deepEqual(n.read('ran'), ['WORD-TICKED', 'WORD-OPEN', 'WORD-A'], 'done list, open list, then the task');
+});
+
+// a night's steps, one a minute: { title, forYou: ['text' | {action, repo, due}], settled, status }
+const ran = (...steps) => steps.map((s, i) => ({ id: `s${i + 1}`, status: 'done', endedAt: (i + 1) * 60_000, summary: '', ...s, forYou: (s.forYou ?? []).map(x => typeof x === 'string' ? { action: x, repo: null } : { repo: null, ...x }) }));
+const brief = l => l.map(x => [x.id, x.from.length, x.settledBy]);
+
+test('Settled lines: read in any shape, taken out of the summary, the For you list still found', () => {
+  const s = settledFrom('Fixed it.\n\nFor you:\n- Log in again\n\n- **Settled:** "Push the 3 commits." [repo: /r/a]\nsettled: `Pick a colour`');
+  assert.deepEqual(s.items, [{ action: 'Push the 3 commits.', repo: '/r/a' }, { action: 'Pick a colour', repo: null }]);
+  assert.deepEqual(forYouFrom(s.text), { text: 'Fixed it.', items: [{ action: 'Log in again', repo: null }] });
+  assert.deepEqual(settledFrom('Done.\n**Settled**:\n- One\n- Two\nThe end.\n- kept'), { text: 'Done.\nThe end.\n- kept', items: [{ action: 'One', repo: null }, { action: 'Two', repo: null }] });
+  for (const t of ['', 'We settled on blue.\n- Unsettled: no']) assert.deepEqual(settledFrom(t), { text: t, items: [] });
+});
+
+test('For you list: repeats merge; other repos, other dates and one step’s own lines stay apart', () => {
+  const l = forYouList(ran(
+    { title: 'A', forYou: ['Send the waiting commits to GitHub', { action: 'Take the coding test', due: '2027-01-05' }] },
+    { title: 'B', forYou: ['send the waiting  commits to GitHub.', { action: 'Take the coding test', due: '2027-01-06' }, 'Take the coding test'] },
+    { title: 'C', forYou: [{ action: 'Send all 27 waiting commits to GitHub today', repo: '/r/a' }] },
+    { title: 'D', forYou: [{ action: 'Send the waiting commits to GitHub', repo: '/r/b' }] }));
+  assert.deepEqual(l.map(x => [x.action, x.repo, x.due, x.from.join('')]), [
+    ['Send all 27 waiting commits to GitHub today', '/r/a', null, 'ABC'], ['Take the coding test', null, '2027-01-05', 'A'],
+    ['Take the coding test', null, '2027-01-06', 'B'], ['Take the coding test', null, null, 'B'], ['Send the waiting commits to GitHub', '/r/b', null, 'D']]);
+  assert.deepEqual(l[0].lines, ['s1:0', 's2:0', 's3:0']); assert.equal(l[0].id, 's1:0');
+  assert.equal(forYouList(ran({ title: 'A', forYou: ['Decide about the blue button colour', 'Decide about the green button colour'] })).length, 2);
+  assert.deepEqual(forYouList([]), []);
+});
+
+test('For you list: a Settled line moves an item only when a finished later step says so, and only one item', () => {
+  const push = 'Decide whether the push step should be fixed', by = (...s) => brief(forYouList(ran({ title: 'A', forYou: [push] }, ...s)));
+  const settled = [{ action: push, repo: null }];
+  assert.deepEqual(by({ title: 'B', settled }), [['s1:0', 1, 'B']]);
+  assert.deepEqual(by({ title: 'B', settled, status: 'failed' }), [['s1:0', 1, null]]);
+  assert.deepEqual(by({ title: 'B', settled }, { title: 'C', forYou: [push] }), [['s1:0', 2, null]], 'raised again afterwards: still open');
+  assert.deepEqual(brief(forYouList(ran({ title: 'A', settled }, { title: 'B', forYou: [push], settled }))), [['s2:0', 1, null]], 'not by an earlier step, nor by itself');
+  const long = `Decide ${'very '.repeat(60)}carefully`, line = tonightNote(ran({ title: 'A', forYou: [long] })).split('\n')[1];
+  assert.ok(line.length < 210);
+  assert.equal(forYouList(ran({ title: 'A', forYou: [long] }, { title: 'B', settled: settledFrom(`Settled: ${line.slice(2)}`).items }))[0].settledBy, 'B', 'the cut copy from the prompt');
+  const two = r => brief(forYouList(ran({ title: 'A', forYou: [{ action: push, repo: '/r/a' }] }, { title: 'B', forYou: [{ action: push, repo: '/r/b' }] }, { title: 'C', settled: [{ action: push, repo: r }] }))).map(x => x[2]);
+  assert.deepEqual([two(null), two('/r/b')], [[null, null], [null, 'C']], 'two repos: only the one it names');
+});
+
+test('For you list: the model’s reply is held to the rules, and a bad one changes nothing', () => {
+  const steps = ran(
+    { title: 'A', forYou: ['Renew the sign-in', { action: 'Pay the bill', due: '2027-01-05' }, { action: 'Push main', repo: '/r/a' }] },
+    { title: 'B', forYou: ['Do the login again: the sign-in on this computer ends soon', { action: 'Pay that bill online', due: '2027-01-06' }, { action: 'Push the branch', repo: '/r/b' }, 'Water plants'] },
+    { title: 'C', summary: 'Signed in.' }, { title: 'D', status: 'failed' });
+  const plain = forYouList(steps), as = v => forYouList(steps, typeof v === 'string' ? v : JSON.stringify(v));
+  assert.equal(plain.length, 7);
+  const good = as('Sure:\n```json\n{"same": [[4, 1]], "settled": [{"line": 4, "step": 3}]}\n```');
+  assert.deepEqual([good.length, good[0].action, good[0].lines, good[0].settledBy], [6, 'Do the login again: the sign-in on this computer ends soon', ['s1:0', 's2:0'], 'C'], 'the longest wording, settled through either line');
+  for (const [why, v] of Object.entries({
+    'no JSON': 'ok', 'broken JSON': '{"same": [[1, 4]', 'not lists': { same: 'x', settled: { line: 1 } }, 'null': 'null', 'an array': [[1, 4]],
+    'unknown numbers': { same: [[1, 99], [0, 1], [1.5, 4], ['1', 4], [-1, 1]], settled: [{ line: 99, step: 3 }, { line: 1, step: 9 }, { line: 1 }, null] },
+    'the same line twice': { same: [[1, 1]] }, 'two due dates': { same: [[2, 5]] }, 'two repos': { same: [[3, 6]] }, 'nothing in common': { same: [[1, 7]] }, 'everything at once': { same: [[1, 2, 3, 4, 5, 6, 7]] },
+    'one step’s own lines': { same: [[4, 7]] }, 'an earlier step, its own step, a failed one': { settled: [{ line: 4, step: 1 }, { line: 4, step: 2 }, { line: 1, step: 4 }] } }))
+    assert.deepEqual(as(v), plain, why);
+  const ask = tidyPrompt(steps);
+  assert.match(ask, /\n4\. Do the login again.*\(raised by step 2\)\n/); assert.match(ask, /\n3\. C: Signed in\.$/); assert.ok(!ask.includes('4. D: '));
+  assert.equal(tidyPrompt(ran({ title: 'A' })), '');
+});
+
+test('For you list: what earlier steps raised goes into the next step’s prompt, undated and open only', () => {
+  assert.equal(tonightNote([]), '');
+  const note = tonightNote(ran({ title: 'A', forYou: ['Pick a colour', { action: 'Pay', due: '2027-01-05' }, { action: 'Push main', repo: '/r/a' }] }, { title: 'B', settled: [{ action: 'Pick a colour', repo: null }] })).split('\n');
+  assert.deepEqual(note.slice(1), ['- Push main [repo: /r/a]']); assert.match(note[0], /`Settled: <exact text>`/);
+  assert.equal(tonightNote(ran(...Array.from({ length: 30 }, (_, i) => ({ title: 'A', forYou: [`${'abcdefghij'[i % 10].repeat(4 + i)}`] })))).split('\n').length, 26);
+});
+
+test('For you ticks: any merged line counts, unticking clears them all; an old night has no list; a dated item finds its twin', () => {
+  const r = { status: 'running', steps: ran({ title: 'A', forYou: ['Pick a colour'] }, { title: 'B', forYou: ['Pick a colour'] }) }, [x] = forYouOf(r);
+  tickItem(r, x, true, 5); assert.deepEqual(r.ticks, { 's1:0': 5 });
+  r.ticks['s2:0'] = 6; tickItem(r, x, false); assert.deepEqual(r.ticks, {});
+  assert.equal(forYouOf({ ...r, status: 'reported' }), null); assert.equal(forYouOf(null), null);
+  const list = upcomingAdd([], [{ action: 'Take the online coding test', due: '2027-01-05' }, { action: 'Pay the bill', due: '2027-01-05' }]);
+  const twin = (action, due) => upcomingTwin({ action, due, repo: null }, list)?.action;
+  assert.deepEqual([twin('Take the coding test online, in one sitting', '2027-01-05'), twin('pay the bill.', '2027-01-09'), twin('Take the coding test online now', '2027-01-06'), twin('Pay the bill', null)], ['Take the online coding test', 'Pay the bill', undefined, undefined]);
+});
+
+test('a night ends with one For you list, and its ticks and Coming up’s follow each other', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), due = expires(9).slice(0, 10);
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-WORD-${w}`), lines.join('\\n'));
+  say('A', 'Looked.', 'For you:', '- Send the waiting commits to GitHub', '- Decide on a colour', `- Pay the electricity bill (due ${due})`);
+  say('B', 'Looked too.', 'For you:', '- Send the waiting commits to GitHub.', '- Choose which colour to use on the page');
+  say('C', 'Sent them.', 'Settled: Send the waiting commits to GitHub');
+  fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [[1, 3]], "settled": []}'); // the settled line isn't asked about: 1 colour, 2 bill, 3 colour
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => { if (x.run?.status === 'running') assert.ok(Array.isArray(x.run.forYou), 'the list so far'); return x.run?.status === 'reported' && !!n.json(n.run()).report; });
+  assert.deepEqual(v.run.forYou.map(x => [x.action, x.due, x.from.length, x.settledBy]), [['Send the waiting commits to GitHub.', null, 2, 'Task C'], ['Choose which colour to use on the page', null, 2, null], ['Pay the electricity bill', due, 1, null]]);
+  assert.deepEqual(n.json(n.run()).forYou, v.run.forYou); assert.equal(v.run.steps[2].summary, 'Sent them.');
+  assert.match(fs.readFileSync(path.join(n.T, 'question'), 'utf8'), /Finished steps:\n1\. Task A: Looked\./);
+  assert.match(fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8'), /Already sorted by the night \(1\)<\/h3><ul><li>Send the waiting commits to GitHub\. <span class="meta">\(sorted by: Task C\)/);
+
+  const [sent, colour, bill] = v.run.forYou, tick = (x, done, key = v.run.key) => n.call('night/tick', 'POST', { key, id: x.id ?? x, done }), ticked = async () => Object.keys((await n.call('night')).run.ticks ?? {});
+  const [up] = await n.call('upcoming'); assert.equal(up.done, false);
+  await tick(bill, true); assert.equal((await n.call('upcoming'))[0].done, true, 'the report ticks Coming up');
+  await n.call(`upcoming/${up.id}`, 'POST', { done: false }); assert.deepEqual(await ticked(), [], 'and Coming up unticks the report');
+  await n.call(`upcoming/${up.id}`, 'POST', { done: true }); await tick(colour.lines[1], true); await tick(sent, true);
+  for (const bad of [tick('nope', true), tick(sent, 'yes'), tick(sent, true, '../../x'), tick(sent, true, '2020-01-01')]) assert.ok((await bad).error);
+  await n.stop(); await n.start();
+  assert.deepEqual((await ticked()).sort(), [sent.id, colour.id, bill.id].sort(), 'kept across a restart');
+});
+
+test('no usable answer from the model: the night still ends, with the list the rules made', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  fs.writeFileSync(path.join(n.T, 'say-WORD-A'), 'Looked.\\nFor you:\\n- Pick a colour'); fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [[1, 2');
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report);
+  assert.deepEqual(brief(v.run.forYou).map(x => x.slice(1)), [[1, null]]);
 });
 
 test('one odd failed start doesn’t pause the night', { timeout: 60_000 }, async t => {

@@ -1222,7 +1222,7 @@ Finish with a short summary in plain words for the morning report: what you did,
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming()), lib.openNote(upcoming())].filter(Boolean).map(d => `\n\n${d}`).join('')}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming()), lib.openNote(upcoming()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
@@ -1328,7 +1328,7 @@ const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.on && x.id === step.recurringId)) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'notes', 'files', 'commit']) delete step[k];
+  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'notes', 'files', 'commit']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1355,9 +1355,11 @@ async function finishStep(r, step) {
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
   const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
-  const fy = lib.forYouFrom(said); // before the cut: the list sits at the very end
-  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items;
+  const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
+  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
+  // raised again after the owner ticked it: Coming up keeps the tick, so the report starts with it too
+  fy.items.forEach((x, i) => { if (lib.upcomingTwin(x, upcoming())?.done) lib.tickItem(r, { id: `${step.id}:${i}`, lines: [] }, true); });
   step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
   step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
   if (dir) {
@@ -1473,14 +1475,30 @@ async function testMerge(r) {
   saveRun(r);
 }
 if (MAIN_HUB) for (const k of nightKeys()) if (fs.existsSync(mergeTree(k))) dropMergeTree(mergeTree(k)).catch(e => log('merge check cleanup', e.message)); // a restart cut it off
+// the night's one For you list: merged by the rules, then once more by a cheap model on a Claude account with room (lib.tidyPrompt).
+// No account, an error or 30 seconds without an answer: the rules' list stands
+async function tidyForYou(r) {
+  const c = command('claude'), room = nightRooms(r), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), ask = lib.tidyPrompt(r.steps);
+  if (!ask || !p || !c || c.shell) return lib.forYouList(r.steps); // shortcut: a cmd.exe fallback drops askHaiku's empty "" values
+  let timer;
+  const a = await Promise.race([askHaiku(c, p, ask, { ms: 27_000 }), new Promise(ok => { timer = setTimeout(ok, 30_000, { code: null, err: 'no answer' }); })]);
+  clearTimeout(timer);
+  if (a.code !== 0) log(`night shift ${r.key}: For you list not tidied: ${lib.plainError(a.err || a.out)}`);
+  return lib.forYouList(r.steps, a.code === 0 ? a.out : null);
+}
+let reported = null; // the last night this hub finished: testMerge may still be saving it after tonight is cleared, so ticks go to the same object
+const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
+  reported = r;
   if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
-  Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
+  Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
+  const tidy = tidyForYou(r).catch(e => (log('night for you', e), r.forYou)); // beside the merge checks, so the end waits for the slower one only
   r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
+  r.forYou = await tidy;
   const test = canTest(r);
   if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
@@ -1596,13 +1614,14 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
-  const forYou = r.steps.flatMap(s => (s.forYou ?? []).map(x => ({ ...x, from: s.title })));
+  const forYou = lib.forYouOf(r) ?? lib.forYouList(r.steps), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
+  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.join(', '))}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`;
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
-${forYou.length ? `<section class="step"><h2>For you</h2><ul>${forYou.map(x => `<li>${esc(x.action)} <span class="meta">(${esc(x.from)}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`).join('')}</ul></section>` : ''}
+${forYou.length ? `<section class="step"><h2>For you</h2>${open.length ? `<ul>${open.map(forYouLi).join('')}</ul>` : ''}${sorted.length ? `<h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul>` : ''}</section>` : ''}
 ${mergeLines(r).map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
@@ -1707,10 +1726,10 @@ async function nightApi(req, res, [b, c]) {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
-    const r = await mergeNow(key && (tonight?.key === key ? tonight : nightRun(key)));
+    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, merge: mergeLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -1733,6 +1752,16 @@ async function nightApi(req, res, [b, c]) {
     const list = lib.decline(declined(), action, days);
     fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list);
     return json(res, 200, { declined: list });
+  }
+  if (b === 'tick' && m === 'POST') { // a For-you item done (or not), for every device; a dated one takes its Coming up twin along
+    const p = await body(req), key = str(p.key, 40), id = str(p.id, 100);
+    if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
+    const r = key && KEY.test(key) ? runOf(key) : null, x = lib.forYouOf(r)?.find(y => y.lines.includes(id));
+    if (!x) throw new HttpError(404, 'No such item.');
+    lib.tickItem(r, x, p.done); saveRun(r);
+    const list = upcoming(), twin = lib.upcomingTwin(x, list);
+    if (twin && twin.done !== p.done) { Object.assign(twin, { done: p.done, doneAt: p.done ? Date.now() : null }); writeJSON(UPCOMINGF, list); }
+    return json(res, 200, { ticks: r.ticks });
   }
   if (b === 'tasks' && !c && m === 'POST') {
     const p = await body(req), th = p.thread; // thread: 'Do it tonight' from a thread's / panel ({ id, title, project })
@@ -2150,6 +2179,10 @@ async function local(req, res, parts) {
     const list = upcoming(), x = list.find(y => y.id === b);
     if (!x) throw new HttpError(404, 'No such item.');
     Object.assign(x, { done, doneAt: done ? Date.now() : null }); writeJSON(UPCOMINGF, list);
+    for (const k of nightKeys()) { // and its line in each night's report that raised it
+      const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.upcomingTwin(y, list) === x);
+      if (twins.length) { for (const y of twins) lib.tickItem(r, y, done); saveRun(r); }
+    }
     return json(res, 200, list);
   }
   // the Memory screen: notes.md by section, each line's source thread when it's still here; DELETE drops one line, nothing else

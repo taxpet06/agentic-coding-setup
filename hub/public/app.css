@@ -130,7 +130,7 @@ h2.section { font-size: 15px; font-weight: 600; color: var(--text); margin: 28px
 
 /* ---------- grouped list ---------- */
 .group { background: var(--panel); border-radius: var(--r-row); overflow: hidden; }
-.group > * + * { box-shadow: inset 0 1px 0 var(--seam); }
+.group > * + *, .foryou > details > * + * { box-shadow: inset 0 1px 0 var(--seam); }
 .row {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 12px 14px; text-align: left;
   background: none; border: 0; color: inherit; text-decoration: none;
@@ -2127,7 +2127,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="doodle"]:root .btn.danger { --f1: var(--dd-bad-1); --f2: var(--dd-bad-2); --f3: var(--dd-bad-3); }
 :root[data-theme="doodle"] :is(select, input[type="search"], input[type="time"], input[type="text"]) { padding-inline: 12px; }
 :root[data-theme="doodle"] .composer .box { padding: 4px 6px; }
-:root[data-theme="doodle"] .group > * + * { box-shadow: none; background-image: var(--dd-rule-1); background-repeat: no-repeat; background-size: calc(100% - 24px) 8px; background-position: 12px -3px; }
+:root[data-theme="doodle"] :is(.group > * + *, .foryou > details > * + *) { box-shadow: none; background-image: var(--dd-rule-1); background-repeat: no-repeat; background-size: calc(100% - 24px) 8px; background-position: 12px -3px; }
 :root[data-theme="doodle"] .skel { animation: dd-boil .48s steps(1) infinite, breathe 1.6s ease-in-out infinite; }
 @keyframes dd-boil { 0% { border-image-source: var(--f1); } 33% { border-image-source: var(--f2); } 66% { border-image-source: var(--f3); } }
 

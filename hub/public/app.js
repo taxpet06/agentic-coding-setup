@@ -596,7 +596,7 @@ function nightScreen(id, params) {
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
-  let zoneSynced = false, checks = null, shown = ''; // checks: the last "ready for tonight?" answer; shown: what the screen last painted
+  let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
@@ -749,32 +749,47 @@ function nightScreen(id, params) {
         s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
     return d;
   }
-  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the ticks stay on this device;
+  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the hub keeps the ticks, so every
+  // device shows the same (a night from before run.forYou has one line per step and ticks saved in this browser);
   // Not now is kept by the hub (night/declined.json) for 2 weeks, and the night steps are told not to raise it again
   function forYou(r) {
-    const items = r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: s.title, k: `${s.id}:${i}` })));
+    const shared = !!r.forYou, tickKey = `hub.forYou.${r.key}`;
+    const items = r.forYou ?? r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: [s.title], lines: [`${s.id}:${i}`] })));
     if (!items.length) return [];
-    const tickKey = `hub.forYou.${r.key}`;
-    const ticked = new Set((() => { try { return JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const ticked = new Set((() => { try { return shared ? Object.keys(r.ticks ?? {}) : JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const isTicked = x => x.lines.some(k => ticked.has(k)), mark = (x, on) => { x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
+    const tick = async (x, box) => {
+      const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x)); };
+      show(on);
+      if (!shared) { try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {} return; }
+      ticks++; // a poll that left before this answer must not paint the old tick back
+      try { r.ticks = (await api(`${dev(id)}night/tick`, { method: 'POST', body: { key: r.key, id: x.id, done: on } })).ticks; }
+      catch (err) { toast(err.message); show(!on); }
+      ticks++;
+    };
     const isDeclined = x => (data.declined ?? []).some(d => d.action.trim().toLowerCase() === x.action.trim().toLowerCase());
     const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
       try {
         data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
-        content.querySelectorAll('.foryou > .row').forEach((el, i) => { if (items[i].action.trim().toLowerCase() === x.action.trim().toLowerCase()) { const n = row(items[i]); el.replaceWith(n); if (items[i] === x) n.querySelector('.acts-row .btn')?.focus(); } });
+        for (const [y, el] of [...rows]) if (y.action.trim().toLowerCase() === x.action.trim().toLowerCase()) { el.replaceWith(row(y)); if (y === x) rows.get(y).querySelector('.acts-row .btn')?.focus(); }
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
-    const row = x => { const no = isDeclined(x); return h('div', { class: `row top${no || ticked.has(x.k) ? ' dim' : ''}` },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ticked.has(x.k), 'aria-label': `Done: ${x.action}`, onchange: e => {
-        e.target.checked ? ticked.add(x.k) : ticked.delete(x.k);
-        try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {}
-        e.target.closest('.row').classList.toggle('dim', e.target.checked || isDeclined(x));
-      } })),
-      h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.from),
-        h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
-          : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')]))); };
-    return [h('h2', { class: 'section' }, 'For you'), h('div', { class: 'group foryou' }, items.map(row))];
+    const rows = new Map(); // item → its row on screen
+    const row = x => {
+      const no = !x.settledBy && isDeclined(x);
+      const el = h('div', { class: `row top${no || isTicked(x) ? ' dim' : ''}` },
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: isTicked(x), 'data-line': x.lines[0], 'aria-label': `Done: ${x.action}`, onchange: e => tick(x, e.target) })),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0]),
+          h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
+            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')])));
+      rows.set(x, el); return el;
+    };
+    const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);
+    const d = sorted.length ? h('details', { class: 'nstep', open: open.has('sorted'), ontoggle: () => (d.open ? open.add('sorted') : open.delete('sorted')) },
+      h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`)), icon('chev', 'chev')), sorted.map(row)) : null;
+    return [h('h2', { class: 'section' }, 'For you'), todo.length ? h('div', { class: 'group foryou' }, todo.map(row)) : null, d ? h('div', { class: `group foryou${todo.length ? ' gap' : ''}` }, d) : null];
   }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
@@ -832,16 +847,21 @@ function nightScreen(id, params) {
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
       ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
-  const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])');
+  // a For you tick box keeps focus after a tap, and must still take a tick made on another device
+  const heldTick = () => document.activeElement?.closest?.('.foryou input')?.dataset.line;
+  const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
+    const at = ticks;
     try {
-      [data, projects, serving] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
+      const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
+      if (at !== ticks) return; // asked before a tick was saved
+      [data, projects, serving] = got;
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
       // (a report is thousands of nodes); your own changes always do
       const sig = JSON.stringify({ ...data, now: 0, checks });
-      if (now || (idle() && sig !== shown)) { shown = sig; paint(); }
+      if (now || (idle() && sig !== shown)) { const held = heldTick(); shown = sig; paint(); if (held) content.querySelector(`.foryou input[data-line="${CSS.escape(held)}"]`)?.focus({ preventScroll: true }); }
     } catch (e) {
       if (data && !idle()) return; // never under a field being typed in; the next poll tries again
       shown = ''; // or an unchanged reply would never paint over the error

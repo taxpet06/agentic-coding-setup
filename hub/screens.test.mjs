@@ -159,3 +159,37 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     assert.equal((await said(other)).filter(x => x === 'with a file').length, 1);
   });
 });
+
+test('the For you list: sorted lines folded away, ticks the same in every browser, an old night as before', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-foryou-')), base = `http://127.0.0.1:${port}/`, sessions = ['a', 'b'].map(x => `hub-foryou-${process.pid}-${x}`);
+  const night = (key, over) => { fs.mkdirSync(path.join(state, 'night', key), { recursive: true }); fs.writeFileSync(path.join(state, 'night', key, 'run.json'), JSON.stringify({ key, state, branch: `night/${key}`, status: 'reported', notified: true, why: 'Every step is done.', startAt: Date.now() - 9e6, endedAt: Date.now() - 1e6, wakeAt: Date.now(), tz: 'UTC', trees: {}, ...over })); };
+  const step = (id, title, ...forYou) => ({ id, kind: 'task', title, status: 'done', summary: 'Done.', forYou: forYou.map(action => ({ action, repo: null })) });
+  const item = (id, action, from, settledBy = null) => ({ id, action, repo: null, due: null, from, settledBy, lines: [id] });
+  night('2026-12-20', { steps: [step('a', 'Old step', 'Water the plants', 'Water the plants')] });
+  night('2026-12-21', { steps: [step('a', 'One', 'Pick a colour'), step('b', 'Two', 'Pick a colour', 'Send the commits')], forYou: [item('a:0', 'Pick a colour', ['One', 'Two']), item('b:1', 'Send the commits', ['Two'], 'Three')] });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id;
+  const ab = (s, ...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = (s, body) => ab(s, 'eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const boxes = () => [...document.querySelectorAll('.foryou input')]; await until(() => boxes().length); ${body} })()`).result;
+  const at = `${base}#/d/${encodeURIComponent(self)}/night`, [a, b] = sessions;
+  ab(a, 'open', at); ab(b, 'open', at);
+  assert.deepEqual(page(a, `const d = document.querySelector('.foryou details'); const r = [document.querySelector('.foryou').innerText.split('\\n').filter(Boolean), d.open, d.querySelector('summary').innerText]; d.querySelector('summary').click();
+    await until(() => d.open); return [...r, [...d.querySelectorAll('.meta, .acts-row button')].map(x => x.innerText)];`),
+    [['Pick a colour', '2 steps: One, Two', 'Do it', 'Not now'], false, 'Already sorted by the night (1)', ['Sorted by: Three', 'Do it']]);
+  page(b, `boxes()[0].focus();`); // a focused tick box must not hold the refresh back
+  page(a, `boxes()[0].click(); await until(() => boxes()[0].checked);`);
+  assert.deepEqual(page(b, `await until(() => boxes()[0].checked); return [boxes().map(x => x.checked), document.activeElement === boxes()[0]];`), [[true, false], true], 'the second browser, without a reload');
+  ab(a, 'reload');
+  assert.deepEqual(page(a, `return [boxes().map(x => x.checked), Object.keys(localStorage).filter(k => k.startsWith('hub.forYou'))];`), [[true, false], []]);
+  // an old night: every line as it was, ticks read from and saved in this browser
+  page(a, `localStorage.setItem('hub.forYou.2026-12-20', '["a:1"]'); location.hash += '?key=2026-12-20'; return await until(() => /Old step/.test(document.querySelector('.foryou')?.innerText));`);
+  assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);
+});
