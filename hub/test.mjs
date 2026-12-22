@@ -31,6 +31,12 @@ test('the model picker offers exactly the models the server accepts, older ones 
   for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5']) assert.ok(MODELS.includes(id), `threads saved with ${id} keep working`);
 });
 
+test('every Opus and Sonnet in the picker has its own effort level: newer Claude Code ignores the top-level one', async () => {
+  const fs = await import('node:fs');
+  const { modelSettings } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'claude', 'settings.json'), 'utf8'));
+  for (const id of MODELS.filter(m => /opus|sonnet/.test(m))) assert.ok(modelSettings[id]?.effortLevel, `add ${id} to modelSettings in claude/settings.json`);
+});
+
 test('unread: a reply finished after the owner last opened the thread, or an agent waits on them; never night threads', () => {
   const done = { id: 'a', status: 'idle', lastStatus: 'done', waiting: 0, endedAt: 2000, seenAt: null, night: false };
   assert.equal(isUnread(done), true, 'never opened, reply finished');
