@@ -929,8 +929,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .mfilter .chip .dot { width: 7px; height: 7px; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .chip[aria-pressed="true"] .dot { background: var(--on-accent); }
-.on-m { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-weight: 500; }
-.on-m svg.i.xs { width: 12px; height: 12px; stroke-width: 2; color: var(--text-2); }
+.on-m { display: inline-flex; align-items: baseline; gap: 4px; color: var(--text); font-weight: 500; }
+.on-m svg.i.xs { align-self: center; width: 12px; height: 12px; stroke-width: 2; color: var(--text-2); }
 .mchip svg.i.xs { width: 11px; height: 11px; stroke-width: 2; }
 .list-note { color: var(--text-2); font-size: 15px; text-align: center; padding: 22px 16px; margin: 0; }
 .group > .list-note { padding: 18px 16px; }
@@ -976,7 +976,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .side-t .ren-field { font-size: 14px; }
 /* the sidebar's thread search: sits between the sections and the list, survives the sidebar's repaints */
 .side-top { display: grid; gap: 6px; }
-#side .side-q { min-height: 34px; margin: 6px 4px 4px; padding: 6px 10px; font-size: 14px; border-radius: 8px; background: var(--panel); }
+#side .side-q { width: auto; min-height: 34px; margin: 6px 4px 4px; padding: 6px 10px; font-size: 14px; border-radius: 8px; background: var(--panel); }
 
 /* night shift */
 .switch { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 51px; height: 31px; margin: 0; border-radius: 999px; background: var(--panel-2); cursor: pointer; transition: background-color 200ms var(--ease); }

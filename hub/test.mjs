@@ -1841,3 +1841,51 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   await settle(made.id, 10);
   assert.ok(!fs.readFileSync(path.join(T, 'prompt-5'), 'utf8').includes(UNTIL_DONE_NOTE));
 });
+
+test('a reply from another hub keeps its file safety headers, name and cache; without a cache-control it is never stored', async () => {
+  const { proxyHeaders } = await import('./lib.mjs');
+  const file = { 'content-type': 'image/svg+xml', 'content-security-policy': "sandbox; default-src 'none'", 'x-content-type-options': 'nosniff', 'content-disposition': 'inline', 'cache-control': 'private, no-cache' };
+  assert.deepEqual(proxyHeaders({ ...file, connection: 'keep-alive', 'set-cookie': ['a=b'] }), file);
+  assert.deepEqual(proxyHeaders({}), { 'content-type': 'application/json', 'cache-control': 'no-store' });
+});
+
+test('slowRoute: only the requests another hub may take minutes over', async () => {
+  const { slowRoute } = await import('./lib.mjs');
+  for (const r of ['projects', 'scan', 'transcribe', 'sync/push', 'sync', 'doctor?fresh=1', 'fs/pdf', 'fs/pdfpage?path=%2Fa.pdf&page=1']) assert.ok(slowRoute(r), r);
+  for (const r of ['threads', 'info', 'events', 'fs/raw?path=/projects', 'threads/doctor', 'fs?path=/scan', 'night']) assert.ok(!slowRoute(r), r);
+});
+
+// a fake tailnet: this hub on 127.0.0.1, a fake second hub on 127.0.0.2 (Linux answers on all of 127.0.0.0/8)
+test('the app is gzipped and sent once per version; another machine’s file and an 11 s job come through whole', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net'), http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-proxy-')), bin = path.join(T, 'bin');
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  fs.mkdirSync(bin);
+  const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  fs.writeFileSync(path.join(T, 'status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('two', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\ncat '${T}/status.json'\n`, { mode: 0o755 });
+  const csp = "sandbox; default-src 'none'";
+  const peer = http.createServer((q, r) => {
+    if (q.url.startsWith('/api/fs/raw')) { r.writeHead(200, { 'content-type': 'image/svg+xml', 'content-security-policy': csp }); return r.end('<svg/>'); }
+    if (q.url === '/api/projects' && q.method === 'POST') return setTimeout(() => r.end('{"ok":true}'), 11_000);
+    r.end(q.url === '/api/info' ? '{"version":2,"accounts":{}}' : '[]');
+  });
+  await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: `${bin}:${process.env.PATH}` }, stdio: 'ignore' });
+  t.after(() => { h.kill(); peer.close(); peer.closeAllConnections(); fs.rmSync(T, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}/`;
+  for (let i = 0; !(await fetch(`${base}api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+
+  const app = await fetch(`${base}app.js`), etag = app.headers.get('etag');
+  assert.equal(app.headers.get('content-encoding'), 'gzip');
+  assert.equal(await app.text(), fs.readFileSync(path.join(import.meta.dirname, 'public', 'app.js'), 'utf8'));
+  assert.equal((await fetch(`${base}app.js`, { headers: { 'if-none-match': etag } })).status, 304);
+  const plain = await fetch(`${base}app.js`, { headers: { 'accept-encoding': 'identity' } });
+  assert.equal(plain.headers.get('content-encoding'), null); await plain.body.cancel();
+
+  assert.ok((await fetch(`${base}api/devices?fresh=1`).then(r => r.json())).find(d => d.id === 'two')?.hub, 'the fake second hub was found');
+  assert.equal((await fetch(`${base}api/d/two/fs/raw?path=/a.svg`)).headers.get('content-security-policy'), csp);
+  const slow = await fetch(`${base}api/d/two/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.deepEqual([slow.status, await slow.json()], [200, { ok: true }]);
+});

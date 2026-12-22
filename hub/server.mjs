@@ -10,6 +10,7 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
@@ -17,7 +18,7 @@ import { WIN, command, which, widenPath, childOpts, killTree, alive, background,
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 
-const execFileP = promisify(execFile);
+const execFileP = promisify(execFile), gzip = promisify(zlib.gzip);
 // windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
 const run = (cmd, args, opts = {}) => execFileP(cmd, args, { windowsHide: true, ...opts });
 const HOME = os.homedir();
@@ -1488,6 +1489,15 @@ async function previewable(r) {
   previewSeen.set(r.key, { at: Date.now(), v });
   return v;
 }
+// one line per night for the Last 30 days list; a finished night's ~200 KB file is read again only when it changes
+const nightRows = new Map(); // key → { at: mtime, row }
+function nightRow(k) {
+  const row = x => ({ key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 });
+  if (tonight?.key === k) return row(tonight);
+  const at = fs.statSync(path.join(NIGHT, k, 'run.json'), { throwIfNoEntry: false })?.mtimeMs;
+  if (nightRows.get(k)?.at !== at) nightRows.set(k, { at, row: row(nightRun(k)) });
+  return nightRows.get(k).row;
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
@@ -1495,7 +1505,7 @@ async function nightApi(req, res, [b, c]) {
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
     const r = key && (tonight?.key === key ? tonight : nightRun(key));
-    const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
+    const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
       builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
@@ -1647,11 +1657,15 @@ function newsSince(since) {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const json = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
-// for replies the app polls: unchanged → 304 and the browser reuses its copy (its stale clock is ignored by syncClock)
-function tagged(req, res, v) {
+const takesGzip = req => /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+// for replies the app polls: unchanged → 304 and the browser reuses its copy (its stale clock is ignored by syncClock);
+// changed → gzipped, as the thread list is well over 100 KB and moves on every poll while an agent works
+async function tagged(req, res, v) {
   const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
-  res.writeHead(200, headers); res.end(JSON.stringify(v));
+  headers.vary = 'accept-encoding';
+  const s = JSON.stringify(v), gz = s.length > 2000 && takesGzip(req) && await gzip(s);
+  res.writeHead(200, gz ? { ...headers, 'content-encoding': 'gzip' } : headers); res.end(gz || s);
 }
 async function bytes(req, max) {
   const chunks = []; let n = 0;
@@ -2104,12 +2118,14 @@ async function local(req, res, parts) {
 }
 
 function proxy(req, res, peer, rest) {
-  const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000,
-    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id, ...(req.headers['if-none-match'] && { 'if-none-match': req.headers['if-none-match'] }) } }, pres => { // via: a browser's request, not this hub's own
+  const slow = lib.slowRoute(rest); // its own connection (agent: false), so 'connect' always comes and a machine that's off still fails in 10 s
+  const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000, ...(slow && { agent: false }),
+    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id, ...(req.headers['accept-encoding'] && { 'accept-encoding': req.headers['accept-encoding'] }), ...(req.headers['if-none-match'] && { 'if-none-match': req.headers['if-none-match'] }) } }, pres => { // via: a browser's request, not this hub's own
     up.setTimeout(0); // event streams stay open; the peer pings
-    res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': pres.headers.etag ? 'no-cache' : 'no-store', ...(pres.headers.etag && { etag: pres.headers.etag }) });
+    res.writeHead(pres.statusCode, lib.proxyHeaders(pres.headers));
     pres.pipe(res);
   });
+  if (slow) up.on('socket', s => s.once('connect', () => up.setTimeout(330_000)));
   up.on('timeout', () => up.destroy(new Error('timeout')));
   up.on('error', e => { if (!res.headersSent) json(res, 502, { error: `${peer.id} did not answer (${e.message})` }); else res.end(); });
   res.on('close', () => up.destroy());
@@ -2120,13 +2136,20 @@ async function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
   const f = path.resolve(PUBLIC, rel);
   if (!f.startsWith(PUBLIC + path.sep)) throw new HttpError(404, 'Not found');
-  return sendFile(res, f);
+  return sendFile(res, f, 'no-cache', req);
 }
-async function sendFile(res, f, cache = 'no-cache') {
+const gzipped = new Map(); // app file → { etag, data }, so each version is compressed once
+async function sendFile(res, f, cache, req) { // req: the app's own files, sent once per version (304 after that) and gzipped
   const data = f && await fsp.readFile(f).catch(() => null); // a folder fails too: no listings
   if (!data) throw new HttpError(404, 'Not found');
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff' });
-  res.end(data);
+  const headers = { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff' };
+  if (!req) { res.writeHead(200, headers); return res.end(data); }
+  Object.assign(headers, { etag: `W/"${crypto.createHash('sha1').update(data).digest('base64url')}"`, vary: 'accept-encoding' });
+  if (req.headers['if-none-match'] === headers.etag) { res.writeHead(304, headers); return res.end(); }
+  if (!takesGzip(req) || /\.png$/.test(f)) { res.writeHead(200, headers); return res.end(data); }
+  if (gzipped.get(f)?.etag !== headers.etag) gzipped.set(f, { etag: headers.etag, data: await gzip(data) });
+  res.writeHead(200, { ...headers, 'content-encoding': 'gzip' });
+  res.end(gzipped.get(f).data);
 }
 // /preview/<key>/…: a night's front end (its hub worktree's hub/public), read-only, against this hub's live /api/
 async function servePreview(res, pathname) {
@@ -2159,7 +2182,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projectsWithCi)));
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
-      return tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
+      return await tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
     }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));

@@ -727,7 +727,11 @@ function nightScreen(id, params) {
       // (a report is thousands of nodes); your own changes always do
       const sig = JSON.stringify({ ...data, now: 0, checks });
       if (now || (idle() && sig !== shown)) { shown = sig; paint(); }
-    } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
+    } catch (e) {
+      if (data && !idle()) return; // never under a field being typed in; the next poll tries again
+      shown = ''; // or an unchanged reply would never paint over the error
+      content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message));
+    }
   }
   load(); every(5000, load); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
 }
@@ -2766,6 +2770,7 @@ function orbit(trigger) {
   // the page under it stays put without touching its overflow (that relayouts the whole page mid-animation)
   for (const ev of ['wheel', 'touchmove']) box.addEventListener(ev, e => e.preventDefault(), { passive: false });
   document.body.append(box);
+  const moved = () => close(false); addEventListener('hashchange', moved); // the phone's back swipe changes the page under it
   document.body.classList.add('orbiting');
   trigger.setAttribute('aria-expanded', 'true');
   requestAnimationFrame(() => box.classList.add('on'));
@@ -2821,6 +2826,7 @@ function orbit(trigger) {
     core.style.setProperty('--from', from.width / 88);
   }
   function finish() {
+    removeEventListener('hashchange', moved);
     box.remove();
     document.body.classList.remove('orbiting');
     trigger.setAttribute('aria-expanded', 'false');

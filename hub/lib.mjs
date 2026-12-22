@@ -785,6 +785,13 @@ export function windowsCheckout(longpaths, links, fix) {
 // outright, in case one runs a hub; desktops keep the full wait so a hub on a slow relayed link is still found.
 export const probeTimeout = (os, answered) => (!answered && /^(ios|android)$/i.test(os ?? '') ? 600 : 2500);
 
+// A reply passed on from another hub keeps what protects and caches it: a file's no-scripts policy (fs/raw), its name, its
+// encoding, and a picture's long cache. Without a cache-control of its own it is never stored.
+export const proxyHeaders = h => ({ 'content-type': 'application/json', 'cache-control': 'no-store',
+  ...Object.fromEntries(['content-type', 'cache-control', 'etag', 'vary', 'content-encoding', 'content-length', 'content-disposition', 'content-security-policy', 'x-content-type-options'].filter(k => h[k]).map(k => [k, h[k]])) });
+// Work the other hub may take minutes over (its own limits go up to 5): once connected, wait for it instead of giving up after 10 s
+export const slowRoute = rest => /^(projects|scan|transcribe|sync|doctor|night\/check|fs\/(pdf|pdfinfo|pdfpage|diff|reveal))(\/|\?|$)/.test(rest);
+
 // Answer with the last value at once; once it is maxAge old, reload it behind the answer, one load at a time.
 // get(true), or nothing loaded yet: wait for a new load.
 export function staleWhileRevalidate(load, maxAge, now = Date.now) {
