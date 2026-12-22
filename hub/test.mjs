@@ -1526,6 +1526,114 @@ test('hub push: rebase conflicts only in graphify-out/ take the remote graph and
   assert.ok(!fs.existsSync(path.join(c.b, '.git', 'rebase-merge')) && !fs.existsSync(path.join(c.b, '.git', 'rebase-apply')));
 });
 
+test('hub push: a merge settled by hand survives, offline is not called a conflict, a real conflict loses nothing', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-mergesync-'));
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const home = path.join(T, 'home'), H = path.join(home, '.claude', 'hub'); fs.mkdirSync(H, { recursive: true });
+  const id = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const env = { ...process.env, ...id, HOME: home, USERPROFILE: home, HUB_PUSH_ONLY: '.', HUB_DIR: T, HUB_NTFY_TOPIC: '' };
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const write = (dir, files) => { for (const [f, s] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); } };
+  const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const commit = (dir, msg, files) => { write(dir, files); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', msg); };
+  const hub = (...a) => {
+    fs.rmSync(path.join(H, 'failed'), { force: true });
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    try { return fs.readFileSync(path.join(H, 'failed'), 'utf8'); } catch { return ''; }
+  };
+  const graph = n => ({ 'graphify-out/graph.json': `{"built":"${n}"}\n` });
+  // this machine merged a night branch and settled a.js by hand; `other` is what another machine pushed meanwhile
+  const merged = (name, other) => {
+    const remote = path.join(T, `${name}.git`), a = path.join(T, `${name}-other`), b = path.join(T, `${name}-mine`);
+    git(T, 'init', '-q', '--bare', '-b', 'main', remote);
+    git(T, 'clone', '-q', remote, a); git(a, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    commit(a, 'base', { 'a.js': 'one\n', ...graph('base') }); git(a, 'push', '-q', '-u', 'origin', 'main');
+    git(T, 'clone', '-q', remote, b);
+    git(b, 'switch', '-qc', 'night'); commit(b, 'night', { 'a.js': 'night\n' });
+    git(b, 'switch', '-q', 'main'); commit(b, 'day', { 'a.js': 'day\n', ...graph('mine') });
+    assert.notEqual(spawnSync('git', ['-C', b, 'merge', '-q', 'night'], { env }).status, 0, 'the merge needs settling');
+    commit(b, 'merge night', { 'a.js': 'settled\n' });
+    if (other) { commit(a, 'other machine', other); git(a, 'push', '-q'); }
+    return { remote, a, b, merge: git(b, 'rev-parse', 'HEAD') };
+  };
+  const pushed = (m, why) => {
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), git(m.remote, 'rev-parse', 'main'), `${why}: pushed`);
+    git(m.remote, 'merge-base', '--is-ancestor', m.merge, 'main'); // the hand-made merge commit itself is on the remote
+    assert.equal(git(m.remote, 'show', 'main:a.js'), 'settled', why);
+    assert.equal(git(m.b, 'status', '--porcelain'), '', why);
+  };
+
+  await t.test('nothing new on the remote', () => {
+    const m = merged('quiet');
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'quiet');
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge, 'no extra commit');
+  });
+  await t.test('an unrelated commit on the remote', () => {
+    const m = merged('news', { 'c.js': 'theirs\n' });
+    write(m.b, { 'd.js': 'uncommitted\n' });
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'news');
+    assert.deepEqual([read(m.b, 'c.js'), git(m.remote, 'show', 'main:d.js')], ['theirs\n', 'uncommitted']);
+  });
+  await t.test('a clash only in graphify-out/ takes the remote graph', () => {
+    const m = merged('graph', graph('theirs'));
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'graph');
+    assert.equal(read(m.b, 'graphify-out/graph.json'), graph('theirs')['graphify-out/graph.json']);
+    assert.match(fs.readFileSync(path.join(H, 'agent.log'), 'utf8'), /graph-mine: settled merge conflicts in graphify-out\//);
+  });
+  await t.test('a real conflict aborts and leaves everything as it was', () => {
+    const m = merged('clash', { 'a.js': 'theirs\n', ...graph('theirs') });
+    assert.match(hub('push', m.b), /clash-mine: pull conflicts with remote, resolve by hand\n$/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge);
+    assert.equal(git(m.b, 'status', '--porcelain'), '');
+    assert.ok(!fs.existsSync(path.join(m.b, '.git', 'MERGE_HEAD')));
+    assert.deepEqual([read(m.b, 'a.js'), read(m.b, 'graphify-out/graph.json')], ['settled\n', '{"built":"mine"}\n']);
+    assert.equal(git(m.remote, 'rev-parse', 'main'), git(m.a, 'rev-parse', 'HEAD'), 'nothing pushed');
+  });
+  await t.test('an unreachable remote is retried later, not called a conflict', () => {
+    const m = merged('offline');
+    fs.renameSync(m.remote, `${m.remote}.away`);
+    const said = hub('push', m.b);
+    assert.match(said, /offline-mine: couldn't reach GitHub, will retry on the next push\n$/);
+    assert.doesNotMatch(said, /conflict/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge);
+    fs.renameSync(`${m.remote}.away`, m.remote);
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'back online');
+  });
+  await t.test('a merge still being settled is left alone', () => {
+    const m = merged('busy');
+    git(m.b, 'switch', '-qc', 'more', 'HEAD~1'); commit(m.b, 'more', { 'a.js': 'more\n' }); git(m.b, 'switch', '-q', 'main');
+    assert.notEqual(spawnSync('git', ['-C', m.b, 'merge', '-q', 'more'], { env }).status, 0);
+    const before = read(m.b, 'a.js');
+    assert.match(before, /<<<<<<</);
+    assert.match(hub('push', m.b), /busy-mine: mid-merge, left alone\n$/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge, 'conflict markers were not committed');
+    assert.ok(fs.existsSync(path.join(m.b, '.git', 'MERGE_HEAD')));
+    assert.equal(read(m.b, 'a.js'), before);
+  });
+  await t.test('hub pull says why it could not update', () => {
+    const both = merged('both', { 'c.js': 'theirs\n' }), away = merged('away'), dirty = merged('dirty'), fine = merged('fine');
+    fs.renameSync(away.remote, `${away.remote}.away`);
+    git(dirty.b, 'push', '-q'); git(dirty.a, 'pull', '-q'); commit(dirty.a, 'newer', { 'a.js': 'newer\n' }); git(dirty.a, 'push', '-q');
+    write(dirty.b, { 'a.js': 'unsaved\n' });
+    git(fine.b, 'push', '-q'); // `fine-other` is now simply behind
+    fs.writeFileSync(path.join(H, 'projects.tsv'), [both.b, away.b, dirty.b, fine.a].map(p => `${path.basename(p)}\t${p}\t-\t-\n`).join(''));
+    const said = hub('pull').trim().split('\n');
+    assert.equal(said.length, 3, said.join('\n'));
+    assert.match(said[0], /both-mine: both this machine and GitHub have new commits/);
+    assert.match(said[1], /away-mine: couldn't reach GitHub/);
+    assert.match(said[2], /dirty-mine: .*uncommitted changes/);
+    assert.equal(read(dirty.b, 'a.js'), 'unsaved\n');
+    assert.equal(git(fine.a, 'rev-parse', 'HEAD'), fine.merge, 'a repo that is only behind still updates');
+  });
+});
+
 test('night audit skips test suites in copied third-party skills', async () => {
   const fs = await import('node:fs'), path = await import('node:path');
   // server.mjs starts the hub on import, so read the prompt text instead

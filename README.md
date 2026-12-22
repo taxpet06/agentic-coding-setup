@@ -51,7 +51,7 @@ Hub agent on machine A (hub/server.mjs) ──── tailnet ────  Hub a
    ├─ runs `claude -p` / `codex exec` in the project's folder
    ├─ relays approvals, questions and files through a small MCP server (hub/mcp.mjs)
    ├─ picks the account (Claude accounts first, Codex last) and hands over on limits
-   └─ after each turn: `hub push` (commit, rebase, push) and a Web Push notification
+   └─ after each turn: `hub push` (commit, bring in new commits, push) and a Web Push notification
 ```
 
 The app is plain HTML, CSS and JavaScript with no build step. The agent is Node with one dependency (`web-push`). Claude Code hooks keep every session on the machine in sync, including terminal ones.
@@ -105,7 +105,7 @@ hub doctor                  # read-only setup check: OK / WARN / FAIL per item, 
 - **Only you get in.** The app accepts browsers carrying your tailnet login and peer hubs that are yours or tagged by a tailnet admin. Tailscale Funnel (public) traffic is refused.
 - **Pushes are limited to your own repos.** Auto-commit only applies to origins matching `HUB_PUSH_ONLY` (set it to your GitHub account or organization). Everything else is pull-only.
 - **Secrets never get committed.** A repo is skipped and reported if a commit would include `.env*`, keys, certificates, credential files or SQLite databases.
-- **No history rewriting.** Pulls are fast-forward only, pushes rebase with autostash, conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
+- **No history rewriting.** Pulls are fast-forward only, pushes rebase your commits onto new remote ones (or merge, if you have merged something locally), conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
 - **Files from disk never run in the app.** The viewer serves them sandboxed, with no scripts.
 - **Night work waits for you.** It lives on branches without an upstream, so the sync never pushes it, and overnight permission prompts are declined rather than left waiting.
 

@@ -478,7 +478,7 @@ const projectsWithCi = () => projects().map(p => {
   const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
   return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
 });
-// "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
+// "Push now": what the after-turn push does (hub push: commit, bring in new commits, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
   if (!p) throw new HttpError(404, 'That project isn’t in this machine’s index.');

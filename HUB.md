@@ -177,7 +177,7 @@ Not verified yet: proxying to a second hub (no other machine was online), and pu
 
 - Auto-commit/push applies **only to repos whose origin matches `HUB_PUSH_ONLY`** (default `github.com/taxpet06/`). Lab/org/third-party clones are pull-only.
 - A repo is skipped and reported, never committed, if staging would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json`, `*.sqlite`.
-- Pull at session start is `--ff-only`. Push does `pull --rebase --autostash`. On conflict it aborts the rebase and reports. It never force-pushes.
+- Pull at session start is `--ff-only`; when it can't, it says whether GitHub was unreachable, both sides have new commits, or something local is in the way. Push fetches first: unreachable is reported as that and retried on the next push, and with nothing new on GitHub it pushes straight away. Otherwise it does `pull --rebase --autostash`, or a normal merge (`pull --no-rebase`) when the unpushed commits include a merge, so conflicts settled in it stay settled. Clashes only in `graphify-out/` take the remote copy; any other conflict aborts and is reported. A repo in the middle of a rebase or merge is left alone. It never force-pushes.
 - In the hub repo itself (public, and where threads with no project run), the auto-commit leaves out any **new** file outside `hub/ claude/ codex/ agents-skills/ bin/ graphify-out/ .impeccable/ .claude/`, top-level `UPPERCASE.md`, `*.sh`, `.gitignore`/`.gitattributes` (`PUBLIC_OK` in `hub/lib.mjs`). The rest still syncs; the held-back names go to `~/.claude/hub/failed`. Edits to tracked files are unaffected.
 - Agents in no-project threads (not night threads) are told the folder is a public repo pushed after every turn, and to save the owner's own files under `~/hub-files/<topic>` instead.
 - One global `flock`, so two sessions finishing at once just queue.
@@ -205,7 +205,7 @@ This is what was built. Hand it to an agent on a fresh setup, or to extend this 
 > - `PostToolUse Edit|Write|MultiEdit|NotebookEdit` → `hub hook-touch`: record the edited file's repo per session.
 > - `Stop` (every turn, so long-lived phone sessions still push) → `hub hook-stop`: detached `hub push` of the touched repos plus the cwd repo.
 >
-> `push` = owner allowlist → secret guard → `commit -m "auto-sync from <host>"` → `pull --rebase --autostash` (abort and report on conflict) → `push`. Failures go to `~/.claude/hub/failed` and to ntfy if `HUB_NTFY_TOPIC` is set. `hub selftest` must prove a change gets pushed and a `.env` never does.
+> `push` = owner allowlist → secret guard → `commit -m "auto-sync from <host>"` → `fetch` → only if GitHub has new commits, `pull --rebase --autostash` (a merge instead when unpushed commits include one; abort and report on conflict) → `push`. Failures go to `~/.claude/hub/failed` and to ntfy if `HUB_NTFY_TOPIC` is set. `hub selftest` must prove a change gets pushed and a `.env` never does.
 > *Accept:* `hub selftest` passes. Editing a file in an owned repo from a session puts an `auto-sync` commit on GitHub within seconds of the turn ending.
 >
 > **Phase 5: Phone (iOS + notifications).** Use Claude Code's native `claude remote-control`, which drives local sessions from the Claude iOS app with push notifications. `hub serve` starts `claude-personal remote-control --name hub --permission-mode auto` in tmux session `hub`, in this repo, and is idempotent. `tailscale_up` calls it. Document Happy as the open-source client alternative and ntfy as the open-source notifier.

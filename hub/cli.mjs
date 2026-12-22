@@ -6,7 +6,7 @@
 //   hub project <folder> [--local] [--json]   make a folder a project: git, private GitHub repo, index, graph
 //   hub graph <folder>   build or refresh one project's graphify graph
 //   hub pull             fast-forward every repo that has an upstream
-//   hub push <repo>...   commit (auto-sync msg) + pull --rebase + push those repos
+//   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
 //   hub doctor           check this machine's setup (read-only): one line per check, with its fix
@@ -90,7 +90,10 @@ const indexed = () => { if (!fs.existsSync(INDEX)) scan(); return fs.readFileSyn
 async function pull() {
   for (const [, r] of indexed()) {
     if (!git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) continue; // local-only repo
-    if (!git(r, ['pull', '-q', '--ff-only'], 60_000).ok) await fail(`${r}: can't fast-forward (diverged or offline); next push from a session rebases it`);
+    if (!git(r, ['fetch', '-q'], 60_000).ok) { await fail(`${r}: couldn't reach GitHub, so it may be out of date`); continue; }
+    if (git(r, ['merge', '-q', '--ff-only', '@{u}']).ok) continue;
+    const both = Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0;
+    await fail(`${r}: ${both ? 'both this machine and GitHub have new commits; the next push from a session combines them' : "couldn't update to GitHub's version, probably uncommitted changes in the way"}`);
   }
 }
 
@@ -110,8 +113,9 @@ async function pushOne(r) {
   if (!fs.existsSync(r) || !git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) return; // no upstream: nothing to push to
   // only auto-commit to your own repos; shared/org/third-party clones are pull-only
   if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
-  const midRebase = ['rebase-merge', 'rebase-apply'].some(d => fs.existsSync(path.resolve(r, git(r, ['rev-parse', '--git-path', d]).out)));
-  if (midRebase) return fail(`${r}: mid-rebase, left alone`);
+  const inGit = f => fs.existsSync(path.resolve(r, git(r, ['rev-parse', '--git-path', f]).out));
+  if (inGit('rebase-merge') || inGit('rebase-apply')) return fail(`${r}: mid-rebase, left alone`);
+  if (inGit('MERGE_HEAD')) return fail(`${r}: mid-merge, left alone`); // committing now would save the conflict markers
   const isHub = !path.relative(path.resolve(r), path.resolve(HUB_DIR));
   if (git(r, ['status', '--porcelain']).out) {
     git(r, ['add', '-A']);
@@ -128,17 +132,22 @@ async function pushOne(r) {
     if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
     if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
-  let pulled = git(r, ['pull', '-q', '--rebase', '--autostash'], 120_000).ok, graphRounds = 0;
-  // graphify-out/ is generated and tracked, and every machine rebuilds it: settle those clashes with the remote's copy
-  // (in a rebase "ours" is the remote side); the next `graphify update` catches the graph up with our code
-  for (; !pulled && graphRounds < 20; graphRounds++) {
-    const clash = git(r, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
-    if (!clash.length || !clash.every(f => /(^|\/)graphify-out\//.test(f))) break;
-    if (!git(r, ['checkout', '--ours', '--', ...clash]).ok || !git(r, ['add', '--', ...clash]).ok) break;
-    pulled = git(r, ['-c', 'core.editor=true', 'rebase', '--continue'], 120_000).ok;
+  if (!git(r, ['fetch', '-q'], 120_000).ok) return fail(`${r}: couldn't reach GitHub, will retry on the next push`);
+  // nothing new on GitHub: straight to the push, a rebase here would replay local merges and their settled conflicts
+  if (git(r, ['rev-list', '--count', 'HEAD..@{u}']).out !== '0') {
+    const merge = Number(git(r, ['rev-list', '--count', '--merges', '@{u}..HEAD']).out) > 0, how = merge ? 'merge' : 'rebase';
+    let pulled = git(r, ['pull', '-q', ...(merge ? ['--no-rebase', '--no-edit'] : ['--rebase']), '--autostash'], 120_000).ok, graphRounds = 0;
+    // graphify-out/ is generated and tracked, and every machine rebuilds it: settle those clashes with the remote's copy
+    // (in a rebase "ours" is the remote side, in a merge "theirs"); the next `graphify update` catches the graph up with our code
+    for (; !pulled && graphRounds < 20; graphRounds++) {
+      const clash = git(r, ['diff', '--name-only', '--diff-filter=U', '-z']).out.split('\0').filter(Boolean);
+      if (!clash.length || !clash.every(f => /(^|\/)graphify-out\//.test(f))) break;
+      if (!git(r, ['checkout', merge ? '--theirs' : '--ours', '--', ...clash]).ok || !git(r, ['add', '--', ...clash]).ok) break;
+      pulled = git(r, merge ? ['commit', '-q', '--no-edit'] : ['-c', 'core.editor=true', 'rebase', '--continue'], 120_000).ok;
+    }
+    if (!pulled) { git(r, [how, '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
+    if (graphRounds) fs.appendFileSync(path.join(H, 'agent.log'), `${new Date().toISOString()} ${r}: settled ${how} conflicts in graphify-out/ by taking the remote copy (${graphRounds} round${graphRounds > 1 ? 's' : ''})\n`);
   }
-  if (!pulled) { git(r, ['rebase', '--abort']); return fail(`${r}: pull conflicts with remote, resolve by hand`); }
-  if (graphRounds) fs.appendFileSync(path.join(H, 'agent.log'), `${new Date().toISOString()} ${r}: settled rebase conflicts in graphify-out/ by taking the remote copy (${graphRounds} round${graphRounds > 1 ? 's' : ''})\n`);
   const ahead = Number(git(r, ['rev-list', '--count', '@{u}..HEAD']).out) > 0;
   if (ahead && !git(r, ['push', '-q'], 120_000).ok) return fail(`${r}: push rejected`);
   // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
