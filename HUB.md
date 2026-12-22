@@ -175,6 +175,12 @@ Verified on dell-linux (2026-11-17), all with real CLIs except where noted:
 
 Not verified yet: proxying to a second hub (no other machine was online), and push notifications on a real iPhone (that needs the HTTPS step above).
 
+### The tests (`cd hub && npm test`, about 2 minutes)
+- `test.mjs`, `status.test.mjs`, `smoke.test.mjs` and `screens.test.mjs` run at the same time; `perf.test.mjs` runs on its own afterwards, because a busy machine would spoil what it measures.
+- **Smoke** opens every theme at phone and desktop size on all 7 main screens and looks for page errors, a blank screen and anything wider than the screen. Four browsers share out the themes on one private hub, and it fails if any combination was never looked at, or if a screen never replaced the one before it. The checks that don't depend on the theme (focus after a refresh, a missing thread, Match this device) run once.
+- **Perf** goes through each theme with the drag and style watch, then measures the menu once. Only a theme over the 50 ms budget is measured twice more, and the middle result counts. The trade: a theme that stutters only now and then can pass on one lucky run.
+- Each browser file prints a line such as `smoke: 16 themes, 224 screens in 55 s`; a jump there means something got slower. The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change. Measured 2026-12-22 on dell-wsl with 16 themes: smoke 95 s before, 55 s now; perf 88 s before, 46 s now.
+
 ## Backup (WSL only)
 
 Once a day, shortly after it starts or when the day changes, the main hub packs its own data into `hub-<date>.tar.gz` in the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.

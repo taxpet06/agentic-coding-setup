@@ -1,11 +1,11 @@
 // node --test hub/perf.test.mjs : no theme stutters. For every theme at phone size, with the CPU slowed 4x like a mid-range phone
 // and motion forced to full, it opens and closes the Sections menu (the bubbles) and records the longest gap between frames.
 // Needs agent-browser (skipped, with a note, where it isn't installed). npm test runs it on its own, after the other files, so they
-// don't share the CPU with it. Opening a thread and coming back was measured too, but took the run to 89 s; the menu alone is ~50 s.
+// don't share the CPU with it. Opening a thread and coming back was measured too, but nearly doubled the run; the menu alone is ~46 s for 16 themes.
 // Headless Chrome draws without a GPU, so this sees main-thread stalls (script, style, layout), not a phone GPU choking on blur.
 // So it also checks the cause of iPhone lag directly (DESIGN.md, Motion, now enforced here): in each theme's first pass it drags a
 // bubble ~120 px and lets go, and fails when JS set a scale, filter, backdrop-filter or box-shadow on one element more than 3 times.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,15 +17,21 @@ const app = fs.readFileSync(path.join(import.meta.dirname, 'public/app.js'), 'ut
 const themes = [...app.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]); // as smoke.test.mjs reads them
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
-// The longest frame gap a theme may have (median of 3 runs), at 4x CPU slowdown. Measured 2026-12-19 on dell-wsl, longest gap in ms:
+// One measured run per theme; only one over the budget is measured twice more, and the median of the three counts. What that trades
+// away: a theme that stutters only sometimes can pass on one lucky run, where the median of three always used to decide.
+// The longest frame gap a theme may have, at 4x CPU slowdown. Measured 2026-12-19 on dell-wsl, longest gap in ms:
 // dark 17, light 17, aero 17, dorfic 33, dorfic-dark 17, sumi 17, sumi-dark 17, orrery 17, riso 17, borealis 17, borealis-day 17 (2026-12-21), banknote 17, banknote-dark 33 (2026-12-22) (one frame is 17).
 // 1.5x the worst (33) is 50: three frames in a row may go missing, four fail.
 const BUDGET_MS = 50;
 // How many times JS may set a scale, filter, backdrop-filter or box-shadow on one element in one open-drag-close (a one-off is fine).
 const SCALE_LIMIT = 3;
+// Time limit: grows with the themes. Measured 2026-12-22 on dell-wsl: ~3 s a theme, ~5.5 s when it has to be measured three times.
+// Room for a machine twice as slow where every theme needs that. A hung browser ends sooner: each call has its own 60 s limit.
+const LIMIT_MS = 60_000 + 11_000 * themes.length;
+after(() => { if (hasBrowser) console.log(`perf: ${themes.length} themes in ${Math.round(performance.now() / 1000)} s`); });
 
 test('every theme opens and closes the menu without a long stutter, on a 4x slower CPU',
-  { skip: !hasBrowser && 'agent-browser is not installed, so the stutter check is skipped (npm i -g agent-browser && agent-browser install)', timeout: 120_000 }, async t => {
+  { skip: !hasBrowser && 'agent-browser is not installed, so the stutter check is skipped (npm i -g agent-browser && agent-browser install)', timeout: LIMIT_MS }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-perf-')); // never ~/.claude/hub
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
@@ -109,14 +115,16 @@ test('every theme opens and closes the menu without a long stutter, on a 4x slow
   const rows = [], failures = [];
   ab('eval', `localStorage.setItem('hub.motion', 'full'); document.documentElement.dataset.motion = 'full'; 1`); // the animations really play
   for (const theme of themes) {
+    await new Promise(r => setImmediate(r)); t.signal.throwIfAborted(); // the browser calls block, so the time limit can only act here
     ab('eval', `localStorage.setItem('hub.theme', ${JSON.stringify(theme)}); hubTheme(${JSON.stringify(theme)}); 1`);
     const w = run(true); // warm-up (the first paint of this theme's layers), with the drag and the style watch
     if (w.dragged < 80) failures.push(`${theme}: dragging a bubble 120 px moved it only ${w.dragged} px, so the style watch saw no real drag`);
     for (const c of w.scaled)
       failures.push(`${theme}: <${c.el}> had its ${c.prop} changed from JavaScript ${c.n} times (more than ${SCALE_LIMIT}) while the menu opened, a bubble was dragged and the menu closed`);
-    const runs = [run(), run(), run()], r = { theme };
+    const runs = [run()], r = { theme };
+    if (runs[0].gap > BUDGET_MS) runs.push(run(), run());
     for (const k of ['gap', 'dropped', 'longTasks', 'longest']) r[k] = med(runs.map(x => x[k]));
-    r.dragged = w.dragged; rows.push(r);
+    r.dragged = w.dragged; r.runs = runs.length; rows.push(r);
     t.diagnostic(`perf ${JSON.stringify(r)}`);
     if (r.gap > BUDGET_MS) failures.push(`${theme}: a ${r.gap} ms frame gap opening and closing the menu, over the ${BUDGET_MS} ms budget`);
   }

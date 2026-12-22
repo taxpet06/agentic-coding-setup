@@ -2216,7 +2216,13 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, ...settings } }));
   let h, base;
   const stop = async () => { if (h && h.exitCode === null && h.signalCode === null) { h.kill(); await new Promise(r => h.once('exit', r)); } };
-  t.after(async () => { await stop(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  t.after(async () => {
+    await stop();
+    // a hub stopped while it printed the report never closed its browser session
+    const nights = path.join(state, 'night');
+    for (const key of fs.existsSync(nights) ? fs.readdirSync(nights) : []) spawnSync('agent-browser', ['--session', `night-${key}`, 'close'], { stdio: 'ignore', timeout: 15_000 });
+    fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
   const start = async () => {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     base = `http://127.0.0.1:${port}/api/`;
