@@ -178,7 +178,7 @@ async function authorized(req) {
 // ---------- providers & accounts ----------
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
-let providerState = {}; // p -> { installed, loggedIn }
+let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known) }
 // ---------- the accounts on this machine: any number ----------
 // Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
@@ -217,7 +217,8 @@ function effectiveAccounts(now = Date.now()) {
     if (a.resetsAt && a.resetsAt < now) a.utilization = 0; // window rolled over since we last saw it
     if (a.weekly?.resetsAt && a.weekly.resetsAt < now) a.weekly = { ...a.weekly, utilization: 0 };
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
-    out[p] = { ...a, ...providerState[p] };
+    const ends = lib.signInEnds(providerState[p]?.loginExpiresAt, now, nightZone());
+    out[p] = { ...a, ...providerState[p], ...(ends ? { signIn: { ...ends, fix: lib.signInCommand(p, WIN) } } : {}) };
   }
   return out;
 }
@@ -227,14 +228,14 @@ async function checkProviders() {
   const claude = command('claude'), codex = command('codex');
   const state = {};
   await Promise.all(ACCTS.map(async a => {
-    let loggedIn = false;
+    let loggedIn = false, loginExpiresAt;
     if (a.family === 'claude' && claude) {
-      try { loggedIn = !!JSON.parse((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout).loggedIn; } catch {}
+      try { ({ loggedIn, loginExpiresAt } = lib.authStatus((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout)); } catch {}
     }
     if (a.family === 'codex' && codex) {
       try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {}
     }
-    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn };
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt };
   }));
   providerState = state;
 }
@@ -1414,6 +1415,16 @@ function remindUpcoming(now = Date.now()) {
   writeJSON(UPCOMINGF, list);
   for (const x of due) notify({ title: x.days ? 'Due in 2 days' : 'Due today', body: x.action, tag: `upcoming-${x.id}-${x.days}`, url: '/#/threads' }).catch(() => {});
 }
+// A Claude sign-in about to end: one push 3 days before and one on the last day, at 9:00 (lib.signInReminders), recorded
+// before sending and only by the real hub, as above. Each machine reminds about its own sign-ins.
+const SIGNINF = path.join(STATE, 'signin-reminders.json');
+function remindSignIn(now = Date.now()) {
+  if (!MAIN_HUB || !push.subs.length) return;
+  const sent = readJSON(SIGNINF, {}), due = lib.signInReminders(accountIds().map(id => ({ id, loginExpiresAt: providerState[id]?.loginExpiresAt })), sent, now, nightZone());
+  if (!due.length) return;
+  writeJSON(SIGNINF, { ...sent, ...Object.fromEntries(due.map(x => [x.key, now])) });
+  for (const x of due) notify({ title: `${labelOf(x.id)}: sign-in ${x.when}`, body: `On ${me.id}, run: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` }).catch(() => {});
+}
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
 function stayAwake(on) {
@@ -1518,7 +1529,7 @@ async function nightCheck(now = Date.now()) {
       ? { ok: others.length ? 'warn' : true, detail: `On: ${me.id} works tonight.${others.length ? ` It’s also on for ${others.join(', ')}, which would spend the same accounts on the same work.` : ''}` }
       : { ok: others.length ? 'warn' : false, detail: others.length ? `Off on ${me.id}; ${others.join(', ')} works at night.` : `Off on ${me.id}. Switch on Work while I sleep below.` }) },
     { id: 'times', label: 'Schedule', ok: true, detail: `${w.inside ? 'Now' : `From ${clock(w.startAt)}`} until ${clock(w.wakeAt)}, ${tz} time` },
-    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock),
+    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock, w.wakeAt),
     ...(night.bedtime?.key === w.key ? [{ id: 'bedtime', label: 'Claude starts', ...lib.bedtimeCheck(night.bedtime, clock) }] : []),
     { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
@@ -2317,7 +2328,7 @@ setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
-setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);

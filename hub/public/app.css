@@ -187,6 +187,10 @@ a.row:active, button.row:active { background: var(--press); }
 .acct .who .dot { background: var(--c); }
 .acct .state { color: var(--text-2); font-size: 14px; grid-column: 1 / -1; }
 .acct .state.bad { color: var(--bad); }
+.acct .state.warn, .signins .warn { color: var(--warn); }
+.acct .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.acct .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+.acct .fix .act { flex: none; min-height: 44px; }
 .acct .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .acct .fill { height: 100%; background: var(--c); width: var(--w, 0%); }
 .acct.out .fill { background: var(--bad); width: 100%; }
@@ -765,6 +769,7 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .cell.off .score, .cell.off .k { color: var(--text-3); }
 .cell.off .k::before { opacity: 0.4; }
 #side .board { gap: 10px; margin: 4px 8px 10px; }
+.signins { display: grid; gap: 2px; margin: 0 8px 10px; font-size: 12px; color: var(--text-3); }
 #side .cell .score { font-size: 15px; }
 
 /* thread band: state word, elapsed time, queue count; plain text, coloured by state */

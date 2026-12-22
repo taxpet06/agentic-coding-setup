@@ -1070,7 +1070,9 @@ function accountsPanel(id, info, onChange) {
       h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p), info.next === p ? h('span', { class: 'tag' }, 'next') : null),
       out ? h('button', { class: 'btn quiet sm', onclick: async () => { try { const acc = await api(`${dev(id)}accounts/${p}/reset`, { method: 'POST' }); onChange({ ...info, accounts: acc }); toast(`${acctLabel(p)} will be tried again`); } catch (e) { toast(e.message); } } }, 'Try again') : h('span'),
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
-      h('div', { class: `state num${out ? ' bad' : ''}` }, state));
+      h('div', { class: `state num${out ? ' bad' : ''}` }, state),
+      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon ? `. To renew it, run this on ${id}:` : null) : null,
+      a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
   }));
 }
 // the account picker lists that machine's accounts; fillAccounts refreshes it once the machine's /info arrives
@@ -2458,6 +2460,8 @@ function allAccounts(hubs) {
       const b = accounts[id];
       accounts[id] = !b ? { ...a } : { ...((a.seenAt ?? 0) > (b.seenAt ?? 0) ? a : b), installed: a.installed || b.installed, loggedIn: (a.installed && a.loggedIn) || (b.installed && b.loggedIn),
         limitedUntil: Math.max(a.limitedUntil ?? 0, b.limitedUntil ?? 0) || undefined };
+      // each machine has its own sign-in: the one that ends first, and where
+      accounts[id].signIn = [b?.signIn, a.signIn && { ...a.signIn, on: info.id }].filter(Boolean).sort((x, y) => x.at - y.at)[0];
     }
     for (const p of info.live ?? []) live.add(p);
   }
@@ -2505,7 +2509,9 @@ async function paintSide(fetch = true) {
     sideTop.replaceChildren(
       h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
-      board ? meters(board) : null);
+      board ? meters(board) : null,
+      board?.providers.some(p => board.accounts[p.id]?.signIn) ? h('div', { class: 'signins' }, board.providers.map(p => [p, board.accounts[p.id]?.signIn]).filter(([, s]) => s)
+        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : null);
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;

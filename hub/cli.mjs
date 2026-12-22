@@ -18,7 +18,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, which, command, widenPath, killPid, alive, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand } from './lib.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -380,10 +380,15 @@ const DOCTOR = [
     if (!homes.length) return res(false, 'no ~/.claude-<name> or ~/.codex account folders', `${bootstrap}, then run claude-personal and /login`);
     // existence only: the credential files are never opened
     const logged = homes.map(d => [d, fs.existsSync(path.join(HOME, d, d.startsWith('.codex') ? 'auth.json' : '.credentials.json'))]);
-    const any = logged.some(([, x]) => x);
-    return logged.map(([d, x]) => ({ label: `Account ${d.slice(1)}`, ...res(x || (any ? 'warn' : false), x ? 'logged in' : 'logged out',
+    const any = logged.some(([, x]) => x), claude = command('claude');
+    return logged.map(([d, x]) => {
+      const id = x && claude && d.startsWith('.claude-') ? d.slice('.claude-'.length) : null;
+      const ends = id && signInEnds(authStatus(run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(HOME, d) }, shell: claude.shell, timeout: 20_000 }).out).loginExpiresAt);
+      if (ends) return { label: `Account ${d.slice(1)}`, ...res(ends.soon ? 'warn' : true, `logged in, ${ends.text.replace(/^S/, 's')}`, signInCommand(id, WIN)) };
+      return { label: `Account ${d.slice(1)}`, ...res(x || (any ? 'warn' : false), x ? 'logged in' : 'logged out',
       d.startsWith('.claude-') ? `run ${d.slice(1)}, then /login` : d === '.codex' ? 'codex login'
-        : WIN ? `$env:CODEX_HOME="${path.join(HOME, d)}"; codex login` : `CODEX_HOME=~/${d} codex login`) }));
+        : WIN ? `$env:CODEX_HOME="${path.join(HOME, d)}"; codex login` : `CODEX_HOME=~/${d} codex login`) };
+    });
   }],
   ['Tailscale', () => {
     if (!which('tailscale')) return res(false, 'not installed', WIN ? 'winget install -e --id Tailscale.Tailscale' : `run ${path.join(HUB_DIR, 'bin', 'tailscale_up')}`);

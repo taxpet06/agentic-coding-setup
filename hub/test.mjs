@@ -2123,7 +2123,7 @@ async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [],
   const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+[ "$1" = auth ] && { cat "${T}/auth" 2>/dev/null || echo '{"loggedIn":true}'; exit 0; }
 in=$(cat); mode=$(cat "${T}/mode-\${CLAUDE_CONFIG_DIR##*.claude-}" 2>/dev/null || cat "${T}/mode")
 case "$*" in *haiku*) echo "$*" >> "${T}/asked";; esac
 echo x >> "${T}/tries"
@@ -2136,6 +2136,7 @@ echo '{"type":"system","subtype":"init","session_id":"s1"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}'
 echo '{"type":"result","is_error":false,"result":"Did it."}'
 `, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); // no tailnet: a main hub here must never pick up real phones and buzz them
   const read = f => { try { return fs.readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
   const file = path.join(state, 'night.json'), json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ recurring: [], tasks: tasks.map(w => ({ id: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, source: 'you', status: 'queued', at: 1 })),
@@ -2152,7 +2153,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
   const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
-  return { start, stop, call, poke, until, read, json, file, mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+  return { start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
     run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
@@ -2240,4 +2241,83 @@ test('a private copy never runs the test before bedtime', { timeout: 30_000 }, a
   const n = await nightHub(t, { settings: { enabled: true, sleep: utc(Date.now() + 30 * 60_000), wake: utc(Date.now() + 8 * 3_600_000) } });
   n.mode('fail'); await n.start(); await n.poke(); await settled(500);
   assert.deepEqual(n.read('asked'), []);
+});
+
+test('when a sign-in ends: unknown, far away, 7 days, last day, past, renewed; reminders 3 days before and on the last day', async () => {
+  const { authStatus, signInEnds, signInCommand, signInReminders, accountChecks } = await import('./lib.mjs');
+  const iso = '2027-03-30T18:15:40.941Z', at = (d, h = 12) => Date.parse(`2027-03-${d}T${String(h).padStart(2, '0')}:00:00Z`);
+  assert.deepEqual(authStatus(JSON.stringify({ loggedIn: true, email: 'a@example.com', loginExpiresAt: iso })), { loggedIn: true, loginExpiresAt: iso }, 'nothing else is kept');
+  for (const x of [undefined, null, 5, '', 'soon']) {
+    assert.deepEqual(authStatus(JSON.stringify({ loggedIn: true, loginExpiresAt: x })), { loggedIn: true });
+    assert.equal(signInEnds(x, at(29), 'UTC'), null);
+    assert.deepEqual(signInReminders([{ id: 'personal', loginExpiresAt: x }], {}, at(29), 'UTC'), []);
+  }
+  assert.deepEqual(authStatus('not json'), { loggedIn: false });
+  const show = now => { const e = signInEnds(iso, now, 'UTC'); return [e.days, e.soon, e.text]; };
+  assert.deepEqual(show(at('01')), [29, false, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(22, 23)), [8, false, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(23, 0)), [7, true, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(30)), [0, true, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(30, 20)), [0, true, 'Sign-in ended Mar 30']);
+  assert.deepEqual(show(at(31)), [-1, true, 'Sign-in ended Mar 30']);
+  assert.equal(signInEnds('2027-03-30T23:00:00Z', at(29), 'Europe/Athens').text, 'Sign-in ends Mar 31', 'the day in the owner’s zone');
+  assert.equal(signInCommand('lab'), 'CLAUDE_CONFIG_DIR=~/.claude-lab claude auth login');
+  assert.equal(signInCommand('lab', true), '$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-lab"; claude auth login');
+
+  const owed = (now, sent = {}, d = iso, tz = 'UTC') => signInReminders([{ id: 'personal', loginExpiresAt: d }], sent, now, tz).map(x => [x.key, x.when]);
+  const three = [['personal:2027-03-30:3', 'ends in 3 days']], last = [['personal:2027-03-30:0', 'ends today']];
+  assert.deepEqual([owed(at(26)), owed(at(27, 8)), owed(at(28)), owed(at(31))], [[], [], [], []]);
+  assert.deepEqual([owed(at(27, 9)), owed(at(30, 9))], [three, last]);
+  assert.deepEqual(owed(at(27, 7), {}, iso, 'Europe/Athens').length, 1, '9:00 in the owner’s zone');
+  assert.deepEqual(owed(at(27), { [three[0][0]]: 1 }), [], 'never twice');
+  assert.deepEqual(owed(at(30), {}, '2027-04-30T18:00:00Z'), [], 'signed in again: quiet');
+  assert.equal(owed(Date.parse('2027-04-27T12:00:00Z'), { [three[0][0]]: 1 }, '2027-04-30T18:00:00Z').length, 1, 'and the new date gets its own');
+  assert.deepEqual([owed(at(29, 9), {}, '2027-03-30T03:00:00Z'), owed(at(30, 9), {}, '2027-03-30T03:00:00Z')], [[['personal:2027-03-30:0', 'ends tomorrow']], []], 'ends before 9:00: told the morning before');
+
+  const check = (now, wakeAt, room = { ok: true }) => accountChecks([{ id: 'personal', label: 'P', loggedIn: true, room, a: { signIn: { ...signInEnds(iso, now, 'UTC'), fix: 'FIX' } } }], () => '', wakeAt)[0];
+  assert.deepEqual([check(at(26), at(27)).ok, check(at(26), at(27)).detail], [true, 'Will have room']);
+  assert.deepEqual([check(at(27), at(28)).ok, check(at(27), at(28)).detail], ['warn', 'Will have room. Sign-in ends Mar 30. To renew it, run: FIX']);
+  assert.equal(check(at(26), at(31)).ok, 'warn', 'ends before the wake-up');
+  assert.equal(check(at(27), at(28), { ok: false, why: 'out of usage' }).ok, false, 'no room anywhere still fails');
+});
+
+// a zone where it is around noon now, so 9:00 has passed and the day doesn't turn mid-test
+const noonZone = () => { const d = 12 - new Date().getUTCHours(); return `Etc/GMT${d > 0 ? '-' : '+'}${Math.abs(d)}`; };
+const expires = days => new Date(Date.now() + days * 86_400_000).toISOString();
+
+test('sign-in reminder: one push, not again after a restart, fresh after a new sign-in; the email stays out', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main: true, settings: { tz: noonZone() } });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] })); // a phone nothing can reach
+  const sign = days => n.auth({ loggedIn: true, email: 'secret@example.com', loginExpiresAt: expires(days) });
+  sign(3); await n.start(); await settled(300);
+  assert.deepEqual(n.notes(), ['Claude personal: sign-in ends in 3 days']);
+  const info = await n.call('info');
+  assert.match(info.accounts.personal.signIn.text, /^Sign-in ends \w+ \d+$/); assert.equal(info.accounts.personal.signIn.soon, true);
+  assert.ok(!JSON.stringify(info).includes('secret@'));
+  assert.equal((await n.call('night/check')).checks.find(c => c.id === 'acct-personal').ok, 'warn');
+  await n.stop(); await n.start(); await settled(300);
+  assert.equal(n.notes().length, 1, 'a restart doesn’t repeat it');
+  await n.stop(); sign(30); await n.start(); await settled(300);
+  assert.equal(n.notes().length, 1); assert.equal((await n.call('info')).accounts.personal.signIn.soon, false, 'signed in again: the warning is gone');
+  await n.stop(); sign(0.05); await n.start(); await settled(300);
+  assert.deepEqual(n.notes().at(-1), 'Claude personal: sign-in ends today');
+  for (const f of ['agent.log', 'signin-reminders.json', 'accounts.json']) assert.ok(!fs.existsSync(path.join(n.state, f)) || !fs.readFileSync(path.join(n.state, f), 'utf8').includes('secret@'), f);
+  assert.ok(!fs.existsSync(path.join(n.state, 'upcoming.json')));
+
+  // hub doctor: the date, a warning with the command when it's near, and the plain line on an older Claude Code
+  fs.writeFileSync(path.join(n.home, '.claude-personal', '.credentials.json'), '');
+  const doctor = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'doctor'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: n.home, PATH: [n.bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } }).stdout.split('\n').find(l => l.includes('Account claude-personal'));
+  assert.match(doctor(), /^WARN .*logged in, sign-in ends \w+ \d+  Fix: CLAUDE_CONFIG_DIR=~\/\.claude-personal claude auth login$/);
+  sign(30); assert.match(doctor(), /^OK .*logged in, sign-in ends \w+ \d+$/);
+  n.auth({ loggedIn: true }); assert.match(doctor(), /^OK .*: logged in$/);
+});
+
+test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { settings: { tz: noonZone() } });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  n.auth({ loggedIn: true, loginExpiresAt: expires(3) }); await n.start(); await settled(300);
+  assert.equal((await n.call('info')).accounts.personal.signIn.soon, true);
+  assert.ok(!fs.existsSync(path.join(n.state, 'signin-reminders.json')));
 });

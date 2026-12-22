@@ -685,6 +685,38 @@ export function refusedNote(list) {
   return t.length ? `\nThe owner turned these down at Review and merge (don't propose them again or anything close to them, unless you can say clearly what is different): ${t.join('; ')}.` : '';
 }
 
+// ---------- when a Claude sign-in ends ----------
+// `claude auth status` → only what the hub keeps; the rest (it holds the email) stops here. No readable date: no field.
+export function authStatus(stdout) {
+  let s; try { s = JSON.parse(stdout); } catch {}
+  const at = typeof s?.loginExpiresAt === 'string' ? Date.parse(s.loginExpiresAt) : NaN;
+  return { loggedIn: !!s?.loggedIn, ...(Number.isFinite(at) ? { loginExpiresAt: new Date(at).toISOString() } : {}) };
+}
+// ISO time → { at, date, days (calendar days left in tz), soon (7 or fewer), text }; null when the date isn't known
+export function signInEnds(iso, now = Date.now(), tz = localZone()) {
+  const at = typeof iso === 'string' ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const date = dayKey(at, tz), days = Math.round((Date.parse(date) - Date.parse(dayKey(now, tz))) / DAY);
+  return { at, date, days, soon: days <= 7,
+    text: `Sign-in ${at > now ? 'ends' : 'ended'} ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz })}` };
+}
+// works without the claude-<name> launchers, which bootstrap only writes for two profiles (win: PowerShell)
+export const signInCommand = (id, win = false) => win ? `$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-${id}"; claude auth login` : `CLAUDE_CONFIG_DIR=~/.claude-${id} claude auth login`;
+// pushes owed now, from 9:00 in tz: 3 days before the date, and on the last day. sent: { '<account>:<date>:<3|0>': when }, so
+// a new sign-in (a new date) starts fresh. list: [{ id, loginExpiresAt }]
+export function signInReminders(list, sent, now = Date.now(), tz = localZone()) {
+  if (zoneParts(now, tz).hour < 9) return [];
+  const today = dayKey(now, tz);
+  return list.flatMap(({ id, loginExpiresAt }) => {
+    const e = signInEnds(loginExpiresAt, now, tz);
+    if (!e) return [];
+    const last = zoneParts(e.at, tz).hour < 9 ? addDays(e.date, -1) : e.date; // it ends before 9:00: that morning is too late
+    return [[3, addDays(e.date, -3)], [0, last]].map(([n, day]) => ({ id, key: `${id}:${e.date}:${n}`, day,
+      when: e.at <= now ? 'has ended' : e.days === 0 ? 'ends today' : e.days === 1 ? 'ends tomorrow' : `ends in ${e.days} days` }))
+      .filter(x => x.day === today && !sent[x.key]);
+  });
+}
+
 // ---------- ready for tonight? (the Night tab's check) ----------
 // each check: ok true, 'warn' (works, but look at it) or false (tonight won't work as planned)
 const GB = 1024 ** 3;
@@ -714,15 +746,17 @@ export function awakeCheck(helper) {
   return { ok: true, detail: `${how} while the night shift runs. The screen can still turn off.` };
 }
 // list: [{ id, label, loggedIn, installed, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
-// An account without room only fails the check when no account has room.
-export function accountChecks(list, clock) {
+// An account without room only fails the check when no account has room. a.signIn: a sign-in ending before wakeAt or within 3 days warns.
+export function accountChecks(list, clock, wakeAt) {
   const any = list.some(x => x.loggedIn && x.room?.ok);
   return list.map(({ id, label, loggedIn, installed, a = {}, room }) => {
     const ok = loggedIn && room?.ok ? true : any ? 'warn' : false;
     if (!loggedIn) return { id: `acct-${id}`, label, ok, detail: installed === false ? 'Not installed' : 'Logged out' };
     const used = [a.utilization != null && `${Math.round(a.utilization * 100)}% used`, a.resetsAt && `resets ${clock(a.resetsAt)}`].filter(Boolean);
     const verdict = room?.ok ? 'will have room' : `no room: ${room?.why ?? 'unknown'}${room?.until ? `, back at ${clock(room.until)}` : ''}`;
-    return { id: `acct-${id}`, label, ok, detail: [...used, verdict].join(', ').replace(/^./, c => c.toUpperCase()) };
+    const s = a.signIn, ending = s && (s.at <= wakeAt || s.days <= 3);
+    return { id: `acct-${id}`, label, ok: ending && ok === true ? 'warn' : ok,
+      detail: [...used, verdict].join(', ').replace(/^./, c => c.toUpperCase()) + (ending ? `. ${s.text}. To renew it, run: ${s.fix}` : '') };
   });
 }
 // `git status --porcelain -b` of the hub repo → { ok, detail }. The hub updates itself with `git pull --ff-only`:
