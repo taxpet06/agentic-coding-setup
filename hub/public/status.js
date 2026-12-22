@@ -141,6 +141,44 @@ export function rowLabel(cells, n) {
   if (b && 60 - out.length - 3 >= 8) out += ` (${cut(b, 60 - out.length - 3)})`;
   return out;
 }
+// ...and of a file, where numbering can restart in every table: an ID cell (APP-1203) names the row instead of its number, and rows that
+// still share a name get their heading, then a count. rows: [{ cells, n, under }]; one label each, all different (marks are kept by label)
+export function fileLabels(rows) {
+  const ID = /^[a-z]+-\d+$/i, bare = c => String(c ?? '').replace(/[*_`]+/g, '').trim();
+  const labels = rows.map(({ cells, n }) => {
+    const at = cells.findIndex(c => ID.test(bare(c)));
+    if (at < 0) return rowLabel(cells, n);
+    const rest = cells.filter((_, i) => i !== at && !(i === 0 && /^#?\d+\.?$/.test(bare(cells[0]))));
+    return rowLabel(['0', ...rest], n).replace('#0', bare(cells[at]));
+  });
+  const twice = list => { const seen = new Set(), dup = new Set(); for (const l of list) seen.has(l) ? dup.add(l) : seen.add(l); return dup; };
+  const dup = twice(labels), named = labels.map((l, i) => dup.has(l) && rows[i].under ? `${l}, under “${commentQuote(rows[i].under)}”` : l);
+  const again = twice(named), count = {};
+  return named.map(l => again.has(l) && (count[l] = (count[l] ?? 0) + 1) > 1 ? `${l}, number ${count[l]}` : l);
+}
+// a tap on Done, Later or Skip with these rows selected: marks ({ label: verb }) after it. All of them marked so already: cleared
+export function markRows(marks, labels, verb) {
+  const clear = labels.every(l => marks[l] === verb), out = { ...marks };
+  for (const l of labels) if (clear) delete out[l]; else out[l] = verb;
+  return out;
+}
+const MARKS = ['Done', 'Later', 'Skip'];
+const nOf = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
+// the tray's count and its button
+export function trayWords(marks, comments) {
+  const v = Object.values(marks);
+  if (!v.length) return { count: nOf(comments, 'comment'), send: 'Send comments' };
+  return { count: MARKS.map(m => [v.filter(x => x === m).length, m.toLowerCase()]).filter(([n]) => n).map(x => x.join(' ')).join(', '),
+    send: `Send ${nOf(v.length, 'mark')}${comments ? ` and ${nOf(comments, 'comment')}` : ''}` };
+}
+// marks and comments as the one message the agent gets: a line per marked row, Done first
+export function markedText(file, marks, comments) {
+  const lines = MARKS.flatMap(m => Object.keys(marks).filter(l => marks[l] === m).map(l => pickedLine(m, [l])));
+  return [lines.length ? [`Rows I marked in ${file}:`, ...lines].join('\n') : '', commentsText(file, comments)].filter(Boolean).join('\n\n');
+}
+// the project a file belongs to: the one it was opened for (the morning report passes its step's repo), else the innermost one holding it
+export const fileProject = (projects, file, repo) => (repo && projects.find(p => p.path === repo)) ||
+  projects.filter(p => file.startsWith(p.path + (p.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
 // the line one of the pick bar's buttons adds to the box: "Done: #9 Snowflake (…), #13 Stripe (…)"; Ask leaves room for the question
 export const pickedLine = (verb, labels) => verb === 'Ask' ? `About ${labels.join(', ')}: ` : `${verb}: ${labels.join(', ')}`;
 // the file viewer's comments: a selected passage as one line of at most 300 characters

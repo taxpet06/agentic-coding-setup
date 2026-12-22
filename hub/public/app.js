@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -66,17 +66,29 @@ function prose(src, cls = 'prose') {
   return el;
 }
 
-// rows of a reply the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
+// rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
 // cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
-function pickRows(turnEl) {
+function pickRows(turnEl, min = 3) {
   const out = [];
   for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
     const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
-    if (rows.length >= 3) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
+    if (rows.length >= (g.tagName === 'OL' ? 3 : min)) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
       cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(c => c.textContent).join('')] : [...r.cells].map(c => c.textContent) }));
   }
   return out;
 }
+// makes those rows tappable; picked is the set of their positions, changed() runs after each tap
+function markPickable(el, rows, picked, changed) {
+  el.classList.add('picking');
+  rows.forEach((r, i) => {
+    const flip = () => { picked.has(i) ? picked.delete(i) : picked.add(i); r.el.setAttribute('aria-selected', String(picked.has(i))); changed(); };
+    r.el.classList.add('pickable'); r.el.tabIndex = 0; r.el.setAttribute('aria-selected', String(picked.has(i)));
+    r.el.addEventListener('click', e => { if (!e.target.closest('a')) flip(); }); // a link in the row still opens
+    r.el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === r.el) { e.preventDefault(); flip(); } });
+  });
+}
+function unpick(el, picked) { picked.clear(); el?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false')); }
+const pickButtons = use => ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => use(v) }, v));
 
 // drafts survive leaving a screen, reloading, or closing the app
 const saved = {
@@ -742,7 +754,7 @@ function nightScreen(id, params) {
         s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
         s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
         (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
-        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}&back=${encodeURIComponent(location.hash)}` },
+        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}${s.repo ? `&repo=${encodeURIComponent(s.repo)}` : ''}&back=${encodeURIComponent(location.hash)}` },
           f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
           f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
         s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
@@ -1812,8 +1824,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   let picking = null; // id of the turn whose rows are tappable
   const picked = new Set(); // positions in pickRows of that turn
   const pickCount = h('span', { class: 'num' });
-  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount,
-    ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => usePicks(v) }, v)));
+  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
   function paintPick() { pickCount.textContent = `${picked.size} picked`; pickBar.hidden = !picked.size; paintSend(); }
   function endPick() {
     const was = t?.turns.find(x => x.id === picking);
@@ -1830,18 +1841,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
     input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
     if (!editing) saved.set(dkey, input.value);
-    picked.clear(); box?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false'));
+    unpick(box, picked);
     grow(); paintPick();
     if (verb === 'Ask') { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  }
-  function markPickable(el) {
-    el.classList.add('picking');
-    pickRows(el).forEach((r, i) => {
-      const flip = () => { picked.has(i) ? picked.delete(i) : picked.add(i); r.el.setAttribute('aria-selected', String(picked.has(i))); paintPick(); };
-      r.el.classList.add('pickable'); r.el.tabIndex = 0; r.el.setAttribute('aria-selected', String(picked.has(i)));
-      r.el.addEventListener('click', e => { if (!e.target.closest('a')) flip(); }); // a link in the row still opens
-      r.el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === r.el) { e.preventDefault(); flip(); } });
-    });
   }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
     h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
@@ -2005,7 +2007,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
-    if (canPick && picking === turn.id) markPickable(el);
+    if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,
       isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
       canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null));
@@ -2445,6 +2447,7 @@ function fileView(id, params) {
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
   const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
+  const pickBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', title: 'Tap rows, then say what happened to them' }, icon('check', 'sm'), 'Pick rows');
   const wholeBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { params.delete('diff'); location.hash = location.hash.replace(/\?.*$/, `?${params}`); } }, 'Whole file');
   const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
   // a PDF as a column of page pictures (the default on a phone): page numbers, Go to page, and pinch-zoom that works on iPhone
@@ -2461,13 +2464,22 @@ function fileView(id, params) {
     catch (e) { starBtn.setAttribute('aria-pressed', String(!on)); toast(e.message); }
   } }, icon('star', 'sm'), 'Star');
   api(`${dev(id)}stars`).then(l => starBtn.setAttribute('aria-pressed', String(l.some(x => x.path === p))), () => {});
-  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pickBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
   let atPage = 0, goTo = () => {};
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;
   let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
+  // marks: rows of its tables and lists the owner said Done, Later or Skip to, { row's label: verb }, kept the same way
+  const mkey = `${id}/marks/${shown}`;
+  let marks = {}; try { marks = JSON.parse(saved.get(mkey) || '{}'); } catch {}
+  let rows = null, picking = false; // the rows on screen, each with its label (null: not showing any); whether they're tappable
+  const chosen = new Set(); // positions in rows
+  const pickCount = h('span', { class: 'num' });
+  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
+  // dragging over a row's words to comment on them ends in a click: that one isn't a tap on the row
+  body.addEventListener('click', e => { const s = getSelection(); if (picking && !s.isCollapsed && e.target.closest('.pickable')?.contains(s.anchorNode)) e.stopPropagation(); }, true);
   const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
-  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Comments on this file' }, cHead, cList, cBox);
+  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Marks and comments on this file' }, cHead, cList, cBox);
   // on the phone everything but Download and Ask the agent folds behind More; on desktop .acts-more is laid out as if it weren't there
   const more = h('div', { class: 'acts-more', id: 'acts-more', onclick: e => { if (e.target.closest('.btn')) fold(true); } },
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
@@ -2481,17 +2493,52 @@ function fileView(id, params) {
     h('button', { class: 'btn sm ask', type: 'button', onclick: () => askAgent() }, 'Ask the agent'));
   const onOutside = e => { if (!fileActs.contains(e.target)) fold(false); };
   document.addEventListener('pointerdown', onOutside, true); onCleanup(() => document.removeEventListener('pointerdown', onOutside, true));
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, fileActs));
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, pickBar, fileActs));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
     tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
   function paintTray() {
-    tray.hidden = !comments.length && !cBox.firstChild;
-    cHead.replaceChildren(...(comments.length ? [h('b', {}, `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}`), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, 'Send comments')] : []));
-    cList.replaceChildren(...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
+    const any = comments.length || Object.keys(marks).length, words = trayWords(marks, comments.length);
+    tray.hidden = !any && !cBox.firstChild;
+    cHead.replaceChildren(...(any ? [h('b', {}, words.count), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, words.send)] : []));
+    // a marked row shows its mark in the document; one the file no longer has is listed here, so it isn't sent unseen
+    const here = rows && new Set(rows.map(r => r.label)), gone = here ? Object.keys(marks).filter(l => !here.has(l)) : [];
+    cList.replaceChildren(...gone.map(l => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, 'No longer in this file'), h('div', { class: 'n' }, `${marks[l]}: ${l}`)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove mark ${l}`, onclick: () => { delete marks[l]; saveMarks(); } }, icon('x', 'sm')))), ...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
       h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
+  }
+  function saveMarks() { saved.set(mkey, Object.keys(marks).length ? JSON.stringify(marks) : ''); paintMarks(); paintTray(); }
+  function paintMarks() {
+    if (rows?.some(r => marks[r.label])) body.classList.add('marking'); // room for the tags; stays until the document is drawn again, so clearing one moves nothing
+    for (const r of rows ?? []) {
+      r.el.querySelector('.mark-tag')?.remove();
+      if (marks[r.label]) (r.el.cells?.[0] ?? r.el).append(h('span', { class: `mark-tag ${marks[r.label].toLowerCase()}` }, marks[r.label]));
+    }
+  }
+  function paintPick() {
+    pickBar.hidden = !picking; pickCount.textContent = chosen.size ? `${chosen.size} picked` : 'Tap rows';
+    for (const b of pickBar.querySelectorAll('button')) b.disabled = !chosen.size;
+  }
+  // the document was drawn again: find its rows, name them, show their marks. on: it's rendered, not source
+  function drawRows(on) {
+    chosen.clear(); body.classList.remove('picking', 'marking');
+    let under = ''; const heads = new Map();
+    if (on) for (const el of body.querySelectorAll('h1, h2, h3, h4, h5, h6, tr, li')) /^H/.test(el.tagName) ? under = el.textContent : heads.set(el, under);
+    rows = on ? pickRows(body, 1).map(r => ({ ...r, under: heads.get(r.el) })) : null;
+    if (rows) fileLabels(rows).forEach((l, i) => { rows[i].label = l; });
+    pickBtn.hidden = !rows?.length; picking &&= !pickBtn.hidden;
+    pickBtn.setAttribute('aria-pressed', String(picking));
+    if (picking) { body.classList.add('marking'); markPickable(body, rows, chosen, paintPick); }
+    paintMarks(); paintPick(); paintTray();
+  }
+  function usePicks(verb) {
+    const mine = rows.filter((_, i) => chosen.has(i)), labels = mine.map(r => r.label);
+    if (verb === 'Ask') return handOver(file => pickedLine('Ask', [`${labels.join(', ')} in ${file}`])); // marks and comments stay for later
+    marks = markRows(marks, labels, verb);
+    unpick(body, chosen); saveMarks(); paintPick();
+    mine[0].el.focus({ preventScroll: true }); // the button just switched off: the keyboard carries on from the row
   }
   function openNote(quote) { // quote null: a PDF page note
     const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', value: atPage || null }) : null;
@@ -2508,10 +2555,13 @@ function fileView(id, params) {
       h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
     paintTray(); (page ?? note).focus();
   }
-  function sendComments() { // into the thread this file was opened from (typed, not sent), else a new thread in its project
-    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = commentsText(t ? name : `\`${shown}\``, comments);
-    if (!text) return;
-    comments = []; saved.set(ckey, '');
+  function sendComments() { // marks too: into the thread this file was opened from (typed, not sent), else a new thread in its project
+    const was = [marks, comments];
+    marks = {}; comments = []; saved.set(mkey, ''); saved.set(ckey, '');
+    handOver(file => markedText(file, ...was));
+  }
+  function handOver(say) {
+    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = say(t ? name : `\`${shown}\``);
     if (!t) return askAgent(text);
     const k = `${decodeURIComponent(t[1])}/${decodeURIComponent(t[2])}`, was = saved.get(k).trim();
     saved.set(k, was ? `${was}\n\n${text}` : text);
@@ -2546,9 +2596,8 @@ function fileView(id, params) {
   }
   async function askAgent(text = `About \`${shown}\`: `) { // a new thread in the project that holds this file, with its path already typed
     const projects = await api(`${dev(id)}projects`).catch(() => []);
-    const own = projects.filter(x => shown.startsWith(x.path + (x.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
     saved.set(`${id}/new`, text);
-    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(own?.name ?? '')}`;
+    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(fileProject(projects, shown, params.get('repo'))?.name ?? '')}`;
   }
   async function pdfView(f) {
     const meta = fmeta.textContent, url = n => `/api/${dev(id)}fs/pdfpage?path=${encodeURIComponent(p)}&page=${n}&w=${w}&v=${f.mtime}`;
@@ -2626,8 +2675,9 @@ function fileView(id, params) {
           h('tbody', {}, rows.slice(1, 500).map(r => h('tr', {}, r.map(c => h('td', {}, c))))))), rows.length > 500 ? h('p', { class: 'note' }, 'First 500 rows.') : null);
       })();
       let src = !!line;
-      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; toLine(); };
+      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; drawRows(!src); toLine(); };
       srcBtn.onclick = () => { src = !src; show(); };
+      pickBtn.onclick = () => { picking = !picking; show(); };
       return show();
     }
     body.replaceChildren(...[code(), more].filter(Boolean)); toLine();

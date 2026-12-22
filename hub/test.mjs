@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
 import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, upcomingTwin, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
@@ -1053,6 +1053,44 @@ test('rowLabel names a picked row by its number and next cells; pickedLine write
   assert.ok(long.length <= 60, long); assert.match(long, /^#1 A very long company name .*…/);
   assert.equal(pickedLine('Done', ['#9 Snowflake (Intern)', '#13 Stripe']), 'Done: #9 Snowflake (Intern), #13 Stripe');
   assert.equal(pickedLine('Ask', ['#9 Snowflake (Intern)']), 'About #9 Snowflake (Intern): ');
+});
+
+test('fileLabels: an ID names the row, and every row of a file gets its own label', () => {
+  const row = (n, under, ...cells) => ({ n, under, cells });
+  assert.deepEqual(fileLabels([
+    row(1, 'New', '1', 'APP-1203', 'Acme Rail', 'Technology Summer Internship', 'Leeds'),
+    row(1, 'Later', '1', '`APP-1210`', 'Globex', 'Data Intern'), // numbering restarts
+    row(2, 'Done', 'APP-1188', 'Initech', '—', 'QA Intern'), // no # column
+  ]), ['APP-1203 Acme Rail (Technology Summer Internship)', 'APP-1210 Globex (Data Intern)', 'APP-1188 Initech (QA Intern)']);
+  assert.deepEqual(fileLabels([row(1, 'New', '1', 'Acme', 'Intern'), row(2, 'New', '2', 'Globex', 'Intern')]), ['#1 Acme (Intern)', '#2 Globex (Intern)'], 'no ID: as in a reply');
+  assert.deepEqual(fileLabels([row(1, 'New', '1', 'Acme', 'Intern', 'Leeds'), row(1, 'Closed', '1', 'Acme', 'Intern', 'York'), row(1, 'Closed', '1', 'Acme', 'Intern', 'Bath'), row(2, '', 'Globex')]),
+    ['#1 Acme (Intern), under “New”', '#1 Acme (Intern), under “Closed”', '#1 Acme (Intern), under “Closed”, number 2', '#2 Globex'], 'the same name twice: told apart');
+  assert.equal(rowLabel(['1', 'APP-1203', 'Acme Rail', 'Intern'], 1), '#1 APP-1203 (Acme Rail)', 'replies: unchanged');
+});
+
+test('marks: a second tap clears, the tray counts them, and the message has a line for each', () => {
+  let m = markRows({}, ['a', 'b'], 'Done');
+  assert.deepEqual(m, { a: 'Done', b: 'Done' });
+  assert.deepEqual(markRows(m, ['b', 'c'], 'Done'), { a: 'Done', b: 'Done', c: 'Done' }, 'a mix: all marked');
+  assert.deepEqual(markRows(m, ['a'], 'Done'), { b: 'Done' });
+  m = markRows(markRows(m, ['a'], 'Later'), ['c'], 'Skip');
+  assert.deepEqual(m, { a: 'Later', b: 'Done', c: 'Skip' });
+  assert.deepEqual(trayWords(m, 1), { count: '1 done, 1 later, 1 skip', send: 'Send 3 marks and 1 comment' });
+  assert.equal(trayWords({ a: 'Done' }, 0).send, 'Send 1 mark');
+  assert.deepEqual(trayWords({}, 2), { count: '2 comments', send: 'Send comments' });
+  assert.equal(markedText('`q.md`', m, []), 'Rows I marked in `q.md`:\nDone: b\nLater: a\nSkip: c');
+  assert.equal(markedText('q.md', { a: 'Done' }, [{ quote: 'x', note: 'y' }]), 'Rows I marked in q.md:\nDone: a\n\nComments on q.md:\n1. > "x"\n   y');
+  assert.equal(markedText('q.md', {}, [{ page: 2, note: 'y' }]), commentsText('q.md', [{ page: 2, note: 'y' }]), 'comments alone: as before');
+});
+
+test('fileProject: the repo the file was opened for, else the innermost project holding it', () => {
+  const ps = [{ name: 'home', path: '/h' }, { name: 'jobs', path: '/h/jobs' }, { name: 'sub', path: '/h/jobs/sub' }, { name: 'win', path: 'C:\\w' }];
+  assert.equal(fileProject(ps, '/h/.claude/hub/uploads/t/f/queue.md', '/h/jobs').name, 'jobs');
+  assert.equal(fileProject(ps, '/h/jobs/sub/a.md', null).name, 'sub');
+  assert.equal(fileProject(ps, '/h/jobs/a.md', '/gone').name, 'jobs', 'an unknown repo: the path decides');
+  assert.equal(fileProject(ps, 'C:\\w\\a.md').name, 'win');
+  assert.equal(fileProject(ps, '/h/jobs-old/a.md').name, 'home');
+  assert.equal(fileProject(ps, '/tmp/a.md'), undefined);
 });
 
 test('commentsText turns the file viewer comments into one numbered message', () => {

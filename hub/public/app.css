@@ -648,7 +648,7 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 .file-title { font-size: 26px; }
 .fpath { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; margin-bottom: 12px; }
 .fs-tools .meta { color: var(--text-3); font-size: 13px; margin-left: auto; }
-.btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--panel-2)); color: var(--text); }
+.btn[aria-pressed="true"], .btn.quiet[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--panel-2)); color: var(--text); }
 /* code: line numbers from a counter, so wrapping keeps them right */
 .code-view { margin: 0 -16px; padding: 10px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; background: var(--code-bg); overflow-x: auto; counter-reset: ln; tab-size: 4; }
 .code-view code { display: block; min-width: max-content; }
@@ -720,7 +720,8 @@ body:not(.wide) .file-acts .acts-more .btn:is(:active, :focus-visible) { backgro
 .cmt-fab { position: absolute; top: 0; left: 0; z-index: 8; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .cmt-tray { display: grid; gap: 4px; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 6px 12px; border-radius: var(--r-row); background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam); }
 .cmt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; }
-.cmt-head:empty { display: none; }
+.cmt-head .btn { flex: none; white-space: nowrap; }
+.cmt-head:empty, .cmt-list:empty, .cmt-list + div:empty { display: none; }
 .cmt-list { list-style: none; margin: 0; padding: 0; }
 .cmt-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--seam); }
 .cmt-list .body { flex: 1; min-width: 0; }
@@ -817,14 +818,21 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 /* picking rows of a reply: whole rows are the tap targets; a picked one gets a quiet wash and a thin bar in the theme's accent */
 .turn.picking > .acts { opacity: 1; }
 .act[aria-pressed="true"] { background: var(--press); color: var(--text); }
-.turn.picking .pickable { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 160ms var(--ease); }
-.turn.picking li.pickable { margin: 2px 0 2px -8px; padding: 6px 8px; border-radius: 8px; }
-.turn.picking .pickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.turn.picking .pickable[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.turn.picking li.pickable[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--accent); }
-.turn.picking tr.pickable[aria-selected="true"] > td:first-child { box-shadow: inset 3px 0 0 var(--accent), inset 0 1px 0 var(--seam); }
-@media (hover: hover) and (pointer: fine) { .turn.picking .pickable:not([aria-selected="true"]):hover { background: var(--press); } }
-@media (pointer: coarse) { .turn.picking li.pickable { min-height: 44px; padding-block: 10px; } .turn.picking tr.pickable > td { height: 44px; } }
+.picking .pickable { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 160ms var(--ease); }
+.picking li.pickable { margin: 2px 0 2px -8px; padding: 6px 8px; border-radius: 8px; }
+.picking .pickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.picking .pickable[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.picking li.pickable[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--accent); }
+.picking tr.pickable[aria-selected="true"] > td:first-child { box-shadow: inset 3px 0 0 var(--accent), inset 0 1px 0 var(--seam); }
+@media (hover: hover) and (pointer: fine) { .picking .pickable:not([aria-selected="true"]):hover { background: var(--press); } }
+@media (pointer: coarse) { .picking li.pickable { min-height: 44px; padding-block: 10px; } .picking tr.pickable > td { height: 44px; } }
+/* an open file's marks: a tag under the row's first cell (a list's right corner), whose room is kept while marks can show, so a new tag moves nothing */
+.marking tbody td:first-child { min-width: 68px; }
+.marking tbody td:first-child:not(:has(.mark-tag))::after { content: ''; display: block; height: 24px; }
+.marking > .prose > ol > li { position: relative; padding-right: 64px; }
+.mark-tag { display: block; width: max-content; margin: 4px 0 0 -4px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--seam-strong); color: var(--text); font-size: 12px; font-weight: 600; line-height: 20px; -webkit-user-select: none; user-select: none; }
+li > .mark-tag { position: absolute; right: 8px; top: 6px; margin: 0; }
+.mark-tag.done { background: color-mix(in srgb, var(--ok) 20%, var(--panel-2)); }
 .chip { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 15px; font-weight: 500; }
 .chip:active { background: var(--housing-2); }
 .chip:disabled { color: var(--text-3); cursor: default; }

@@ -193,3 +193,96 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   page(a, `localStorage.setItem('hub.forYou.2026-12-20', '["a:1"]'); location.hash += '?key=2026-12-20'; return await until(() => /Old step/.test(document.querySelector('.foryou')?.innerText));`);
   assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);
 });
+
+test('Pick rows in an open file: marks stay with the file, and go to the right project or thread as typed text', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pick-')), session = `hub-pick-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), kept = path.join(state, 'uploads', 'n1', 'f1', 'apply-queue.md');
+  for (const d of [bin, path.join(home, '.claude-personal'), jobs, path.dirname(kept), path.join(state, 'night', '2026-12-21')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const reply = '| # | Company | Role |\n|---|---|---|\n| 1 | Acme Rail | Intern |\n| 2 | Globex | Data Intern |\n| 3 | Initech | QA Intern |\n\n| # | Company |\n|---|---|\n| 1 | Short table |';
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+cat <<'END'
+{"type":"system","subtype":"init","session_id":"s1"}
+${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } })}
+{"type":"result","is_error":false,"result":"ok"}
+END
+`, { mode: 0o755 });
+  const queue = `# Apply queue
+
+## Apply today
+
+| # | App | Company | Role | Where | Why | Link |
+|---|---|---|---|---|---|---|
+| 1 | APP-1203 | Acme Rail | Technology Summer Internship | Leeds | Closes Friday, and they ask for Python | [Apply](https://example.com/1) |
+| 2 | APP-1204 | Globex | Data Intern | Remote | Small team | [Apply](https://example.com/2) |
+| 3 | APP-1207 | Initech | QA Intern | York | Good match for the test project | [Apply](https://example.com/3) |
+
+## Next week
+
+| # | App | Company | Role | Where | Why | Link |
+|---|---|---|---|---|---|---|
+| 1 | APP-1210 | Umbrella Foods | Platform Intern | Bath | Opens Monday | [Apply](https://example.com/4) |
+
+## You already marked these
+
+| App | Company | Role |
+|---|---|---|
+| APP-1188 | Hooli | Web Intern |
+`;
+  fs.writeFileSync(kept, queue); fs.writeFileSync(path.join(jobs, 'queue.csv'), 'Company,Role\nAcme Rail,Intern\n'); fs.writeFileSync(path.join(jobs, 'plain.md'), '# Notes\n\nNothing to pick.\n');
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
+  fs.writeFileSync(path.join(state, 'night', '2026-12-21', 'run.json'), JSON.stringify({ key: '2026-12-21', state, branch: 'night/2026-12-21', status: 'reported', notified: true, why: 'Every step is done.', startAt: Date.now() - 9e6, endedAt: Date.now() - 1e6, wakeAt: Date.now(), tz: 'UTC', trees: {},
+    steps: [{ id: 'a', kind: 'task', title: 'Find roles', status: 'done', summary: 'Done.', repo: jobs, files: [{ name: 'apply-queue.md', stored: kept }] }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const btn = s => [...document.querySelectorAll('button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.viewer .pickable')], tags = () => [...document.querySelectorAll('.viewer tbody tr')].map(r => r.querySelector('.mark-tag')?.textContent ?? '');
+    const chip = s => [...document.querySelectorAll('.pickbar .chip')].find(b => b.textContent === s), tray = () => document.querySelector('.cmt-head').innerText.split('\\n').filter(Boolean); ${body} })()`).result;
+  const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = encodeURIComponent((await call('devices')).find(d => d.self).id), file = (p, back) => `#/d/${self}/file?path=${encodeURIComponent(p)}${back ? `&back=${encodeURIComponent(back)}` : ''}`;
+  ab('open', `${base}#/d/${self}/night`); ab('set', 'viewport', '390', '844');
+
+  await t.test('opened from the morning report: rows of every table are picked by tap or key, links and heights stay as they were', () => {
+    assert.deepEqual(page(`await until(() => document.querySelector('.nstep')); document.querySelector('.nstep').open = true; document.querySelector('.shots a').click(); await until(() => btn('Pick rows'));
+      const before = rows().length; btn('Pick rows').click(); const h = document.querySelector('.viewer').offsetHeight, bar = document.querySelector('.composer').offsetHeight, off = chip('Done').disabled;
+      document.querySelector('.viewer a').addEventListener('click', e => e.preventDefault()); document.querySelector('.viewer a').click(); const link = rows()[0].getAttribute('aria-selected');
+      rows()[0].click(); rows()[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const sel = rows().map(r => r.getAttribute('aria-selected')), same = bar === document.querySelector('.composer').offsetHeight; chip('Done').click();
+      const focus = document.activeElement === rows()[0]; rows()[4].click(); chip('Later').click();
+      return [before, off, link, sel, same, focus, tags(), h === document.querySelector('.viewer').offsetHeight, tray(), rows().every(r => r.offsetHeight >= 44)];`),
+    [0, true, 'false', ['true', 'false', 'false', 'true', 'false'], true, true, ['Done', '', '', 'Done', 'Later'], true, ['2 done, 1 later', 'Send 3 marks'], true]);
+  });
+  await t.test('marks survive a reload, the same mark again clears one, and the source view has none to pick', () => {
+    ab('reload');
+    assert.deepEqual(page(`await until(() => btn('Pick rows')); const kept = tags(); btn('Pick rows').click(); rows()[3].click(); chip('Done').click(); const less = tags();
+      btn('Source').click(); const src = [!!btn('Pick rows'), document.querySelector('.pickbar').hidden, tray()]; btn('Source').click(); return [kept, less, src, tags()];`),
+    [['Done', '', '', 'Done', 'Later'], ['Done', '', '', '', 'Later'], [false, true, ['1 done, 1 later', 'Send 2 marks']], ['Done', '', '', '', 'Later']]);
+  });
+  await t.test('Ask and Send type into a new thread in the step’s project; Ask keeps the marks, Send clears them', () => {
+    const box = `await until(() => document.querySelector('form.new textarea')); const typed = [new URLSearchParams(location.hash.split('?')[1]).get('new'), document.querySelector('form.new textarea').value];`;
+    assert.deepEqual(page(`btn('Pick rows').click(); rows()[1].click(); chip('Ask').click(); ${box} history.back(); await until(() => btn('Pick rows')); return [typed, tags()];`),
+      [['jobs', `About APP-1204 Globex (Data Intern) in \`${kept}\`: `], ['Done', '', '', '', 'Later']]);
+    assert.deepEqual(page(`btn('Send 2 marks').click(); ${box} history.back(); await until(() => btn('Pick rows')); return [typed, tags(), document.querySelector('.cmt-tray').hidden];`),
+      [['jobs', `Rows I marked in \`${kept}\`:\nDone: APP-1203 Acme Rail (Technology Summer Internship)\nLater: APP-1188 Hooli (Web Intern)`], ['', '', '', '', ''], true]);
+  });
+  await t.test('a CSV has it, a page with no rows doesn’t; from a thread the text lands in that thread’s box, unsent, and its own Pick rows is as before', async () => {
+    const { id } = await call('threads', { text: 'start' }), at = `#/d/${self}/t/${id}`;
+    for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100); await new Promise(r => setTimeout(r, 100)); }
+    assert.equal(page(`location.hash = ${JSON.stringify(file(path.join(jobs, 'plain.md')))}; await until(() => document.querySelector('.viewer .prose')?.innerText.includes('Nothing')); return !!btn('Pick rows');`), false);
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(file(path.join(jobs, 'queue.csv'), at))}; await until(() => btn('Pick rows')); btn('Pick rows').click(); rows()[0].click(); chip('Skip').click(); btn('Send 1 mark').click();
+      const box = () => document.querySelector('.composer textarea[aria-label="Message"]'); await until(() => box()?.value && btn('Pick rows')); const typed = box().value;
+      btn('Pick rows').click(); const r = [...document.querySelectorAll('.turn .pickable')], bar = () => document.querySelector('.pickbar'), hid = bar().hidden; r[0].click(); r[2].click(); const n = bar().innerText.split('\\n')[0]; chip('Done').click();
+      return [typed, r.length, hid, n, bar().hidden, box().value, document.querySelectorAll('.mark-tag').length];`),
+    ['Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)', 3, true, '2 picked', true, 'Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)\nDone: #1 Acme Rail (Intern), #3 Initech (QA Intern)', 0]);
+    assert.equal((await call(`threads/${id}`)).turns.filter(x => x.role === 'user').length, 1);
+  });
+});
