@@ -2086,3 +2086,158 @@ test('the app is gzipped and sent once per version; another machine’s file and
   const slow = await fetch(`${base}api/d/two/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
   assert.deepEqual([slow.status, await slow.json()], [200, { ok: true }]);
 });
+
+test('neverStarted, sameError, plainError, startTest: when Claude didn’t start, and whether it is the same reason', async () => {
+  const { neverStarted, sameError, plainError, startTest, bedtimeCheck, bedtimeDue } = await import('./lib.mjs');
+  const note = text => ({ kind: 'note', tone: 'error', text }), turn = (...items) => ({ status: 'failed', items });
+  assert.equal(neverStarted(turn(note('boom'))), 'boom');
+  assert.equal(neverStarted(turn({ kind: 'note', text: 'fyi' }, note('boom'))), 'boom');
+  for (const x of [turn({ kind: 'text', text: 'hi' }, note('boom')), turn({ kind: 'tool', name: 'Bash' }, note('boom')), turn(note('Every account is out right now.')), turn(), { status: 'stopped', items: [note('x')] }, { status: 'done', items: [] }, undefined])
+    assert.equal(neverStarted(x), null, JSON.stringify(x));
+  const raw = 'Contact your administrator.\n\nDetail: /mnt/c/Program Files/App/settings.json: Settings file could not be read: EIO: i/o error, stat \'/mnt/c/Program Files/App/settings.json\'';
+  assert.ok(sameError(raw, raw.toUpperCase().replaceAll('/APP/', '/OTHER/')));
+  assert.ok(sameError('API Error 500, request req_01ab', 'api error 503, request req_99zz'));
+  assert.ok(!sameError(raw, 'Invalid API key')); assert.ok(!sameError(raw, undefined));
+  assert.equal(plainError(raw), 'settings.json: Settings file could not be read');
+  assert.equal(plainError('See https://example.com/a/b and/or run /login.'), 'See https://example.com/a/b and/or run /login');
+  assert.deepEqual(startTest({ code: 0, out: 'anything' }), { ok: true });
+  assert.deepEqual(startTest({ code: 1, out: 'You’ve hit your limit · resets 3am' }), { ok: true, out: true });
+  assert.deepEqual(startTest({ code: 1, err: raw }), { ok: false, error: 'settings.json: Settings file could not be read' });
+  assert.equal(startTest({ code: 0, out: '' }).ok, false);
+  const a = { label: 'A', ok: true }, b = { label: 'B', ok: false, error: 'boom' };
+  assert.deepEqual(bedtimeCheck({ at: 0, accounts: [a, b] }, () => '11 PM'), { ok: 'warn', detail: 'Tested at 11 PM. A answered. B couldn’t start: boom.' });
+  assert.equal(bedtimeCheck({ at: 0, accounts: [b] }, String).ok, false); assert.equal(bedtimeCheck({ at: 0, accounts: [a] }, String).ok, true);
+  const w = { key: 'k', startAt: 100 * 60_000, inside: false };
+  assert.deepEqual([bedtimeDue(54 * 60_000, w), bedtimeDue(55 * 60_000, w, 'j'), bedtimeDue(60 * 60_000, w, 'k'), bedtimeDue(101 * 60_000, { ...w, inside: true })], [false, true, false, false]);
+});
+
+// a private hub in a throwaway home with a throwaway repo and a fake claude. T/mode says how each account starts: 'fail', 'limit',
+// 'fail-once' or 'ok' (T/mode-<account> wins). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
+async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false }) {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightpause-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  const state = main ? path.join(home, '.claude', 'hub') : path.join(T, 'state'); // main: the default place, so this counts as the machine's real hub
+  for (const d of [bin, repo, state, ...accounts.map(a => path.join(home, `.claude-${a}`))]) fs.mkdirSync(d, { recursive: true });
+  for (const a of accounts) fs.writeFileSync(path.join(home, `.claude-${a}`, '.claude.json'), '{}');
+  const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+in=$(cat); mode=$(cat "${T}/mode-\${CLAUDE_CONFIG_DIR##*.claude-}" 2>/dev/null || cat "${T}/mode")
+case "$*" in *haiku*) echo "$*" >> "${T}/asked";; esac
+echo x >> "${T}/tries"
+if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
+if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
+if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
+case "$*" in *haiku*) echo ok; exit 0;; esac
+echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}'
+echo '{"type":"result","is_error":false,"result":"Did it."}'
+`, { mode: 0o755 });
+  const read = f => { try { return fs.readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+  const file = path.join(state, 'night.json'), json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ recurring: [], tasks: tasks.map(w => ({ id: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, source: 'you', status: 'queued', at: 1 })),
+    settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, ...settings } }));
+  let h, base;
+  const stop = async () => { if (h && h.exitCode === null && h.signalCode === null) { h.kill(); await new Promise(r => h.once('exit', r)); } };
+  t.after(async () => { await stop(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const start = async () => {
+    const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    base = `http://127.0.0.1:${port}/api/`;
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+    for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  };
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
+  const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
+  return { start, stop, call, poke, until, read, json, file, mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+    run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
+    edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
+    notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
+}
+const utc = ms => new Date(ms).toISOString().slice(11, 16);
+const settled = ms => new Promise(r => setTimeout(r, ms));
+
+test('a night where Claude can’t start pauses, survives a restart, and ends with every step done once', { timeout: 90_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  let v = await n.until(x => x.brief.state === 'blocked');
+  assert.deepEqual(v.run.steps.map(s => [s.status, s.threadId]), [['queued', undefined], ['queued', undefined], ['queued', undefined]]);
+  assert.deepEqual(n.json(n.file).tasks.map(x => [x.id, x.status, x.prompt]), ['A', 'B', 'C'].map(w => [`t-${w}`, 'queued', `Do WORD-${w}`]), 'the tasks are back in line, whole');
+  assert.equal(v.brief.blocked.error, 'settings.json: Settings file could not be read');
+  const wait = v.run.blocked.retryAt - Date.now(), since = v.run.blocked.since;
+  assert.ok(wait > 18 * 60_000 && wait <= 20 * 60_000, `next try in ${wait} ms`);
+  await n.poke(); await settled(500); await n.poke();
+  assert.equal(n.read('tries').length, 2, 'nothing starts during the pause');
+
+  const due = () => n.edit(n.run(), r => { r.blocked.retryAt = Date.now() - 1; }); // 20 minutes later
+  await n.stop(); due(); await n.start();
+  v = await n.until(x => x.brief.state === 'blocked');
+  assert.equal(n.read('tries').length, 3, 'one try, not one per step');
+  assert.ok(v.run.steps.every(s => s.status === 'queued')); assert.equal(v.run.blocked.since, since); assert.ok(v.run.blocked.retryAt > Date.now() + 18 * 60_000);
+
+  await n.stop(); due(); n.mode('ok'); await n.start();
+  v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
+  assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
+  assert.equal(v.run.why, 'Every step is done.');
+});
+
+test('one odd failed start doesn’t pause the night', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail-once'); await n.start();
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => { assert.notEqual(x.brief.state, 'blocked'); return x.run?.status === 'reported'; });
+  assert.deepEqual(v.run.steps.map(s => s.status), ['failed', 'done', 'done']);
+});
+
+test('stop during a pause ends the night, says why, and keeps the tasks', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  await n.until(x => x.brief.state === 'blocked');
+  await n.call('night/stop', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.equal(v.run.why, 'Claude couldn’t start: settings.json: Settings file could not be read.');
+  assert.deepEqual(v.run.steps.map(s => s.status), ['skipped', 'skipped']);
+  assert.deepEqual(n.json(n.file).tasks.map(x => x.status), ['queued', 'queued']);
+});
+
+test('a pause with no try left before the cutoff ends the night with the real reason', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 55 * 60_000) } }); // cutoff in about 15 minutes, the next try in 20
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.match(v.run.why, /^Claude couldn’t start: /);
+});
+
+test('the test before bedtime: one notification when no account starts, none after a restart, a warning when only one fails', { timeout: 90_000 }, async t => {
+  const now = Date.now();
+  const n = await nightHub(t, { main: true, accounts: ['personal', 'school'], settings: { enabled: true, sleep: utc(now + 30 * 60_000), wake: utc(now + 8 * 3_600_000) } });
+  const line = async () => (await n.call('night/check')).checks.find(c => c.id === 'bedtime');
+  const tested = async () => { for (let i = 0; !(await line()); i++) { assert.ok(i < 100, 'never tested'); await n.poke(); await settled(100); } await settled(300); return line(); };
+  const again = async () => { await n.stop(); n.edit(n.file, x => { delete x.bedtime; }); await n.start(); };
+  n.mode('fail'); await n.start();
+  let c = await tested();
+  assert.equal(c.ok, false); assert.match(c.detail, /Claude personal couldn’t start: settings\.json: Settings file could not be read\. Claude school couldn’t start/);
+  assert.deepEqual(n.notes(), ['Tonight’s night shift won’t start']);
+  assert.equal(n.read('asked').length, 2, 'one request per account');
+  assert.match(n.read('asked')[0], /--setting-sources user --settings \{"disableAllHooks":true\}/, 'reads the user settings, runs no hooks');
+  await n.stop(); await n.start(); await n.poke(); await settled(500); await n.poke();
+  assert.equal(n.read('asked').length, 2); assert.equal(n.notes().length, 1, 'not again after a restart');
+
+  n.mode('ok', 'school'); await again(); c = await tested();
+  assert.equal(c.ok, 'warn'); assert.match(c.detail, /Claude school answered/);
+  n.mode('limit', 'school'); await again(); c = await tested();
+  assert.equal(c.ok, 'warn'); assert.match(c.detail, /Claude school starts, but is out of usage/);
+  assert.equal(n.notes().length, 1, 'one account failing never buzzes');
+});
+
+test('a private copy never runs the test before bedtime', { timeout: 30_000 }, async t => {
+  const n = await nightHub(t, { settings: { enabled: true, sleep: utc(Date.now() + 30 * 60_000), wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start(); await n.poke(); await settled(500);
+  assert.deepEqual(n.read('asked'), []);
+});

@@ -458,6 +458,34 @@ export function nightPick(steps, accounts, now, room, cutoff) {
   }
   return { step: null, wait };
 }
+// A night step that never got going: its turn failed with only an error note, no text and no tool items → that error, else
+// null. Out of usage is not this: finishStep puts those back in the queue by itself.
+export const gotGoing = turn => (turn?.items ?? []).some(i => i.kind !== 'note' && i.kind !== 'seam');
+export function neverStarted(turn) {
+  if (turn?.status !== 'failed' || gotGoing(turn)) return null;
+  const err = (turn.items ?? []).findLast(i => i.kind === 'note' && i.tone === 'error')?.text;
+  return !err || /^Every account is out/.test(err) ? null : err;
+}
+// a file path of two parts or more, one space allowed inside a part (Program Files); the lookbehind keeps URLs and "and/or" out
+const PATHS = /(?<![:\/\\\w.])(?:[a-z]:|~)?[\/\\](?:[^\s:'"\/\\]+(?: [^\s:'"\/\\]+)?[\/\\])+([^\s:'"\/\\]+)/gi;
+// the same error twice? Paths, anything with a digit in it (request ids, times) and case don't count.
+const errorKey = e => String(e).replace(PATHS, '').replace(/[\w.-]*\d[\w.-]*/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+export const sameError = (a, b) => a != null && b != null && errorKey(a) === errorKey(b);
+// an agent's error for a notification or the Night tab: one line, file names instead of paths, no system-call tail
+export const plainError = e => cut(String(e).replace(/\s+/g, ' ').replace(/^.*?\bDetail: /, '').replace(/:\s*E[A-Z]{2,}: .*$/, '').replace(PATHS, '$1').trim().replace(/[.:]+$/, ''), 200) || 'no reason given';
+// time for it? Only in the 45 minutes before the night w starts, once per night (tested: the key of the last night tested)
+export const bedtimeDue = (now, w, tested) => !w.inside && w.startAt - now <= 45 * 60_000 && tested !== w.key;
+// The test before bedtime: one tiny request's { code, out, err } → { ok, out?, error? }. Out of usage still means Claude starts.
+export function startTest({ code, out = '', err = '' }) {
+  if (code === 0 && out.trim()) return { ok: true };
+  const text = out.trim() || err.trim().split('\n').slice(-3).join('\n');
+  return LIMIT_RE.test(`${out}\n${err}`) ? { ok: true, out: true } : { ok: false, error: plainError(text || (code == null ? 'no answer' : `exited with code ${code}`)) };
+}
+// test: { at, accounts: [{ label, ok, out, error }] } → the check's line; no account starting fails it, one only warns
+export function bedtimeCheck({ at, accounts }, clock) {
+  const ok = accounts.every(a => a.ok) ? true : accounts.some(a => a.ok) ? 'warn' : false;
+  return { ok, detail: `Tested at ${clock(at)}. ${accounts.map(a => a.out ? `${a.label} starts, but is out of usage` : a.ok ? `${a.label} answered` : `${a.label} couldn’t start: ${a.error}`).join('. ')}.` };
+}
 // Once a run is reported (r: the last run, w: nightWindow now, taken: a run for w.key exists): send its report, start
 // tonight's scheduled night? A scheduled run's report waits for morning (no 3 a.m. buzz); a Start now run's goes out
 // at once (the owner is awake). An unsent report never holds up a scheduled start: it goes out first.

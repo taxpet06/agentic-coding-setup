@@ -866,20 +866,26 @@ function autoName(t, turn) {
   const reply = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
   const prompt = `Name this conversation in 2 to 5 plain words, sentence case, no quotes or full stop. First message: ${t.turns[0].text.slice(0, 600)}. First reply: ${reply.slice(0, 600)}.`;
   const before = t.title;
-  // no user settings (their SessionStart hook would pull every repo), no MCP, no tools, no saved session, in a folder with no CLAUDE.md
-  const child = spawn(c.cmd, [...c.pre, '-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'],
-    { cwd: os.tmpdir(), env: { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(turn.provider), HUB_ROUTING: 'manual' }, ...childOpts, stdio: ['pipe', 'pipe', 'ignore'] });
-  let out = '';
-  const timer = setTimeout(() => killTree(child), 20_000);
-  child.stdin.on('error', () => {}); child.stdin.end(prompt);
-  child.stdout.on('data', d => { out += d; });
-  child.on('error', () => clearTimeout(timer));
-  child.on('close', code => {
-    clearTimeout(timer);
+  askHaiku(c, turn.provider, prompt).then(({ code, out }) => {
     const title = code === 0 && lib.cleanTitle(out);
     if (!title || threads.get(t.id) !== t || t.renamed || t.title !== before) return; // renamed, edited or archived meanwhile
     t.title = title; writeTitle(t);
   });
+}
+// one tool-less Haiku call on a Claude account → { code, out, err } (code null: it never ran, or hit the time limit). No MCP,
+// no saved session, in a folder with no CLAUDE.md. No user settings unless asked for, and then without their hooks (SessionStart pulls every repo).
+function askHaiku(c, p, prompt, { ms = 20_000, userSettings = false } = {}) {
+  return new Promise(done => {
+    const child = spawn(c.cmd, [...c.pre, '-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--setting-sources', ...(userSettings ? ['user', '--settings', '{"disableAllHooks":true}'] : ['']), '--strict-mcp-config', '--no-session-persistence'],
+      { cwd: os.tmpdir(), env: { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p), HUB_ROUTING: 'manual', CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1' }, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '', late = false;
+    const timer = setTimeout(() => { late = true; killTree(child); }, ms);
+    child.stdin.on('error', () => {}); child.stdin.end(prompt);
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    child.on('error', e => { clearTimeout(timer); done({ code: null, out: '', err: e.message }); });
+    child.on('close', code => { clearTimeout(timer); done(late ? { code: null, out: '', err: `no answer within ${ms / 1000} seconds` } : { code, out, err }); });
+  }).catch(e => ({ code: null, out: '', err: e.message })); // the profile folder couldn't be set up
 }
 
 // ---------- git: what a turn changed, and whether it got pushed ----------
@@ -1278,11 +1284,31 @@ async function startStep(r, step, p) {
   step.threadId = t.id; saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
+const RETRY_MIN = 20; // how long a night pauses when Claude can't start
+// a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
+function requeue(r, step) {
+  if (step.recurringId && !night.recurring.some(x => x.on && x.id === step.recurringId)) { r.steps = r.steps.filter(s => s !== step); return; }
+  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'notes', 'files', 'commit']) delete step[k];
+  step.status = 'queued';
+  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (task) { task.status = 'queued'; delete task.night; saveNight(); }
+}
 async function finishStep(r, step) {
   const t = threads.get(step.threadId), turn = t?.turns.filter(x => x.role === 'assistant').at(-1);
   const items = turn?.items ?? [];
   // every account ran out mid-step: back in the queue, and the same thread carries on once one has room
-  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; return saveRun(r); }
+  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
+  // Claude couldn't start, the same way twice in a row (or again on the try after a pause): put it back and pause, or one
+  // broken file burns the whole list. r.stalled: the step before this one, when it never got going either.
+  const err = lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
+  if (same) {
+    for (const s of [step, !r.blocked && r.steps.find(x => x.id === r.stalled.id)]) if (s) requeue(r, s);
+    r.blocked = { error: err, since: r.blocked?.since ?? Date.now(), retryAt: Date.now() + RETRY_MIN * MIN }; r.stalled = null;
+    log(`night shift ${r.key} paused: Claude couldn't start: ${lib.plainError(err)}`);
+    return saveRun(r);
+  }
+  r.stalled = err ? { id: step.id, error: err } : null;
+  if (err || turn?.status === 'done' || lib.gotGoing(turn)) r.blocked = null; // it got going, or failed some other way
   const dir = r.trees[step.repo ?? HUB_DIR];
   step.status = turn?.status === 'done' ? 'done' : turn?.status === 'stopped' ? 'stopped' : 'failed';
   step.endedAt = Date.now();
@@ -1305,6 +1331,11 @@ async function finishStep(r, step) {
 }
 async function nextStep(r, now) {
   const cutoff = r.wakeAt - 40 * MIN; // too close to wake-up to start something new
+  if (r.blocked) { // Claude can't start: nothing until retryAt, and the night ends when no try fits before the cutoff
+    if (Math.max(now, r.blocked.retryAt) > cutoff) return finishNight(r, 'Wake-up time.');
+    if (now < r.blocked.retryAt) return;
+    if (!ready().length) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // no account to try with (the login check needs Claude too)
+  }
   if (now > cutoff) return;
   const accts = effectiveAccounts(), room = nightRooms(r, now);
   let pick = lib.nightPick(r.steps, accts, now, room, cutoff);
@@ -1320,9 +1351,10 @@ async function nextStep(r, now) {
   if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
 }
 async function finishNight(r, why) {
+  if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
-  Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
+  Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
   await writeReport(r).catch(e => log('night report', e));
@@ -1352,8 +1384,25 @@ async function nightTick(now = Date.now()) {
     }
     if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
     else if (next.start) startNight(w.key, w.wakeAt, now);
+    else if (s.enabled && lib.bedtimeDue(now, w, night.bedtime?.key)) bedtimeTest(w).catch(e => log('bedtime test', e));
   } catch (e) { log('night', e); }
   finally { nightBusy = false; stayAwake(tonight?.status === 'running' && ours(tonight)); } // also starts it again after a restart mid-night
+}
+// 45 minutes before a scheduled night, once: does Claude start at all? One tiny request per ready Claude account, while the
+// owner is still up to fix it. Saved (night.json) before the buzz, so a restart never sends it twice.
+let testing = false;
+async function bedtimeTest(w) {
+  const c = command('claude'), claudes = accountIds().filter(p => lib.familyOf(p) === 'claude'), up = claudes.filter(p => ready().includes(p));
+  if (testing || !MAIN_HUB || !claudes.length || c?.shell) return; // shortcut: a cmd.exe fallback drops askHaiku's empty "" values, so no test there
+  testing = true;
+  try {
+    // none ready: the login check needs Claude to start too, so ask them all and report the real error
+    const accounts = await Promise.all((up.length ? up : claudes).map(async p => ({ id: p, label: labelOf(p),
+      ...lib.startTest(c ? await askHaiku(c, p, 'Reply with the word ok.', { ms: 60_000, userSettings: true }) : { code: null, err: 'claude is not installed on this machine' }) })));
+    night.bedtime = { key: w.key, at: Date.now(), accounts }; saveNight();
+    if (accounts.some(a => a.ok)) return;
+    await notify({ title: 'Tonight’s night shift won’t start', body: `Claude couldn’t start on ${me.id}: ${accounts[0].error}.`, tag: `bedtime-${w.key}`, url: `/#/d/${me.id}/night` });
+  } finally { testing = false; }
 }
 // Coming up's reminders: one push at 9:00 (the night's zone) two days before and on the due day (lib.upcomingReminders).
 // Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
@@ -1381,8 +1430,8 @@ function stayAwake(on) {
 const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid, () => null), 5 * MIN);
 function nightBrief() {
   const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
-  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
-    step: step?.title ?? null, waiting: r?.waiting ?? null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
+  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
+    step: step?.title ?? null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
 // the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
@@ -1470,6 +1519,7 @@ async function nightCheck(now = Date.now()) {
       : { ok: others.length ? 'warn' : false, detail: others.length ? `Off on ${me.id}; ${others.join(', ')} works at night.` : `Off on ${me.id}. Switch on Work while I sleep below.` }) },
     { id: 'times', label: 'Schedule', ok: true, detail: `${w.inside ? 'Now' : `From ${clock(w.startAt)}`} until ${clock(w.wakeAt)}, ${tz} time` },
     ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock),
+    ...(night.bedtime?.key === w.key ? [{ id: 'bedtime', label: 'Claude starts', ...lib.bedtimeCheck(night.bedtime, clock) }] : []),
     { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
     { id: 'awake', label: 'Stays awake', ...lib.awakeCheck(awakeHelper()?.label) },

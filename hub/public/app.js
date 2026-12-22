@@ -474,7 +474,7 @@ const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? 
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
-    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
+    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
 }
 const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 'Up next', skipped: 'Not reached', stopped: 'Stopped' };
 const stepDot = s => ({ done: 'on', failed: 'bad', running: 'run' })[s] ?? '';
@@ -535,7 +535,7 @@ function nightScreen(id, params) {
     const zone = picker({ label: 'Time zone', placeholder: 'Search time zones', value: s.tzAuto !== false ? auto : s.tz,
       options: [{ value: auto, label: `Automatic · ${(s.tzAuto !== false && s.tz) || hereZone()}`, find: hereZone() }, ...zoneOptions()],
       onPick: v => setting(v === auto ? { tzAuto: true, tz: hereZone() } : { tzAuto: false, tz: v }) });
-    const working = ['starting', 'working', 'waiting'].includes(b.state);
+    const working = ['starting', 'working', 'waiting', 'blocked'].includes(b.state);
     return [h('h2', { class: 'section' }, 'Schedule'), h('div', { class: 'group' },
       h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Work while I sleep'),
         h('div', { class: 'meta wrap' }, s.enabled ? `${id} works every night. Switch it on for another machine to move it there.` : `Off on ${id}. Only one machine works at night.`)),
@@ -692,6 +692,9 @@ function nightScreen(id, params) {
     } }) : null;
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
+      live && data.brief.state === 'blocked' ? h('div', { class: 'group gap', role: 'status' }, h('div', { class: 'row top' }, h('span', { class: 'dot warn', 'aria-hidden': 'true' }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
+          h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
       Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
