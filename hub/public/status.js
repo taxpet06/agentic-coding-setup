@@ -12,6 +12,13 @@ export function stateOf(t) {
 const lastEnd = t => t.endedAt ?? (Array.isArray(t.turns) ? t.turns.findLast(x => x.endedAt)?.endedAt : 0) ?? 0;
 export const isUnread = t => !!t && !t.night && (stateOf(t) === 'ask' || (t.status !== 'running' && lastEnd(t) > (t.seenAt ?? 0)));
 export const unreadCount = threads => (threads ?? []).filter(isUnread).length;
+// a machine's thread list after one status event: a full list (on connect, and always from an older hub), or only what changed.
+// An unchanged thread is as fresh as the event, so it takes the event's clock
+export function mergeStatus(prev, { threads, changed, removed = [], info }) {
+  if (threads) return threads;
+  const gone = new Set([...removed, ...changed.map(t => t.id)]);
+  return [...changed, ...(prev ?? []).filter(t => !gone.has(t.id)).map(t => ({ ...t, serverNow: info.now }))].sort((a, b) => b.updatedAt - a.updatedAt);
+}
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;

@@ -355,11 +355,18 @@ function statusSnapshot() {
 }
 function publishStatus() {
   selfStale = true;
-  if (statusWatchers.size) {
-    const data = `data: ${JSON.stringify(statusSnapshot())}\n\n`;
-    for (const res of statusWatchers) res.write(data);
+  if (!statusWatchers.size) return;
+  const snap = statusSnapshot(), now = summaryKeys(snap.threads);
+  let full;
+  for (const res of statusWatchers) {
+    if (!res.sent) { res.write(full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
+    const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
+    res.sent = now;
+    res.write(`data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
   }
 }
+// what a ?delta=1 stream was last sent (res.sent): thread id -> its summary, minus the clock that always moves
+const summaryKeys = list => new Map(list.map(t => [t.id, JSON.stringify({ ...t, serverNow: 0 })]));
 function eventStream(req, res, clients, snapshot) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
   clients.add(res);
@@ -1730,7 +1737,11 @@ const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v 
 let doctorRun = null; // { at, p }: `hub doctor --json`, kept 5 minutes
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
-  if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
+  if (a === 'events' && !b && m === 'GET') { // ?delta=1: everything once, then only the threads that changed or went away
+    const snap = statusSnapshot();
+    if (new URL(req.url, 'http://x').searchParams.has('delta')) res.sent = summaryKeys(snap.threads);
+    return eventStream(req, res, statusWatchers, snap);
+  }
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
   if (a === 'projects' && m === 'GET') return json(res, 200, projectsWithCi());

@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount, replyStatus } from './status.js';
+import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -123,16 +123,16 @@ function openStream(id) {
   const connect = () => {
     stream?.close();
     if (closed) return;
-    stream = new EventSource(`/api/${dev(id)}events`);
+    stream = new EventSource(`/api/${dev(id)}events?delta=1`);
     const current = stream;
     stream.onmessage = e => {
       if (closed || stream !== current) return;
       const data = JSON.parse(e.data);
-      if (!Array.isArray(data.threads) || !data.info) return;
+      if (!Array.isArray(data.threads ?? data.changed) || !data.info) return;
       statusRevision++;
       syncClock(id, data.info.now);
-      sideThreads[id] = data.threads;
-      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...data.threads.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
+      const list = sideThreads[id] = mergeStatus(sideThreads[id], data);
+      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...list.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
       noteInfo(id, { ...infoOf(id), ...data.info });
       const device = devicesCache?.find(d => d.id === id);
       if (device) device.info = infoOf(id);

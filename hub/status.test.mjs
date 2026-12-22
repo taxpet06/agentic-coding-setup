@@ -42,20 +42,36 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const response = await fetch(base + 'events', {signal:stop.signal});
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /text\/event-stream/);
-  const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '';
-  async function next() {
-    for (;;) {
-      const boundary = buffer.indexOf('\n\n');
-      if (boundary >= 0) {
-        const message = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-        if (message.startsWith('data: ')) return JSON.parse(message.slice(6));
-      } else {
-        const chunk = await reader.read();
-        assert.equal(chunk.done, false, 'status stream stays open');
-        buffer += decoder.decode(chunk.value, {stream:true});
+  const reading = response => {
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    return async function next() {
+      for (;;) {
+        const boundary = buffer.indexOf('\n\n');
+        if (boundary >= 0) {
+          const message = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+          if (message.startsWith('data: ')) return JSON.parse(message.slice(6));
+        } else {
+          const chunk = await reader.read();
+          assert.equal(chunk.done, false, 'status stream stays open');
+          buffer += decoder.decode(chunk.value, {stream:true});
+        }
       }
     }
+  };
+  const next = reading(response);
+  // the app's stream: everything on connect, then only what changed; merged, it must equal the full list an older app gets
+  const { mergeStatus } = await import('./public/status.js');
+  const nextDelta = reading(await fetch(base + 'events?delta=1', {signal:stop.signal}));
+  let merged = mergeStatus(undefined, await nextDelta());
+  const bare = list => list.map(({ serverNow, ...t }) => t);
+  async function same(full, changed, removed = []) {
+    const ev = await nextDelta();
+    assert.equal(ev.threads, undefined, 'no full list after the first');
+    assert.deepEqual([ev.changed.map(t => t.id), ev.removed], [changed, removed]);
+    merged = mergeStatus(merged, ev);
+    assert.deepEqual(bare(merged), bare(full.threads));
+    assert.ok(merged.every(t => t.serverNow >= ev.info.now - 1000), 'unchanged threads take the event clock');
   }
   const initial = await next();
   assert.deepEqual(initial.threads.map(t => t.id), ['fixture']);
@@ -66,9 +82,12 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const created = await next();
   assert.equal(created.threads.length, 2, 'new thread appears without polling');
   assert.ok(created.threads.some(t => t.id === fork.id));
+  await same(created, [fork.id]);
   const archived = await fetch(base + `threads/${fork.id}`, {method:'DELETE'});
   assert.equal(archived.status, 200);
-  assert.deepEqual((await next()).threads.map(t => t.id), ['fixture'], 'archived thread disappears without polling');
+  const left = await next();
+  assert.deepEqual(left.threads.map(t => t.id), ['fixture'], 'archived thread disappears without polling');
+  await same(left, [], [fork.id]);
 
   // summaries keep every field the app sorts and badges by
   const [sum] = await (await fetch(base + 'threads')).json();
@@ -78,7 +97,11 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const renamed = await (await fetch(base + 'threads/fixture', json({ title: '  New   name ' }))).json();
   assert.equal(renamed.title, 'New name');
   assert.equal(renamed.updatedAt, sum.updatedAt, 'a rename is not activity');
-  assert.equal((await next()).threads[0].title, 'New name');
+  const named = await next();
+  assert.equal(named.threads[0].title, 'New name');
+  await same(named, ['fixture']);
+  await fetch(base + 'threads/fixture/seen', { method: 'POST' });
+  await same(await next(), ['fixture']);
   assert.equal((await fetch(base + 'threads/fixture', json({ title: '   ' }))).status, 400);
   const all = await (await fetch(base + 'all/threads')).json();
   assert.equal(all[0].title, 'New name'); assert.ok(all[0].device, 'every thread says which machine it is on');
