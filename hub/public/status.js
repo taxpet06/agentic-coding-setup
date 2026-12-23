@@ -263,7 +263,9 @@ export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light:
   doodle: ['Doodle', 'Hand-drawn and always moving, like an animated pencil cursor'],
   'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'],
   banknote: ['Banknote', 'Fine engraved rosettes in green and rose ink on mint paper'],
-  'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'] };
+  'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'],
+  vitrail: ['Vitrail', 'A stained-glass window throwing its colours across a pale wall'],
+  'vitrail-dark': ['Vitrail dark', 'The same window after dark, lit from behind'] };
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
   machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen',

@@ -66,6 +66,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Orrery: hairline orbits around a warm sun, on midnight ink.
   - Kintsugi and Kintsugi dark: white or cobalt porcelain mended with gold, the logo cracked and repaired too.
   - Banknote and Banknote dark: a slowly turning engraved rosette on mint paper, and the same note glowing under a UV lamp.
+  - Vitrail and Vitrail dark: a stained-glass window. By day its coloured light drifts slowly across a pale wall; after dark the window itself is in view and a lamp behind it brightens and dims. Text that sits straight on the background gets a soft edge of the page colour, so it reads over any pane. Each section bubble takes its glass colour from its place in the menu.
   - The full list is `THEMES` in `status.js`.
 - Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
