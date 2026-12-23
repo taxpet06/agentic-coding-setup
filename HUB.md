@@ -166,6 +166,8 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Morning report
 
 - It's at the top of the Night tab: each step's summary, screenshots, changes and usage, plus a PDF. The last 30 days are under it.
+- Each finished step shows its result in one sentence under its title, or why it failed. Tap the row for the full summary.
+- The PDF starts with **In short**: what needs you, whether the night merges, then one line per step. Steps that didn't finish come first, in red. Tap a line to jump to that step's full part.
 - The PDF and the screenshots need a browser on that machine. Run `agent-browser install --with-deps` once.
 
 ### Review and merge

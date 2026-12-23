@@ -132,7 +132,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, stepLine } from './public/status.js';
 import { replyStatus, nightDay, FEATURES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
@@ -1583,6 +1583,8 @@ section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figur
 figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
 code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
 .merge{margin:2px 0}.merge.warn{color:#a16207}
+.brief{border-top:1px solid #e4e4e7;padding-top:14px;break-after:page;font-size:13px;line-height:1.35}.brief h3{font-size:13.5px;margin:10px 0 2px;break-after:avoid}
+.brief ul{margin:4px 0;padding-left:18px}.brief li{margin:2px 0;break-inside:avoid;overflow-wrap:anywhere}.brief a{color:inherit;text-decoration:none}.brief .meta{font-size:11.5px}.brief .bad,.brief .bad a{color:#b91c1c}
 pre code{background:none;padding:0}.notes{color:#52525b;font-size:13px}`;
 // a markdown file as that page: its first heading is the title, relative pictures point at the file's own folder.
 // read() runs only after the secret check, so a key file is never even opened.

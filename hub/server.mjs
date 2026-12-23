@@ -1278,7 +1278,7 @@ function stepPrompt(r, step, dir, repo) {
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
-Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
+Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon. The first sentence must say, on its own and with no heading or label before it, what is different for the owner now: the report's first page and its closed rows show only that sentence.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
@@ -1846,7 +1846,8 @@ async function writeReport(r) {
   const spentLine = sp => Object.entries(sp ?? {}).filter(([, x]) => x.five || x.week).map(([p, x]) => `${labelOf(p)}: ${x.five} pts of 5-hour, ${x.week} pts of weekly`).join(' · ');
   const img = (f, i) => { const name = `${i}-${f.name}`; fs.copyFileSync(f.stored, path.join(shots, name)); return `<figure><img src="shots/${esc(encodeURIComponent(name))}"><figcaption>${esc(f.caption ?? f.name)}</figcaption></figure>`; };
   let n = 0;
-  const steps = r.steps.filter(s => s.status !== 'skipped').map(s => `<section class="step ${s.status}">
+  const ran = r.steps.filter(s => s.status !== 'skipped');
+  const steps = ran.map((s, i) => `<section class="step ${s.status}" id="step-${i + 1}">
 <h2>${esc(s.title)} <span class="st">${esc(s.status)}</span></h2>
 <p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
@@ -1859,14 +1860,26 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
   const forYou = lib.forYouOf(r) ?? lib.forYouList(r.steps), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
-  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.join(', '))}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`;
+  const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
+  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
+  // the first page: a line per step, each linked to its section
+  const group = s => s.status !== 'done' ? 0 : s.kind === 'recurring' || s.source === 'you' ? 1 : (s.repo ?? HUB_DIR) === HUB_DIR && s.commit?.commits ? 2 : 3;
+  const briefLi = (s, i) => { const line = lib.stepLine(s.summary); return `<li><a href="#step-${i + 1}">${esc(line || s.title)}</a>${line ? ` <span class="meta">${esc(short(s.title))}</span>` : ''}</li>`; };
+  const groups = ['Didn’t finish', 'Your tasks and repeating tasks', 'Hub changes', 'Checks and notes'].map((name, g) => {
+    const li = ran.map((s, i) => group(s) === g ? briefLi(s, i) : '').join('');
+    return li && `<div${g ? '' : ' class="bad"'}><h3>${name}</h3><ul>${li}</ul></div>`;
+  }).join('\n');
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
-${forYou.length ? `<section class="step"><h2>For you</h2>${open.length ? `<ul>${open.map(forYouLi).join('')}</ul>` : ''}${sorted.length ? `<h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul>` : ''}</section>` : ''}
+<section class="brief"><h2>In short</h2>
+${open.length ? `<h3>For you</h3><ul>${open.map(forYouLi).join('')}</ul>` : ''}
 ${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
+${groups}
+</section>
+${sorted.length ? `<section class="step"><h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul></section>` : ''}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');

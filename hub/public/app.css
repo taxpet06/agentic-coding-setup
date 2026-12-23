@@ -1173,6 +1173,15 @@ button.row-main:disabled { cursor: default; }
 
 /* ---------- Threads search, inside the messages ---------- */
 .row .meta.snip { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 3px; } /* two lines on a phone keep the centred match in view */
+.row:not(.dim) .meta.said { color: var(--text); }
+/* a phone: the Keep switch sits beside the title, so the result gets the row's full width */
+body:not(.wide) .nstep > summary:has(.said) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 12px; padding-top: 6px; }
+body:not(.wide) .nstep > summary:has(.said) .body { display: contents; }
+body:not(.wide) .nstep > summary:has(.said) > .dot { grid-area: 1 / 1; }
+body:not(.wide) .nstep > summary:has(.said) .name { grid-area: 1 / 2; line-height: 45px; }
+body:not(.wide) .nstep > summary:has(.said) .switch { grid-area: 1 / 3; }
+body:not(.wide) .nstep > summary:has(.said) .chev { grid-area: 1 / 4; }
+body:not(.wide) .nstep > summary:has(.said) .meta { grid-column: 2 / -1; margin-top: 0; }
 .snip mark { background: none; color: var(--text); }
 /* the message a search result opened: a brief wash that eases away */
 .found { animation: found 1.6s var(--ease) 0.15s both; border-radius: var(--r-row); }

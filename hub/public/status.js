@@ -274,3 +274,33 @@ export const FEATURES = {
   'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
+// a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,
+// rules, code or Markdown marks. '' when nothing fits. It is model text: show it as text, or through esc()
+const LINE_MAX = 160;
+const plainText = s => s.split(/(`[^`]+`)/).map(x => /^`.+`$/.test(x) ? x.slice(1, -1) : x.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/\*\*|__(?=\S)|(?<=\S)__|~~/g, '').replace(/(?<![\w*])[*_](?=\S)|(?<=\S)[*_](?![\w*])/g, '')).join('').replace(/\s+/g, ' ').trim();
+// 'What I did: …' starts with a label, and 'I fixed it.' alone says nothing when more follows
+const LEAD = /^(?:What (?:I|it|we|this|changed|is)\b[\w’' ]{0,25}|Results?|Summary|Outcome|In short|TL;DR)[:.]\s+(?=\S)/i;
+const HOLLOW = /^(?:Done|Fixed|Finished|I(?:['’]ve)? (?:built|fixed|finished|checked|did) (?:it|this|everything)\b[^,:;]{0,30})[.!]\s+(?=\S)/;
+export function stepLine(summary) {
+  const block = /^\s*(#{1,6}\s|([-*_])(\s*\2){2,}\s*$|=+\s*$|\||```|~~~)/, item = /^\s*(>|[-*+]\s|\d+[.)]\s)\s*(\[[ x]\]\s)?/i;
+  const lines = String(summary ?? '').replace(/^[^\n]{0,80}\n+Detail: ([^\n]*?)(?:: E[A-Z]{2,}: .*)?$/m, '$1') // Claude's own error: the reason is after 'Detail:'
+    .replace(/^\s*(```|~~~)[\s\S]*?(^\s*\1.*$|(?![\s\S]))/gm, '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trim() || block.test(lines[i]) || /^\s*(?=.*[-=])[-=|: ]{2,}$/.test(lines[i + 1] ?? '')) continue;
+    const listed = item.test(lines[i]);
+    let raw = lines[i].replace(item, '');
+    const bold = /^\s*(\*\*|__)[^*]+\1:?\s*$/.test(raw);
+    // a label on its own line: 'What I did', '**What changed**', 'Changes:'
+    if (/:\W*$/.test(raw) && raw.split(/\s+/).length <= 6 || !/[.!?…]\W*$/.test(raw) && !listed && raw.trim().split(/\s+/).length <= (bold ? 10 : 4)) continue;
+    while (lines[i + 1]?.trim() && !block.test(lines[i + 1]) && !item.test(lines[i + 1])) raw += ` ${lines[++i].trim()}`; // a wrapped paragraph
+    const said = plainText(raw), led = said.replace(LEAD, ''), text = (led === said ? said : led[0].toUpperCase() + led.slice(1)).replace(HOLLOW, '');
+    if (!/[\p{L}\p{N}]/u.test(text)) continue;
+    // a sentence ends at . ! ? before a space and no small letter, so 5.6, app.js and 'e.g. this' stay whole
+    const one = /^.*?(?<!\b(?:e\.g|i\.e|vs|etc|No|approx|Dr|Mr|Ms|Mrs|St))[.!?…]+["'”’)\]]*(?=\s+(?!\p{Ll})|$)/u.exec(text)?.[0] ?? text;
+    if (one.length <= LINE_MAX) return one;
+    const cut = one.slice(0, LINE_MAX), at = cut.lastIndexOf(' ');
+    return `${(at > LINE_MAX / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.(–-]+$/, '')}…`;
+  }
+  return '';
+}

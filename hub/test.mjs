@@ -2705,6 +2705,29 @@ test('the first start of the real hub joins what was saved, once, after a copy',
   assert.deepEqual([n.json(f).length, n.read('asked').length], [2, 1], 'a second start leaves it alone');
 });
 
+test('a step’s result as one plain sentence', async () => {
+  const { stepLine } = await import('./lib.mjs');
+  for (const [text, line] of [
+    ['## What I did\n\nThe menu opens faster now. All tests pass.', 'The menu opens faster now.'],
+    ['What I did\n\n**What changed**\n\n---\n\nThe menu opens faster now.', 'The menu opens faster now.'],
+    ['**The menu opens faster now.** It took 2 s before.', 'The menu opens faster now.'],
+    ['**What I did:** the menu opens faster now.', 'The menu opens faster now.'],
+    ['I built it and tested it. The menu opens faster now.', 'The menu opens faster now.'],
+    ['Done.', 'Done.'],
+    ['- **Menu:** opens [faster](https://x.y/a_b) now\n- Second thing', 'Menu: opens faster now'],
+    ['Changes:\n1. The menu opens faster. Twice.', 'The menu opens faster.'],
+    ['I wrote five ideas to `.night/ideas.json` with Opus 5.6 in snake_case_name, best first. Next.', 'I wrote five ideas to .night/ideas.json with Opus 5.6 in snake_case_name, best first.'],
+    ['Pick a tool, e.g. This one. Then go.', 'Pick a tool, e.g. This one.'],
+    ['The menu on the phone opens\nfaster now. More.', 'The menu on the phone opens faster now.'],
+    ['| a | b |\n|---|---|\n| 1 | 2 |\n\n```sh\nnpm test. Now.\n```\nThe menu opens faster now.', 'The menu opens faster now.'],
+    ['The <b>menu</b> is <script>alert(1)</script> fixed. Yes.', 'The <b>menu</b> is <script>alert(1)</script> fixed.'],
+    ['Contact your administrator.\n\nDetail: /etc/x.json: Settings file could not be read: EIO: i/o error, stat', '/etc/x.json: Settings file could not be read'],
+    ['', ''], [null, ''], ['## Only a heading\n\n---', ''], ['```\nnever closed', ''],
+  ]) assert.equal(stepLine(text), line, JSON.stringify(text));
+  const long = stepLine(`The menu ${'really '.repeat(60)}opens.`);
+  assert.ok(long.length <= 161 && long.endsWith('really…'), long);
+});
+
 test('a night ends with one For you list, and its ticks and Coming up’s follow each other', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), due = expires(9).slice(0, 10);
@@ -2718,7 +2741,10 @@ test('a night ends with one For you list, and its ticks and Coming up’s follow
   assert.deepEqual(v.run.forYou.map(x => [x.action, x.due, x.from.length, x.settledBy]), [['Send the waiting commits to GitHub.', null, 2, 'Task C'], ['Choose which colour to use on the page', null, 2, null], ['Pay the electricity bill', due, 1, null]]);
   assert.deepEqual(n.json(n.run()).forYou, v.run.forYou); assert.equal(v.run.steps[2].summary, 'Sent them.');
   assert.match(fs.readFileSync(path.join(n.T, 'question'), 'utf8'), /Finished steps:\n1\. Task A: Looked\./);
-  assert.match(fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8'), /Already sorted by the night \(1\)<\/h3><ul><li>Send the waiting commits to GitHub\. <span class="meta">\(sorted by: Task C\)/);
+  const html = fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8'), brief = html.slice(html.indexOf('<section class="brief">'), html.indexOf('</section>'));
+  assert.match(brief, /<h3>For you<\/h3><ul><li>Choose which colour/); assert.equal(html.split('Pay the electricity bill').length, 2, 'For you is printed once');
+  assert.match(brief, /Your tasks and repeating tasks<\/h3><ul><li><a href="#step-1">Looked\.<\/a> <span class="meta">Task A<\/span>/); assert.match(html, /<section class="step done" id="step-1">/);
+  assert.match(html, /Already sorted by the night \(1\)<\/h3><ul><li>Send the waiting commits to GitHub\. <span class="meta">\(sorted by: Task C\)/);
 
   const [sent, colour, bill] = v.run.forYou, tick = (x, done, key = v.run.key) => n.call('night/tick', 'POST', { key, id: x.id ?? x, done }), ticked = async () => Object.keys((await n.call('night')).run.ticks ?? {});
   const [up] = await n.call('upcoming'); assert.equal(up.done, false);
