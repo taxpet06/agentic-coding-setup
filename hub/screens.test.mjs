@@ -394,3 +394,108 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
   assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => /upcoming\\?v=2$/.test(u) ? new Response(JSON.stringify([{ id: 'x', action: 'From an older hub', due: ${JSON.stringify(day(3))}, done: false }]), { headers: { 'content-type': 'application/json' } }) : real(u, o);
     location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
 });
+
+test('night-shift threads stay behind the Night chip in every thread list and in search', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nights-')), bin = path.join(state, 'bin'), session = `hub-nights-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
+  fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\n[ "$1" = auth ] && { echo \'{"loggedIn":true}\'; exit 0; }\nexec sleep 100\n', { mode: 0o755 }); // a turn that keeps working
+  const add = (id, title, project, minutes, text, more) => { const at = Date.now() - minutes * 60_000;
+    fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title, status: 'idle', provider: 'personal', project: { name: project, path: state }, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
+      turns: [{ id: `u-${id}`, role: 'user', text: 'hello' }, { id: `a-${id}`, role: 'assistant', provider: 'personal', status: 'done', startedAt: at - 60_000, endedAt: at, items: [{ kind: 'text', text }] }], ...more })); };
+  add('day1', 'Fix the login page', 'me/site', 600, 'The lighthouse score is fine.');
+  add('day2', 'Lighthouse photos', 'me/photos', 660, 'Sorted.');
+  add('old', 'Plan the garden', 'me/garden', 60 * 24 * 5, 'Tomatoes first.');
+  for (let i = 0; i < 35; i++) add(`n${i}`, `Night · Tidy up ${i}`, 'site · night', 60 + i, 'Checked the lighthouse again.', { night: '2026-01-02' });
+  add('ask', 'Night · Pick a colour', 'site · night', 50, 'Which one?', { night: '2026-01-02' });
+  const ask = path.join(state, 'threads', 'ask.json'), a = JSON.parse(fs.readFileSync(ask, 'utf8'));
+  a.turns[1].items.push({ kind: 'question', id: 'q1', status: 'pending', questions: [] }); fs.writeFileSync(ask, JSON.stringify(a));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // ids(list): the threads a list shows, folders included; chip(list): its Night chip; type(q): into a search box
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const LISTS = { side: '.side-threads', main: '#app main' }, $ = (l, s) => document.querySelector(LISTS[l] + ' ' + s), all = (l, s) => [...document.querySelectorAll(LISTS[l] + ' ' + s)];
+    const ids = l => all(l, 'a[href*="/t/"]').map(a => a.getAttribute('href').split('/t/')[1].split('?')[0]), chip = l => $(l, '.list-tools .chip'), more = l => all(l, 'button').find(b => /night threads$/.test(b.textContent));
+    const type = (q, s) => { q.value = s; q.dispatchEvent(new Event('input')); }, sideQ = document.querySelector('.side-q'), mainQ = () => $('main', '.toolbar input'); ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const get = p => fetch(`${base}api/${p}`).then(r => r.json()), post = (p, body = {}) => fetch(`${base}api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+  const self = (await get('devices')).find(d => d.self).id;
+  const fork = (await post('threads/n3/fork')).id;
+  await post('threads/n1/messages', { text: 'go on' });
+  for (let i = 0; i < 50 && (await get('threads')).find(x => x.id === 'n1').status !== 'running'; i++) await new Promise(r => setTimeout(r, 100));
+  const sum = Object.fromEntries((await get('threads')).map(x => [x.id, x]));
+  assert.deepEqual([sum[fork].night, sum.n1.night, sum.n1.status, sum.ask.waiting], [false, true, 'running', 1], 'a fork is a daytime thread; one night thread works, one waits');
+  const day = ['ask', fork, 'day1', 'day2', 'old'].sort();
+
+  // the search route: the cap must not fill up with night hits, and an app that doesn't send night=0 gets the old answer
+  const bare = await get('threads/search?q=lighthouse'), mine = await get('threads/search?q=lighthouse&night=0');
+  assert.ok(Array.isArray(bare) && bare.length === 30 && !bare.some(x => x.id === 'day1'), 'without the choice: 30 hits, the night crowding out the day');
+  assert.deepEqual([mine.hits.map(x => x.id).sort(), mine.night.length], [['day1', fork].sort(), 35]);
+  assert.deepEqual(await get('threads/search?q=li&night=0'), { hits: [], night: [] });
+
+  ab('open', base); ab('set', 'viewport', '1280', '800');
+  ab('eval', `localStorage.setItem('hub.sort', 'history'); location.hash = '#/threads'; 1`); ab('reload');
+  await t.test('off by default, with the working one counted on the chip, in the sidebar, Threads and the machine’s own list', () => {
+    const r = page(`await until(() => ids('side').length && ids('main').length); await wait(500);
+      const out = ['side', 'main'].map(l => [ids(l).sort(), chip(l).getAttribute('aria-pressed'), chip(l).getAttribute('aria-label'), !!chip(l).querySelector('.spin')]);
+      location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}`)}; await until(() => !mainQ() && ids('main').length); return [...out, [ids('main').sort(), chip('main').getAttribute('aria-pressed'), chip('main').getAttribute('aria-label'), !!chip('main').querySelector('.spin')]];`);
+    for (const x of r) assert.deepEqual(x, [day, 'false', 'Night threads, 1 working', true]);
+  });
+  await t.test('By project leaves them out too, in both lists', () => {
+    assert.deepEqual(page(`localStorage.setItem('hub.sort', 'project'); location.hash = '#/threads'; await until(() => mainQ() && ids('main').length); type(sideQ, ''); await wait(100);
+      const out = ['side', 'main'].map(l => ids(l).sort()); localStorage.setItem('hub.sort', 'history'); location.hash = '#/projects'; await wait(400); location.hash = '#/threads'; await until(() => mainQ() && ids('main').length > 4); type(sideQ, ''); return out;`),
+    [day.filter(x => x !== 'old'), day.filter(x => x !== 'old')]);
+  });
+  await t.test('one chip switches every list at once and keeps rows, focus and an open rename box', () => {
+    assert.deepEqual(page(`const row = l => $(l, 'a[href$="/t/day1"]'), was = ['side', 'main'].map(row), out = [];
+      chip('main').focus(); chip('main').click(); out.push(ids('side').length, ids('main').length, chip('side').getAttribute('aria-pressed'), document.activeElement === chip('main'));
+      was[0].focus(); chip('side').click(); out.push(ids('side').length, ids('main').length, document.activeElement === was[0]);
+      was[1].parentElement.querySelector('.ren').click(); const f = document.querySelector('.ren-field'); f.value = 'Half typed';
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); chip('main').dispatchEvent(down); chip('main').click();
+      out.push(down.defaultPrevented, ids('side').length, ids('main').length, document.activeElement === f && f.value); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return [...out, ['side', 'main'].every((l, i) => row(l) === was[i])];`),
+    [40, 40, 'true', true, 5, 5, true, true, 40, 40, 'Half typed', true]);
+  });
+  await t.test('remembered after a reload', () => {
+    ab('reload');
+    assert.deepEqual(page(`await until(() => ids('side').length && ids('main').length); const out = [ids('side').length, ids('main').length, chip('main').getAttribute('aria-pressed')]; chip('side').click(); return [...out, ids('main').length];`), [40, 40, 'true', 5]);
+  });
+  await t.test('an open night thread shows in the sidebar while it is open', () => {
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/n7`)}; await until(() => ids('side').includes('n7')); const n = ids('side').length;
+      location.hash = '#/threads'; await until(() => mainQ() && ids('main').length); return [n, ids('side').length, ids('main').length];`), [6, 5, 5]);
+  });
+  await t.test('search says how many it left out, and that row brings them in and back', () => {
+    // side: 35 titles say "tidy up", one of them the daytime fork; main: day2 by title, 35 night threads by what was said
+    assert.deepEqual(page(`type(sideQ, 'tidy up'); const out = [ids('side').length, more('side').textContent]; more('side').click(); out.push(ids('side').length, more('side').textContent); more('side').click(); type(sideQ, 'tidy up 9'); out.push(ids('side').length, $('side', '.side-empty').textContent, more('side').textContent); type(sideQ, '');
+      type(mainQ(), 'lighthouse'); await until(() => more('main')); const last = all('main', '.group').at(-1), kept = $('main', 'a[href$="/t/day2"]');
+      out.push(ids('main').sort(), more('main').textContent, last.contains(more('main')) && last.children.length === 1);
+      more('main').focus(); more('main').click(); await until(() => ids('main').length > 4); out.push(ids('main').length, more('main').textContent, document.activeElement === more('main'), kept === $('main', 'a[href$="/t/day2"]'));
+      more('main').click(); const now = ids('main').some(x => /^n/.test(x)); await until(() => ids('main').length === 3); return [...out, now, ids('main').length];`),
+    [1, '35 more in night threads', 36, 'Hide night threads', 0, 'No daytime thread matches “tidy up 9”.', '1 in night threads', ['day1', 'day2', fork].sort(), '35 more in night threads', true, 31, 'Hide night threads', true, true, false, 3]);
+  });
+  await t.test('on a 360px phone the chip fits and is easy to tap; an older hub’s night hits are filtered in the app', () => {
+    ab('set', 'device', 'Galaxy S25'); ab('reload'); // 360px wide, a touch screen
+    const r = page(`await until(() => ids('main').length); const real = window.fetch, json = x => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
+      const hit = (id, night) => ({ id, turnId: 'a', snippet: 'an older lighthouse', thread: { id, title: id, night, waiting: 0, status: 'idle', updatedAt: Date.now() } });
+      window.fetch = async (u, o) => { u = String(u);
+        if (/api\\/devices/.test(u)) return json([...await (await real(u, o)).json(), { id: 'old-laptop', hub: true, online: true, info: {} }]);
+        if (/old-laptop.*search/.test(u)) return json([hit('older-night', true), hit('older-day', false)]);
+        return real(u, o); };
+      location.hash = '#/projects'; await wait(500); location.hash = '#/threads'; await until(() => mainQ() && ids('main').length && all('main', '.mfilter .chip').length === 3); await wait(300);
+      const c = chip('main').getBoundingClientRect(), tabs = all('main', '.list-tools [role=tab]'), out = [innerWidth, matchMedia('(pointer: coarse)').matches, c.height >= 44, c.right <= innerWidth, document.documentElement.scrollWidth <= innerWidth, tabs.every(b => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 44)];
+      type(mainQ(), 'lighthouse'); await until(() => more('main')); return [...out, ids('main').includes('older-day'), ids('main').includes('older-night'), more('main').textContent, more('main').offsetHeight >= 44];`);
+    assert.deepEqual(r, [360, true, true, true, true, true, true, false, '36 more in night threads', true]);
+  });
+  await t.test('only night threads: the empty text points at the chip', () => {
+    assert.deepEqual(page(`location.hash = '#/projects'; await wait(500); window.fetch = (r => async (u, o) => /all\\/threads/.test(String(u)) ? new Response(JSON.stringify((await (await r(u, o)).json()).filter(t => t.night && !t.waiting)), { headers: { 'content-type': 'application/json' } }) : r(u, o))(window.fetch);
+      location.hash = '#/threads'; await until(() => /^Only/.test($('main', '.list-note')?.textContent)); return [$('main', '.list-note').textContent, !!chip('main')];`), ['Only night-shift threads so far. Turn on Night to see them.', true]);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});

@@ -2523,8 +2523,12 @@ async function local(req, res, parts) {
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
-    const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
-    return json(res, 200, q.length < 3 ? [] : lib.searchThreads(threads.values(), q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) })));
+    const p = new URL(req.url, 'http://x').searchParams, q = (p.get('q') ?? '').trim().slice(0, 200), all = [...threads.values()];
+    const find = list => q.length < 3 ? [] : lib.searchThreads(list, q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) }));
+    if (p.get('night') !== '0') return json(res, 200, find(all)); // also what an app from before ?night=0 expects
+    // night threads left out before the cap, or they'd crowd out the owner's own; night: the ids of those that match
+    const out = t => t.night && !waitingOnOwner(t.turns.at(-1));
+    return json(res, 200, { hits: find(all.filter(t => !out(t))), night: q.length < 3 ? [] : [...new Set(lib.searchThreads(all.filter(out), q, Infinity).map(x => x.id))] });
   }
   if (a === 'threads' && !b && m === 'POST') {
     const p = await body(req, 60_000_000), clientId = clientIdOf(p);

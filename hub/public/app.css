@@ -918,7 +918,17 @@ li > .mark-tag { position: absolute; right: 8px; top: 6px; margin: 0; }
 .group .tfolder .fbody { background: color-mix(in srgb, var(--bg) 40%, var(--panel)); }
 .group .tfolder .fbody > * { padding-left: 38px; }
 .group .tfolder .fbody > * + *, .group .tfolder .fbody > :first-child { box-shadow: inset 0 1px 0 var(--seam); }
+/* the Night chip beside the sort toggle, in every thread list */
+.list-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.list-tools > :first-child { flex: 1; min-width: 0; margin: 0; }
+.list-tools .chip { display: inline-flex; align-items: center; gap: 6px; }
+.list-tools .chip .st-badge { --run: var(--c, var(--live)); margin: 0; }
+.list-tools .chip[aria-pressed="true"] .st-badge { --run: currentColor; color: inherit; }
+.group + .group:has(> .night-more), .list-note + .group:has(> .night-more) { margin-top: 10px; }
 /* sidebar: the same, compact */
+.side-threads .list-tools { gap: 4px; margin: 0 4px 4px; }
+.side-threads .chip { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
+.side-threads .chip svg.i { width: 14px; height: 14px; }
 .side-sort { display: flex; gap: 2px; margin: 0 4px 4px; }
 .side-sort button { flex: 1; min-height: 28px; border: 0; border-radius: 7px; background: none; color: var(--text-3); font-size: 12.5px; font-weight: 600; }
 .side-sort button[aria-selected="true"] { background: var(--panel-2); color: var(--text); }
@@ -969,7 +979,7 @@ body:not(.wide) .band .band-meta:has(+ .band-quiet) { display: none; } /* phone:
 
 @media (pointer: coarse) {
   .round, .attach, .qb, .jump { min-width: 44px; min-height: 44px; }
-  .btn.sm, .act, .fc-acts .act, .chip, .seg.sort button, .side-sort button, .opts > summary, .check { min-height: 44px; }
+  .btn.sm, .act, .fc-acts .act, .chip, .seg.sort button, .side-sort button, .side-threads .chip, .opts > summary, .check { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1517,6 +1527,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="dorfic"] .seg.sort { background: rgba(58, 62, 72, 0.08); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.18); }
 :root[data-theme="dorfic"] .seg.sort button { font-family: var(--label); text-transform: uppercase; letter-spacing: 0.1em; font-size: 12.5px; }
 :root[data-theme="dorfic"] .seg.sort button[aria-selected="true"] { color: #c24c00; }
+@media (max-width: 430px) { :root[data-theme="dorfic"] .list-tools .seg.sort button { padding: 0 2px; letter-spacing: 0.02em; font-size: 11.5px; white-space: nowrap; } } /* one line beside the Night chip */
 :root[data-theme="dorfic"] :is(.btn, .round, .chip):focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 :root[data-theme="dorfic"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: rgba(255, 255, 255, 0.88); border-color: rgba(58, 62, 72, 0.22); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14); }
 :root[data-theme="dorfic"] :is(select, input, textarea):focus { border-color: var(--accent); box-shadow: inset 0 1px 2px rgba(58, 62, 72, 0.14), 0 0 0 3px rgba(255, 102, 0, 0.18); }

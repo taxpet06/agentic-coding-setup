@@ -308,6 +308,7 @@ function setKids(parent, kids) {
 }
 // a list redrawn on every status change keeps the nodes that would come out the same: rebuilding 220 rows blocks the page and drops
 // keyboard focus. draw(keep) returns root's children; keep(key, sig, build) hands back the last paint's node while sig (all it draws) is equal
+// (or while its title is being renamed: the next paint after that catches up)
 function keptList(root) {
   let was = new Map();
   return draw => {
@@ -318,7 +319,7 @@ function keptList(root) {
     setKids(root, draw((key, sig, build) => {
       sig = JSON.stringify(sig);
       let el = was.get(key);
-      if (el?.keepSig !== sig) el = Object.assign(build(), { keepKey: key, keepSig: sig });
+      if (el?.keepSig !== sig && !el?.querySelector('.ren-field')) el = Object.assign(build(), { keepKey: key, keepSig: sig });
       now.set(key, el);
       return el;
     }));
@@ -566,7 +567,7 @@ async function device(id, params) {
     if (tab === 'threads') {
       if (!threads) return;
       paintWait();
-      draw(keep => threads.length ? [keptToggle(keep, paint), setKids(keep('group', 0, () => h('div', { class: 'group' })), sortedThreads(keep, threads, (t, f) => keptRow(keep, id, t, [f], () => threadRow(id, t, f))))]
+      draw(keep => threads.length ? [keptToggle(keep, threads, paint), setKids(keep('group', 0, () => h('div', { class: 'group' })), sortedThreads(keep, threads, (t, f) => keptRow(keep, id, t, [f], () => threadRow(id, t, f))))]
         : [h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
           h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
           h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => openComposer() }, icon('plus', 'sm'), 'New thread'))]);
@@ -619,6 +620,7 @@ async function device(id, params) {
     info = infoOf(id); threads = sideThreads[id]; plus.disabled = false;
     if (tab === 'threads' || (tab === 'accounts' && !content.contains(document.activeElement))) paint();
   });
+  onShowNight(() => tab === 'threads' && paint());
   if (params.get('new') != null) { [projects, threads] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), api(`${dev(id)}threads`).catch(() => null)]); openComposer(params.get('new') || undefined); } // threads: for the Recent group
   else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
@@ -995,25 +997,31 @@ const onlineHubs = async () => (await api('devices')).filter(d => d.hub).map(d =
 
 // threads from every machine that's on, each marked with its machine
 async function allThreads() {
-  let list = null, on = [], closed = false, found = null, timer = 0; // found: { key, hits } from searching inside messages
+  let list = null, on = [], closed = false, found = null, timer = 0; // found: { key, all, hits, night } from searching inside messages; all: night threads were asked for too; night: those left out
   onCleanup(() => { closed = true; clearTimeout(timer); });
   const sub = h('p', { class: 'subtitle num' }, '');
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   // 3+ characters also search what was said, on every machine shown (250 ms after the last key)
   const searchKey = () => { const s = tb.q.value.trim(); return s.length >= 3 ? `${tb.machine()}\n${s}` : null; };
-  const tb = toolbar('Search threads', on, () => {
+  // night hits are left out by each hub, before its cap on results; a hub from before that sends a bare list, filtered here
+  function search(wait = 250) {
     clearTimeout(timer);
-    const k = searchKey();
+    const k = searchKey(), all = showNight();
     if (!k) found = null;
-    else if (k !== found?.key) timer = setTimeout(async () => {
+    else if (k !== found?.key || all !== found.all) timer = setTimeout(async () => {
       const [m, s] = k.split('\n');
-      const per = await Promise.all((m ? [m] : on).map(d => api(`${dev(d)}threads/search?q=${encodeURIComponent(s)}`).then(r => r.map(x => ({ ...x, device: d })), () => [])));
-      if (closed || searchKey() !== k) return; // typed on meanwhile
-      found = { key: k, hits: per.flat().sort((x, y) => y.thread.updatedAt - x.thread.updatedAt).slice(0, 30) };
+      const per = await Promise.all((m ? [m] : on).map(d => api(`${dev(d)}threads/search?q=${encodeURIComponent(s)}${all ? '' : '&night=0'}`)
+        .then(r => ({ hits: (r.hits ?? r).map(x => ({ ...x, device: d })), night: (r.night ?? []).map(id => `${d}/${id}`) }), () => ({ hits: [], night: [] }))));
+      if (closed || searchKey() !== k || showNight() !== all) return; // typed on, or switched night threads, meanwhile
+      const hits = per.flatMap(p => p.hits), out = hits.filter(x => nightHidden(x.thread));
+      found = { key: k, all, night: [...per.flatMap(p => p.night), ...out.map(x => `${x.device}/${x.thread.id}`)],
+        hits: hits.filter(x => !out.includes(x)).sort((x, y) => y.thread.updatedAt - x.thread.updatedAt).slice(0, 30) };
       list && paint();
-    }, 250);
+    }, wait);
     list && paint();
-  });
+  }
+  const tb = toolbar('Search threads', on, () => search());
+  onShowNight(() => search(0));
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
   const waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
@@ -1099,8 +1107,9 @@ async function allThreads() {
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const mine = list.filter(t => !m || t.device === m);
-    const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
-    const inMsgs = found?.key === searchKey() ? found.hits : null;
+    const match = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : [], hits = match.filter(t => !nightHidden(t));
+    const said = found && found.key === searchKey() ? found : null, inMsgs = said?.hits.filter(x => !nightHidden(x.thread));
+    const night = new Set([...match.filter(quietNight).map(t => `${t.device}/${t.id}`), ...(said?.night ?? []), ...(said?.hits ?? []).filter(x => quietNight(x.thread)).map(x => `${x.device}/${x.thread.id}`)]).size;
     const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
     setBadge(list); paintOutbox(waitEl, null, list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
@@ -1111,9 +1120,10 @@ async function allThreads() {
       return !mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
         h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
-      : s ? [hits.length || !inMsgs?.length ? (hits.length ? group('group', hits.map(t => row(t))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
-        ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), group('messages', inMsgs.map(x => keep(`message/${x.device}/${x.thread.id}/${x.turnId}`, [rowSig(x.thread), ago(x.thread.updatedAt), x.snippet, s], () => msgRow(x, s))))] : [])].filter(Boolean)
-      : [keptToggle(keep, paint), group('group', sortedThreads(keep, mine, row))];
+      : s ? [hits.length || !inMsgs?.length ? (hits.length ? group('group', hits.map(t => row(t))) : h('p', { class: 'list-note' }, noMatch(tb.q.value.trim(), night))) : null,
+        ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), group('messages', inMsgs.map(x => keep(`message/${x.device}/${x.thread.id}/${x.turnId}`, [rowSig(x.thread), ago(x.thread.updatedAt), x.snippet, s], () => msgRow(x, s))))] : []),
+        night ? group('night', [nightRow(keep, night, hits.length || inMsgs?.length, 'row night-more')]) : null].filter(Boolean)
+      : [keptToggle(keep, mine, paint), group('group', sortedThreads(keep, mine, row))];
     });
     refreshElapsed();
   }
@@ -1278,7 +1288,29 @@ function sortToggle(onChange, cls = 'seg sort') {
   return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['project', 'By project'], ['history', 'History']].map(([m, label]) =>
     h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); onChange(); } }, label)));
 }
-const keptToggle = (keep, onChange, cls) => keep('sort', sortMode(), () => sortToggle(onChange, cls));
+// the night shift's own threads stay out of every thread list until its Night chip is on (this device), as in recentFiles:
+// most threads are its. One that waits on the owner, or is open, always shows. Every list repaints when the choice changes
+const showNight = () => store.get('hub.showNight', '0') === '1';
+const setShowNight = on => { store.set('hub.showNight', on ? '1' : '0'); dispatchEvent(new Event('shownight')); };
+const onShowNight = f => { addEventListener('shownight', f); onCleanup(() => removeEventListener('shownight', f)); };
+const quietNight = t => !!t.night && !t.waiting && t.id !== at.tid;
+const nightHidden = t => quietNight(t) && !showNight();
+const keepFocus = e => e.preventDefault(); // on mousedown: a click must not take focus from a title being renamed, which would close it
+function nightChip(working) {
+  return h('button', { type: 'button', class: 'chip', 'aria-pressed': String(showNight()), 'aria-label': `Night threads${working.length ? `, ${working.length} working` : ''}`, title: 'Night-shift threads',
+    onmousedown: keepFocus, onclick: () => setShowNight(!showNight()) }, icon('moon', 'sm'), 'Night',
+    working.length ? h('span', { class: 'st-badge run num', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), String(working.length)) : null);
+}
+// above every list: the sort toggle, and the Night chip on a machine that has night threads
+function keptToggle(keep, threads, onChange, cls) {
+  const night = threads.filter(t => t.night), working = night.filter(t => t.status === 'running' && !t.waiting);
+  return setKids(keep('tools', 0, () => h('div', { class: 'list-tools' })), [keep('sort', sortMode(), () => sortToggle(onChange, cls)),
+    ...(night.length ? [keep('night', [showNight(), working.length, working[0] && acctColor(working[0].provider)], () => nightChip(working))] : [])]);
+}
+// the end of a search that night threads match too: how many were left out, and the way to them and back
+const nightRow = (keep, n, more, cls) => keep('night-more', [showNight(), n, !!more], () => h('button', { class: cls, type: 'button', onmousedown: keepFocus, onclick: () => setShowNight(!showNight()) },
+  icon('moon', 'sm'), showNight() ? 'Hide night threads' : `${n} ${more ? 'more ' : ''}in night threads`));
+const noMatch = (q, night) => `No ${night ? 'daytime ' : ''}thread matches “${q}”.`;
 // everything a thread's row draws (the relative time as its text, so "5m" still moves): add to it when a row shows something new
 const rowSig = t => [t.title, isUnread(t), stateOf(t), t.status, !!t.waiting, t.quiet, t.project?.name, t.provider, acctShort(t.provider), acctColor(t.provider), t.status === 'running' || t.waiting ? t.startedAt : ago(t.updatedAt)];
 function keptRow(keep, device, t, more, build) { // more: what this list's rows also depend on
@@ -1287,7 +1319,9 @@ function keptRow(keep, device, t, more, build) { // more: what this list's rows 
   return el;
 }
 // threads arrive newest first; in project mode, groups keep that order (a group sits where its newest thread would)
-function sortedThreads(keep, threads, row, { current } = {}) {
+function sortedThreads(keep, all, row, { current } = {}) {
+  const threads = all.filter(t => !nightHidden(t));
+  if (all.length && !threads.length) return [h('p', { class: 'list-note' }, 'Only night-shift threads so far. Turn on Night to see them.')];
   if (sortMode() !== 'project') return threads.map(t => row(t)); // (not .map(row): the index would read as "in a folder")
   const shown = threads.filter(t => recent(t) || t.id === current);
   if (!shown.length) return [h('p', { class: 'list-note' }, threads.length ? 'Nothing in the last 24 hours. Older threads are in History.' : 'No threads.')];
@@ -2893,11 +2927,11 @@ side.replaceChildren(sideTop, sideQ, sideList);
 const drawSide = keptList(sideList);
 // mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
 const renaming = () => !!document.activeElement?.matches?.('.ren-field');
-async function paintSide(fetch = true) {
+async function paintSide(fetch = true, force = false) { // force: also mid-rename (the Night chip); that row is left alone
   document.body.classList.toggle('wide', wide.matches);
   side.hidden = !wide.matches;
   if (!wide.matches) return syncSideStreams();
-  if (renaming()) return;
+  if (renaming() && !force) return;
   const revision = statusRevision;
   try {
     if (fetch || !devicesCache) {
@@ -2911,7 +2945,7 @@ async function paintSide(fetch = true) {
       if (all && (revision === statusRevision || !sideAll)) sideAll = all; // a stream that spoke meanwhile is newer
       sideAll ??= [];
     }
-    if (renaming()) return;
+    if (renaming() && !force) return;
     setBadge(sideAll);
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
     const build = (t, inFolder) => {
@@ -2931,12 +2965,13 @@ async function paintSide(fetch = true) {
         .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : '');
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
-    const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
+    const match = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
+    const hits = match?.filter(t => !nightHidden(t)), night = match?.filter(quietNight).length;
     drawSide(keep => {
       const row = (t, inFolder = false) => keptRow(keep, t.device, t, [inFolder, t.id === at.tid], () => build(t, inFolder));
       return !sideAll.length ? [h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')]
-      : hits ? (hits.length ? hits.map(t => row(t)) : [h('p', { class: 'side-empty' }, `No thread matches “${sideQ.value.trim()}”.`)])
-      : [keptToggle(keep, () => paintSide(false), 'side-sort'), ...sortedThreads(keep, sideAll, row, { current: at.tid })];
+      : hits ? [...(hits.length ? hits.map(t => row(t)) : [h('p', { class: 'side-empty' }, noMatch(sideQ.value.trim(), night))]), ...(night ? [nightRow(keep, night, hits.length, 'act')] : [])]
+      : [keptToggle(keep, sideAll, () => paintSide(false), 'side-sort'), ...sortedThreads(keep, sideAll, row, { current: at.tid })];
     });
     refreshElapsed();
   } catch (e) { if (revision === statusRevision) sideList.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
@@ -2950,6 +2985,7 @@ function syncSideStreams() {
   for (const id of on) if (sideStreams.has(id)) streams.get(id).revive(); else sideStreams.set(id, watchMachine(id, true));
 }
 addEventListener('focusout', e => e.target.matches?.('.ren-field') && setTimeout(() => paintSide(false))); // catch up on what a rename held back
+addEventListener('shownight', () => paintSide(false, true));
 wide.addEventListener('change', () => paintSide());
 setInterval(() => document.visibilityState === 'visible' && wide.matches && paintSide(), 45_000);
 // desktop keyboards: Enter sends, Shift+Enter is a new line (on a phone, Return stays a new line)
