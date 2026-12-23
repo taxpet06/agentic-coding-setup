@@ -2585,7 +2585,7 @@ function browse(id, params, mode) {
       listing = await api(`${dev(id)}fs?path=${encodeURIComponent(p)}${hidden ? '&hidden=1' : ''}${files ? '&files=1' : ''}`);
       cur = listing.path; try { localStorage.setItem(key, cur); } catch {}
       filter.value = '';
-      if (files) history.replaceState(null, '', `#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(cur)}`); // back from a file returns here
+      if (files && location.hash.startsWith(`#/d/${encodeURIComponent(id)}/files`)) history.replaceState(null, '', `#/d/${encodeURIComponent(id)}/files?path=${encodeURIComponent(cur)}`); // back from a file returns here; a late answer never pulls the address back from the next screen
       paint();
     } catch (e) { toast(e.message); if (!listing) list.replaceChildren(h('div', { class: 'error' }, e.message)); }
   }
@@ -3364,7 +3364,8 @@ if (/iPhone/.test(navigator.userAgent) && standalone) {
 }
 
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing) ----------
-let codeSeen = null, updateWait = false, updateHidden = false;
+// a page opened from the saved copy knows its version from its own address (sw.js); one straight from the hub takes the first answer
+let codeSeen = import.meta.url.match(/\/@(\w+)\//)?.[1] ?? null, updateWait = false, updateHidden = false;
 const typingNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]');
 // new hub code on disk restarts the hub only once no turn runs there; say so, or it looks like the update never came
 const updateNote = h('div', { class: 'note-card update-note', role: 'status', hidden: true }, icon('refresh', 'sm'), h('span', { class: 'hint' }),
@@ -3373,8 +3374,11 @@ document.body.append(updateNote);
 async function checkCode() {
   try {
     const { code, pending, waitingOn } = await api('version');
-    const restarted = updateWait && !pending;
-    if (((codeSeen && code !== codeSeen) || restarted) && !typingNow()) return location.reload(); // drafts are already saved
+    const restarted = updateWait && !pending, moved = codeSeen && code !== codeSeen, worker = !previewKey && navigator.serviceWorker?.controller;
+    // reload only once the new code is saved: on a slow network an earlier reload would open the same old copy again, and again
+    const ready = !moved || !worker || await (await caches.match('/@now'))?.text() === code;
+    if (!ready) worker.postMessage('save');
+    else if ((moved || restarted) && !typingNow()) return location.reload(); // drafts are already saved
     codeSeen ??= code;
     updateWait = !!pending || restarted; // typing through the restart: reload on a later check
     updateNote.hidden = updateHidden || !pending || !(waitingOn > 0);
@@ -3385,6 +3389,7 @@ checkCode();
 setInterval(() => document.visibilityState === 'visible' && checkCode(), 20_000);
 setInterval(() => updateWait && document.visibilityState === 'visible' && checkCode(), 5_000); // follow the restart quickly
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkCode());
+navigator.serviceWorker?.addEventListener('message', e => e.data === 'saved' && checkCode());
 
 // ---------- What's new: the app's commits since this device last looked (GET /api/changes), shown on the Threads screen ----------
 // The first load on a device only remembers where it is; Got it (or nothing new) moves the mark. Never in a /preview/<night>/ page.
@@ -3404,6 +3409,14 @@ function paintNews(el, r, all = false) {
 }
 
 // ---------- router ----------
+// no answer yet after a few seconds: one calm line in place of the skeleton. Every screen replaces it when its data (or an error) arrives
+function stillWaiting() {
+  const host = location.hostname, text = `Waiting for ${at.dev ?? selfId() ?? (/^[\d.]+$|^localhost$/.test(host) ? 'the hub' : host.split('.')[0])}…`;
+  const [first, ...rest] = app.querySelectorAll('.skel'), band = app.querySelector('.band .what');
+  first?.replaceWith(h('p', { class: 'list-note', role: 'status' }, text));
+  for (const s of rest) s.remove();
+  if (band?.textContent === 'Loading…') band.textContent = text;
+}
 let lastScreen = null; // the screen before Settings, which Settings' Report a problem describes
 function route() {
   if (!/^#\/(settings|memory)/.test(location.hash)) lastScreen = location.hash;
@@ -3418,6 +3431,8 @@ function route() {
   if (at.dev) watchMachine(at.dev);
   paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[0] === 'memory' ? 'settings' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
   paintSide(!devicesCache || !sideAll);
+  const slow = setTimeout(stillWaiting, 4000);
+  onCleanup(() => clearTimeout(slow));
   if (parts[0] === 'd' && parts[1] && parts[2] === 't' && parts[3]) return thread(parts[1], parts[3], params.get('turn'));
   if (parts[0] === 'd' && parts[1] && parts[2] === 'new-project') return newProject(parts[1], params);
   if (parts[0] === 'd' && parts[1] && parts[2] === 'files') return browse(parts[1], params, 'files');
@@ -3431,7 +3446,7 @@ function route() {
   return home();
 }
 // screens cross-fade where the browser supports it (iOS 18+); reduced motion just swaps
-addEventListener('hashchange', () => document.startViewTransition && !calm() ? document.startViewTransition(route) : route());
+addEventListener('hashchange', () => document.startViewTransition && !calm() ? document.startViewTransition(route).ready.catch(() => {}) : route()); // ready rejects when the next screen cuts a fade short
 // /preview/<key>/: a night's front end before it's merged (server.mjs servePreview). It never registers a worker of its own;
 // a banner says what it is, and its height (--pv) joins --top so every bar and screen makes room under it
 const previewKey = location.pathname.match(/^\/preview\/([^/]+)\//)?.[1];
