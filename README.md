@@ -127,6 +127,7 @@ On WSL, the Hub copies its conversations, notes and lists to `%LOCALAPPDATA%\Hub
 | `bin/` | `hub` shim and Tailscale helpers. |
 | `claude/`, `codex/`, `agents-skills/` | Shared configuration, hooks, rules and skills. Big third-party skill packs aren't stored here: `bootstrap.sh` clones them into `~/.agents/` and links them in (the repo keeps only the links). `claude-animation-skills` and `fullstack-dev-skills` follow their latest version; `design-taste-frontend` (taste-skill) is cloned at the commit pinned in `TASTE_SKILL`. |
 | `HUB.md` | Full operator guide: multi-machine setup, accounts, threads, night shift, safety model. |
+| `docs/hub-internals.md` | How each Hub feature works inside, one section per feature. |
 | `DESIGN.md`, `PRODUCT.md` | The app's design system and product brief. |
 | `mcp.md` | MCP server and OAuth notes. |
 | `CLAUDE.md` | Instructions for agents working in this repo (including "hub mode": work on any project by name). |
