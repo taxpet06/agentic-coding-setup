@@ -2793,6 +2793,48 @@ test('a pause with no try left before the cutoff ends the night with the real re
   assert.match(v.run.why, /^Claude couldn’t start: /);
 });
 
+test('the report’s PDF gets smaller pictures, all pages, and a full-size print when shrinking fails', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), zlib = await import('node:zlib'), { spawnSync } = await import('node:child_process');
+  const { writePrintCopy } = await import('./shrink.mjs');
+  const png = (w, h, alpha) => { // a soft pattern with some noise, like a photo
+    const n = alpha ? 4 : 3, raw = Buffer.alloc((w * n + 1) * h);
+    for (let y = 0, i = 0; y < h; y++) { i++; for (let x = 0; x < w; x++) { for (let c = 0; c < 3; c++) raw[i++] = ((x + y * (c + 1)) >> 3 & 127) + Math.random() * 24; if (alpha) raw[i++] = x < w / 2 ? 0 : 255; } }
+    const chunk = (type, d) => { const b = Buffer.concat([Buffer.from(type), d]), o = Buffer.alloc(b.length + 8); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(zlib.crc32(b), b.length + 4); return o; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = alpha ? 6 : 2;
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+  };
+  const pics = { 'wide.png': png(2800, 700), 'tall 100%.png': png(780, 4000), 'clear.png': png(600, 400, true), 'broken.png': Buffer.concat([png(50, 50).subarray(0, 40), Buffer.from('nonsense')]) };
+  const total = Object.values(pics).reduce((n, b) => n + b.length, 0);
+
+  const n0 = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'hub-shrink-')); t.after(() => fs.rmSync(n0, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(n0, 'shots')); fs.writeFileSync(path.join(n0, 'shots', 'a.png'), ''); fs.truncateSync(path.join(n0, 'shots', 'a.png'), 151e6);
+  assert.throws(() => writePrintCopy(path.join(n0, 'out.html'), '<img src="shots/a.png">', n0), /151 MB of pictures/, 'too much for the laptop’s memory');
+
+  const real = spawnSync('sh', ['-c', 'command -v agent-browser'], { encoding: 'utf8' }).stdout.trim();
+  if (!real) return t.skip('agent-browser is not installed');
+  const print = async (key, broken) => { // a night that only has to write its report; each its own key, so its own browser session
+    const n = await nightHub(t, {}), night = path.join(n.state, 'night', key), up = path.join(n.T, 'up');
+    fs.mkdirSync(night, { recursive: true }); fs.mkdirSync(up);
+    fs.writeFileSync(path.join(n.T, 'pixel.js'), `(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); x.drawImage(document.images[2], 0, 0); return 'left: ' + x.getImageData(20, 20, 1, 1).data.join(); })()`);
+    // the hub's home here is a throwaway one, without agent-browser's Chrome
+    fs.writeFileSync(path.join(n.bin, 'agent-browser'), `#!/bin/sh\n${broken ? `case "$*" in *eval*) echo 'canvas went away' >&2; exit 1;; esac\n` : `case "$*" in *' pdf '*) HOME='${process.env.HOME}' '${real}' "$1" "$2" eval "$(cat '${n.T}/pixel.js')" > '${n.T}/pixel';; esac\n`}HOME='${process.env.HOME}' exec '${real}' "$@"\n`, { mode: 0o755 });
+    const files = Object.entries(pics).map(([name, b]) => { fs.writeFileSync(path.join(up, name), b); return { name, stored: path.join(up, name), image: true, caption: name }; });
+    fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'running', stop: true, startAt: Date.now() - 9e6, wakeAt: Date.now() + 9e6, tz: 'UTC', cap: 50, rounds: 3, trees: {},
+      steps: [{ id: 's', kind: 'task', title: 'Pictures', status: 'done', summary: 'Made pictures.', files }] }));
+    n.mode('ok'); await n.start(); await n.until(() => n.json(n.run()).pdf);
+    const pdf = fs.readFileSync(path.join(night, 'report.pdf')), text = pdf.toString('latin1');
+    for (const [name, b] of Object.entries(pics)) assert.ok(fs.readFileSync(path.join(night, 'shots', `${Object.keys(pics).indexOf(name)}-${name}`)).equals(b), 'the original is untouched');
+    assert.match(fs.readFileSync(path.join(night, 'report.html'), 'utf8'), /<img src="shots\/0-wide\.png">/);
+    assert.ok(!fs.existsSync(path.join(night, 'report.print.html')), 'the print copy is gone');
+    return { size: pdf.length, pages: text.match(/\/Type\s*\/Page\b/g)?.length, jpegs: text.match(/DCTDecode/g)?.length ?? 0, pixel: n.read('pixel').join(), log: fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8') };
+  };
+  const [small, full] = await Promise.all([print('2099-01-01'), print('2099-01-02', true)]);
+  assert.ok(small.size < total / 4, `${small.size} bytes from ${total}`); assert.equal(small.jpegs, 3, 'all but the broken one');
+  assert.match(small.pixel, /left: 25[45],25[45],25[45],255/, 'see-through parts are white'); assert.doesNotMatch(small.log, /not shrunk/);
+  assert.ok(small.pages >= 4, `${small.pages} pages`); assert.equal(small.pages, full.pages, 'the same pages either way');
+  assert.equal(full.jpegs, 0); assert.equal(full.log.match(/pictures not shrunk, printing them full size: canvas went away/g)?.length, 1);
+});
+
 // a night with nothing left to do but end: its work is already on the branch in a worktree, and the hub finishes it on its first tick
 async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_000, env = {} }) {
   const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');

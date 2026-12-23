@@ -167,6 +167,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `server.mjs` `writeReport` puts **In short** on the first page: open For you items, merge lines, then the steps in groups (didn't finish; the owner's tasks and repeating ones; other steps with commits in the hub repo; the rest). Each links to `#step-N`. For you items the night already sorted come after the page break. Titles there are cut at 60 characters and a repo is only its folder name; the full titles head the sections.
 - Files: `~/.claude/hub/night/<date>/`, the PDF is `report.pdf`.
 - The PDF and the bug hunt's screenshots need agent-browser's Chrome.
+- The PDF is printed from a temporary copy, `report.print.html` (`shrink.mjs`): each picture becomes a JPEG at most 1400 px wide, one at a time. `report.html` and `shots/` keep the full-size files. If shrinking fails, takes over 60 seconds or has over 150 MB of pictures, the PDF prints at full size and the log says `pictures not shrunk`.
 
 ## Review and merge
 

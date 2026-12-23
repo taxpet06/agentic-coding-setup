@@ -14,6 +14,7 @@ import zlib from 'node:zlib';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
+import { writePrintCopy } from './shrink.mjs';
 import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
 import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
@@ -1833,7 +1834,7 @@ function nightBrief() {
     step: step?.title ?? null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
-// the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
+// the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF, from a copy with smaller pictures
 async function writeReport(r) {
   const dir = path.join(NIGHT, r.key), shots = path.join(dir, 'shots');
   fs.mkdirSync(shots, { recursive: true });
@@ -1887,10 +1888,24 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
   r.report = out;
   const ab = command('agent-browser');
   if (!ab) return;
-  const abRun = args => run(ab.cmd, [...ab.pre, '--session', `night-${r.key}`, ...args], { timeout: 90_000, shell: ab.shell });
-  try { await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', path.join(dir, 'report.pdf')]); r.pdf = path.join(dir, 'report.pdf'); }
-  catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
-  finally { await abRun(['close']).catch(() => {}); }
+  const abRun = (args, timeout = 90_000) => run(ab.cmd, [...ab.pre, '--session', `night-${r.key}`, ...args], { timeout, shell: ab.shell });
+  const pdf = path.join(dir, 'report.pdf'), small = path.join(dir, 'report.print.html'); // beside report.html, so its links still work
+  try {
+    try { // the pictures shrunk for the phone; anything wrong with that prints the page as it is
+      const until = Date.now() + 60_000, soon = args => abRun(args, Math.max(1, until - Date.now()));
+      writePrintCopy(small, html, dir);
+      await soon(['open', pathToFileURL(small).href]);
+      // asked again every 20 s: agent-browser gives up on an answer after 30
+      while (!/true/.test((await soon(['eval', 'Promise.race([shrunk, new Promise(r => setTimeout(r, 20000, 0))])'])).stdout));
+      await abRun(['pdf', pdf]);
+    } catch (e) {
+      log('night pdf: pictures not shrunk, printing them full size:', String(e.stderr || e.message).trim().split('\n')[0]);
+      await abRun(['close']).catch(() => {}); // a page still busy shrinking would hold up the next one
+      await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', pdf]);
+    }
+    r.pdf = pdf;
+  } catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
+  finally { await abRun(['close']).catch(() => {}); fs.rmSync(small, { force: true }); }
 }
 
 // any markdown file as a PDF (the file viewer's PDF button): kept under uploads/pdf by path + mtime, so a second tap is instant
