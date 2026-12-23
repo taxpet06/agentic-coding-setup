@@ -193,6 +193,28 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
       ['No connection. Your message is still here.', 'with a file', 1, 0, '']);
     assert.equal((await said(other)).filter(x => x === 'with a file').length, 1);
   });
+  // a page left for a fresh load stays in the browser for the back button; its streams used to stay open too, and the third load hung
+  const thread = (await call('threads', { text: 'left open' })).id, load = n => `${base}?load=${n}#/d/${encodeURIComponent(self)}/t/${thread}`;
+  const rename = title => fetch(`${base}api/threads/${thread}`, { method: 'PATCH', headers: { connection: 'close', 'content-type': 'application/json' }, body: JSON.stringify({ title }) });
+  const named = s => page(`net('on'); const at = [() => document.querySelector('h1.t1')?.textContent, () => document.querySelector('.side-threads')?.textContent];
+    await until(() => at.every(f => f()?.includes(${JSON.stringify(s)}))); return at.map(f => !!f()?.includes(${JSON.stringify(s)}));`);
+  await t.test('ten loads in a row with a thread open, plain reloads and fresh ones, each under 5 seconds', () => {
+    ab('set', 'viewport', '1280', '800');
+    for (let i = 1; i <= 10; i++) {
+      const t0 = Date.now();
+      if (i % 2) ab('open', load(i)); else ab('reload');
+      assert.ok(page(`return await until(() => shown('left open'));`), `load ${i} never showed the thread`);
+      assert.ok(Date.now() - t0 < 5000, `load ${i} took ${Date.now() - t0} ms`);
+    }
+  });
+  await t.test('a page brought back by the back button gets live updates again, in the thread and the sidebar', async () => {
+    page(`window.kept = true;`);
+    ab('open', load('away')); page(`await until(() => shown('left open'));`);
+    ab('back');
+    assert.equal(page(`await until(() => shown('left open')); return window.kept;`), true, 'the browser loaded the page anew instead of bringing it back, so this checks nothing');
+    await rename('Renamed after back');
+    assert.deepEqual(named('Renamed after back'), [true, true]);
+  });
 });
 
 test('the For you list: sorted lines folded away, ticks the same in every browser, an old night as before', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {

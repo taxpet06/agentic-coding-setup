@@ -237,6 +237,12 @@ function watchMachine(id, keep = false) {
   if (!keep) onCleanup(release);
   return release;
 }
+// The browser keeps a page you left (for the back button) with its streams open, and allows 6 connections per address over
+// plain HTTP: a few such pages and the next load waits forever. So close a stream when the page is left, reopen it on return.
+function whileShown(close, reopen) {
+  addEventListener('pagehide', close); addEventListener('pageshow', reopen);
+  return () => { removeEventListener('pagehide', close); removeEventListener('pageshow', reopen); };
+}
 function openStream(id) {
   let stream, closed = false, retry = 0;
   const connect = () => {
@@ -266,8 +272,9 @@ function openStream(id) {
   addEventListener('visibilitychange', resume);
   addEventListener('online', resume);
   connect();
-  return { users: 0, revive: () => { if (stream.readyState === EventSource.CLOSED) connect(); },
-    close: () => { closed = true; clearTimeout(retry); stream.close(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
+  const revive = () => { if (stream.readyState === EventSource.CLOSED) connect(); }, letGo = whileShown(() => { clearTimeout(retry); stream.close(); }, revive);
+  return { users: 0, revive,
+    close: () => { closed = true; clearTimeout(retry); stream.close(); letGo(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
 }
 function onMachineStatus(id, refresh) {
   const listener = e => { if (!id || e.detail.id === id) refresh(); };
@@ -2351,8 +2358,10 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const markSeen = () => { if (!left && t && document.visibilityState === 'visible') api(`${dev(id)}threads/${tid}/seen`, { method: 'POST' }).then(r => { if (t && r?.seenAt) t.seenAt = r.seenAt; }, () => {}); };
   const back = () => isUnread(t) && markSeen();
   document.addEventListener('visibilitychange', back);
-  onCleanup(() => { left = true; clearTimeout(retry); es.close(); document.removeEventListener('visibilitychange', back); });
+  const drop = () => { clearTimeout(retry); es.close(); };
+  onCleanup(() => { left = true; drop(); letGo(); document.removeEventListener('visibilitychange', back); });
   const connect = () => {
+    clearTimeout(retry); es?.close(); // a retry from before the page was left may still be on its way
     es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
     es.onmessage = onEvent;
     es.onopen = () => { connection.hidden = true; };
@@ -2401,6 +2410,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
   connect();
+  const letGo = whileShown(drop, () => { if (es.readyState === EventSource.CLOSED) connect(); });
 }
 
 const size = b => b == null ? '' : b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
