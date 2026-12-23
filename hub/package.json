@@ -5,7 +5,7 @@
   "description": "Per-device hub agent: serves the Hub PWA, runs Claude/Codex turns with account fallback, relays to tailnet peers",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test.mjs status.test.mjs smoke.test.mjs && node --test perf.test.mjs"
+    "test": "node --test test.mjs status.test.mjs smoke.test.mjs rows.test.mjs && node --test perf.test.mjs"
   },
   "dependencies": {
     "web-push": "4.0.0"

@@ -172,6 +172,35 @@ function sameAsLast() {
   same.reset = () => { last = ''; };
   return same;
 }
+// the children of a node, in this order: what's already in place isn't touched
+function setKids(parent, kids) {
+  const want = new Set(kids);
+  for (const c of [...parent.childNodes]) if (!want.has(c)) c.remove();
+  let next = parent.firstChild;
+  for (const k of kids) if (k === next) next = next.nextSibling; else parent.insertBefore(k, next);
+  return parent;
+}
+// a list redrawn on every status change keeps the nodes that would come out the same: rebuilding 220 rows blocks the page and drops
+// keyboard focus. draw(keep) returns root's children; keep(key, sig, build) hands back the last paint's node while sig (all it draws) is equal
+function keptList(root) {
+  let was = new Map();
+  return draw => {
+    const f = document.activeElement, now = new Map(), stops = n => [n, ...n.querySelectorAll('a, button')];
+    let held = root.contains(f) ? f : null;
+    while (held && held !== root && !held.keepKey) held = held.parentElement;
+    const at = held ? stops(held).indexOf(f) : -1;
+    setKids(root, draw((key, sig, build) => {
+      sig = JSON.stringify(sig);
+      let el = was.get(key);
+      if (el?.keepSig !== sig) el = Object.assign(build(), { keepKey: key, keepSig: sig });
+      now.set(key, el);
+      return el;
+    }));
+    was = now;
+    // the focused row itself was redrawn or moved: focus its new copy
+    if (at >= 0 && document.activeElement !== f) { const n = now.get(held.keepKey); if (n) stops(n)[at]?.focus({ preventScroll: true }); }
+  };
+}
 function mount(...nodes) { app.replaceChildren(...nodes); }
 function toast(text, act) { // act: { label, onclick }, one button in the toast (Undo), which stays longer to reach it
   document.querySelector('.toast')?.remove();
@@ -402,15 +431,16 @@ async function device(id, params) {
     if (box?.value.startsWith('\n')) box.setSelectionRange(0, 0); // a report: the cursor goes on the empty first line
     if (focus) box?.focus();
   }
+  const draw = keptList(content);
   function paint() {
     if (!info) return;
     sub.textContent = `${id} · ${info.os ?? ''} · ${info.running ? `${info.running} running` : 'idle'}${info.remoteControl ? ' · Remote Control on' : ''}`;
     if (tab === 'threads') {
       if (!threads) return;
-      content.replaceChildren(...(threads.length ? [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(threads, (t, f) => threadRow(id, t, f)))]
+      draw(keep => threads.length ? [keptToggle(keep, paint), setKids(keep('group', 0, () => h('div', { class: 'group' })), sortedThreads(keep, threads, (t, f) => keptRow(keep, id, t, [f], () => threadRow(id, t, f))))]
         : [h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
           h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
-          h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => openComposer() }, icon('plus', 'sm'), 'New thread'))]));
+          h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => openComposer() }, icon('plus', 'sm'), 'New thread'))]);
     } else if (tab === 'projects') {
       if (!projects) return;
       const q = h('input', { type: 'search', placeholder: `Search ${projects.length} projects`, 'aria-label': 'Search projects', autocapitalize: 'off', autocorrect: 'off' });
@@ -807,6 +837,7 @@ async function allThreads() {
     coming.replaceChildren(h('h2', { class: 'section' }, 'Coming up'), h('div', { class: 'group foryou' }, shown.map(row),
       upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null));
   }
+  const draw = keptList(content);
   function paint() {
     const m = tb.machine(), s = tb.q.value.trim().toLowerCase();
     const mine = list.filter(t => !m || t.device === m);
@@ -816,12 +847,16 @@ async function allThreads() {
     setBadge(list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
-    content.replaceChildren(...(!mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
+    draw(keep => {
+      const group = (key, rows) => setKids(keep(key, 0, () => h('div', { class: 'group' })), rows);
+      const row = (t, f = false) => keptRow(keep, t.device, t, [f, many], () => threadRow(t.device, t, f, true, many));
+      return !mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
         h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
-      : s ? [hits.length || !inMsgs?.length ? (hits.length ? h('div', { class: 'group' }, hits.map(t => threadRow(t.device, t, false, true, many))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
-        ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), h('div', { class: 'group' }, inMsgs.map(x => msgRow(x, s)))] : [])].filter(Boolean)
-      : [sortToggle(paint), h('div', { class: 'group' }, sortedThreads(mine, (t, f) => threadRow(t.device, t, f, true, many)))]));
+      : s ? [hits.length || !inMsgs?.length ? (hits.length ? group('group', hits.map(t => row(t))) : h('p', { class: 'list-note' }, `No thread matches “${tb.q.value.trim()}”.`)) : null,
+        ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), group('messages', inMsgs.map(x => keep(`message/${x.device}/${x.thread.id}/${x.turnId}`, [rowSig(x.thread), ago(x.thread.updatedAt), x.snippet, s], () => msgRow(x, s))))] : [])].filter(Boolean)
+      : [keptToggle(keep, paint), group('group', sortedThreads(keep, mine, row))];
+    });
     refreshElapsed();
   }
   const same = sameAsLast();
@@ -980,28 +1015,41 @@ function sortToggle(onChange, cls = 'seg sort') {
   return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['project', 'By project'], ['history', 'History']].map(([m, label]) =>
     h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); onChange(); } }, label)));
 }
+const keptToggle = (keep, onChange, cls) => keep('sort', sortMode(), () => sortToggle(onChange, cls));
+// everything a thread's row draws (the relative time as its text, so "5m" still moves): add to it when a row shows something new
+const rowSig = t => [t.title, isUnread(t), stateOf(t), t.status, !!t.waiting, t.quiet, t.project?.name, t.provider, acctShort(t.provider), acctColor(t.provider), t.status === 'running' || t.waiting ? t.startedAt : ago(t.updatedAt)];
+function keptRow(keep, device, t, more, build) { // more: what this list's rows also depend on
+  const el = keep(`${device}/${t.id}`, [rowSig(t), more], build);
+  el.thread = t; // a kept row was built from an older copy; renaming edits the current one
+  return el;
+}
 // threads arrive newest first; in project mode, groups keep that order (a group sits where its newest thread would)
-function sortedThreads(threads, row, { current } = {}) {
+function sortedThreads(keep, threads, row, { current } = {}) {
   if (sortMode() !== 'project') return threads.map(t => row(t)); // (not .map(row): the index would read as "in a folder")
   const shown = threads.filter(t => recent(t) || t.id === current);
   if (!shown.length) return [h('p', { class: 'list-note' }, threads.length ? 'Nothing in the last 24 hours. Older threads are in History.' : 'No threads.')];
   const groups = new Map(); // clones of one repo on different machines are one folder
   for (const t of shown) { const k = t.repo ?? t.project?.name ?? ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
-  return [...groups].map(([k, list]) => list.length === 1 ? row(list[0]) : folder(k, list, row, current, list[0].project?.name ?? ''));
+  return [...groups].map(([k, list]) => list.length === 1 ? row(list[0]) : folder(keep, k, list, row, current, list[0].project?.name ?? ''));
 }
-function folder(key, list, row, current, name = key) {
+function folder(keep, key, list, row, current, name = key) {
   const working = list.filter(t => t.status === 'running' && !t.waiting), asks = list.filter(t => t.waiting);
   const active = working.length || asks.length || list.some(t => t.id === current);
   const saved = store.get(`hub.fold.${key}`, null);
-  const d = h('details', { class: 'tfolder', open: saved == null ? !!active : saved === '1' },
-    h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
-      h('span', { class: 'fb' }, h('span', { class: 'fn' }, list.some(isUnread) ? h('span', { class: 'unread', role: 'img', 'aria-label': 'unread inside' }) : null, name ? short(name) : 'No project'),
+  const open = saved == null ? !!active : saved === '1', unread = list.some(isUnread), color = working[0] && acctColor(working[0].provider);
+  const d = keep(`folder/${key}`, 0, () => {
+    const d = h('details', { class: 'tfolder' });
+    d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
+    return d;
+  });
+  if (d.open !== open) d.open = open;
+  return setKids(d, [
+    keep(`summary/${key}`, [name, list.length, ago(list[0].updatedAt), unread, asks.length, working.length, color], () => h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
+      h('span', { class: 'fb' }, h('span', { class: 'fn' }, unread ? h('span', { class: 'unread', role: 'img', 'aria-label': 'unread inside' }) : null, name ? short(name) : 'No project'),
         h('span', { class: 'fm num' }, [`${list.length} threads`, name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : null, ago(list[0].updatedAt)].filter(Boolean).join(' · '))),
       asks.length ? h('span', { class: 'st-badge ask' }, stateIcon('ask'), asks.length > 1 ? `${asks.length} need you` : 'Needs you')
-        : working.length ? h('span', { class: 'st-badge run', style: { '--c': acctColor(working[0].provider) } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null),
-    h('div', { class: 'fbody' }, list.map(t => row(t, true)))); // rows inside a folder skip the project name
-  d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
-  return d;
+        : working.length ? h('span', { class: 'st-badge run', style: { '--c': color } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), `${working.length} working`) : null)),
+    setKids(keep(`fbody/${key}`, 0, () => h('div', { class: 'fbody' })), list.map(t => row(t, true)))]); // rows inside a folder skip the project name
 }
 const projTag = name => h('span', { class: 'proj' }, short(name)); // the part of a row's meta line that gives way on a phone
 function threadRow(id, t, inFolder = false, where = false, machine = where) {
@@ -1035,6 +1083,7 @@ const onMachine = id => h('span', { class: 'on-m', title: `On ${id}` }, icon('ma
 function renameButton(t, device, nameEl) {
   return h('button', { class: 'ren', type: 'button', 'aria-label': `Rename “${t.title}”`, title: 'Rename', onclick: e => {
     e.preventDefault(); e.stopPropagation();
+    const row = e.currentTarget.parentElement; t = row.thread ?? t;
     const f = h('input', { class: 'ren-field', value: t.title, 'aria-label': 'Thread name', maxlength: 120, enterkeyhint: 'done' });
     let done = false;
     const finish = async save => {
@@ -1042,6 +1091,7 @@ function renameButton(t, device, nameEl) {
       const title = f.value.trim().replace(/\s+/g, ' ');
       f.replaceWith(nameEl);
       if (!save || !title || title === t.title) return;
+      row.keepSig = null; // edited by hand: the next paint draws it afresh
       const was = t.title; t.title = nameEl.textContent = title;
       try { await api(`${dev(device)}threads/${t.id}`, { method: 'PATCH', body: { title } }); toast('Renamed'); }
       catch (err) { t.title = nameEl.textContent = was; toast(err.message); }
@@ -2462,6 +2512,7 @@ const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search
   oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
 // Keep the search node mounted permanently; repaints only replace the areas around it.
 side.replaceChildren(sideTop, sideQ, sideList);
+const drawSide = keptList(sideList);
 // mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
 const renaming = () => !!document.activeElement?.matches?.('.ren-field');
 async function paintSide(fetch = true) {
@@ -2485,7 +2536,7 @@ async function paintSide(fetch = true) {
     if (renaming()) return;
     setBadge(sideAll);
     const hubs = devicesCache.filter(d => d.hub), board = allAccounts(hubs), home = navDev() ?? hubs[0]?.id;
-    const row = (t, inFolder) => {
+    const build = (t, inFolder) => {
       const title = h('span', { class: 't' }, titled(t)), on = t.id === at.tid;
       return h('div', { class: `side-t${on ? ' on' : ''}${stateClass(t)}`, style: { '--c': acctColor(t.provider) } },
         h('a', { class: 'side-tl', href: `#/d/${encodeURIComponent(t.device)}/t/${t.id}`, 'aria-current': on ? 'page' : null },
@@ -2501,9 +2552,12 @@ async function paintSide(fetch = true) {
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
-    sideList.replaceChildren(...(!sideAll.length ? [h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')]
+    drawSide(keep => {
+      const row = (t, inFolder = false) => keptRow(keep, t.device, t, [inFolder, t.id === at.tid], () => build(t, inFolder));
+      return !sideAll.length ? [h('p', { class: 'side-empty' }, hubs.length ? 'No threads yet.' : 'No machine is on.')]
       : hits ? (hits.length ? hits.map(t => row(t)) : [h('p', { class: 'side-empty' }, `No thread matches “${sideQ.value.trim()}”.`)])
-      : [sortToggle(() => paintSide(false), 'side-sort'), ...sortedThreads(sideAll, row, { current: at.tid })]));
+      : [keptToggle(keep, () => paintSide(false), 'side-sort'), ...sortedThreads(keep, sideAll, row, { current: at.tid })];
+    });
     refreshElapsed();
   } catch (e) { if (revision === statusRevision) sideList.replaceChildren(h('div', { class: 'error' }, `Couldn’t reach the hub: ${e.message}`)); }
 }
