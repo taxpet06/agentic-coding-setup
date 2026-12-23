@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, commentQuote, commentsText, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, isUnread, unreadCount, replyStatus } from './status.js';
+import { dueDay, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -28,10 +28,10 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|kintsugi)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
-const MODELS = { 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
+const MODELS = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-6': 'Sonnet 5.6', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
 const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 // keep in step with lib.mjs MODES
 const MODES = { auto: 'Auto mode', manual: 'Ask me', acceptEdits: 'Accept edits', plan: 'Plan only', bypassPermissions: 'Bypass permissions' };
@@ -66,17 +66,29 @@ function prose(src, cls = 'prose') {
   return el;
 }
 
-// rows of a reply the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
+// rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
 // cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
-function pickRows(turnEl) {
+function pickRows(turnEl, min = 3) {
   const out = [];
   for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
     const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
-    if (rows.length >= 3) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
+    if (rows.length >= (g.tagName === 'OL' ? 3 : min)) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
       cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(c => c.textContent).join('')] : [...r.cells].map(c => c.textContent) }));
   }
   return out;
 }
+// makes those rows tappable; picked is the set of their positions, changed() runs after each tap
+function markPickable(el, rows, picked, changed) {
+  el.classList.add('picking');
+  rows.forEach((r, i) => {
+    const flip = () => { picked.has(i) ? picked.delete(i) : picked.add(i); r.el.setAttribute('aria-selected', String(picked.has(i))); changed(); };
+    r.el.classList.add('pickable'); r.el.tabIndex = 0; r.el.setAttribute('aria-selected', String(picked.has(i)));
+    r.el.addEventListener('click', e => { if (!e.target.closest('a')) flip(); }); // a link in the row still opens
+    r.el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === r.el) { e.preventDefault(); flip(); } });
+  });
+}
+function unpick(el, picked) { picked.clear(); el?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false')); }
+const pickButtons = use => ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => use(v) }, v));
 
 // drafts survive leaving a screen, reloading, or closing the app
 const saved = {
@@ -85,8 +97,8 @@ const saved = {
 };
 
 // ---------- data ----------
-async function api(path, { method = 'GET', body } = {}) {
-  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+async function api(path, { method = 'GET', body, timeout } = {}) {
+  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: timeout ? AbortSignal.timeout?.(timeout) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status });
   const device = /^d\/([^/]+)\//.exec(path)?.[1];
@@ -96,6 +108,113 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 const dev = id => `d/${encodeURIComponent(id)}/`;
 const short = name => (name ?? 'hub').split('/').pop();
+
+// ---------- outbox: a text message or new thread the hub never answered waits on this device and is sent again ----------
+// One localStorage key per message, so two open tabs never overwrite each other's. Its clientId makes resending safe: the hub
+// answers a repeat with the first result. { clientId, device, tid (null: a new thread), body, at }, then `sent` (the thread's id;
+// the row stays until the real message is on screen) or `error` (never sent by itself again: the owner decides).
+const OUT = 'hub.outbox.', OUT_DAY = 24 * 3600_000;
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); // randomUUID needs https
+const outChanged = () => dispatchEvent(new Event('outbox'));
+const outbox = {
+  get: id => { try { return JSON.parse(localStorage.getItem(OUT + id)); } catch { return null; } },
+  list: () => { try { return Object.keys(localStorage).filter(k => k.startsWith(OUT)).map(k => outbox.get(k.slice(OUT.length))).filter(Boolean).sort((a, b) => a.at - b.at); } catch { return []; } },
+  put: e => { try { localStorage.setItem(OUT + e.clientId, JSON.stringify(e)); } catch { return false; } outChanged(); return true; },
+  drop: id => { try { localStorage.removeItem(OUT + id); } catch {} outChanged(); },
+};
+addEventListener('storage', e => { if (!e.key || e.key.startsWith(OUT)) outChanged(); }); // another tab sent or edited one
+const onOutbox = f => { addEventListener('outbox', f); onCleanup(() => removeEventListener('outbox', f)); };
+const waitingIn = (device, tid) => outbox.list().some(e => e.device === device && e.tid === tid && !e.sent && !e.error);
+const noReply = err => !err.status || [502, 503, 504].includes(err.status);
+async function post({ device, tid, clientId, body }, images = []) {
+  const r = await api(`${dev(device)}threads${tid ? `/${tid}/messages` : ''}`, { method: 'POST', body: { ...body, clientId, images }, timeout: images.length ? 0 : 15_000 });
+  if (!r.id) throw new Error('The hub’s answer was cut off.'); // the connection dropped partway, or a Wi-Fi login page answered
+  return r;
+}
+// one tab at a time. shortcut: without Web Locks (plain http) two tabs may both send; the clientId still keeps it to one message
+const locked = (f, wait) => navigator.locks ? navigator.locks.request('hub-outbox', wait ? {} : { ifAvailable: true }, l => l && f()) : f();
+const flushOutbox = wait => locked(async () => {
+  for (const e of outbox.list()) if (e.sent && Date.now() - e.sentAt > 60_000) outbox.drop(e.clientId);
+  const tried = new Set(), off = new Set(); // a machine that doesn't answer is left alone until the next round
+  for (let e; (e = outbox.list().find(x => !x.sent && !x.error && !tried.has(x.clientId) && !off.has(x.device)));) {
+    tried.add(e.clientId);
+    if (Date.now() - e.at > OUT_DAY) { outbox.put({ ...e, error: 'It waited over 24 hours, so it’s up to you.' }); continue; }
+    let next;
+    try { next = { ...e, sent: (await post(e)).id, sentAt: Date.now() }; }
+    catch (err) {
+      if (noReply(err)) { off.add(e.device); continue; }
+      const gone = !!e.tid && err.message === 'No such thread';
+      next = { ...e, gone, status: err.status, error: gone ? 'This thread was archived or deleted.' : err.message };
+    }
+    if (outbox.get(e.clientId)) outbox.put(next); // already gone: the open thread showed the real message first
+  }
+}, wait);
+const kickOutbox = () => { if (document.visibilityState === 'visible' && outbox.list().length) flushOutbox(); };
+addEventListener('online', kickOutbox);
+addEventListener('pageshow', kickOutbox);
+document.addEventListener('visibilitychange', kickOutbox);
+setInterval(kickOutbox, 15_000);
+// Sends now and returns the hub's answer; null means it waits in the outbox. Throws what the box should say: a refusal, or no
+// connection for a message with files. held: the box's memory, so pressing Send again on the same message keeps its clientId
+async function sendOrWait(device, tid, body, images = [], held = {}) {
+  const sig = JSON.stringify([body, images.map(f => [f.name, f.data.length])]);
+  if (held.sig !== sig) Object.assign(held, { sig, clientId: newId() });
+  const e = { clientId: held.clientId, device, tid, body, at: Date.now() }, behind = tid && waitingIn(device, tid); // older ones go first
+  if (behind && !images.length && outbox.put(e)) { held.sig = null; flushOutbox(true); return null; }
+  try {
+    if (behind) { await flushOutbox(true); if (waitingIn(device, tid)) throw new Error('No connection.'); }
+    const r = await post(e, images);
+    held.sig = null;
+    return r;
+  } catch (err) {
+    if (!noReply(err)) throw err;
+    if (images.length) throw new Error('No connection. Your message is still here.');
+    if (!outbox.put(e)) throw err; // no room on this device: the text stays in the box
+    held.sig = null;
+    return null;
+  }
+}
+// Edit: take it out of the outbox, unless it is being sent this moment
+async function takeBack(e) {
+  const ok = await locked(() => { const x = outbox.get(e.clientId); if (!x || x.sent) return false; outbox.drop(e.clientId); return true; });
+  if (!ok) toast(ok === false ? 'That one was just sent.' : 'Sending it right now. Try Edit again in a moment.');
+  return ok;
+}
+let putBack = null; // { device, body }: the settings the next new-thread form on that machine starts with
+async function editInNewForm(e) {
+  if (!(await takeBack(e))) return;
+  const k = `${e.device}/new`, was = saved.get(k).trimEnd(), hash = `#/d/${encodeURIComponent(e.device)}?new=${encodeURIComponent(e.body.project ?? '')}`;
+  saved.set(k, was ? `${was}\n${e.body.text}` : e.body.text);
+  putBack = e;
+  if (location.hash === hash) route(); else location.hash = hash;
+}
+// the line under a waiting message, and its buttons
+const outLine = e => h('div', { class: `out-line${e.error ? ' bad' : ''}`, role: 'status' }, e.sent ? 'Sending…' : e.error ? `Not sent. ${e.error}` : 'Waiting for connection. Sends when Hub is open.');
+const outActs = (e, edit) => e.sent ? null : h('div', { class: 'out-acts' },
+  e.gone ? null : h('button', { class: 'btn quiet sm', type: 'button', onclick: async ev => {
+    const b = ev.currentTarget, x = outbox.get(e.clientId);
+    if (!x || x.sent) return;
+    b.disabled = true;
+    if (x.error) outbox.put({ ...x, at: Date.now(), error: undefined, status: undefined, body: x.status === 409 ? { ...x.body, again: true } : x.body });
+    await flushOutbox(true);
+    const y = outbox.get(e.clientId);
+    if (y && !y.sent && !y.error) toast('Still no connection. Your message is safe here.');
+    b.disabled = false;
+  } }, 'Send now'),
+  h('button', { class: 'btn quiet sm', type: 'button', onclick: () => edit(e) }, e.gone ? 'Edit in a new thread' : 'Edit'));
+// the Threads screens: waiting new threads, and messages whose thread is gone, above the list until the real thread is in it
+function paintOutbox(el, device, threads) {
+  const here = new Set((threads ?? []).flatMap(t => [t.id, t.clientId]).filter(Boolean));
+  const mine = outbox.list().filter(e => (!e.tid || e.gone) && (!device || e.device === device)), isHere = e => here.has(e.clientId) || here.has(e.sent);
+  const left = mine.filter(e => !isHere(e)), key = JSON.stringify(left.map(e => [e, ago(e.at)]));
+  if (el.dataset.key !== key) {
+    el.dataset.key = key; el.hidden = !left.length;
+    el.replaceChildren(h('div', { class: 'group' }, left.map(e => h('div', { class: 'row top' }, h('span', { class: 'lead' }, icon(e.error ? 'alert' : 'send', `sm st-ic ${e.error ? 'failed' : ''}`)),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, e.body.text.trim()), h('div', { class: 'meta num' }, ...joinDots([device ? null : onMachine(e.device), e.body.project ? projTag(e.body.project) : null, ago(e.at)])),
+        outLine(e), outActs(e, editInNewForm))))));
+  }
+  for (const e of mine) if (isHere(e)) outbox.drop(e.clientId);
+}
 // reset times: a countdown ("3h 12m") plus the clock time with its timezone ("7:50 AM EST")
 const clock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 // \u00a0: a countdown never breaks inside "3h 29m"
@@ -123,18 +242,18 @@ function openStream(id) {
   const connect = () => {
     stream?.close(); clearTimeout(retry);
     if (closed) return;
-    stream = new EventSource(`/api/${dev(id)}events`);
+    stream = new EventSource(`/api/${dev(id)}events?delta=1`);
     const current = stream;
     // an HTTP error (a 502 or 503 while that hub restarts) ends an EventSource for good: ask again
     stream.onerror = () => { if (!closed && current === stream && current.readyState === EventSource.CLOSED) { clearTimeout(retry); retry = setTimeout(connect, 3000); } };
     stream.onmessage = e => {
       if (closed || stream !== current) return;
       const data = JSON.parse(e.data);
-      if (!Array.isArray(data.threads) || !data.info) return;
+      if (!Array.isArray(data.threads ?? data.changed) || !data.info) return;
       statusRevision++;
       syncClock(id, data.info.now);
-      sideThreads[id] = data.threads;
-      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...data.threads.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
+      const list = sideThreads[id] = mergeStatus(sideThreads[id], data);
+      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...list.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
       noteInfo(id, { ...infoOf(id), ...data.info });
       const device = devicesCache?.find(d => d.id === id);
       if (device) device.info = infoOf(id);
@@ -346,7 +465,7 @@ function bootstrapFailed(id, s, open) {
   return d;
 }
 // `hub doctor` on one machine, under its card: Setup OK, or the problems with their fixes (the Night tab's check rows)
-const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Updating agent tools (claude, codex, graphify, agent-browser) is fine without asking. Ask me before anything that needs a password or a login.';
+const SETUP_FIX = 'Run hub doctor on this machine and fix each problem it lists, using the fix it prints. Updating agent tools (claude, codex, graphify, agent-browser) is fine without asking. Ask me before anything that deletes files or needs a password or a login.';
 function setupLine(id, r, open) {
   const bad = r.checks.filter(c => c.ok !== true);
   if (!bad.length) return h('div', { class: 'row setup' }, h('span', { class: 'dot on', 'aria-hidden': 'true' }), h('div', { class: 'body' }, h('div', { class: 'name' }, 'Setup OK')));
@@ -417,11 +536,13 @@ async function device(id, params) {
   let info = devicesCache?.find(d => d.id === id)?.info;
   let projects = null, threads = null;
   const sub = h('p', { class: 'subtitle num' }, '');
-  const composerSlot = h('div');
+  const composerSlot = h('div'), waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const content = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
   const plus = navIcon('plus', 'New thread', () => openComposer());
   const label = NAV.find(n => n[0] === tab)[1];
-  mount(h('main', { class: 'screen' }, bar({ mid: label, end: [plus] }), h('h1', { class: 'title' }, label), sub, composerSlot, content));
+  mount(h('main', { class: 'screen' }, bar({ mid: label, end: [plus] }), h('h1', { class: 'title' }, label), sub, composerSlot, waitEl, content));
+  const paintWait = () => tab === 'threads' && paintOutbox(waitEl, id, threads);
+  paintWait(); onOutbox(() => { paintWait(); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
 
   function openComposer(project, focus = true) {
     // projects used by recent threads lead the picker
@@ -437,6 +558,7 @@ async function device(id, params) {
     sub.textContent = `${id} · ${info.os ?? ''} · ${info.running ? `${info.running} running` : 'idle'}${info.remoteControl ? ' · Remote Control on' : ''}`;
     if (tab === 'threads') {
       if (!threads) return;
+      paintWait();
       draw(keep => threads.length ? [keptToggle(keep, paint), setKids(keep('group', 0, () => h('div', { class: 'group' })), sortedThreads(keep, threads, (t, f) => keptRow(keep, id, t, [f], () => threadRow(id, t, f))))]
         : [h('div', { class: 'empty' }, h('p', { class: 'big' }, `No threads on ${id} yet`),
           h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
@@ -506,7 +628,7 @@ const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? 
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
-    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
+    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
 }
 const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 'Up next', skipped: 'Not reached', stopped: 'Stopped' };
 const stepDot = s => ({ done: 'on', failed: 'bad', running: 'run' })[s] ?? '';
@@ -518,13 +640,14 @@ function nightScreen(id, params) {
   const title = h('h1', { class: 'title' }, key ? 'Night shift' : 'Night');
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
-  let zoneSynced = false, checks = null, shown = ''; // checks: the last "ready for tonight?" answer; shown: what the screen last painted
+  let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
+  let asking = null; // the night whose Merge now question is open
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
   async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); check(); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
   // on open, after a change and on Check again; not every 5 s (it reads git and the disk). A hub without it shows no card.
-  async function check(now = false) { checks = await api(`${dev(id)}night/check`).catch(() => null); if (now || idle()) paint(); }
+  async function check(now = false) { checks = await api(`${dev(id)}night/check`).catch(() => null); if (now || idle()) repaint(); }
   const CHECK_DOT = { true: 'on', warn: 'warn', false: 'bad' };
   function readiness(b) { // before tonight only: not while it works or on a morning report
     if (!checks || !['off', 'scheduled'].includes(b.state)) return [];
@@ -567,7 +690,7 @@ function nightScreen(id, params) {
     const zone = picker({ label: 'Time zone', placeholder: 'Search time zones', value: s.tzAuto !== false ? auto : s.tz,
       options: [{ value: auto, label: `Automatic · ${(s.tzAuto !== false && s.tz) || hereZone()}`, find: hereZone() }, ...zoneOptions()],
       onPick: v => setting(v === auto ? { tzAuto: true, tz: hereZone() } : { tzAuto: false, tz: v }) });
-    const working = ['starting', 'working', 'waiting'].includes(b.state);
+    const working = ['starting', 'working', 'waiting', 'blocked'].includes(b.state);
     return [h('h2', { class: 'section' }, 'Schedule'), h('div', { class: 'group' },
       h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Work while I sleep'),
         h('div', { class: 'meta wrap' }, s.enabled ? `${id} works every night. Switch it on for another machine to move it there.` : `Off on ${id}. Only one machine works at night.`)),
@@ -664,39 +787,54 @@ function nightScreen(id, params) {
         s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
         s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
         (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
-        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}&back=${encodeURIComponent(location.hash)}` },
+        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}${s.repo ? `&repo=${encodeURIComponent(s.repo)}` : ''}&back=${encodeURIComponent(location.hash)}` },
           f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
           f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
         s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
         s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
     return d;
   }
-  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the ticks stay on this device;
+  // what the steps said only the owner can do: Do it fills in a new thread (never sends); the hub keeps the ticks, so every
+  // device shows the same (a night from before run.forYou has one line per step and ticks saved in this browser);
   // Not now is kept by the hub (night/declined.json) for 2 weeks, and the night steps are told not to raise it again
   function forYou(r) {
-    const items = r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: s.title, k: `${s.id}:${i}` })));
+    const shared = !!r.forYou, tickKey = `hub.forYou.${r.key}`;
+    const items = r.forYou ?? r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: [s.title], lines: [`${s.id}:${i}`] })));
     if (!items.length) return [];
-    const tickKey = `hub.forYou.${r.key}`;
-    const ticked = new Set((() => { try { return JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const ticked = new Set((() => { try { return shared ? Object.keys(r.ticks ?? {}) : JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
+    const isTicked = x => x.lines.some(k => ticked.has(k)), mark = (x, on) => { x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
+    const tick = async (x, box) => {
+      const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x)); };
+      show(on);
+      if (!shared) { try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {} return; }
+      ticks++; // a poll that left before this answer must not paint the old tick back
+      try { r.ticks = (await api(`${dev(id)}night/tick`, { method: 'POST', body: { key: r.key, id: x.id, done: on } })).ticks; }
+      catch (err) { toast(err.message); show(!on); }
+      ticks++;
+    };
     const isDeclined = x => (data.declined ?? []).some(d => d.action.trim().toLowerCase() === x.action.trim().toLowerCase());
     const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
       try {
         data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
-        content.querySelectorAll('.foryou > .row').forEach((el, i) => { if (items[i].action.trim().toLowerCase() === x.action.trim().toLowerCase()) { const n = row(items[i]); el.replaceWith(n); if (items[i] === x) n.querySelector('.acts-row .btn')?.focus(); } });
+        for (const [y, el] of [...rows]) if (y.action.trim().toLowerCase() === x.action.trim().toLowerCase()) { el.replaceWith(row(y)); if (y === x) rows.get(y).querySelector('.acts-row .btn')?.focus(); }
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
-    const row = x => { const no = isDeclined(x); return h('div', { class: `row top${no || ticked.has(x.k) ? ' dim' : ''}` },
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: ticked.has(x.k), 'aria-label': `Done: ${x.action}`, onchange: e => {
-        e.target.checked ? ticked.add(x.k) : ticked.delete(x.k);
-        try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {}
-        e.target.closest('.row').classList.toggle('dim', e.target.checked || isDeclined(x));
-      } })),
-      h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.from),
-        h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
-          : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')]))); };
-    return [h('h2', { class: 'section' }, 'For you'), h('div', { class: 'group foryou' }, items.map(row))];
+    const rows = new Map(); // item → its row on screen
+    const row = x => {
+      const no = !x.settledBy && isDeclined(x);
+      const el = h('div', { class: `row top${no || isTicked(x) ? ' dim' : ''}` },
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: isTicked(x), 'data-line': x.lines[0], 'aria-label': `Done: ${x.action}`, onchange: e => tick(x, e.target) })),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0]),
+          h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
+            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')])));
+      rows.set(x, el); return el;
+    };
+    const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);
+    const d = sorted.length ? h('details', { class: 'nstep', open: open.has('sorted'), ontoggle: () => (d.open ? open.add('sorted') : open.delete('sorted')) },
+      h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`)), icon('chev', 'chev')), sorted.map(row)) : null;
+    return [h('h2', { class: 'section' }, 'For you'), todo.length ? h('div', { class: 'group foryou' }, todo.map(row)) : null, d ? h('div', { class: `group foryou${todo.length ? ' gap' : ''}` }, d) : null];
   }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
@@ -709,24 +847,54 @@ function nightScreen(id, params) {
     const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
     const drop = new Set((() => { try { return JSON.parse(localStorage.getItem(dropKey)) ?? []; } catch { return []; } })().filter(x => changed.has(x)));
     const reviewLabel = () => drop.size ? `Review and merge (${drop.size} left out)` : 'Review and merge';
-    const reviewBtn = !live && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', onclick: async e => {
+    // job: Merge now's own record (run.json mergeRun); merged: it did every repo, so nothing is left to review or keep
+    const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !!job && !busy && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length;
+    const reviewBtn = !live && !merged && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', disabled: busy, onclick: async e => {
       e.target.disabled = true;
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, reviewLabel()) : null;
+    // 'Merge now': the same merge without an agent, only when status.js mergeReady allows it; one tap shows what it will do, the next does it
+    const nowBtn = h('button', { class: 'btn quiet sm', type: 'button', 'aria-expanded': 'false', onclick: () => { asking = asking === r.key ? null : r.key; showNow(); if (asking) nowBox.querySelector('.btn')?.focus({ preventScroll: true }); } }, 'Merge now');
+    const nowOff = h('p', { class: 'hint gap' }), nowBox = h('div', { class: 'group gap', role: 'group', 'aria-label': 'Merge now', onkeydown: e => { if (e.key === 'Escape') { asking = null; showNow(); nowBtn.focus(); } } });
+    function showNow() { // again whenever a Keep switch moves
+      const plan = mergeReady(r, [...drop], data.hub), ask = plan.ok && asking === r.key;
+      nowBtn.hidden = !plan.ok; nowBtn.setAttribute('aria-expanded', String(ask)); nowBox.hidden = !ask;
+      nowOff.hidden = plan.ok || !plan.why || busy; nowOff.textContent = `Merge now is off: ${plan.why}`;
+      if (!ask) return;
+      const lines = plan.repos.map(x => ({ ...x, ...(data.merge ?? []).find(m => m.path === x.repo) }));
+      nowBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Merge this night into main?'),
+          h('div', { class: 'meta wrap' }, lines.every(x => x.push) ? 'It will be pushed to GitHub. No agent looks at it first.' : 'No agent looks at it first.'))),
+        ...lines.map(x => h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, short(x.name)),
+          h('div', { class: 'meta wrap num' }, [`${x.commits} ${x.commits === 1 ? 'commit' : 'commits'}`, x.tests == null ? 'no tests were run' : `${x.tests} ${x.tests === 1 ? 'test' : 'tests'} passed`, x.push ? 'will be pushed to GitHub' : 'stays on this machine'].join(' · '))))),
+        h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: async e => {
+          e.target.disabled = true; e.target.textContent = 'Starting…';
+          try { r.mergeRun = (await api(`${dev(id)}night/merge`, { method: 'POST', body: { key: r.key, drop: [...drop] } })).mergeRun; } catch (err) { toast(err.message); }
+          asking = null; document.activeElement?.blur(); paint(); load(true);
+        } }, lines.some(x => x.push) ? 'Merge and push' : 'Merge'), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { asking = null; showNow(); nowBtn.focus(); } }, 'Cancel')));
+    }
+    if (reviewBtn) showNow();
     // the night changed the app's look: open its front end (/preview/<key>/, served by this hub) in a new tab on desktop, in place on the phone
     const tryIt = data.preview && id === serving ? h('a', { class: 'btn quiet sm', href: `/preview/${r.key}/`, rel: 'noopener', onclick: e => { e.currentTarget.target = document.body.classList.contains('wide') ? '_blank' : ''; } }, 'Try it') : null;
     const keep = s => reviewBtn && changed.has(s.id) ? h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !drop.has(s.id), 'aria-label': `Keep ${s.title}`, onchange: e => {
       e.target.checked ? drop.delete(s.id) : drop.add(s.id);
       try { drop.size ? localStorage.setItem(dropKey, JSON.stringify([...drop])) : localStorage.removeItem(dropKey); } catch {}
-      reviewBtn.textContent = reviewLabel();
+      reviewBtn.textContent = reviewLabel(); showNow();
       const k = keep(s); // repaint just this row (dim, 'left out'), keeping focus on its switch
       e.target.closest('details').replaceWith(stepRow(s, r.tz, k)); k.focus();
     } }) : null;
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
+      live && data.brief.state === 'blocked' ? h('div', { class: 'group gap', role: 'status' }, h('div', { class: 'row top' }, h('span', { class: 'dot warn', 'aria-hidden': 'true' }),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
+          h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
-      Object.keys(r.trees ?? {}).length ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
-      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row' }, reviewBtn, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      Object.keys(r.trees ?? {}).length && !merged ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
+      // does the branch still merge? one line per repo, worked out by the hub (lib.mjs mergeLine)
+      ...(live ? [] : data.merge ?? []).filter(x => !job || !job.repos[x.path] || (!busy && job.repos[x.path].state === 'failed')).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
+      // Merge now, while it works and after (also after the reload the merge itself causes)
+      job ? h('div', { role: 'status' }, Object.entries(job.repos).map(([p, x]) => { const l = mergeResult(x); return h('p', { class: `merge-ln num${l.warn ? ' warn' : ''}` }, h('b', {}, short(((projects ?? []).find(y => y.path === p)?.name ?? p).split(/[\\/]/).pop())), `: ${l.text}`); })) : null,
+      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      ...(reviewBtn ? [nowOff, nowBox] : []),
       used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
       h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
@@ -749,19 +917,29 @@ function nightScreen(id, params) {
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
       ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
-  const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body) && !editing && !content.querySelector('.pk-panel:not([hidden])');
+  // a For you tick box keeps focus after a tap, and must still take a tick made on another device
+  const heldTick = () => document.activeElement?.closest?.('.foryou input')?.dataset.line;
+  function repaint() { const held = heldTick(); paint(); if (held) content.querySelector(`.foryou input[data-line="${CSS.escape(held)}"]`)?.focus({ preventScroll: true }); }
+  const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
+    const at = ticks;
     try {
-      [data, projects, serving] = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
+      const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
+      if (at !== ticks) return; // asked before a tick was saved
+      [data, projects, serving] = got;
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
       // (a report is thousands of nodes); your own changes always do
       const sig = JSON.stringify({ ...data, now: 0, checks });
-      if (now || (idle() && sig !== shown)) { shown = sig; paint(); }
-    } catch (e) { content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message)); }
+      if (now || (idle() && sig !== shown)) { shown = sig; repaint(); }
+    } catch (e) {
+      if (data && !idle()) return; // never under a field being typed in; the next poll tries again
+      shown = ''; // or an unchanged reply would never paint over the error
+      content.replaceChildren(h('div', { class: 'error' }, e.status === 503 ? `${id} is offline.` : e.message));
+    }
   }
-  load(); every(5000, load); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
+  load(); every(5000, load); every(1000, () => data?.run?.mergeRun && !data.run.mergeRun.endedAt && load()); if (!key) { check(); paintMachines(); every(15000, paintMachines); }
 }
 // ---------- every machine at once: the Threads and Projects tabs ----------
 // One toolbar for both: search, and (with more than one machine on) which machine to show. The choice is shared.
@@ -803,26 +981,63 @@ async function allThreads() {
     list && paint();
   });
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
+  const waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
   const news = h('section', { class: 'whats-new', hidden: true, 'aria-label': 'What’s new' });
-  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, news, coming, tb.el, content));
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Threads', end: [plus] }), h('h1', { class: 'title' }, 'Threads'), sub, waitEl, news, coming, tb.el, content));
+  paintOutbox(waitEl, null, list);
+  onOutbox(() => { paintOutbox(waitEl, null, list); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
   newsP.then(r => r && !r.seen && !closed && paintNews(news, r));
-  // Coming up: dated For-you items each hub keeps (/api/upcoming), shared by every device. Asked once a minute, not every 5 s.
-  // A tick dims the row (untick to undo); done ones leave on the next load.
-  let upList = [], upAll = false, loads = 0;
+  // Coming up: dated items each hub keeps (/api/upcoming), shared by every device: from the night, a thread, or typed here.
+  // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
+  // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
+  let upList = [], upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false;
   async function loadComing() {
-    const per = await Promise.all(on.map(d => api(`${dev(d)}upcoming`).then(l => l.map(x => ({ ...x, device: d })), () => []))); // an older hub: none
-    if (closed) return;
+    const ask = ++upAsk;
+    const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
+      canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
+    if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
+    canAdd = mine;
     upList = per.flat().filter(x => !x.done).sort((a, b) => a.due.localeCompare(b.due));
     paintComing();
   }
+  const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
+  function editComing(x) { upForm = x; paintComing(); coming.querySelector(x === 'add' ? '.up-form input' : '.up-form input[type="date"]')?.focus(); }
+  function closeComing() { upForm = null; paintComing(); loadComing(); }
+  // the one small form: text and date; Add for a new one, Save and Remove for one that's there
+  function comingForm(x) {
+    const text = h('input', { type: 'text', value: x?.action ?? '', maxlength: Math.max(200, x?.action.length ?? 0), placeholder: x ? null : 'Pay the electricity bill', autocomplete: 'off' });
+    const due = h('input', { type: 'date', value: x?.due ?? '', min: x && x.due < localDay() ? x.due : localDay() });
+    const go = h('button', { class: 'btn sm', type: 'submit' }, x ? 'Save' : 'Add');
+    const run = async (b, f) => { b.disabled = true; try { await f(); upForm = null; paintComing(); loadComing(); } catch (e) { toast(e.message); b.disabled = false; } };
+    return h('form', { class: 'up-form', novalidate: true, onkeydown: e => { if (e.key === 'Escape') { e.preventDefault(); closeComing(); } }, onsubmit: e => {
+      e.preventDefault();
+      if (go.disabled) return;
+      const action = text.value.trim();
+      if (!action) { toast('Say what is due'); return text.focus(); }
+      if (!due.value) { toast('Pick a date'); return due.focus(); }
+      run(go, async () => {
+        if (x) return Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } }));
+        const r = await api('upcoming', { method: 'POST', body: { action, due: due.value } });
+        upAll = true; toast(`${r.added ? 'Added' : 'Already there'}, due ${dueDay(r.item.due, localDay())}`);
+      });
+    } },
+      h('label', { class: 'field' }, h('span', {}, 'What is due'), text), h('label', { class: 'field' }, h('span', {}, 'Date'), due),
+      h('div', { class: 'acts-row' }, go, h('button', { class: 'btn quiet sm', type: 'button', onclick: closeComing }, 'Cancel'),
+        x ? h('button', { class: 'btn danger sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
+          const at = `${dev(x.device)}upcoming/${x.id}`;
+          await api(at, { method: 'DELETE' }); upList = upList.filter(y => y !== x);
+          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(loadComing, err => toast(err.message)) });
+        }) }, 'Remove') : null));
+  }
   function paintComing() {
-    coming.hidden = !upList.length;
-    if (!upList.length) return coming.replaceChildren();
-    const today = Date.parse(new Date().toLocaleDateString('en-CA')); // this device's date, as YYYY-MM-DD
+    coming.hidden = !upList.length && !canAdd;
+    upList.sort((a, b) => a.due.localeCompare(b.due));
+    const now = Date.parse(localDay());
     const row = x => {
-      const n = Math.round((Date.parse(x.due) - today) / 86_400_000);
-      const when = n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+      if (upForm === x) return comingForm(x);
+      const n = Math.round((Date.parse(x.due) - now) / 86_400_000);
+      const when = h('span', { class: n < 0 ? 'warn' : null }, n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`), day = dueDay(x.due, localDay());
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
@@ -830,12 +1045,16 @@ async function allThreads() {
           try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; }
           catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
         } })),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta num${n < 0 ? ' warn' : ''}` }, when)),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
+          x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}`, onclick: () => editComing(x) }, when, icon('edit', 'sm')) : when,
+          x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null)),
         h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
     };
-    const shown = upAll ? upList : upList.slice(0, 3);
-    coming.replaceChildren(h('h2', { class: 'section' }, 'Coming up'), h('div', { class: 'group foryou' }, shown.map(row),
-      upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null));
+    const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
+    coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
+        canAdd && !adding ? h('button', { class: 'act', type: 'button', onclick: () => editComing('add') }, icon('plus', 'sm'), 'Add a deadline') : null),
+      ...(shown.length || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
+        upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null)] : []));
   }
   const draw = keptList(content);
   function paint() {
@@ -844,7 +1063,7 @@ async function allThreads() {
     const hits = s ? mine.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(s)) : mine;
     const inMsgs = found?.key === searchKey() ? found.hits : null;
     const many = new Set(mine.map(t => t.device)).size > 1; // one machine: its name on every row is noise
-    setBadge(list);
+    setBadge(list); paintOutbox(waitEl, null, list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
     draw(keep => {
@@ -882,6 +1101,11 @@ function ciActs(ci, c) {
     h('a', { class: 'act bad', href: ci.url, target: '_blank', rel: 'noopener' }, icon('alert', 'sm'), `GitHub runs failing ×${ci.failing} since ${day}`),
     h('button', { class: 'act', type: 'button', onclick: () => { saved.set(`${c.device}/new`, ask); location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; } }, 'Fix with an agent')];
 }
+// a push that failed: a new thread in that project with the ask typed in, not sent (a changes card, a Projects row)
+const fixPush = (device, { name, path }, error, cls) => h('button', { class: cls, type: 'button', onclick: () => {
+  saved.set(`${device}/new`, `Pushing ${name} (${path}) to GitHub failed${error ? `: ${error}` : ', and no reason was recorded'}. Find out why, explain it to me in plain words, and fix it. Keep all the work from both sides and never force-push. If both sides changed the same lines, ask me before choosing between the two versions.`);
+  location.hash = `#/d/${encodeURIComponent(device)}?new=${encodeURIComponent(name)}`;
+} }, 'Fix with an agent');
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
 async function allProjects() {
   let list = null, on = [], closed = false, open = null; // open: the project showing its machine choices
@@ -911,7 +1135,7 @@ async function allProjects() {
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
           r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, `updated ${since(r.status.at)}`)) : null,
           h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
-          behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${err}` : l.text}`)),
+          behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${pushWhy(err)}` : l.text}`)),
           m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
         r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
         icon(r.live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
@@ -928,7 +1152,7 @@ async function allProjects() {
       // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
       const starred = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3)
         .map(f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name)));
-      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...starred];
+      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...behind.filter(x => x.err).map(({ c, err }) => fixPush(c.device, c, err, 'act')), ...starred];
       const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
       return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
     })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
@@ -1115,7 +1339,9 @@ function accountsPanel(id, info, onChange) {
       h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p), info.next === p ? h('span', { class: 'tag' }, 'next') : null),
       out ? h('button', { class: 'btn quiet sm', onclick: async () => { try { const acc = await api(`${dev(id)}accounts/${p}/reset`, { method: 'POST' }); onChange({ ...info, accounts: acc }); toast(`${acctLabel(p)} will be tried again`); } catch (e) { toast(e.message); } } }, 'Try again') : h('span'),
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
-      h('div', { class: `state num${out ? ' bad' : ''}` }, state));
+      h('div', { class: `state num${out ? ' bad' : ''}` }, state),
+      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon ? `. To renew it, run this on ${id}:` : null) : null,
+      a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
   }));
 }
 // the account picker lists that machine's accounts; fillAccounts refreshes it once the machine's /info arrives
@@ -1145,6 +1371,13 @@ function settingSelects(t, id) {
   // off by default; the thread screen saves it at once, the new-thread form sends it with the first message
   const untilDone = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!t?.untilDone?.on, 'aria-label': 'Until it’s done' });
   return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes, untilDone };
+}
+// what a message carries of its pickers, and the way back into them (Edit on a waiting message)
+const chosen = (prov, set) => ({ provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value });
+function useChosen(prov, set, body) {
+  if (body.provider !== undefined) prov.value = body.provider;
+  if (body.codexModel) set.codexModel.dataset.want = body.codexModel;
+  for (const k of ['model', 'effort', 'mode', 'routing', 'notes', 'codexModel']) if (body[k] !== undefined) set[k].value = body[k];
 }
 function fillCodexModels(sel, id, value = sel.value || sel.dataset.want || '') { // dataset.want: a value set before the list arrived
   if (value) sel.dataset.want = value;
@@ -1306,7 +1539,9 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   const send = h('button', { class: 'btn', type: 'submit' }, icon('send', 'sm'), 'Start');
   const att = attacher();
   const mic = dictation(text);
+  if (putBack?.device === id) { useChosen(prov, set, putBack.body); set.untilDone.checked = !!putBack.body.untilDone; putBack = null; }
   const { opts, paint: paintOpts } = settingsLine(prov, set, id);
+  const held = {};
   if (!infoOf(id)?.providers) api(`${dev(id)}info`).then(i => { noteInfo(id, i); fillAccounts(prov, id); fillCodexModels(set.codexModel, id); paintOpts(); }).catch(() => {});
   const f = h('form', { class: 'new', onsubmit: async e => {
     e.preventDefault();
@@ -1314,9 +1549,9 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     if (!text.value.trim() && !att.count()) return text.focus();
     send.disabled = true;
     try {
-      const t = await api(`${dev(id)}threads`, { method: 'POST', body: { text: text.value, project: proj.value || undefined, provider: prov.value || '',
-        model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, untilDone: set.untilDone.checked, images: att.take() } });
+      const t = await sendOrWait(id, null, { text: text.value, project: proj.value || undefined, ...chosen(prov, set), untilDone: set.untilDone.checked }, att.take(), held);
       saved.set(dkey, '');
+      if (!t) { if (f.isConnected) location.hash = '#/threads'; return; } // it waits at the top of Threads
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
   } },
@@ -1501,12 +1736,13 @@ function copyButton(text) {
   return b;
 }
 // what the turn changed in its repo, and whether hub push got it to GitHub
-function changesCard(it) {
+const retrying = new Set(); // 'device\npath' of each Try again in flight, so a repaint keeps the button busy
+function changesCard(it, device, repaint) {
   const n = it.files.length + (it.more ?? 0);
   const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), `Pushed${it.head ? ` ${it.head}` : ''}`],
     unpushed: ['Not pushed'], local: ['Local only'] }[it.push] ?? [];
   const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
-  return h('details', { class: 'changes', open: it.files.length <= 4 },
+  const card = h('details', { class: 'changes', open: it.files.length <= 4 },
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
       h('span', { class: `ps ${it.push}` }, push)),
@@ -1515,8 +1751,22 @@ function changesCard(it) {
       f.new ? h('span', { class: 'fresh' }, 'new') : null,
       h('span', { class: 'num c' }, f.add ? h('span', { class: 'plus' }, `+${f.add}`) : null, f.del ? h('span', { class: 'minus' }, ` −${f.del}`) : null))),
       it.more ? h('div', { class: 'f more' }, `${it.more} more`) : null));
+  if (it.push !== 'unpushed' || !(it.pushError || it.pushTo)) return card; // no reason and nothing to retry (or saved by an older hub): just "Not pushed"
+  const to = it.pushTo, k = `${device}\n${to?.path}`, busy = retrying.has(k);
+  return h('div', { class: 'unpushed-card' }, card,
+    it.pushError ? h('p', {}, pushWhy(it.pushError)) : null,
+    to ? h('div', { class: 'acts-row' },
+      h('button', { class: 'btn quiet sm', type: 'button', disabled: busy, onclick: async () => {
+        retrying.add(k); repaint();
+        try { // the hub saves the new state on the thread and sends it to every open screen
+          const { state, error } = await api(`${dev(device)}sync/push`, { method: 'POST', body: { path: to.path } });
+          toast(error ? 'Still not pushed' : state?.ahead || state?.changed ? 'Some work is still not pushed' : `Pushed ${short(to.name)}`);
+        } catch (e) { toast(e.message); }
+        retrying.delete(k); repaint();
+      } }, busy ? 'Pushing…' : 'Try again'),
+      fixPush(device, to, it.pushError, 'btn quiet sm')) : null);
 }
-const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file']); // drawn as labels, the plan card, question cards and file cards // drawn as the skill labels and the plan card instead
+const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline']); // drawn as labels, the plan card, question cards, file cards and deadline lines // drawn as the skill labels and the plan card instead
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
@@ -1533,7 +1783,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   const drafts = new Map(); // question id -> answers being picked, so a repaint keeps them
   const unfolded = new Set(); // long pasted messages the owner opened, so a repaint keeps them open
-  const turnsEl = h('div', { class: 'turns' });
+  const turnsEl = h('div', { class: 'turns' }), outEl = h('div', { class: 'turns' });
   const bandWhat = h('div', { class: 'what num' }, 'Loading…');
   const band = h('div', { class: 'band', role: 'status' }, bandWhat);
   const connection = h('p', { class: 'connection', role: 'status', hidden: true }, 'Reconnecting… updates may be delayed.');
@@ -1587,7 +1837,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!input.value.trim()) { input.value = '/'; grow(); }
     paintCmds(true); input.focus();
   } }, icon('slash'));
-  const sendText = (text, more) => api(`${dev(id)}threads/${tid}/messages`, { method: 'POST', body: { text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value, ...more } });
+  // before the thread has loaded (opened offline) the pickers only show defaults: send just the ones touched, or the defaults would replace the thread's own
+  const untouched = chosen(prov, set);
+  const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
@@ -1637,10 +1889,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   function endEdit() { mic.cancel(); editing = null; editBar.hidden = true; attach.hidden = false; cmdBtn.hidden = false; input.value = saved.get(dkey); grow(); paintSend(); } // back to the draft
   const rewind = async (turnId, text) => {
-    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, provider: prov.value || '', model: set.model.value, effort: set.effort.value, mode: set.mode.value, routing: set.routing.value, notes: set.notes.value, codexModel: set.codexModel.value } }); return true; }
+    try { await api(`${dev(id)}threads/${tid}/rewind`, { method: 'POST', body: { turnId, text, ...chosen(prov, set) } }); return true; }
     catch (e) { toast(e.message); return false; }
   };
   let busy = false;
+  const held = {};
   // the hub refused an exact repeat of the last message (409): say so here, keep the text, and let the owner send it anyway
   const dupText = h('span', {}, '');
   const dupBar = h('div', { class: 'editing', role: 'status', hidden: true }, dupText,
@@ -1668,7 +1921,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     busy = true; send.disabled = true; dupBar.hidden = true;
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
-      await sendText(text, { images: att.take(), ...(again ? { again: true } : {}) });
+      await sendText(text, again ? { again: true } : {}, att.take(), held);
       cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
       if (picking) endPick();
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
@@ -1688,8 +1941,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   let picking = null; // id of the turn whose rows are tappable
   const picked = new Set(); // positions in pickRows of that turn
   const pickCount = h('span', { class: 'num' });
-  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount,
-    ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => usePicks(v) }, v)));
+  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
   function paintPick() { pickCount.textContent = `${picked.size} picked`; pickBar.hidden = !picked.size; paintSend(); }
   function endPick() {
     const was = t?.turns.find(x => x.id === picking);
@@ -1706,18 +1958,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
     input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
     if (!editing) saved.set(dkey, input.value);
-    picked.clear(); box?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false'));
+    unpick(box, picked);
     grow(); paintPick();
     if (verb === 'Ask') { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  }
-  function markPickable(el) {
-    el.classList.add('picking');
-    pickRows(el).forEach((r, i) => {
-      const flip = () => { picked.has(i) ? picked.delete(i) : picked.add(i); r.el.setAttribute('aria-selected', String(picked.has(i))); paintPick(); };
-      r.el.classList.add('pickable'); r.el.tabIndex = 0; r.el.setAttribute('aria-selected', String(picked.has(i)));
-      r.el.addEventListener('click', e => { if (!e.target.closest('a')) flip(); }); // a link in the row still opens
-      r.el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === r.el) { e.preventDefault(); flip(); } });
-    });
   }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
     h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
@@ -1727,7 +1970,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
   const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
-  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl), jump, form);
+  mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl, outEl), jump, form);
   let follow = true, autoScroll = false, stickFrame = 0, lastY = scrollY;
   const onScroll = () => {
     const bottom = nearBottom();
@@ -1755,6 +1998,31 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
   turnsEl.addEventListener('load', () => { if (follow) pin(); }, true);
+
+  // messages waiting for a connection sit under the last turn, in the place the real one takes; both change in one paint
+  const outSeen = new Set(); let outKey = '[]';
+  function paintOut() {
+    const there = new Set([...(t?.turns ?? []), ...(t?.queue ?? [])].map(x => x.clientId).filter(Boolean));
+    const latest = new Set([t?.turns.findLast(x => x.role === 'user'), ...(t?.queue ?? [])].map(x => x?.text)); // a hub on older code doesn't keep the clientId
+    const isHere = e => there.has(e.clientId) || (e.sent && latest.has(e.body.text.trim()));
+    const mine = outbox.list().filter(e => e.device === id && e.tid === tid), left = mine.filter(e => !isHere(e)), key = JSON.stringify(left);
+    if (key !== outKey) {
+      outKey = key;
+      stick(() => outEl.replaceChildren(...left.map(e => h('div', { class: `msg-user-wrap${primed && !outSeen.has(e.clientId) ? ' enter' : ''}` },
+        h('div', { class: `msg-user${looksLikeCode(e.body.text) ? ' code' : ''}` }, e.body.text), outLine(e), outActs(e, editWaiting)))));
+      for (const e of left) outSeen.add(e.clientId);
+    }
+    for (const e of mine) if (isHere(e)) outbox.drop(e.clientId);
+  }
+  async function editWaiting(e) {
+    if (e.gone) return editInNewForm(e);
+    if (!(await takeBack(e))) return;
+    if (editing) endEdit();
+    useChosen(prov, set, e.body); paintOpts();
+    input.value = input.value.trim() ? `${input.value}\n${e.body.text}` : e.body.text;
+    saved.set(dkey, input.value); grow(); paintSend(); input.focus();
+  }
+  paintOut(); onOutbox(paintOut);
 
   // while a turn runs, Stop is always there; Send joins it (as "queue") once there's something to send
   function paintSend() {
@@ -1841,8 +2109,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         ` ${acctLabel(it.to)} took over · ${it.reason}`, it.until > Date.now() ? h('span', { class: 'num' }, ` · back in ${countdown(it.until - Date.now())}`) : null)));
       else if (it.kind === 'approval') el.append(approvalCard(it));
       else if (it.kind === 'question') el.append(questionCard(it));
-      else if (it.kind === 'changes') el.append(changesCard(it));
+      else if (it.kind === 'changes') el.append(changesCard(it, id, () => repaintTurn(turn)));
       else if (it.kind === 'file') el.append(fileCard(it));
+      else if (it.kind === 'deadline') el.append(deadlineLine(it));
       else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));
       // streamed text was already on screen, so only cards and notes ease in
@@ -1860,7 +2129,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
-    if (canPick && picking === turn.id) markPickable(el);
+    if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,
       isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
       canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null));
@@ -1891,6 +2160,15 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
   const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
+  // the agent put a date in Coming up; Undo takes off only what this very line added
+  function deadlineLine(it) {
+    const say = it.undone ? 'Removed from Coming up' : it.added ? 'Added to Coming up' : 'Already in Coming up';
+    return h('p', { class: 'note dl-line' }, h('span', {}, `${say}: ${it.action}, due ${dueDay(it.due, new Date().toLocaleDateString('en-CA'))}`),
+      it.added && !it.undone ? h('button', { class: 'act', type: 'button', 'aria-label': `Undo: ${it.action}`, onclick: async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { Object.assign(it, await api(`${dev(id)}threads/${tid}/deadlines/${it.id}`, { method: 'DELETE' })); b.closest('.dl-line')?.replaceWith(deadlineLine(it)); } catch (err) { toast(err.message); b.disabled = false; }
+      } }, 'Undo') : null);
+  }
   function fileCard(it) {
     const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`, ver = t.versions?.[it.id]; // the agent sent this name before
     return h('div', { class: 'file-card' },
@@ -2027,12 +2305,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const start = hit ? Math.min(at, startOf()) : startOf(); // a search hit older than the window: draw from it onward
     from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
+    for (const x of t.turns) if (outSeen.has(x.clientId)) seen.add(x.id); // it was already here as a waiting row: no entrance
     stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
-    paintOpts(); paintQueue(); paintBand();
+    paintOpts(); paintQueue(); paintBand(); paintOut();
   }
 
   let es, retry = 0, left = false;
@@ -2066,7 +2345,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = ''; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
-    if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); return; }
+    if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); paintOut(); return; }
     if (ev.type === 'untilDone') { t.untilDone = ev.untilDone; set.untilDone.checked = !!ev.untilDone.on; paintOpts(); paintBand(); return; }
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
@@ -2299,6 +2578,7 @@ function fileView(id, params) {
   const wrapBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', onclick: () => { const on = body.classList.toggle('wrap'); wrapBtn.setAttribute('aria-pressed', String(on)); } }, 'Wrap lines');
   const srcBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Source');
   const pdfBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true }, 'PDF');
+  const pickBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, 'aria-pressed': 'false', title: 'Tap rows, then say what happened to them' }, icon('check', 'sm'), 'Pick rows');
   const wholeBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => { params.delete('diff'); location.hash = location.hash.replace(/\?.*$/, `?${params}`); } }, 'Whole file');
   const pageBtn = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: () => openNote(null) }, icon('ask', 'sm'), 'Note on page'); // a PDF's text sits in an iframe the page can't read
   // a PDF as a column of page pictures (the default on a phone): page numbers, Go to page, and pinch-zoom that works on iPhone
@@ -2315,30 +2595,81 @@ function fileView(id, params) {
     catch (e) { starBtn.setAttribute('aria-pressed', String(!on)); toast(e.message); }
   } }, icon('star', 'sm'), 'Star');
   api(`${dev(id)}stars`).then(l => starBtn.setAttribute('aria-pressed', String(l.some(x => x.path === p))), () => {});
-  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
+  const fmeta = h('span', { class: 'meta num', id: 'fmeta' }), tools = h('div', { class: 'fs-tools' }, starBtn, wholeBtn, wrapBtn, srcBtn, pdfBtn, pickBtn, pagesBtn, goBtn, goForm, pageBtn, fmeta);
   let atPage = 0, goTo = () => {};
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;
   let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
+  // marks: rows of its tables and lists the owner said Done, Later or Skip to, { row's label: verb }, kept the same way
+  const mkey = `${id}/marks/${shown}`;
+  let marks = {}; try { marks = JSON.parse(saved.get(mkey) || '{}'); } catch {}
+  let rows = null, picking = false; // the rows on screen, each with its label (null: not showing any); whether they're tappable
+  const chosen = new Set(); // positions in rows
+  const pickCount = h('span', { class: 'num' });
+  const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
+  // dragging over a row's words to comment on them ends in a click: that one isn't a tap on the row
+  body.addEventListener('click', e => { const s = getSelection(); if (picking && !s.isCollapsed && e.target.closest('.pickable')?.contains(s.anchorNode)) e.stopPropagation(); }, true);
   const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
-  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Comments on this file' }, cHead, cList, cBox);
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, h('div', { class: 'file-acts' },
-    h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'),
+  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Marks and comments on this file' }, cHead, cList, cBox);
+  // on the phone everything but Download and Ask the agent folds behind More; on desktop .acts-more is laid out as if it weren't there
+  const more = h('div', { class: 'acts-more', id: 'acts-more', onclick: e => { if (e.target.closest('.btn')) fold(true); } },
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
     h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(shown); toast('Path copied'); } catch { toast('Couldn’t copy'); } } }, 'Copy path'),
     h('span', { class: 'grow' }),
-    ...locate(id, shown, p, 'btn quiet sm'),
-    h('button', { class: 'btn sm', type: 'button', onclick: () => askAgent() }, 'Ask the agent'))));
+    ...locate(id, shown, p, 'btn quiet sm'));
+  const moreBtn = h('button', { class: 'btn quiet sm acts-more-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'acts-more', onclick: () => moreBtn.setAttribute('aria-expanded', String(more.classList.toggle('open'))) }, 'More', icon('chev', 'pk-ch'));
+  const fold = refocus => { if (!more.classList.contains('open')) return; more.classList.remove('open'); moreBtn.setAttribute('aria-expanded', 'false'); if (refocus) moreBtn.focus(); };
+  const fileActs = h('div', { class: 'file-acts', onkeydown: e => { if (e.key === 'Escape') fold(true); } },
+    h('a', { class: 'btn quiet sm', href: raw('&download=1'), download: '' }, 'Download'), moreBtn, more,
+    h('button', { class: 'btn sm ask', type: 'button', onclick: () => askAgent() }, 'Ask the agent'));
+  const onOutside = e => { if (!fileActs.contains(e.target)) fold(false); };
+  document.addEventListener('pointerdown', onOutside, true); onCleanup(() => document.removeEventListener('pointerdown', onOutside, true));
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, pickBar, fileActs));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
     tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
   function paintTray() {
-    tray.hidden = !comments.length && !cBox.firstChild;
-    cHead.replaceChildren(...(comments.length ? [h('b', {}, `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}`), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, 'Send comments')] : []));
-    cList.replaceChildren(...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
+    const any = comments.length || Object.keys(marks).length, words = trayWords(marks, comments.length);
+    tray.hidden = !any && !cBox.firstChild;
+    cHead.replaceChildren(...(any ? [h('b', {}, words.count), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, words.send)] : []));
+    // a marked row shows its mark in the document; one the file no longer has is listed here, so it isn't sent unseen
+    const here = rows && new Set(rows.map(r => r.label)), gone = here ? Object.keys(marks).filter(l => !here.has(l)) : [];
+    cList.replaceChildren(...gone.map(l => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, 'No longer in this file'), h('div', { class: 'n' }, `${marks[l]}: ${l}`)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove mark ${l}`, onclick: () => { delete marks[l]; saveMarks(); } }, icon('x', 'sm')))), ...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
       h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
+  }
+  function saveMarks() { saved.set(mkey, Object.keys(marks).length ? JSON.stringify(marks) : ''); paintMarks(); paintTray(); }
+  function paintMarks() {
+    if (rows?.some(r => marks[r.label])) body.classList.add('marking'); // room for the tags; stays until the document is drawn again, so clearing one moves nothing
+    for (const r of rows ?? []) {
+      r.el.querySelector('.mark-tag')?.remove();
+      if (marks[r.label]) (r.el.cells?.[0] ?? r.el).append(h('span', { class: `mark-tag ${marks[r.label].toLowerCase()}` }, marks[r.label]));
+    }
+  }
+  function paintPick() {
+    pickBar.hidden = !picking; pickCount.textContent = chosen.size ? `${chosen.size} picked` : 'Tap rows';
+    for (const b of pickBar.querySelectorAll('button')) b.disabled = !chosen.size;
+  }
+  // the document was drawn again: find its rows, name them, show their marks. on: it's rendered, not source
+  function drawRows(on) {
+    chosen.clear(); body.classList.remove('picking', 'marking');
+    let under = ''; const heads = new Map();
+    if (on) for (const el of body.querySelectorAll('h1, h2, h3, h4, h5, h6, tr, li')) /^H/.test(el.tagName) ? under = el.textContent : heads.set(el, under);
+    rows = on ? pickRows(body, 1).map(r => ({ ...r, under: heads.get(r.el) })) : null;
+    if (rows) fileLabels(rows).forEach((l, i) => { rows[i].label = l; });
+    pickBtn.hidden = !rows?.length; picking &&= !pickBtn.hidden;
+    pickBtn.setAttribute('aria-pressed', String(picking));
+    if (picking) { body.classList.add('marking'); markPickable(body, rows, chosen, paintPick); }
+    paintMarks(); paintPick(); paintTray();
+  }
+  function usePicks(verb) {
+    const mine = rows.filter((_, i) => chosen.has(i)), labels = mine.map(r => r.label);
+    if (verb === 'Ask') return handOver(file => pickedLine('Ask', [`${labels.join(', ')} in ${file}`])); // marks and comments stay for later
+    marks = markRows(marks, labels, verb);
+    unpick(body, chosen); saveMarks(); paintPick();
+    mine[0].el.focus({ preventScroll: true }); // the button just switched off: the keyboard carries on from the row
   }
   function openNote(quote) { // quote null: a PDF page note
     const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', value: atPage || null }) : null;
@@ -2355,10 +2686,13 @@ function fileView(id, params) {
       h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
     paintTray(); (page ?? note).focus();
   }
-  function sendComments() { // into the thread this file was opened from (typed, not sent), else a new thread in its project
-    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = commentsText(t ? name : `\`${shown}\``, comments);
-    if (!text) return;
-    comments = []; saved.set(ckey, '');
+  function sendComments() { // marks too: into the thread this file was opened from (typed, not sent), else a new thread in its project
+    const was = [marks, comments];
+    marks = {}; comments = []; saved.set(mkey, ''); saved.set(ckey, '');
+    handOver(file => markedText(file, ...was));
+  }
+  function handOver(say) {
+    const t = /^#\/d\/([^/?]+)\/t\/([^/?]+)/.exec(back), text = say(t ? name : `\`${shown}\``);
     if (!t) return askAgent(text);
     const k = `${decodeURIComponent(t[1])}/${decodeURIComponent(t[2])}`, was = saved.get(k).trim();
     saved.set(k, was ? `${was}\n\n${text}` : text);
@@ -2393,9 +2727,8 @@ function fileView(id, params) {
   }
   async function askAgent(text = `About \`${shown}\`: `) { // a new thread in the project that holds this file, with its path already typed
     const projects = await api(`${dev(id)}projects`).catch(() => []);
-    const own = projects.filter(x => shown.startsWith(x.path + (x.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
     saved.set(`${id}/new`, text);
-    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(own?.name ?? '')}`;
+    location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(fileProject(projects, shown, params.get('repo'))?.name ?? '')}`;
   }
   async function pdfView(f) {
     const meta = fmeta.textContent, url = n => `/api/${dev(id)}fs/pdfpage?path=${encodeURIComponent(p)}&page=${n}&w=${w}&v=${f.mtime}`;
@@ -2473,8 +2806,9 @@ function fileView(id, params) {
           h('tbody', {}, rows.slice(1, 500).map(r => h('tr', {}, r.map(c => h('td', {}, c))))))), rows.length > 500 ? h('p', { class: 'note' }, 'First 500 rows.') : null);
       })();
       let src = !!line;
-      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; toLine(); };
+      const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; drawRows(!src); toLine(); };
       srcBtn.onclick = () => { src = !src; show(); };
+      pickBtn.onclick = () => { picking = !picking; show(); };
       return show();
     }
     body.replaceChildren(...[code(), more].filter(Boolean)); toLine();
@@ -2500,6 +2834,8 @@ function allAccounts(hubs) {
       const b = accounts[id];
       accounts[id] = !b ? { ...a } : { ...((a.seenAt ?? 0) > (b.seenAt ?? 0) ? a : b), installed: a.installed || b.installed, loggedIn: (a.installed && a.loggedIn) || (b.installed && b.loggedIn),
         limitedUntil: Math.max(a.limitedUntil ?? 0, b.limitedUntil ?? 0) || undefined };
+      // each machine has its own sign-in: the one that ends first, and where
+      accounts[id].signIn = [b?.signIn, a.signIn && { ...a.signIn, on: info.id }].filter(Boolean).sort((x, y) => x.at - y.at)[0];
     }
     for (const p of info.live ?? []) live.add(p);
   }
@@ -2548,7 +2884,9 @@ async function paintSide(fetch = true) {
     sideTop.replaceChildren(
       h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
         home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
-      board ? meters(board) : null);
+      board ? meters(board) : '', // '' and not null: replaceChildren would print the word
+      board?.providers.some(p => board.accounts[p.id]?.signIn) ? h('div', { class: 'signins' }, board.providers.map(p => [p, board.accounts[p.id]?.signIn]).filter(([, s]) => s)
+        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : '');
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const hits = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
@@ -2592,11 +2930,13 @@ const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Defa
   borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'],
   'borealis-day': ['Borealis day', 'The same snowfield at midday, pale sky and a soft aurora'],
   doodle: ['Doodle', 'Hand-drawn and always moving, like an animated pencil cursor'],
-  'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'] };
+  'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'],
+  banknote: ['Banknote', 'Fine engraved rosettes in green and rose ink on mint paper'],
+  'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
@@ -2826,6 +3166,7 @@ function orbit(trigger) {
   // the page under it stays put without touching its overflow (that relayouts the whole page mid-animation)
   for (const ev of ['wheel', 'touchmove']) box.addEventListener(ev, e => e.preventDefault(), { passive: false });
   document.body.append(box);
+  const moved = () => close(false); addEventListener('hashchange', moved); // the phone's back swipe changes the page under it
   document.body.classList.add('orbiting');
   trigger.setAttribute('aria-expanded', 'true');
   requestAnimationFrame(() => box.classList.add('on'));
@@ -2881,6 +3222,7 @@ function orbit(trigger) {
     core.style.setProperty('--from', from.width / 88);
   }
   function finish() {
+    removeEventListener('hashchange', moved);
     box.remove();
     document.body.classList.remove('orbiting');
     trigger.setAttribute('aria-expanded', 'false');
@@ -3006,4 +3348,5 @@ if (previewKey) {
   new ResizeObserver(() => document.documentElement.style.setProperty('--pv', `${bn.offsetHeight}px`)).observe(bn);
 } else if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
+kickOutbox();
 window.hubStarted = true; // the first screen is drawn: index.html's start-up safety net stands down

@@ -51,7 +51,7 @@ Hub agent on machine A (hub/server.mjs) ──── tailnet ────  Hub a
    ├─ runs `claude -p` / `codex exec` in the project's folder
    ├─ relays approvals, questions and files through a small MCP server (hub/mcp.mjs)
    ├─ picks the account (Claude accounts first, Codex last) and hands over on limits
-   └─ after each turn: `hub push` (commit, rebase, push) and a Web Push notification
+   └─ after each turn: `hub push` (commit, bring in new commits, push) and a Web Push notification
 ```
 
 The app is plain HTML, CSS and JavaScript with no build step. The agent is Node with one dependency (`web-push`). Claude Code hooks keep every session on the machine in sync, including terminal ones.
@@ -96,6 +96,8 @@ hub project <folder>        # git init + private GitHub repo + index + graph (--
 hub app [stop|logs]         # run the Hub app as a background service
 hub serve                   # Claude Code Remote Control, for the Claude iOS app
 hub pull | hub push <repo>  # manual sync, if you ever need it
+hub backup [list]           # copy the Hub's data to the Windows side now (WSL), or list the copies
+hub restore <date>          # unpack a copy into a new folder; live data stays as it is
 hub selftest                # sync guard tests and the app's logic tests
 hub doctor                  # read-only setup check: OK / WARN / FAIL per item, with the fix
 ```
@@ -105,11 +107,15 @@ hub doctor                  # read-only setup check: OK / WARN / FAIL per item, 
 - **Only you get in.** The app accepts browsers carrying your tailnet login and peer hubs that are yours or tagged by a tailnet admin. Tailscale Funnel (public) traffic is refused.
 - **Pushes are limited to your own repos.** Auto-commit only applies to origins matching `HUB_PUSH_ONLY` (set it to your GitHub account or organization). Everything else is pull-only.
 - **Secrets never get committed.** A repo is skipped and reported if a commit would include `.env*`, keys, certificates, credential files or SQLite databases.
-- **No history rewriting.** Pulls are fast-forward only, pushes rebase with autostash, conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
+- **No history rewriting.** Pulls are fast-forward only, pushes rebase your commits onto new remote ones (or merge, if you have merged something locally), conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
 - **Files from disk never run in the app.** The viewer serves them sandboxed, with no scripts.
 - **Night work waits for you.** It lives on branches without an upstream, so the sync never pushes it, and overnight permission prompts are declined rather than left waiting.
 
 Failures land in `~/.claude/hub/failed` and are shown at the start of the next session (and on your phone through ntfy, if you set `HUB_NTFY_TOPIC`).
+
+## Backup
+
+On WSL, the Hub copies its conversations, notes and lists to `%LOCALAPPDATA%\HubBackup` on the Windows side once a day and keeps 7 days. That covers a broken WSL disk, not a dead drive, and attachments aren't included. `hub restore <date>` unpacks one next to your live data. Details: [HUB.md → Backup](HUB.md#backup-wsl-only).
 
 ## Repository layout
 
@@ -139,9 +145,9 @@ Running Hubs update themselves: a push to this repo reaches every machine within
 - **The phone can't connect**: check Tailscale is signed in, HTTPS certificates are on, and `hub app` is running (`hub app logs` shows why not).
 - **A push didn't happen**: the reason is shown at the next session start; check `HUB_PUSH_ONLY` and the secret guard.
 - **No PDF or screenshots in the night report**: run `agent-browser install --with-deps` on that machine.
-- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task, the repo's long-path setting and its skill links), each with the command that fixes it. Paste its output when asking for help.
+- **Something on this machine isn't set up right**: run `hub doctor`. It changes nothing and prints one OK / WARN / FAIL line per check (Node, the `hub` launcher, hook files, owner.json, the project index, leftover code maps, an empty `~/.git`, account logins, Tailscale, the Hub app, this repo's git state, agent-browser, and on Windows the HubAgent logon task, the repo's long-path setting and its skill links), each with the command that fixes it. Paste its output when asking for help.
 - **Check an install**: `hub doctor`, `hub selftest`, `claude plugin list`, `claude mcp list`, `ls ~/.claude/skills`, `ls ~/.codex`.
 
 ## Privacy and licenses
 
-Login state, tokens, conversations, usage data and per-machine Hub state stay in your home folder and are never captured here. Third-party skill packs, MCP servers, CLIs and services keep their own licenses and terms.
+Login state, tokens, conversations, usage data and per-machine Hub state stay in your home folder (on WSL, with a daily backup in your Windows user folder) and are never captured here. Third-party skill packs, MCP servers, CLIs and services keep their own licenses and terms.

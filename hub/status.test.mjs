@@ -42,20 +42,36 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const response = await fetch(base + 'events', {signal:stop.signal});
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /text\/event-stream/);
-  const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = '';
-  async function next() {
-    for (;;) {
-      const boundary = buffer.indexOf('\n\n');
-      if (boundary >= 0) {
-        const message = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-        if (message.startsWith('data: ')) return JSON.parse(message.slice(6));
-      } else {
-        const chunk = await reader.read();
-        assert.equal(chunk.done, false, 'status stream stays open');
-        buffer += decoder.decode(chunk.value, {stream:true});
+  const reading = response => {
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '';
+    return async function next() {
+      for (;;) {
+        const boundary = buffer.indexOf('\n\n');
+        if (boundary >= 0) {
+          const message = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+          if (message.startsWith('data: ')) return JSON.parse(message.slice(6));
+        } else {
+          const chunk = await reader.read();
+          assert.equal(chunk.done, false, 'status stream stays open');
+          buffer += decoder.decode(chunk.value, {stream:true});
+        }
       }
     }
+  };
+  const next = reading(response);
+  // the app's stream: everything on connect, then only what changed; merged, it must equal the full list an older app gets
+  const { mergeStatus } = await import('./public/status.js');
+  const nextDelta = reading(await fetch(base + 'events?delta=1', {signal:stop.signal}));
+  let merged = mergeStatus(undefined, await nextDelta());
+  const bare = list => list.map(({ serverNow, ...t }) => t);
+  async function same(full, changed, removed = []) {
+    const ev = await nextDelta();
+    assert.equal(ev.threads, undefined, 'no full list after the first');
+    assert.deepEqual([ev.changed.map(t => t.id), ev.removed], [changed, removed]);
+    merged = mergeStatus(merged, ev);
+    assert.deepEqual(bare(merged), bare(full.threads));
+    assert.ok(merged.every(t => t.serverNow >= ev.info.now - 1000), 'unchanged threads take the event clock');
   }
   const initial = await next();
   assert.deepEqual(initial.threads.map(t => t.id), ['fixture']);
@@ -66,9 +82,12 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const created = await next();
   assert.equal(created.threads.length, 2, 'new thread appears without polling');
   assert.ok(created.threads.some(t => t.id === fork.id));
+  await same(created, [fork.id]);
   const archived = await fetch(base + `threads/${fork.id}`, {method:'DELETE'});
   assert.equal(archived.status, 200);
-  assert.deepEqual((await next()).threads.map(t => t.id), ['fixture'], 'archived thread disappears without polling');
+  const left = await next();
+  assert.deepEqual(left.threads.map(t => t.id), ['fixture'], 'archived thread disappears without polling');
+  await same(left, [], [fork.id]);
 
   // summaries keep every field the app sorts and badges by
   const [sum] = await (await fetch(base + 'threads')).json();
@@ -78,7 +97,11 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   const renamed = await (await fetch(base + 'threads/fixture', json({ title: '  New   name ' }))).json();
   assert.equal(renamed.title, 'New name');
   assert.equal(renamed.updatedAt, sum.updatedAt, 'a rename is not activity');
-  assert.equal((await next()).threads[0].title, 'New name');
+  const named = await next();
+  assert.equal(named.threads[0].title, 'New name');
+  await same(named, ['fixture']);
+  await fetch(base + 'threads/fixture/seen', { method: 'POST' });
+  await same(await next(), ['fixture']);
   assert.equal((await fetch(base + 'threads/fixture', json({ title: '   ' }))).status, 400);
   const all = await (await fetch(base + 'all/threads')).json();
   assert.equal(all[0].title, 'New name'); assert.ok(all[0].device, 'every thread says which machine it is on');
@@ -152,4 +175,35 @@ test('Report a problem with this screen types every fact under an empty first li
   assert.equal(errs.length, 5);
   assert.equal(errs[4].length, 202);
   assert.ok(errs[4].endsWith('…'));
+});
+
+test('Merge now is on only when everything about the night is safe, and says why when not', async () => {
+  const { mergeReady, mergeResult } = await import('./public/status.js');
+  const clean = { state: 'clean', files: [], uncommitted: [], commits: 28 }, tests = { pass: 146, fail: 0, names: [] };
+  const run = (hub = {}, x = {}) => ({ status: 'reported', steps: [{ id: 'a', commit: { commits: 2 } }, { id: 'b', commit: { commits: 0 } }], mergeCheck: { '/h': { ...clean, tests, ...hub }, '/x/recipes': { ...clean, commits: 3 } }, ...x });
+  assert.deepEqual(mergeReady(run(), [], '/h'), { ok: true, repos: [{ repo: '/h', commits: 28, tests: 146 }, { repo: '/x/recipes', commits: 3, tests: null }] });
+  assert.equal(mergeReady(run(), ['b', 'gone'], '/h').ok, true, 'a step without commits leaves nothing out');
+  const why = (...a) => { const p = mergeReady(run(...a), [], '/h'); assert.equal(p.ok, false); return p.why; };
+  assert.equal(mergeReady(run(), ['a'], '/h').why, '1 step is switched off');
+  assert.equal(why({}, { status: 'running' }), 'the night hasn’t ended');
+  assert.equal(why({}, { mergeRun: { at: 1, endedAt: null, repos: {} } }), 'it is already merging');
+  assert.equal(why({}, { steps: [{ id: 'a', commit: { commits: 1, error: 'x' } }] }), 'a step’s changes couldn’t all be saved');
+  assert.equal(why({}, { steps: [{ id: 'a', commit: { commits: 1, integrity: [{}] } }] }), 'a step may have weakened the tests');
+  assert.equal(why({ uncommitted: ['x'] }), '1 file was never committed'); assert.equal(why({ state: 'none', uncommitted: ['x', 'y'] }), '2 files were never committed');
+  assert.equal(why({ state: 'conflict' }), 'h clashes with main'); assert.equal(why({ state: 'unknown' }), 'h couldn’t be checked');
+  assert.deepEqual([undefined, { running: 1 }, { error: 'x' }, { pass: 1, fail: 2 }, { pass: 1, fail: 0, old: true }, { pass: 0, fail: 0 }].map(tests => why({ tests })),
+    ['the tests weren’t run', 'the tests haven’t finished', 'the tests didn’t finish', '2 tests fail', 'something changed since the tests ran', 'no test passed']);
+  assert.equal(why({}, { mergeCheck: {} }), null); assert.equal(mergeReady(null, [], '/h').ok, false);
+
+  assert.deepEqual(mergeResult({ state: 'done', commits: 28, pushed: true }), { text: 'Merged 28 commits and pushed', warn: false });
+  assert.deepEqual(mergeResult({ state: 'done', commits: 1, pushed: false, why: 'GitHub refused the push.' }), { text: 'Merged 1 commit, but not pushed. GitHub refused the push.', warn: true });
+  assert.deepEqual(mergeResult({ state: 'failed', commits: 1, why: 'Main changed' }), { text: 'Not merged. Main changed.', warn: true });
+  assert.equal(mergeResult({ state: 'done', commits: 2, pushed: null }).warn, false); assert.equal(mergeResult({ state: 'merging', commits: 2 }).text, 'Merging 2 commits…');
+  assert.match(mergeResult({ state: 'done', commits: 2, pushed: true, kept: 'x' }).text, /and pushed\. The night’s copy stayed: x\./);
+
+  const { mergeBusy, onMain, graphOnly } = await import('./lib.mjs');
+  assert.equal(mergeBusy({ turns: 0, pushing: 0 }), null);
+  for (const k of ['turns', 'pushing', 'installing', 'setup', 'testing', 'night']) assert.equal(typeof mergeBusy({ [k]: 1 }), 'string', k);
+  assert.deepEqual([onMain('main', ''), onMain('master', ''), onMain('dev', ''), onMain('', ''), onMain('dev', 'origin/dev'), onMain('main', 'origin/dev')], [true, true, false, false, true, false]);
+  assert.deepEqual([graphOnly(['graphify-out/a']), graphOnly(['graphify-out/a', 'x']), graphOnly(['x/graphify-out/a'])], [true, false, false]);
 });

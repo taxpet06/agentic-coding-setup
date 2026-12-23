@@ -7,6 +7,10 @@ history.jsonl
 *.pre-setup
 *.bak
 .claude/settings.local.json
+# Claude's own bin for replaced skills
+claude/skills/.trash/
+agents-skills/.trash/
+codex/skills/.trash/
 .impeccable/*
 !.impeccable/surfaces/
 # graphify: keep graph.json + GRAPH_REPORT.md tracked; cache and per-machine state churn on every rebuild

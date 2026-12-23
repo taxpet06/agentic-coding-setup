@@ -1,0 +1,353 @@
+// node --test hub/screens.test.mjs : small things that broke on a real screen, each checked in a real browser on a throwaway hub.
+// Its own file so it runs beside smoke.test.mjs, not after it. Needs agent-browser (skipped where it isn't installed).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
+
+const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
+after(() => { if (hasBrowser) console.log(`screens: 1 theme (the default) in ${Math.round(performance.now() / 1000)} s`); });
+
+test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-screens-')), session = `hub-screens-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 });
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));
+    const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); }; ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  ab('open', base); ab('set', 'viewport', '1280', '800');
+
+  await t.test('the desktop sidebar has nothing wider than itself', () => {
+    assert.equal(page(`await until(() => document.querySelector('.side-q')?.offsetWidth); return side.scrollWidth - side.clientWidth;`), 0);
+  });
+  await t.test('the menu closes when the page changes under it (a phone’s back swipe)', () => {
+    assert.equal(page(`location.hash = '#/threads'; await wait(500);
+      [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent).click(); await wait(300);
+      if (!document.querySelector('.orbit')) return 'never opened';
+      location.hash = '#/projects'; return await until(() => !document.querySelector('.orbit')) ? 'closed' : 'stayed open';`), 'closed');
+  });
+  await t.test('the Night screen comes back after a failed poll, even when nothing changed meanwhile', () => {
+    assert.equal(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; await wait(7000); // past its second poll, so it has settled
+      const real = window.fetch, off = () => document.querySelector('#app main').innerText.includes('test: offline');
+      window.fetch = (u, o) => String(u).endsWith('/night') ? Promise.reject(new TypeError('test: offline')) : real(u, o);
+      const failed = await until(off); window.fetch = real;
+      return !failed ? 'no error shown' : await until(() => !off()) ? 'back' : 'stuck';`), 'back');
+  });
+  await t.test('Merge now asks first, names each project, goes away when a step is switched off, and shows the result', () => {
+    assert.deepEqual(page(`const real = window.fetch, posts = [];
+      const run = { key: '2026-01-02', branch: 'night/2026-01-02', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1', '/r/recipes': '/w/2' }, forYou: [],
+        steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 } }], mergeCheck: { '/r/hub': { state: 'clean', commits: 28, tests: { pass: 146, fail: 0 } }, '/r/recipes': { state: 'clean', commits: 1 } } };
+      let merge = [{ path: '/r/hub', name: 'hub', push: true, text: 'Merges cleanly' }, { path: '/r/recipes', name: 'recipes', push: false, text: 'Merges cleanly' }];
+      const reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => {
+        if (/night\\/merge$/.test(u)) { posts.push(JSON.parse(o.body)); merge = []; run.mergeRun = { at: 1, endedAt: 2, repos: { '/r/hub': { state: 'done', commits: 28, pushed: true }, '/r/recipes': { state: 'done', commits: 1, pushed: null } } }; return reply({ mergeRun: run.mergeRun }); }
+        return /night\\?key=/.test(u) ? reply({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge, preview: false, declined: [], now: 1 }) : real(u, o);
+      };
+      try {
+        location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-02`)};
+        const btn = x => [...document.querySelectorAll('#app main .btn')].find(b => b.textContent === x && b.offsetParent), text = () => document.querySelector('#app main').innerText;
+        if (!await until(() => btn('Merge now'))) return 'no button';
+        const keep = () => document.querySelector('.switch[aria-label="Keep A step"]'), out = [];
+        keep().click(); out.push(!!btn('Merge now'), text().includes('Merge now is off: 1 step is switched off')); keep().click();
+        btn('Merge now').click(); out.push([...document.querySelectorAll('[aria-label="Merge now"][role=group] .row .meta')].map(m => m.textContent).join(' / '), posts.length);
+        btn('Merge and push').click(); await until(() => text().includes('Merged 28 commits and pushed'));
+        return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
+      } finally { window.fetch = real; }`), [false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
+  });
+  await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
+    ab('set', 'viewport', '390', '844');
+    const file = path.join(import.meta.dirname, 'package.json');
+    assert.equal(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${encodeURIComponent(file)}`)};
+      if (!await until(() => !document.body.classList.contains('wide') && document.querySelector('.acts-more-btn')?.offsetParent)) return 'no More button';
+      const more = document.querySelector('.acts-more'), btn = document.querySelector('.acts-more-btn'), seen = () => [...document.querySelectorAll('.file-acts .btn')].filter(b => b.offsetParent);
+      const row = seen(); if (new Set(row.map(b => b.offsetTop)).size !== 1 || row.some(b => b.offsetHeight < 44)) return 'not one 44px row';
+      btn.click(); if (!more.offsetParent || seen().length <= row.length) return 'did not open';
+      btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return more.offsetParent ? 'stayed open' : row.map(b => b.textContent).join();`), 'Download,More,Ask the agent');
+  });
+});
+
+test('a message sent without a connection waits, survives a reload, and arrives exactly once', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-outbox-')), session = `hub-outbox-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: logged in, answers at once; never a real agent turn
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  // the page's connection, kept across reloads. off: every API call fails; lost: a POST reaches the hub but its answer doesn't come back
+  fs.writeFileSync(path.join(T, 'net.js'), `{ const real = window.fetch; window.fetch = async (u, o) => {
+    const net = localStorage.getItem('test.net'), api = String(u).startsWith('/api/');
+    if (api && net === 'off') throw new TypeError('test: offline');
+    const r = await real(u, o);
+    if (api && net === 'lost' && o?.method === 'POST' && /threads(\\/[^/]+\\/messages)?$/.test(u)) { localStorage.setItem('test.net', 'off'); throw new TypeError('test: reply lost'); }
+    return r;
+  }; }`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 });
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));
+    const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const net = v => localStorage.setItem('test.net', v), back = () => { net('on'); dispatchEvent(new Event('online')); };
+    const rows = () => [...document.querySelectorAll('.out-line')].map(x => x.textContent), left = () => Object.keys(localStorage).filter(k => k.startsWith('hub.outbox.')).length;
+    const shown = s => [...document.querySelectorAll('.msg-user')].filter(x => x.textContent === s).length;
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]');
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const send = async v => { await until(box); type(box(), v); box().form.requestSubmit(); };
+    const press = s => [...document.querySelectorAll('.out-acts button')].find(b => b.textContent === s).click(); ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  // connection: close, since the browser calls block this process long enough for a kept socket to go stale
+  const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const said = async id => { const x = await call(`threads/${id}`); return [...x.turns.filter(y => y.role === 'user'), ...x.queue].map(y => y.text); };
+  const self = (await call('devices')).find(d => d.self).id, { id } = await call('threads', { text: 'start' });
+  const at = `#/d/${encodeURIComponent(self)}/t/${id}`, WAITING = 'Waiting for connection. Sends when Hub is open.';
+  ab('open', `${base}${at}`, '--init-script', path.join(T, 'net.js')); ab('set', 'viewport', '390', '844');
+
+  await t.test('the sidebar never prints "null" when no sign-in is about to run out', () => {
+    assert.equal(page(`await until(() => document.querySelector('.side-top .brand')); return document.querySelector('.side-top').textContent.includes('null');`), false);
+  });
+  await t.test('no connection: a waiting row, still there after a reload, then exactly one message', async () => {
+    assert.deepEqual(page(`await until(() => shown('start')); net('off'); await send('from the bus'); await until(() => rows().length); await send('and one more'); await until(() => rows().length === 2);
+      return [rows(), box().value];`), [[WAITING, WAITING], '']);
+    ab('reload');
+    assert.deepEqual(page(`await until(() => rows().length); return [rows(), left()];`), [[WAITING, WAITING], 2]);
+    assert.deepEqual(await said(id), ['start']);
+    // from here on, every frame shows the message exactly once: no gap and no double as the row turns into the real one
+    assert.deepEqual(page(`await until(() => shown('start')); const seen = new Set(); let on = true; (function look() { seen.add(shown('from the bus')); if (on) requestAnimationFrame(look); })();
+      back(); await until(() => !left() && shown('and one more')); await wait(500); on = false; return [[...seen], rows(), shown('from the bus'), shown('and one more')];`), [[1], [], 1, 1]);
+    assert.deepEqual(await said(id), ['start', 'from the bus', 'and one more']);
+  });
+  await t.test('the hub took the message but its answer was lost: still one message', async () => {
+    page(`net('lost'); await send('lost reply'); await until(() => localStorage.getItem('test.net') === 'off'); await wait(300);`);
+    ab('reload');
+    page(`await until(() => shown('start')); back(); await until(() => !left()); await wait(300);`);
+    assert.deepEqual((await said(id)).filter(x => x === 'lost reply'), ['lost reply']);
+    assert.deepEqual(page(`return [shown('lost reply'), rows(), left()];`), [1, [], 0]);
+  });
+  await t.test('Edit puts the text back in the box; after 24 hours it asks; a removed thread keeps the text', async () => {
+    assert.deepEqual(page(`net('off'); await send('fix me'); await until(() => rows().length); press('Edit'); await until(() => box().value); const v = box().value; type(box(), ''); return [v, rows(), left()];`), ['fix me', [], 0]);
+    assert.match(page(`await send('old one'); await until(() => rows().length); const k = Object.keys(localStorage).find(k => k.startsWith('hub.outbox.'));
+      localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), at: Date.now() - 25 * 3600_000 })); back(); await until(() => /Not sent/.test(rows()[0])); await wait(500); return rows()[0];`), /^Not sent\. It waited over 24 hours/);
+    assert.ok(!(await said(id)).includes('old one'));
+    page(`press('Send now'); await until(() => !left());`);
+    assert.equal((await said(id)).filter(x => x === 'old one').length, 1);
+    for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100); await new Promise(r => setTimeout(r, 100)); }
+    page(`net('off'); await send('too late'); await until(() => rows().length);`);
+    await fetch(`${base}api/threads/${id}`, { method: 'DELETE', headers: { connection: 'close' } });
+    assert.deepEqual(page(`back(); await until(() => /Not sent/.test(rows()[0])); location.hash = '#/threads'; await until(() => document.querySelector('.out-list .name'));
+      const r = [rows()[0], document.querySelector('.out-list .name').textContent]; press('Edit in a new thread'); await until(() => document.querySelector('form.new textarea')); return [...r, document.querySelector('form.new textarea').value, left()];`),
+      ['Not sent. This thread was archived or deleted.', 'too late', 'too late', 0]);
+  });
+  await t.test('a new thread waits at the top of Threads with its settings and starts once, even when its answer was lost', async () => {
+    const before = (await call('threads')).length, form = `const f = document.querySelector('form.new'), area = f.querySelector('textarea[aria-label="Message"]');`;
+    assert.deepEqual(page(`${form} type(area, 'brand new idea'); const e = f.querySelector('select[aria-label="Effort"]'); e.value = 'high'; e.dispatchEvent(new Event('change'));
+      net('off'); f.requestSubmit(); await until(() => rows().length); return [location.hash, rows()];`), ['#/threads', [WAITING]]);
+    page(`press('Edit'); await until(() => document.querySelector('form.new')); ${form} type(area, area.value + ', edited'); f.requestSubmit(); await until(() => rows().length); back(); await until(() => !left());`);
+    const made = (await call('threads')).filter(x => x.clientId);
+    assert.deepEqual(made.map(x => [x.title, x.effort]), [['brand new idea, edited', 'high']]);
+    assert.deepEqual(page(`const link = () => document.querySelector('main a.row[href$="${made[0].id}"]'); await until(link); const r = rows(); link().click(); await until(() => shown('brand new idea, edited')); return [r, shown('brand new idea, edited')];`), [[], 1]);
+    page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}?new=`)}; await until(() => document.querySelector('form.new')); ${form} type(area, 'started or not'); net('lost'); f.requestSubmit();
+      await until(() => localStorage.getItem('test.net') === 'off'); await wait(300); back(); await until(() => !left()); await wait(300);`);
+    assert.equal((await call('threads')).length, before + 2);
+  });
+  await t.test('a message with a file stays in the box, and sending it again after a lost answer adds nothing', async () => {
+    const { id: other } = await call('threads', { text: 'files here' });
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/${other}`)}; await until(() => shown('files here'));
+      const d = new DataTransfer(); d.items.add(new File(['hi'], 'a.txt', { type: 'text/plain' })); const i = document.querySelector('.composer input[type=file]'); i.files = d.files; i.dispatchEvent(new Event('change')); await until(() => document.querySelector('.composer .thumb'));
+      net('lost'); await send('with a file'); await until(() => document.querySelector('.toast')); const r = [document.querySelector('.toast').textContent, box().value, document.querySelectorAll('.composer .thumb').length, left()];
+      net('on'); await until(() => !document.querySelector('.send').disabled); box().form.requestSubmit(); await until(() => !box().value); return [...r, box().value];`),
+      ['No connection. Your message is still here.', 'with a file', 1, 0, '']);
+    assert.equal((await said(other)).filter(x => x === 'with a file').length, 1);
+  });
+});
+
+test('the For you list: sorted lines folded away, ticks the same in every browser, an old night as before', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-foryou-')), base = `http://127.0.0.1:${port}/`, sessions = ['a', 'b'].map(x => `hub-foryou-${process.pid}-${x}`);
+  const night = (key, over) => { fs.mkdirSync(path.join(state, 'night', key), { recursive: true }); fs.writeFileSync(path.join(state, 'night', key, 'run.json'), JSON.stringify({ key, state, branch: `night/${key}`, status: 'reported', notified: true, why: 'Every step is done.', startAt: Date.now() - 9e6, endedAt: Date.now() - 1e6, wakeAt: Date.now(), tz: 'UTC', trees: {}, ...over })); };
+  const step = (id, title, ...forYou) => ({ id, kind: 'task', title, status: 'done', summary: 'Done.', forYou: forYou.map(action => ({ action, repo: null })) });
+  const item = (id, action, from, settledBy = null) => ({ id, action, repo: null, due: null, from, settledBy, lines: [id] });
+  night('2026-12-20', { steps: [step('a', 'Old step', 'Water the plants', 'Water the plants')] });
+  night('2026-12-21', { steps: [step('a', 'One', 'Pick a colour'), step('b', 'Two', 'Pick a colour', 'Send the commits')], forYou: [item('a:0', 'Pick a colour', ['One', 'Two']), item('b:1', 'Send the commits', ['Two'], 'Three')] });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id;
+  const ab = (s, ...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = (s, body) => ab(s, 'eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const boxes = () => [...document.querySelectorAll('.foryou input')]; await until(() => boxes().length); ${body} })()`).result;
+  const at = `${base}#/d/${encodeURIComponent(self)}/night`, [a, b] = sessions;
+  ab(a, 'open', at); ab(b, 'open', at);
+  assert.deepEqual(page(a, `const d = document.querySelector('.foryou details'); const r = [document.querySelector('.foryou').innerText.split('\\n').filter(Boolean), d.open, d.querySelector('summary').innerText]; d.querySelector('summary').click();
+    await until(() => d.open); return [...r, [...d.querySelectorAll('.meta, .acts-row button')].map(x => x.innerText)];`),
+    [['Pick a colour', '2 steps: One, Two', 'Do it', 'Not now'], false, 'Already sorted by the night (1)', ['Sorted by: Three', 'Do it']]);
+  page(b, `const real = window.fetch; let late = 0; window.fetch = async (u, o) => { const r = await real(u, o); if (/night\\/check$/.test(u)) { await new Promise(r => setTimeout(r, 300)); late++; } return r; };
+    location.hash = '#/threads'; await until(() => !boxes().length); location.hash = ${JSON.stringify(at.slice(at.indexOf('#')))}; await until(() => boxes().length); boxes()[0].focus(); await until(() => late); await new Promise(r => setTimeout(r, 100)); window.fetch = real;`);
+  assert.equal(page(b, `return document.activeElement === boxes()[0];`), true, 'the bedtime check coming back late keeps focus'); // and a focused tick box must not hold the refresh back
+  page(a, `boxes()[0].click(); await until(() => boxes()[0].checked);`);
+  assert.deepEqual(page(b, `await until(() => boxes()[0].checked); return [boxes().map(x => x.checked), document.activeElement === boxes()[0]];`), [[true, false], true], 'the second browser, without a reload');
+  ab(a, 'reload');
+  assert.deepEqual(page(a, `return [boxes().map(x => x.checked), Object.keys(localStorage).filter(k => k.startsWith('hub.forYou'))];`), [[true, false], []]);
+  // an old night: every line as it was, ticks read from and saved in this browser
+  page(a, `localStorage.setItem('hub.forYou.2026-12-20', '["a:1"]'); location.hash += '?key=2026-12-20'; return await until(() => /Old step/.test(document.querySelector('.foryou')?.innerText));`);
+  assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);
+});
+
+test('Pick rows in an open file: marks stay with the file, and go to the right project or thread as typed text', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pick-')), session = `hub-pick-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), kept = path.join(state, 'uploads', 'n1', 'f1', 'apply-queue.md');
+  for (const d of [bin, path.join(home, '.claude-personal'), jobs, path.dirname(kept), path.join(state, 'night', '2026-12-21')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const reply = '| # | Company | Role |\n|---|---|---|\n| 1 | Acme Rail | Intern |\n| 2 | Globex | Data Intern |\n| 3 | Initech | QA Intern |\n\n| # | Company |\n|---|---|\n| 1 | Short table |';
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+cat <<'END'
+{"type":"system","subtype":"init","session_id":"s1"}
+${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } })}
+{"type":"result","is_error":false,"result":"ok"}
+END
+`, { mode: 0o755 });
+  const queue = `# Apply queue
+
+## Apply today
+
+| # | App | Company | Role | Where | Why | Link |
+|---|---|---|---|---|---|---|
+| 1 | APP-1203 | Acme Rail | Technology Summer Internship | Leeds | Closes Friday, and they ask for Python | [Apply](https://example.com/1) |
+| 2 | APP-1204 | Globex | Data Intern | Remote | Small team | [Apply](https://example.com/2) |
+| 3 | APP-1207 | Initech | QA Intern | York | Good match for the test project | [Apply](https://example.com/3) |
+
+## Next week
+
+| # | App | Company | Role | Where | Why | Link |
+|---|---|---|---|---|---|---|
+| 1 | APP-1210 | Umbrella Foods | Platform Intern | Bath | Opens Monday | [Apply](https://example.com/4) |
+
+## You already marked these
+
+| App | Company | Role |
+|---|---|---|
+| APP-1188 | Hooli | Web Intern |
+`;
+  fs.writeFileSync(kept, queue); fs.writeFileSync(path.join(jobs, 'queue.csv'), 'Company,Role\nAcme Rail,Intern\n'); fs.writeFileSync(path.join(jobs, 'plain.md'), '# Notes\n\nNothing to pick.\n');
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
+  fs.writeFileSync(path.join(state, 'night', '2026-12-21', 'run.json'), JSON.stringify({ key: '2026-12-21', state, branch: 'night/2026-12-21', status: 'reported', notified: true, why: 'Every step is done.', startAt: Date.now() - 9e6, endedAt: Date.now() - 1e6, wakeAt: Date.now(), tz: 'UTC', trees: {},
+    steps: [{ id: 'a', kind: 'task', title: 'Find roles', status: 'done', summary: 'Done.', repo: jobs, files: [{ name: 'apply-queue.md', stored: kept }] }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)); const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const btn = s => [...document.querySelectorAll('button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.viewer .pickable')], tags = () => [...document.querySelectorAll('.viewer tbody tr')].map(r => r.querySelector('.mark-tag')?.textContent ?? '');
+    const chip = s => [...document.querySelectorAll('.pickbar .chip')].find(b => b.textContent === s), tray = () => document.querySelector('.cmt-head').innerText.split('\\n').filter(Boolean); ${body} })()`).result;
+  const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = encodeURIComponent((await call('devices')).find(d => d.self).id), file = (p, back) => `#/d/${self}/file?path=${encodeURIComponent(p)}${back ? `&back=${encodeURIComponent(back)}` : ''}`;
+  ab('open', `${base}#/d/${self}/night`); ab('set', 'viewport', '390', '844');
+
+  await t.test('opened from the morning report: rows of every table are picked by tap or key, links and heights stay as they were', () => {
+    assert.deepEqual(page(`await until(() => document.querySelector('.nstep')); document.querySelector('.nstep').open = true; document.querySelector('.shots a').click(); await until(() => btn('Pick rows'));
+      const before = rows().length; btn('Pick rows').click(); const h = document.querySelector('.viewer').offsetHeight, bar = document.querySelector('.composer').offsetHeight, off = chip('Done').disabled;
+      document.querySelector('.viewer a').addEventListener('click', e => e.preventDefault()); document.querySelector('.viewer a').click(); const link = rows()[0].getAttribute('aria-selected');
+      rows()[0].click(); rows()[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const sel = rows().map(r => r.getAttribute('aria-selected')), same = bar === document.querySelector('.composer').offsetHeight; chip('Done').click();
+      const focus = document.activeElement === rows()[0]; rows()[4].click(); chip('Later').click();
+      return [before, off, link, sel, same, focus, tags(), h === document.querySelector('.viewer').offsetHeight, tray(), rows().every(r => r.offsetHeight >= 44)];`),
+    [0, true, 'false', ['true', 'false', 'false', 'true', 'false'], true, true, ['Done', '', '', 'Done', 'Later'], true, ['2 done, 1 later', 'Send 3 marks'], true]);
+  });
+  await t.test('marks survive a reload, the same mark again clears one, and the source view has none to pick', () => {
+    ab('reload');
+    assert.deepEqual(page(`await until(() => btn('Pick rows')); const kept = tags(); btn('Pick rows').click(); rows()[3].click(); chip('Done').click(); const less = tags();
+      btn('Source').click(); const src = [!!btn('Pick rows'), document.querySelector('.pickbar').hidden, tray()]; btn('Source').click(); return [kept, less, src, tags()];`),
+    [['Done', '', '', 'Done', 'Later'], ['Done', '', '', '', 'Later'], [false, true, ['1 done, 1 later', 'Send 2 marks']], ['Done', '', '', '', 'Later']]);
+  });
+  await t.test('Ask and Send type into a new thread in the step’s project; Ask keeps the marks, Send clears them', () => {
+    const box = `await until(() => document.querySelector('form.new textarea')); const typed = [new URLSearchParams(location.hash.split('?')[1]).get('new'), document.querySelector('form.new textarea').value];`;
+    assert.deepEqual(page(`btn('Pick rows').click(); rows()[1].click(); chip('Ask').click(); ${box} history.back(); await until(() => btn('Pick rows')); return [typed, tags()];`),
+      [['jobs', `About APP-1204 Globex (Data Intern) in \`${kept}\`: `], ['Done', '', '', '', 'Later']]);
+    assert.deepEqual(page(`btn('Send 2 marks').click(); ${box} history.back(); await until(() => btn('Pick rows')); return [typed, tags(), document.querySelector('.cmt-tray').hidden];`),
+      [['jobs', `Rows I marked in \`${kept}\`:\nDone: APP-1203 Acme Rail (Technology Summer Internship)\nLater: APP-1188 Hooli (Web Intern)`], ['', '', '', '', ''], true]);
+  });
+  await t.test('a CSV has it, a page with no rows doesn’t; from a thread the text lands in that thread’s box, unsent, and its own Pick rows is as before', async () => {
+    const { id } = await call('threads', { text: 'start' }), at = `#/d/${self}/t/${id}`;
+    for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100); await new Promise(r => setTimeout(r, 100)); }
+    assert.equal(page(`location.hash = ${JSON.stringify(file(path.join(jobs, 'plain.md')))}; await until(() => document.querySelector('.viewer .prose')?.innerText.includes('Nothing')); return !!btn('Pick rows');`), false);
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(file(path.join(jobs, 'queue.csv'), at))}; await until(() => btn('Pick rows')); btn('Pick rows').click(); rows()[0].click(); chip('Skip').click(); btn('Send 1 mark').click();
+      const box = () => document.querySelector('.composer textarea[aria-label="Message"]'); await until(() => box()?.value && btn('Pick rows')); const typed = box().value;
+      btn('Pick rows').click(); const r = [...document.querySelectorAll('.turn .pickable')], bar = () => document.querySelector('.pickbar'), hid = bar().hidden; r[0].click(); r[2].click(); const n = bar().innerText.split('\\n')[0]; chip('Done').click();
+      return [typed, r.length, hid, n, bar().hidden, box().value, document.querySelectorAll('.mark-tag').length];`),
+    ['Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)', 3, true, '2 picked', true, 'Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)\nDone: #1 Acme Rail (Intern), #3 Initech (QA Intern)', 0]);
+    assert.equal((await call(`threads/${id}`)).turns.filter(x => x.role === 'user').length, 1);
+  });
+});
+
+test('Coming up: add, change the date, remove with Undo, Undo in a thread, and no edit buttons on an older hub', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-coming-')), session = `hub-coming-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'), file = path.join(state, 'upcoming.json');
+  fs.mkdirSync(path.join(state, 'threads'));
+  fs.writeFileSync(path.join(state, 'threads', 'bills.json'), JSON.stringify({ id: 'bills', title: 'College bills', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'hi' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'deadline', id: 'm1', item: 'i1', action: 'Pay the tuition bill', due: day(9), added: true }] }] }));
+  fs.writeFileSync(file, '[]');
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+    const field = (k, v) => { document.querySelector('.up-form input[type=' + k + ']').value = v; }; ${body} })()`).result;
+  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  ab('open', `${base}#/threads`); ab('set', 'viewport', '390', '844');
+  // empty: one button and no title; the form refuses to go without a date, and Escape closes it
+  assert.deepEqual(page(`await until(() => btn('Add a deadline')); const out = [document.querySelector('.coming').offsetHeight <= 44, !!document.querySelector('.coming h2')];
+    btn('Add a deadline').click(); field('text', 'Send the form'); btn('Add').click(); await wait(200); out.push(document.querySelector('.toast').textContent);
+    field('date', ${JSON.stringify(day(5))}); btn('Add').click(); await until(() => rows().length); out.push(rows(), document.querySelector('.toast').textContent.startsWith('Added, due ')); return out;`),
+  [true, false, 'Pick a date', ['Send the form in 5 days'], true]);
+  // a tap on the date: move it; then Remove and Undo
+  assert.deepEqual(page(`document.querySelector('.up-meta button').click(); const h = document.activeElement.type; field('date', ${JSON.stringify(day(1))}); btn('Save').click(); await until(() => rows()[0]?.endsWith('tomorrow')); const out = [h, rows()];
+    document.querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => btn('Undo')); out.push(rows()); btn('Undo').click(); await until(() => rows().length); return [...out, rows()];`),
+  ['date', ['Send the form tomorrow'], [], ['Send the form tomorrow']]);
+  // an item from a thread links to it; Undo on the thread's line takes it off
+  fs.writeFileSync(file, JSON.stringify([{ id: 'i1', made: 'm1', action: 'Pay the tuition bill', due: day(9), done: false, remindedAt: [], thread: { id: 'bills', title: 'College bills' } }]));
+  ab('reload');
+  assert.deepEqual(page(`await until(() => rows().length); const out = [rows()]; document.querySelector('.up-meta a').click(); await until(() => btn('Undo')); const line = () => document.querySelector('.dl-line').textContent;
+    out.push(location.hash.endsWith('/t/bills'), line().startsWith('Added to Coming up: Pay the tuition bill, due ')); btn('Undo').click(); await until(() => !btn('Undo')); return [...out, line().startsWith('Removed from Coming up: ')];`),
+  [['Pay the tuition bill in 9 days College bills'], true, true, true]);
+  assert.deepEqual(await fetch(`${base}api/upcoming`).then(r => r.json()), []);
+  // an older hub answers with the bare list: the row is there, its buttons aren't
+  assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => /upcoming\\?v=2$/.test(u) ? new Response(JSON.stringify([{ id: 'x', action: 'From an older hub', due: ${JSON.stringify(day(3))}, done: false }]), { headers: { 'content-type': 'application/json' } }) : real(u, o);
+    location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
+});
