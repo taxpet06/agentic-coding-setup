@@ -1577,6 +1577,27 @@ async function tidyForYou(r) {
   if (a.code !== 0) log(`night shift ${r.key}: For you list not tidied: ${lib.plainError(a.err || a.out)}`);
   return lib.forYouList(r.steps, a.code === 0 ? a.out : null);
 }
+// Coming up's repeats in other words, joined by one question to the same cheap model (lib.repeatPrompt). The answer goes into the
+// list as it is then, so a tick meanwhile stays. No account, an error or no answer: nothing changes
+async function tidyUpcoming(room) {
+  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), asked = lib.repeatItems(upcoming());
+  if (!asked.length || !p || !c || c.shell) return; // shortcut: as in tidyForYou
+  const a = await askHaiku(c, p, lib.repeatPrompt(asked), { ms: 27_000 });
+  if (a.code !== 0) return log(`Coming up not tidied: ${lib.plainError(a.err || a.out)}`);
+  const list = upcoming(), out = lib.upcomingJoin(list, lib.repeatGroups(asked, a.out));
+  if (out === list) return;
+  writeJSON(UPCOMINGF, out); log(`Coming up: ${list.length - out.length} repeats joined`);
+}
+// once, for what was saved before this existed: upcoming.before-join.json is the copy made first, and the mark that it ran.
+// Only the real hub, as soon as a Claude account has room; if that one call fails, the next night's end does it
+const JOINEDF = path.join(STATE, 'upcoming.before-join.json');
+async function joinSaved(now = Date.now()) {
+  if (!MAIN_HUB || fs.existsSync(JOINEDF) || !fs.existsSync(UPCOMINGF)) return;
+  const room = nightRooms({ wakeAt: now, cap: night.settings.cap }, now);
+  if (!Object.keys(room).some(p => lib.familyOf(p) === 'claude' && room[p].ok)) return;
+  fs.copyFileSync(UPCOMINGF, JOINEDF, fs.constants.COPYFILE_EXCL);
+  await tidyUpcoming(room);
+}
 let reported = null; // the last night this hub finished: testMerge may still be saving it after tonight is cleared, so ticks go to the same object
 const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
@@ -1588,8 +1609,9 @@ async function finishNight(r, why) {
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
   const tidy = tidyForYou(r).catch(e => (log('night for you', e), r.forYou)); // beside the merge checks, so the end waits for the slower one only
+  const coming = tidyUpcoming(room).catch(e => log('coming up', e.message));
   r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
-  r.forYou = await tidy;
+  r.forYou = await tidy; await coming;
   const test = canTest(r);
   if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
@@ -2406,10 +2428,16 @@ async function local(req, res, parts) {
     writeJSON(UPCOMINGF, list);
     return json(res, 200, x);
   }
-  if (a === 'upcoming' && b && m === 'POST') { // the tick: done on every device at once
+  if (a === 'upcoming' && b && c === 'split' && m === 'POST') { // the originals of a joined item back as their own
+    const list = upcoming(), x = list.find(y => y.id === b && y.also && !y.removed);
+    if (!x) throw new HttpError(404, 'That one is no longer joined.');
+    writeJSON(UPCOMINGF, lib.upcomingSplit(list, x));
+    return json(res, 200, { count: x.also.length });
+  }
+  if (a === 'upcoming' && b && !c && m === 'POST') { // the tick: done on every device at once
     const done = (await body(req)).done;
     if (typeof done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = upcoming(), x = list.find(y => y.id === b);
+    const list = upcoming(), x = lib.upcomingFind(list, b); // an old id too: a screen from before the join
     if (!x) throw new HttpError(404, 'No such item.');
     Object.assign(x, { done, doneAt: done ? Date.now() : null, removed: undefined }); writeJSON(UPCOMINGF, list);
     for (const k of nightKeys()) { // and its line in each night's report that raised it
@@ -2532,7 +2560,8 @@ async function local(req, res, parts) {
   if (t && c === 'deadlines' && parts[3] && m === 'DELETE') { // Undo on an 'Added to Coming up' line: only the item that very line created
     const turn = t.turns.find(x => x.items?.some(i => i.kind === 'deadline' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
     if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
-    const list = upcoming(), x = list.find(y => y.made === item.id);
+    let list = upcoming(), x = list.find(y => y.made === item.id || y.also?.some(w => w.made === item.id));
+    if (x?.also) { list = lib.upcomingSplit(list, x); x = list.find(y => y.made === item.id); } // shortcut: the other repeats come apart too; the owner took one of them back
     if (x) { lib.upcomingRemove(x); writeJSON(UPCOMINGF, list); }
     item.undone = true; saveThread(t, false, false);
     emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
@@ -2736,7 +2765,9 @@ setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
-setInterval(nightTick, 60_000).unref(); remindUpcoming(); setInterval(remindUpcoming, 60_000).unref(); remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+setInterval(nightTick, 60_000).unref(); remindUpcoming(); setInterval(remindUpcoming, 60_000).unref();
+const joinTick = () => joinSaved().catch(e => log('coming up', e.message)); setTimeout(joinTick, 5_000).unref(); setInterval(joinTick, 60_000).unref();
+ remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();

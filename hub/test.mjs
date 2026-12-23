@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2465,6 +2465,94 @@ test('For you ticks: any merged line counts, unticking clears them all; an old n
   const list = upcomingAdd([], [{ action: 'Take the online coding test', due: '2027-01-05' }, { action: 'Pay the bill', due: '2027-01-05' }]);
   const twin = (action, due) => upcomingTwin({ action, due, repo: null }, list)?.action;
   assert.deepEqual([twin('Take the coding test online, in one sitting', '2027-01-05'), twin('pay the bill.', '2027-01-09'), twin('Take the coding test online now', '2027-01-06'), twin('Pay the bill', null)], ['Take the online coding test', 'Pay the bill', undefined, undefined]);
+});
+
+// invented items: a coding test in three wordings (the second also asks for an interview), a gym, two banks
+const REPEATS = [['t1', 'Do the Acme coding test, 90 minutes in one sitting'], ['t2', 'Finish the online assessment and the voice interview for Acme; both links are in your emails'], ['t3', 'Take the Acme assessment', '/r/jobs'],
+  ['g1', 'Cancel the gym trial'], ['b1', 'Renew the bank card', '/r/a'], ['b2', 'Order a new bank card', '/r/b']].map(([id, action, repo = null]) => ({ id, action, repo, project: repo && repo.slice(3), due: '2027-01-05', done: false, night: '2027-01-01', from: 'A', remindedAt: [] }));
+const joinedList = (list = REPEATS, all = 't2', ids = ['t1', 't2', 't3']) => upcomingJoin(list, [{ all, ids }]);
+
+test('Coming up repeats: what is asked, and only an exact answer counts', () => {
+  assert.deepEqual(repeatItems(REPEATS).map(x => x.id), REPEATS.map(x => x.id));
+  for (const [why, l] of Object.entries({ 'two dates': [REPEATS[0], { ...REPEATS[1], due: '2027-01-06' }], 'two repos': [REPEATS[4], REPEATS[5]], ticked: [REPEATS[0], { ...REPEATS[1], done: true }], one: [REPEATS[0]] }))
+    { assert.deepEqual(repeatItems(l), [], why); assert.equal(repeatPrompt(repeatItems(l)), ''); }
+  assert.match(repeatPrompt(REPEATS), /\n3\. Take the Acme assessment \(due 2027-01-05\) \[\/r\/jobs\]\n/);
+  const as = v => repeatGroups(REPEATS, typeof v === 'string' ? v : JSON.stringify(v));
+  assert.deepEqual(as('Sure:\n```json\n{"same": [{"lines": [1, 2, 3], "all": 2}]}\n```'), [{ all: 't2', ids: ['t1', 't2', 't3'] }]);
+  for (const v of ['ok', '{"same": [{"lines": [1, 2', 'null', [[1, 2]], { same: 'x' }, { same: [[1, 2], null, { lines: [1, 2] }, { lines: [1, 2], all: 3 }, { lines: [1], all: 1 }, { lines: [1, 1], all: 1 }, { lines: [1, 99], all: 1 }, { lines: ['1', 2], all: 2 }] }])
+    assert.deepEqual(as(v), [], JSON.stringify(v));
+  assert.equal(as({ same: [{ lines: [1, 2], all: 2 }, { lines: [2, 3], all: 2 }] }).length, 1, 'a line in two groups counts once');
+});
+
+test('Coming up repeats: the rules hold whatever the model says', () => {
+  const both = (a, b) => { const l = [{ ...REPEATS[0], ...a }, { ...REPEATS[1], ...b }]; return upcomingJoin(l, [{ all: 't2', ids: ['t1', 't2'] }]).length; };
+  assert.equal(both(), 1);
+  for (const x of [{ due: '2027-01-06' }, { ownDue: true }, { ownText: true }, { done: true }, { done: true, removed: true }]) assert.deepEqual([both(x), both({}, x)], [2, 2], JSON.stringify(x));
+  assert.equal(both({ repo: '/r/a' }, { repo: '/r/b' }), 2); assert.equal(both({ repo: '/r/a' }), 1);
+  for (const ids of [['t2', 'g1'], ['t1', 't2', 'gone'], ['t2', 'b1', 'b2']]) assert.equal(joinedList(REPEATS, 't2', ids).length, 6, `${ids}: nothing in common, gone meanwhile, two repos`);
+});
+
+test('Coming up repeats: a joined item keeps every wording, answers to them all, and reminds once', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), l = joinedList(REPEATS.map(x => x.id === 't1' ? { ...x, remindedAt: ['2027-01-05:2'] } : x)), x = l.find(y => y.also);
+  assert.deepEqual([l.length, x.id, x.action, x.repo, x.also.map(w => w.id)], [4, 't2', REPEATS[1].action, '/r/jobs', ['t2', 't1', 't3']]);
+  assert.deepEqual(upcomingAdd(l, []), l, 'reading it back changes nothing');
+  assert.deepEqual(upcomingReminders([x], at('2027-01-03')), []); assert.equal(upcomingReminders([x], at('2027-01-05')).length, 1);
+  for (const w of REPEATS.slice(0, 3)) {
+    assert.equal(upcomingFind(l, w.id), x); assert.equal(upcomingTwin({ action: w.action, due: w.due }, l), x);
+    assert.deepEqual(upcomingAdd(l, [{ action: `${w.action}.`, due: w.due }], { night: '2027-01-02' }).map(y => y.also), l.map(y => y.also), 'raised again: nothing new');
+    assert.deepEqual(upcomingAdd(l.map(y => y === x ? { ...y, done: true, doneAt: 1 } : y), [{ action: w.action, due: w.due }], { night: '2027-01-02' }).find(y => y.id === 't2').done, true, 'ticked stays ticked');
+  }
+  const more = upcomingAdd(l, [{ action: 'Do the Acme coding test in one sitting of 90 minutes, before the end of the day', due: '2027-01-05' }]);
+  assert.deepEqual([more.length, more.find(y => y.also).action, more.find(y => y.also).also.length], [4, x.action, 4], 'a longer look-alike never replaces the text');
+  const due = (action, d) => upcomingAdd(l, [{ action, due: d }], { night: '2027-01-02' }).find(y => y.also).due;
+  assert.deepEqual([due(REPEATS[1].action, '2027-01-09'), due(REPEATS[0].action, '2027-01-09'), due(REPEATS[0].action, '2027-01-04')], ['2027-01-09', '2027-01-05', '2027-01-04'], 'one of its jobs can’t push the rest later');
+  assert.deepEqual(upcomingAdd([{ ...REPEATS[0], id: 'p', action: 'Do the Acme coding test in 90 minutes, one sitting' }, x], []).map(y => [y.id, y.action, y.also.length]), [['p', x.action, 4]], 'a look-alike saved before it takes it in whole');
+  const typed = d => upcomingPut(l, { action: REPEATS[0].action, due: d }, true);
+  assert.deepEqual([typed('2027-01-05').added, typed('2027-01-05').item.id, typed('2027-01-08').added], [false, 't2', true]);
+  // joined again with one more: still flat
+  const extra = { ...REPEATS[0], id: 't4', action: 'Sit the Acme exam' }, again = upcomingJoin([...l, extra], [{ all: 't2', ids: ['t2', 't4'] }]).find(y => y.also);
+  assert.deepEqual(again.also.map(w => [w.id, !!w.also]), [['t2', false], ['t1', false], ['t3', false], ['t4', false]]);
+});
+
+test('Coming up repeats: Split brings every one back, and they are never joined again', () => {
+  const l = joinedList(), x = { ...l.find(y => y.also), remindedAt: ['2027-01-05:2'] }, back = upcomingSplit(l.map(y => y.id === 't2' ? x : y), x);
+  assert.deepEqual(back.map(y => [y.id, y.action, y.repo]).sort(), REPEATS.map(y => [y.id, y.action, y.repo]).sort());
+  assert.ok(back.every(y => !y.also)); assert.deepEqual(back.find(y => y.id === 't3').remindedAt, ['2027-01-05:2'], 'a reminder already sent isn’t repeated');
+  assert.equal(joinedList(back).length, 6); assert.ok(!repeatItems(back.filter(y => /^t/.test(y.id))).length, 'and not asked about');
+  const alike = back.map(y => y.id === 't1' ? { ...y, action: `${REPEATS[2].action} now` } : y);
+  assert.equal(upcomingAdd(alike, []).length, 6, 'similar words don’t either');
+  const mine = upcomingEdit({ ...x }, { action: 'Acme things', due: '2027-01-07' }), own = upcomingSplit([mine], mine);
+  assert.deepEqual(own.map(y => [y.action, y.due, !!y.ownDue, !!y.ownText]), [['Acme things', '2027-01-07', true, true], [REPEATS[0].action, '2027-01-07', true, false], [REPEATS[2].action, '2027-01-07', true, false]], 'what the owner changed stays');
+  assert.deepEqual(upcomingSplit(l, l.find(y => !y.also)), l);
+});
+
+test('a night’s end joins Coming up’s repeats; ticks and Split through the app; a bad answer changes nothing', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), due = expires(9).slice(0, 10), saved = REPEATS.slice(0, 2).map(x => ({ ...x, due }));
+  for (const answer of ['{"same": [{"lines": [1, 2', '{"same": [{"lines": [1, 2], "all": 2}]}']) {
+    const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), f = path.join(n.state, 'upcoming.json');
+    fs.writeFileSync(f, JSON.stringify(saved)); fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Looked.\\nFor you:\\n- ${saved[0].action} (due ${due})`); fs.writeFileSync(path.join(n.T, 'tidy'), answer);
+    n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+    const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report);
+    if (!answer.endsWith('}')) { assert.deepEqual((await n.call('upcoming')).map(x => x.id).sort(), ['t1', 't2']); await n.stop(); continue; }
+    assert.ok(!fs.existsSync(path.join(n.state, 'upcoming.before-join.json')), 'a private copy never runs the first-start pass');
+    const one = async () => { const l = await n.call('upcoming'); assert.equal(l.length, 1); return l[0]; };
+    assert.deepEqual([(await one()).id, (await one()).also.length], ['t2', 2]);
+    await n.call('night/tick', 'POST', { key: v.run.key, id: v.run.forYou[0].id, done: true }); assert.equal((await one()).done, true, 'the report’s line has the other wording');
+    await n.call('upcoming/t1', 'POST', { done: false }); assert.equal((await one()).done, false, 'an old id still lands');
+    assert.deepEqual((await n.call('night')).run.ticks ?? {}, {});
+    assert.equal((await n.call('upcoming/t2/split', 'POST')).count, 2); assert.equal((await n.call('upcoming')).length, 2);
+    assert.match((await n.call('upcoming/t2/split', 'POST')).error, /no longer joined/);
+  }
+});
+
+test('the first start of the real hub joins what was saved, once, after a copy', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), due = expires(9).slice(0, 10), saved = JSON.stringify(REPEATS.slice(0, 2).map(x => ({ ...x, due })));
+  const n = await nightHub(t, { main: true }), f = path.join(n.state, 'upcoming.json'), copy = path.join(n.state, 'upcoming.before-join.json');
+  fs.writeFileSync(f, saved); fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [{"lines": [1, 2], "all": 2}]}'); n.mode('ok'); await n.start();
+  for (let i = 0; n.json(f).length > 1; i++) { assert.ok(i < 200, 'never joined'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(fs.readFileSync(copy, 'utf8'), saved); assert.equal(n.read('asked').length, 1);
+  await n.stop(); fs.writeFileSync(f, saved); await n.start(); await new Promise(r => setTimeout(r, 7000));
+  assert.deepEqual([n.json(f).length, n.read('asked').length], [2, 1], 'a second start leaves it alone');
 });
 
 test('a night ends with one For you list, and its ticks and Coming up’s follow each other', { timeout: 60_000 }, async t => {

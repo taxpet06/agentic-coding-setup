@@ -163,6 +163,10 @@ a.row:active, button.row:active { background: var(--press); }
 .up-meta .warn { color: var(--warn); }
 .up-meta a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .up-form { display: grid; gap: 10px; padding: 14px; }
+.up-also { font-size: 14px; color: var(--text-2); }
+.up-also p { margin: 0; }
+.up-also ul { margin: 6px 0 10px; padding-left: 18px; display: grid; gap: 6px; }
+.up-also li { color: var(--text); overflow-wrap: anywhere; }
 .up-form .acts-row { flex-wrap: wrap; margin-top: 2px; }
 .up-form .danger { margin-left: auto; }
 .dl-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; overflow-wrap: anywhere; }

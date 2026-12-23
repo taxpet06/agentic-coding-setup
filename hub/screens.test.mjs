@@ -347,6 +347,13 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     out.push(location.hash.endsWith('/t/bills'), line().startsWith('Added to Coming up: Pay the tuition bill, due ')); btn('Undo').click(); await until(() => !btn('Undo')); return [...out, line().startsWith('Removed from Coming up: ')];`),
   [['Pay the tuition bill in 9 days College bills'], true, true, true]);
   assert.deepEqual(await fetch(`${base}api/upcoming`).then(r => r.json()), []);
+  // a joined item: every wording shows when it is opened, and Split brings them back
+  const part = (id, action) => ({ id, action, due: day(4), done: false, remindedAt: [] });
+  fs.writeFileSync(file, JSON.stringify([{ ...part('j1', 'Do the coding test and the interview'), also: [part('j1', 'Do the coding test and the interview'), part('j2', 'Take the online exam')] }]));
+  assert.deepEqual(page(`location.hash = '#/threads'; await until(() => rows()[0]?.includes('joined')); const out = [rows()]; document.querySelector('.up-meta button').click();
+    out.push([...document.querySelectorAll('.up-also li')].map(x => x.textContent)); btn('Split').click(); await until(() => rows().length === 2); return [...out, rows()];`),
+  [['Do the coding test and the interview in 4 days · 2 joined'], ['Do the coding test and the interview', 'Take the online exam'], ['Do the coding test and the interview in 4 days', 'Take the online exam in 4 days']]);
+  fs.writeFileSync(file, '[]'); ab('open', `${base}#/`); ab('reload');
   // an older hub answers with the bare list: the row is there, its buttons aren't
   assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => /upcoming\\?v=2$/.test(u) ? new Response(JSON.stringify([{ id: 'x', action: 'From an older hub', due: ${JSON.stringify(day(3))}, done: false }]), { headers: { 'content-type': 'application/json' } }) : real(u, o);
     location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);

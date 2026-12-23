@@ -1026,6 +1026,11 @@ async function allThreads() {
       });
     } },
       h('label', { class: 'field' }, h('span', {}, 'What is due'), text), h('label', { class: 'field' }, h('span', {}, 'Date'), due),
+      x?.also ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.also.length} that ask for the same thing:`), h('ul', {}, x.also.map(w => h('li', {}, w.action))),
+        h('button', { class: 'btn quiet sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
+          const { count } = await api(`${dev(x.device)}upcoming/${x.id}/split`, { method: 'POST' });
+          upAll = true; toast(`Split into ${count}`);
+        }) }, 'Split')) : null,
       h('div', { class: 'acts-row' }, go, h('button', { class: 'btn quiet sm', type: 'button', onclick: closeComing }, 'Cancel'),
         x ? h('button', { class: 'btn danger sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
           const at = `${dev(x.device)}upcoming/${x.id}`;
@@ -1049,7 +1054,7 @@ async function allThreads() {
           catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
         } })),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
-          x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}`, onclick: () => editComing(x) }, when, icon('edit', 'sm')) : when,
+          x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}${x.also ? `, ${x.also.length} joined` : ''}`, onclick: () => editComing(x) }, when, x.also ? h('span', {}, `· ${x.also.length} joined`) : null, icon('edit', 'sm')) : when,
           x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null)),
         h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
     };
