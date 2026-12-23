@@ -6,7 +6,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { HOME, alive, isWsl, winFolder, writeJSON } from './platform.mjs';
 
-const ITEMS = ['threads', 'memory/notes.md', 'night.json', 'upcoming.json', 'shortcuts.json', 'projects.tsv'];
+const ITEMS = ['threads', 'memory/notes.md', 'night.json', 'upcoming.json', 'loose.json', 'shortcuts.json', 'projects.tsv'];
 const KEEP = 7;
 const DAY = /^\d{4}-\d\d-\d\d$/, NAME = /^hub-(\d{4}-\d\d-\d\d)\.tar\.gz$/, TEMP = /^hub-\d{4}-\d\d-\d\d\.tar\.gz\.(\d+)\.tmp$/;
 const nameOf = day => `hub-${day}.tar.gz`;

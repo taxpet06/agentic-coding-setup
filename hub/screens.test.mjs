@@ -225,6 +225,8 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   const item = (id, action, from, settledBy = null) => ({ id, action, repo: null, due: null, from, settledBy, lines: [id] });
   night('2026-12-20', { steps: [step('a', 'Old step', 'Water the plants', 'Water the plants')] });
   night('2026-12-21', { steps: [step('a', 'One', 'Pick a colour'), step('b', 'Two', 'Pick a colour', 'Send the commits')], forYou: [item('a:0', 'Pick a colour', ['One', 'Two']), item('b:1', 'Send the commits', ['Two'], 'Three')] });
+  const end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: '2026-12-20', nights: 3, at: Date.now(), done: false, doneAt: null, settledBy: null, ...over });
+  fs.writeFileSync(path.join(state, 'loose.json'), JSON.stringify([end('l1', 'Pick a colour'), end('l2', 'Return the library books'), end('l3', 'Fix the fence', { nights: 1 }), end('l4', 'Old and ticked', { done: true, doneAt: Date.now() }), end('l5', 'Call the plumber', { settledBy: 'Four' })]));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
   t.after(() => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
@@ -235,7 +237,7 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
     return out.data;
   };
   const page = (s, body) => ab(s, 'eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
-    const boxes = () => [...document.querySelectorAll('.foryou input')]; await until(() => boxes().length); ${body} })()`).result;
+    const boxes = () => [...document.querySelectorAll('.foryou input:not([data-line^="loose:"])')]; await until(() => boxes().length); ${body} })()`).result;
   const at = `${base}#/d/${encodeURIComponent(self)}/night`, [a, b] = sessions;
   ab(a, 'open', at); ab(b, 'open', at);
   assert.deepEqual(page(a, `const d = document.querySelector('.foryou details'); const r = [document.querySelector('.foryou').innerText.split('\\n').filter(Boolean), d.open, d.querySelector('summary').innerText]; d.querySelector('summary').click();
@@ -248,6 +250,12 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   assert.deepEqual(page(b, `await until(() => boxes()[0].checked); return [boxes().map(x => x.checked), document.activeElement === boxes()[0]];`), [[true, false], true], 'the second browser, without a reload');
   ab(a, 'reload');
   assert.deepEqual(page(a, `return [boxes().map(x => x.checked), Object.keys(localStorage).filter(k => k.startsWith('hub.forYou'))];`), [[true, false], []]);
+  // Loose ends: closed, without what tonight's list has or what is ticked; a tick or Not now counts at once and can be undone
+  assert.deepEqual(page(a, `const d = [...document.querySelectorAll('.foryou details')].at(-1), name = () => [...document.querySelectorAll('.foryou details summary')].at(-1).innerText, out = [d.open, name()]; d.querySelector('summary').click(); await until(() => d.open);
+    out.push([...d.querySelectorAll('.row .name, .row .meta')].slice(1).map(x => x.innerText)); const box = d.querySelector('input'); box.focus(); box.click(); out.push(name());
+    d.querySelector('[aria-label="Not now: Fix the fence"]').click(); await until(() => /sorted\\)/.test(name())); out.push(name(), !!d.querySelector('[aria-label="Undo not now: Fix the fence"]')); return out;`),
+    [false, 'Loose ends (2)', ['Return the library books', 'since Dec 18, raised 3 nights', 'Fix the fence', 'since Dec 18, raised once', 'Call the plumber', 'Sorted by: Four'], 'Loose ends (1)', 'Loose ends (all sorted)', true]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'loose.json'), 'utf8')).find(x => x.id === 'l2').done, true);
   // an old night: every line as it was, ticks read from and saved in this browser
   page(a, `localStorage.setItem('hub.forYou.2026-12-20', '["a:1"]'); location.hash += '?key=2026-12-20'; return await until(() => /Old step/.test(document.querySelector('.foryou')?.innerText));`);
   assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);

@@ -617,11 +617,15 @@ export function reviewPrompt(r, trees, drop, hubDir) {
 // A real deadline: ' (due YYYY-MM-DD)' (or '(Due: …)'), before or after the repo tag, becomes item.due.
 const DUE_TAG = /\s*\(due:?\s*(\d{4}-\d{2}-\d{2})\)/i;
 const realDay = d => { const t = Date.parse(`${d}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d; };
+// ' [tonight only]' on a line that only makes sense for that night's branch (stepPrompt asks for it): shown in that report, never in Loose ends
+const TONIGHT_TAG = /\s*\[tonight only\]/i;
 function taggedLine(l) {
+  const tonight = TONIGHT_TAG.test(l);
+  if (tonight) l = l.replace(TONIGHT_TAG, '').trim();
   const d = l.match(DUE_TAG), due = d && realDay(d[1]) ? d[1] : null;
   if (d) l = l.slice(0, d.index) + l.slice(d.index + d[0].length);
   const m = l.match(/\s*\[repo:\s*([^\]]*)\]\s*$/i), repo = m?.[1].trim();
-  return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null, ...(due ? { due } : {}) };
+  return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null, ...(due ? { due } : {}), ...(tonight && { tonight }) };
 }
 export function forYouFrom(summary) {
   const lines = String(summary ?? '').split('\n');
@@ -716,22 +720,27 @@ const canSettle = (s, x) => s?.status === 'done' && x.by.every(b => b !== s && s
 function joinItem(x, y) {
   if (y.action.length > x.action.length) x.action = y.action;
   x.repo ??= y.repo;
+  if (!y.tonight) delete x.tonight; // one step meant it for longer than tonight
   x.lines.push(...y.lines); x.keys.push(...y.keys);
   for (const s of y.by) if (!x.by.includes(s)) x.by.push(s);
+}
+// the one item a 'Settled:' line means: exact, then a cut copy, then similar words; more than one hit is a guess, so none
+function settleHit(l, items) {
+  const open = items.filter(x => (!l.repo || !x.repo || l.repo === x.repo) && (!l.due || l.due === x.due));
+  const head = l.action.replace(/…$/, ''); // the prompt cuts a long line
+  const hit = [x => x.keys.includes(upcomingId(l.action)), x => head.length > 100 && x.action.replace(/\s+/g, ' ').startsWith(head), x => similarAction(x.action, l.action)].map(f => open.filter(f)).find(h => h.length);
+  return hit?.length === 1 ? hit[0] : null;
 }
 function nightItems(steps) {
   const out = [];
   for (const s of steps ?? []) for (const [i, l] of (s.forYou ?? []).entries()) {
-    const x = { id: `${s.id}:${i}`, action: l.action, repo: l.repo ?? null, due: l.due ?? null, by: [s], keys: [upcomingId(l.action)], lines: [`${s.id}:${i}`], settledBy: null };
+    const x = { id: `${s.id}:${i}`, action: l.action, repo: l.repo ?? null, due: l.due ?? null, by: [s], keys: [upcomingId(l.action)], lines: [`${s.id}:${i}`], settledBy: null, ...(l.tonight && { tonight: true }) };
     const have = out.find(y => joinable(x, y) && y.keys.includes(x.keys[0])) ?? out.find(y => joinable(x, y) && !y.by.includes(s) && similarAction(y.action, x.action));
     have ? joinItem(have, x) : out.push(x);
   }
   for (const s of steps ?? []) for (const l of s.settled ?? []) {
-    const open = out.filter(x => !x.settledBy && canSettle(s, x) && (!l.repo || !x.repo || l.repo === x.repo) && (!l.due || l.due === x.due));
-    const head = l.action.replace(/…$/, ''); // the prompt cuts a long line
-    // exact, then a cut copy, then similar words; more than one hit is a guess, so nothing is settled
-    const hit = [x => x.keys.includes(upcomingId(l.action)), x => head.length > 100 && x.action.replace(/\s+/g, ' ').startsWith(head), x => similarAction(x.action, l.action)].map(f => open.filter(f)).find(h => h.length);
-    if (hit?.length === 1) hit[0].settledBy = s.title;
+    const hit = settleHit(l, out.filter(x => !x.settledBy && canSettle(s, x)));
+    if (hit) hit.settledBy = s.title;
   }
   return out;
 }
@@ -785,6 +794,75 @@ export function tickItem(r, x, done, now = Date.now()) {
   for (const k of x.lines) delete ticks[k];
   if (done) ticks[x.id] = now;
   r.ticks = ticks;
+}
+// ---------- 'Loose ends' (STATE/loose.json): undated For-you items, kept across nights until done ----------
+// [{id, action, also, repo, first, last, nights, at, done, doneAt, settledBy}]: also is its other wordings (the longest is shown),
+// first / last the night keys that raised it, at the last time anyone touched it (raised, ticked, Not now). Gone LOOSE_DAYS after that.
+export const LOOSE_MAX = 100;
+const LOOSE_DAYS = 30, LOOSE_REOPEN_DAYS = 14, LOOSE_WORDINGS = 10;
+const textsOf = x => [x.action, ...(x.also ?? [])], keysOf = x => textsOf(x).map(upcomingId);
+// open ones first, newest first, so the cap drops ticked ones first
+export function looseLive(list, now = Date.now()) {
+  return (Array.isArray(list) ? list : []).filter(x => x?.id && typeof x.action === 'string' && now - x.at <= LOOSE_DAYS * DAY)
+    .sort((a, b) => !!a.done - !!b.done || b.at - a.at).slice(0, LOOSE_MAX);
+}
+const looseExact = (x, list) => list.find(y => joinable(y, x) && keysOf(y).includes(upcomingId(x.action)));
+const looseAlike = (x, list) => list.find(y => joinable(y, x) && textsOf(y).some(t => similarAction(t, x.action)));
+// a For-you item's line in Loose ends; a dated one lives in Coming up, a tonight-only one nowhere else
+export const looseTwin = (x, list) => x.due || x.tonight ? null : looseExact(x, list) ?? looseAlike(x, list) ?? null;
+export const looseTicked = (x, now = Date.now()) => !!x?.done && now - x.doneAt < LOOSE_REOPEN_DAYS * DAY;
+export const looseTick = (x, done, now = Date.now()) => Object.assign(x, { done, doneAt: done ? now : null, at: now });
+// one night's final For you list into the list. Items of one night are different things (nightItems joined the rest), so two
+// of them never fold into one here. A settled item only marks the one already there; a ticked one is remembered as ticked.
+export function looseAdd(list, items, { night, ticks = {}, now = Date.now() }) {
+  const out = list.map(x => ({ ...x })), mine = new Set(), left = [];
+  const put = (x, have) => {
+    if (x.settledBy) { if (have) { have.settledBy = x.settledBy; mine.add(have); } return; }
+    const doneAt = Math.max(0, ...(x.lines ?? []).map(k => ticks[k] ?? 0)) || null;
+    if (!have) {
+      const id = upcomingId(x.action); // the same words in two repos are two items
+      out.push(have = { id: out.some(y => y.id === id) ? upcomingId(`${x.action} ${x.repo} ${night}`) : id, action: x.action, also: [], repo: x.repo ?? null, first: night, last: night, nights: 1, at: now, done: !!doneAt, doneAt, settledBy: null });
+      return mine.add(have);
+    }
+    mine.add(have);
+    if (!keysOf(have).includes(upcomingId(x.action))) {
+      const [action, other] = x.action.length > have.action.length ? [x.action, have.action] : [have.action, x.action];
+      Object.assign(have, { action, also: [...(have.also ?? []), other].slice(-LOOSE_WORDINGS) });
+    }
+    have.repo ??= x.repo ?? null;
+    if (looseTicked(have, now)) return;
+    if (doneAt) return looseTick(have, true, doneAt);
+    if (have.done) Object.assign(have, { done: false, doneAt: null, first: night, nights: 0 }); // back after two weeks: a new loose end
+    if (have.last !== night || !have.nights) have.nights++;
+    Object.assign(have, { last: night, at: now, settledBy: null });
+  };
+  for (const x of items ?? []) if (!x.due && !x.tonight) { const have = looseExact(x, out); have ? put(x, have) : left.push(x); }
+  for (const x of left) put(x, looseAlike(x, out.filter(y => !mine.has(y))));
+  return looseLive(out, now);
+}
+// a finished step's 'Settled:' lines: marked as sorted by it, still on the list
+export function looseSettle(list, lines, title) {
+  for (const l of lines ?? []) {
+    const hit = settleHit(l, list.filter(x => !x.done && !x.settledBy).map(x => ({ id: x.id, action: x.action, repo: x.repo, keys: keysOf(x) })));
+    if (hit) list.find(x => x.id === hit.id).settledBy = title;
+  }
+  return list;
+}
+// said Not now to one of its wordings
+export const looseDeclined = (x, declined) => declined.some(d => keysOf(x).includes(upcomingId(d.action)));
+// the first list, from the nights already saved (oldest first). Their lines have no [tonight only] yet, so the wording decides, this once
+export function looseFill(runs, declined, now = Date.now()) {
+  let list = [];
+  for (const r of runs.filter(r => r?.status === 'reported' && now - r.startAt <= 14 * DAY).sort((a, b) => a.startAt - b.startAt)) {
+    const items = (forYouOf(r) ?? forYouList(r.steps)).filter(x => !/\bnight\/|after merging/i.test(x.action));
+    list = looseAdd(list, items, { night: r.key, ticks: r.ticks, now: r.endedAt ?? r.startAt });
+  }
+  return looseLive(list, now).filter(x => !x.done && !x.settledBy && !looseDeclined(x, declined));
+}
+// the night prompt's paragraph about them ('' when none): the newest 25, without what declinedNote already says
+export function looseNote(list, declined = []) {
+  const open = list.filter(x => !x.done && !x.settledBy && !looseDeclined(x, declined)).slice(0, 25);
+  return open.length ? `Already on the owner's list from earlier nights. Don't list one of these again in For you, in any wording, unless something about it changed; if it did, copy its text and add what changed. If your work settles one, so nothing is left for the owner but merging the branch, end the summary with a line \`Settled: <exact text>\`, one per item:\n${open.map(x => `- ${cut(x.action.replace(/\s+/g, ' '), 200)}${x.repo ? ` [repo: ${x.repo}]` : ''}`).join('\n')}` : '';
 }
 // a joined item answers to every id and wording it was made of (also)
 const wordings = u => [u, ...(u.also ?? [])];

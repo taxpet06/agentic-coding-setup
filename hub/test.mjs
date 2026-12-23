@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2449,6 +2449,90 @@ test('a night agent is told what is already open on Coming up', { timeout: 60_00
 const ran = (...steps) => steps.map((s, i) => ({ id: `s${i + 1}`, status: 'done', endedAt: (i + 1) * 60_000, summary: '', ...s, forYou: (s.forYou ?? []).map(x => typeof x === 'string' ? { action: x, repo: null } : { repo: null, ...x }) }));
 const brief = l => l.map(x => [x.id, x.from.length, x.settledBy]);
 
+const DAY_MS = 86_400_000, night1 = (list, day, ...lines) => looseAdd(list, forYouList(ran({ forYou: lines })), { night: `2026-01-${String(day).padStart(2, '0')}`, now: now + day * DAY_MS });
+const ends = l => l.map(x => [x.action, x.nights, x.first.slice(8), x.last.slice(8)]);
+
+test('[tonight only]: taken off the line wherever it sits, kept on the item unless another step meant it for longer', () => {
+  const { items } = forYouFrom('Done.\nFor you:\n- Try it after merging [tonight only]\n- Run the setup script [repo: /r/a] [Tonight only]\n- Merge the branch [tonight only] [repo: /r/a]\n- Pay the bill');
+  assert.deepEqual(items, [{ action: 'Try it after merging', repo: null, tonight: true }, { action: 'Run the setup script', repo: '/r/a', tonight: true }, { action: 'Merge the branch', repo: '/r/a', tonight: true }, { action: 'Pay the bill', repo: null }]);
+  const list = forYouList(ran({ forYou: [items[0], items[1]] }, { forYou: ['Run the setup script'] }));
+  assert.deepEqual(list.map(x => !!x.tonight), [true, false]);
+  assert.deepEqual(looseAdd([], list, { night: '2026-01-01', now }).map(x => x.action), ['Run the setup script']);
+});
+
+test('Loose ends: undated items carry over, similar words are one item, different repos stay apart', () => {
+  let l = night1([], 1, 'Help Sam resend the return email with smaller photos', 'Decide on a colour', { action: 'Pay the bill', due: '2026-02-01' }, { action: 'Update the packages', repo: '/r/a' }, { action: 'Update the packages', repo: '/r/b' });
+  assert.equal(l.length, 4, 'the dated one lives in Coming up'); assert.equal(new Set(l.map(x => x.id)).size, 4, 'the same words in two repos have their own ids');
+  l = night1(l, 2, 'Help Sam resend that return email with smaller attachments, under 25 MB');
+  l = night1(l, 2, 'Help Sam resend that return email with smaller attachments, under 25 MB'); // a night that ends twice counts once
+  l = night1(l, 4, 'Ask Sam: was the return email resent with smaller photos', { action: 'Update the packages', repo: '/r/b' });
+  assert.deepEqual(ends(l), [['Update the packages', 2, '01', '04'], ['Help Sam resend that return email with smaller attachments, under 25 MB', 3, '01', '04'], ['Decide on a colour', 1, '01', '01'], ['Update the packages', 1, '01', '01']].sort((a, b) => ends(l).findIndex(x => x.join() === a.join()) - ends(l).findIndex(x => x.join() === b.join())));
+  assert.equal(looseTwin({ action: 'Update the packages', repo: '/r/b' }, l).nights, 2); assert.equal(looseTwin({ action: 'Decide on a colour', due: '2026-02-01' }, l), null);
+  assert.equal(night1([], 1, 'Apply to the Berlin summer internship', 'Apply to the Paris summer internship').length, 2, 'two lines of one night are two things');
+});
+
+test('Loose ends: a ticked item stays ticked for 14 days, then comes back as new; untouched ones go after 30; the cap drops ticked first', () => {
+  const l = night1([], 1, 'Decide on a colour'), at = now + DAY_MS;
+  looseTick(l[0], true, at);
+  assert.deepEqual([night1(l, 14, 'Decide on a colour')[0].done, night1(l, 14, 'Decide on a colour')[0].nights], [true, 1]);
+  const back = night1(l, 16, 'Decide on a colour')[0]; assert.deepEqual([back.done, back.nights, back.first], [false, 1, '2026-01-16']);
+  assert.equal(looseLive(l, at + 30 * DAY_MS).length, 1); assert.equal(looseLive(l, at + 30 * DAY_MS + 1).length, 0);
+  const many = Array.from({ length: LOOSE_MAX + 5 }, (_, i) => ({ id: `i${i}`, action: 'x', at: at + i, done: i > LOOSE_MAX - 3 }));
+  const kept = looseLive([...many, null, { id: 'bad' }], at + 200);
+  assert.deepEqual([kept.length, kept.filter(x => x.done).length], [LOOSE_MAX, 2]);
+  // ticked in the report before the list was saved
+  const items = forYouList(ran({ forYou: ['Decide on a colour'] })); assert.equal(looseAdd([], items, { night: '2026-01-01', ticks: { 's1:0': now }, now })[0].done, true);
+});
+
+test('Loose ends: Settled marks an item without deleting it, a later night reopens it, and the prompt names only what is open', () => {
+  let l = night1([], 1, 'Decide on a colour for the page', 'Send the invoice to the landlord', 'Buy more storage');
+  looseSettle(l, settledFrom('Settled: Send the invoice to the landlord').items, 'Post');
+  assert.deepEqual(l.map(x => x.settledBy), [null, 'Post', null]);
+  const no = decline([], 'Buy more storage', 14, now); assert.ok(looseDeclined(l[2], no));
+  const note = looseNote(l, no); assert.match(note, /Settled: <exact text>[^]*\n- Decide on a colour for the page$/); assert.doesNotMatch(note, /invoice|storage/);
+  assert.equal(looseNote([]), ''); assert.equal(looseNote(night1([], 1, ...Array.from({ length: 30 }, (_, i) => `x${i}`))).split('\n- ').length, 26);
+  l = night1(l, 2, 'Send the invoice to the landlord'); assert.equal(l.find(x => /invoice/.test(x.action)).settledBy, null);
+  // settled the night it was raised again: marked, and nothing new is added
+  l = looseAdd(l, forYouList(ran({ forYou: ['Send the invoice to the landlord', 'Water the plants'] }, { title: 'Later', settled: [{ action: 'Send the invoice to the landlord', repo: null }, { action: 'Water the plants', repo: null }] })), { night: '2026-01-03', now: now + 3 * DAY_MS });
+  assert.deepEqual([l.length, l.find(x => /invoice/.test(x.action)).settledBy], [3, 'Later']);
+});
+
+test('Loose ends: the first list comes from the last 14 days, without branch lines or ticked, declined and settled ones', () => {
+  const night = (day, steps, over) => ({ key: `2026-01-${day}`, status: 'reported', startAt: now - (20 - day) * DAY_MS, endedAt: now - (20 - day) * DAY_MS + 1, steps: ran(...steps), ...over });
+  const runs = [night(19, [{ forYou: ['Decide on the page colour', 'Buy more storage', 'Pay the landlord'] }]), night(18, [{ forYou: ['Decide on a page colour', 'Merge night/2026-01-17 first', 'After merging, run the script', 'Pay the landlord', 'Water the plants', 'Not now please'] }, { title: 'B', settled: [{ action: 'Water the plants', repo: null }] }], { ticks: { 's1:3': now } }),
+    night('05', [{ forYou: ['Too old'] }]), night(20, [{ forYou: ['Still running'] }], { status: 'running' }), null];
+  assert.deepEqual(ends(looseFill(runs, decline([], 'Not now please', 14, now), now)).sort(), [['Buy more storage', 1, '19', '19'], ['Decide on the page colour', 2, '18', '19']]);
+});
+
+test('Loose ends in a real night: filled once, told to the agent, carried over, ticked in either place, a broken file kept aside', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), file = path.join(n.state, 'loose.json');
+  const old = path.join(n.state, 'night', '2020-01-01', 'run.json'), at = Date.now() - 2 * DAY_MS; fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, JSON.stringify({ key: '2020-01-01', state: n.state, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: ran({ title: 'Old', forYou: ['Ask WORD-LOOSE about the garden fence', 'Send the invoice to the landlord', 'Try it after merging'] }) }));
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-WORD-${w}`), lines.join('\\n'));
+  say('A', 'Looked.', 'For you:', '- Decide on a colour for the page', '- Send the invoice to the new landlord', '- Merge this branch [tonight only]'); say('B', 'Asked.', 'Settled: Ask WORD-LOOSE about the garden fence');
+  n.mode('ok'); await n.start(); assert.equal(n.json(file).length, 2, 'filled at the first start');
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(path.join(n.state, 'night', x.run.key, 'run.json')).report), key = v.run.key, by = w => n.json(file).find(x => x.action.includes(w));
+  assert.deepEqual(n.read('ran').slice(0, 2), ['WORD-LOOSE', 'WORD-A'], 'the prompt lists it');
+  assert.deepEqual(v.run.forYou.map(x => x.action), ['Decide on a colour for the page', 'Send the invoice to the new landlord', 'Merge this branch'], 'the report shows all three, without the marker');
+  assert.deepEqual([n.json(file).length, by('invoice').nights, by('fence').settledBy], [3, 2, 'Task B']);
+  assert.deepEqual(v.loose.map(x => x.action), ['Ask WORD-LOOSE about the garden fence'], 'only what tonight’s own list doesn’t have');
+  assert.equal((await n.call('night?key=2020-01-01')).loose, undefined);
+
+  const colour = v.run.forYou[0], ticks = async () => Object.keys((await n.call('night')).run.ticks ?? {});
+  await n.call('night/tick', 'POST', { key, id: colour.id, done: true }); assert.equal(by('colour').done, true, 'the report ticks Loose ends');
+  await n.call('night/loose', 'POST', { id: by('colour').id, done: false }); assert.deepEqual(await ticks(), [], 'and the other way round');
+  for (const bad of [{ id: 'nope', done: true }, { id: by('colour').id, done: 'yes' }]) assert.ok((await n.call('night/loose', 'POST', bad)).error);
+  n.edit(file, l => { l.find(x => /fence/.test(x.action)).at -= 20 * DAY_MS; });
+  await n.call('night/decline', 'POST', { action: 'Ask WORD-LOOSE about the garden fence' }); assert.ok(Date.now() - by('fence').at < DAY_MS, 'Not now keeps it for when the two weeks are over');
+
+  await n.stop(); fs.writeFileSync(file, '[{"id": "half'); await n.start();
+  assert.deepEqual((await n.call('night')).loose, []);
+  const aside = fs.readdirSync(n.state).filter(f => f.startsWith('loose.broken-')); assert.equal(aside.length, 1);
+  assert.equal(fs.readFileSync(path.join(n.state, aside[0]), 'utf8'), '[{"id": "half');
+  await n.stop(); await n.start(); assert.deepEqual(n.json(file), [], 'not filled a second time');
+});
+
 test('Settled lines: read in any shape, taken out of the summary, the For you list still found', () => {
   const s = settledFrom('Fixed it.\n\nFor you:\n- Log in again\n\n- **Settled:** "Push the 3 commits." [repo: /r/a]\nsettled: `Pick a colour`');
   assert.deepEqual(s.items, [{ action: 'Push the 3 commits.', repo: '/r/a' }, { action: 'Pick a colour', repo: null }]);
@@ -3246,7 +3330,7 @@ async function backupBox(t) {
   const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
   for (const [f, s] of Object.entries({
     'threads/a.json': '{"id":"a","turns":[]}', 'threads/b.json': '{"id":"b","turns":[]}', 'threads/archive/c.json': '{"id":"c"}', 'threads/a.json.99.tmp': '{"half',
-    'memory/notes.md': '# notes', 'memory/everything.json': '{}', 'memory/graphify-out/graph.json': '{}', 'night.json': '{}', 'upcoming.json': '[]', 'shortcuts.json': '{}', 'projects.tsv': 'x\t/x\t-\t-\n',
+    'memory/notes.md': '# notes', 'memory/everything.json': '{}', 'memory/graphify-out/graph.json': '{}', 'night.json': '{}', 'upcoming.json': '[]', 'loose.json': '[]', 'shortcuts.json': '{}', 'projects.tsv': 'x\t/x\t-\t-\n',
     'push.json': 'secret', 'accounts.json': '{}', 'agent.log': 'x', 'agent.pid': '1', 'night/k/report.md': 'x', 'uploads/a/p.jpg': 'x',
   })) put(path.join(state, f), s);
   fs.mkdirSync(bin);
@@ -3268,7 +3352,7 @@ test('hub backup / restore: only the chosen files, back again in a new folder, l
   r = b.hub('restore', b.day); assert.equal(r.code, 0, r.err);
   assert.match(r.out, /2 conversations, 1 archived/); assert.match(r.out, /Attachments .* not in backups/);
   assert.deepEqual(fs.readdirSync(out, { recursive: true }).filter(f => fs.statSync(path.join(out, f)).isFile()).sort(),
-    ['memory/notes.md', 'night.json', 'projects.tsv', 'shortcuts.json', 'threads/a.json', 'threads/archive/c.json', 'threads/b.json', 'upcoming.json']);
+    ['loose.json', 'memory/notes.md', 'night.json', 'projects.tsv', 'shortcuts.json', 'threads/a.json', 'threads/archive/c.json', 'threads/b.json', 'upcoming.json']);
   assert.deepEqual(b.live(), before);
   const again = b.hub('restore', b.day); assert.equal(again.code, 1); assert.match(again.err, /already exists/);
   // the printed steps, run as printed (all but stopping and starting the hub): the backup is live, the newer data is set aside, the rest stays

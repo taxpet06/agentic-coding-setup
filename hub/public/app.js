@@ -826,15 +826,27 @@ function nightScreen(id, params) {
   // what the steps said only the owner can do: Do it fills in a new thread (never sends); the hub keeps the ticks, so every
   // device shows the same (a night from before run.forYou has one line per step and ticks saved in this browser);
   // Not now is kept by the hub (night/declined.json) for 2 weeks, and the night steps are told not to raise it again
+  // Loose ends: undated items of earlier nights still open (the hub's loose.json), in the same rows. acted: ticked or skipped on
+  // this visit, so the row stays and can be undone
+  const acted = new Set();
+  const nightDay = k => new Date(`${k.slice(0, 10)}T12:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
   function forYou(r) {
     const shared = !!r.forYou, tickKey = `hub.forYou.${r.key}`;
     const items = r.forYou ?? r.steps.flatMap(s => (s.forYou ?? []).map((x, i) => ({ ...x, from: [s.title], lines: [`${s.id}:${i}`] })));
-    if (!items.length) return [];
+    const loose = (data.loose ?? []).map(x => ({ ...x, src: x, lines: [`loose:${x.id}`], from: [`since ${nightDay(x.first)}, raised ${x.nights === 1 ? 'once' : `${x.nights} nights`}`] }));
+    if (!items.length && !loose.length) return [];
     const ticked = new Set((() => { try { return shared ? Object.keys(r.ticks ?? {}) : JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
-    const isTicked = x => x.lines.some(k => ticked.has(k)), mark = (x, on) => { x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
+    const looseTicks = new Set(loose.filter(x => x.done).flatMap(x => x.lines));
+    const isTicked = x => x.lines.some(k => ticked.has(k) || looseTicks.has(k)), mark = (x, on) => { if (x.src) { x.src.done = on; looseTicks[on ? 'add' : 'delete'](x.lines[0]); return recount(); } x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
     const tick = async (x, box) => {
       const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x)); };
+      if (x.src) acted.add(x.id);
       show(on);
+      if (x.src) {
+        ticks++;
+        try { await api(`${dev(id)}night/loose`, { method: 'POST', body: { id: x.id, done: on } }); } catch (err) { toast(err.message); show(!on); }
+        ticks++; return;
+      }
       if (!shared) { try { ticked.size ? localStorage.setItem(tickKey, JSON.stringify([...ticked])) : localStorage.removeItem(tickKey); } catch {} return; }
       ticks++; // a poll that left before this answer must not paint the old tick back
       try { r.ticks = (await api(`${dev(id)}night/tick`, { method: 'POST', body: { key: r.key, id: x.id, done: on } })).ticks; }
@@ -845,9 +857,11 @@ function nightScreen(id, params) {
     const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
+      if (x.src) acted.add(x.id);
       try {
         data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
         for (const [y, el] of [...rows]) if (y.action.trim().toLowerCase() === x.action.trim().toLowerCase()) { el.replaceWith(row(y)); if (y === x) rows.get(y).querySelector('.acts-row .btn')?.focus(); }
+        recount();
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
     const rows = new Map(); // item → its row on screen
@@ -861,9 +875,13 @@ function nightScreen(id, params) {
       rows.set(x, el); return el;
     };
     const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);
-    const d = sorted.length ? h('details', { class: 'nstep', open: open.has('sorted'), ontoggle: () => (d.open ? open.add('sorted') : open.delete('sorted')) },
-      h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`)), icon('chev', 'chev')), sorted.map(row)) : null;
-    return [h('h2', { class: 'section' }, 'For you'), todo.length ? h('div', { class: 'group foryou' }, todo.map(row)) : null, d ? h('div', { class: `group foryou${todo.length ? ' gap' : ''}` }, d) : null];
+    const fold = (k, name, list) => { const d = h('details', { class: 'nstep', open: open.has(k), ontoggle: () => (d.open ? open.add(k) : open.delete(k)) },
+      h('summary', { class: 'row' }, h('div', { class: 'body' }, name), icon('chev', 'chev')), list.map(row)); return d; };
+    const ends = loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' });
+    function recount() { const n = ends.filter(x => !x.settledBy && !isTicked(x) && !isDeclined(x)).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
+    recount();
+    const groups = [todo.length ? todo.map(row) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted) : null, ends.length ? fold('loose', endsName, ends) : null].filter(Boolean);
+    return groups.length ? [h('h2', { class: 'section' }, 'For you'), ...groups.map((g, i) => h('div', { class: `group foryou${i ? ' gap' : ''}` }, g))] : [];
   }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
