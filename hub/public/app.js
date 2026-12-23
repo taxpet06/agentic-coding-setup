@@ -847,8 +847,8 @@ function nightScreen(id, params) {
     const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
     const drop = new Set((() => { try { return JSON.parse(localStorage.getItem(dropKey)) ?? []; } catch { return []; } })().filter(x => changed.has(x)));
     const reviewLabel = () => drop.size ? `Review and merge (${drop.size} left out)` : 'Review and merge';
-    // job: Merge now's own record (run.json mergeRun); merged: it did every repo, so nothing is left to review or keep
-    const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !!job && !busy && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length;
+    // job: Merge now's own record (run.json mergeRun); merged: it did every repo, or main has it all some other way (r.landed), so nothing is left to review or keep
+    const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !busy && (!!r.landed || (!!job && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length));
     const reviewBtn = !live && !merged && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', disabled: busy, onclick: async e => {
       e.target.disabled = true;
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
@@ -889,6 +889,9 @@ function nightScreen(id, params) {
           h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
       Object.keys(r.trees ?? {}).length && !merged ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
+      merged && !job ? h('p', { class: 'hint' }, 'Already merged.') : null,
+      // the earlier unmerged night this one holds, or why it couldn't (lib.mjs includedLine)
+      ...(merged ? [] : data.included ?? []).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
       // does the branch still merge? one line per repo, worked out by the hub (lib.mjs mergeLine)
       ...(live ? [] : data.merge ?? []).filter(x => !job || !job.repos[x.path] || (!busy && job.repos[x.path].state === 'failed')).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
       // Merge now, while it works and after (also after the reload the merge itself causes)

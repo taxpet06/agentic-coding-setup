@@ -1245,7 +1245,7 @@ function stepPrompt(r, step, dir, repo) {
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
   const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
-You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy). The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
+You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
@@ -1256,11 +1256,39 @@ For you:
 ${body}`;
 }
 
+// Start this night's worktree from the newest earlier night that isn't in main yet, with main merged on top, so a skipped
+// review isn't invisible to the next night. Only that one: it already holds the ones before it. → run.json included[repo]:
+// { key, branch, sha, off? } (off: why Merge now must not take it), { …, why } when it couldn't be (no worktree is left then), or null
+async function includeNight(r, repo, dir) {
+  const earlier = nightKeys().filter(k => k !== r.key).map(nightRun).filter(x => x?.trees?.[repo] && ours(x) && x.startAt < r.startAt).sort((a, b) => b.startAt - a.startAt);
+  for (const x of earlier) {
+    const at = { key: x.key, branch: x.branch };
+    try {
+      at.sha = (await git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${x.branch}`])).trim();
+      if (!at.sha || await landed(repo, at.sha)) continue;
+      const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), m = await mergeTreeOf(repo, live, at.sha);
+      if (m.state !== 'clean') return { ...at, why: lib.mergeLine(m).text.replace('Clashes', 'it clashes') };
+      await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, at.sha], { timeout: 120_000 });
+      await run('git', ['-C', dir, ...await gitWho(dir), '-c', 'core.hooksPath=/dev/null', 'merge', '-q', '--no-ff', '-m', `Merge main into ${r.branch}, which starts from ${x.branch}`, live], { timeout: 120_000 });
+      const off = lib.stepsOff(x.steps.filter(s => (s.repo ?? HUB_DIR) === repo)) ?? x.included?.[repo]?.off;
+      return { ...at, ...(off ? { off } : {}) };
+    } catch (e) {
+      await dropTree(repo, dir);
+      log(`night shift ${r.key}: ${x.branch} not included in ${repo}: ${gitWhy(e)}`);
+      return { ...at, why: gitWhy(e) };
+    }
+  }
+  return null;
+}
 // a worktree of repo for this night, on its branch, with .night/ kept out of git
 async function treeFor(r, repo) {
   if (r.trees[repo] && fs.existsSync(r.trees[repo])) return r.trees[repo];
+  delete r.included?.[repo];
   const dir = path.join(NIGHT, r.key, 'work', `${path.basename(repo)}-${crypto.createHash('sha1').update(repo).digest('hex').slice(0, 6)}`);
+  if (fs.existsSync(dir)) await dropTree(repo, dir); // not in r.trees: a restart cut this off before any step ran in it
+  const old = MAIN_HUB ? await includeNight(r, repo, dir) : null; // a private copy's run.json may point at the real branches
   if (!fs.existsSync(dir)) await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, 'HEAD'], { timeout: 120_000 });
+  if (old) r.included = { ...r.included, [repo]: old };
   const exclude = path.resolve(repo, (await git(repo, ['rev-parse', '--git-common-dir'])).trim(), 'info', 'exclude');
   if (!fs.readFileSync(exclude, { encoding: 'utf8', flag: 'a+' }).split('\n').includes('.night/')) fs.appendFileSync(exclude, '\n.night/\n');
   fs.mkdirSync(path.join(dir, '.night'), { recursive: true });
@@ -1434,6 +1462,28 @@ async function mergeTreeOf(repo, live, branch) {
   if (!m) throw new Error(x.why ?? 'git gave no result');
   return m;
 }
+// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing
+const landedSeen = new Map(); // repo + both commit ids → answer, as the Night screen polls it
+async function landed(repo, sha) {
+  const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), key = `${repo}\n${live}\n${sha}`;
+  if (!landedSeen.has(key)) {
+    const v = await isMerged(repo, sha) || (await mergeTreeOf(repo, live, sha)).tree === (await git(repo, ['rev-parse', `${live}^{tree}`])).trim();
+    if (landedSeen.size > 200) landedSeen.clear();
+    landedSeen.set(key, v);
+  }
+  return landedSeen.get(key);
+}
+// a finished night whose every change is in main, by its own merge or inside a newer night's (its branch may be gone by now)
+async function nightLanded(r) {
+  if (r.status !== 'reported') return false;
+  const heads = {};
+  for (const s of r.steps) if (s.commit?.commits > 0) heads[s.repo ?? HUB_DIR] = s.commit.head;
+  const all = await Promise.all(Object.entries(heads).map(async ([repo, head]) => {
+    const sha = (await git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${r.branch}`])).trim() || head;
+    return !!sha && landed(repo, sha);
+  })).catch(() => [false]);
+  return all.length > 0 && all.every(Boolean);
+}
 // null: nothing to merge and nothing left behind. saved: the night's own check, still right while both ids are the same
 async function tryMerge(repo, dir, branch, saved) {
   const c = { live: null, branch: null, state: 'unknown', files: [], uncommitted: [] };
@@ -1445,7 +1495,7 @@ async function tryMerge(repo, dir, branch, saved) {
     if (mergeSeen.has(key)) return mergeSeen.get(key);
     if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
     let out = null;
-    c.commits = Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]));
+    c.commits = await landed(repo, c.branch) ? 0 : Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]));
     if (c.commits) out = Object.assign(c, await mergeTreeOf(repo, c.live, c.branch));
     else if (c.uncommitted.length) out = Object.assign(c, { state: 'none' });
     if (mergeSeen.size > 200) mergeSeen.clear();
@@ -1455,7 +1505,10 @@ async function tryMerge(repo, dir, branch, saved) {
 }
 // the run with its merge check as things stand now, for the Night screen and the review thread (never saved: testMerge may still be writing)
 async function mergeNow(r) {
-  if (!r?.mergeCheck) return r;
+  if (!r) return r;
+  const included = Object.fromEntries(await Promise.all(Object.entries(r.included ?? {}).map(async ([repo, x]) => [repo, { ...x, merged: !!x.sha && await landed(repo, x.sha).catch(() => false) }])));
+  r = { ...r, included, landed: await nightLanded(r) };
+  if (!r.mergeCheck) return r;
   const now = await Promise.all(Object.entries(r.mergeCheck).map(async ([repo, saved]) => {
     let c = await tryMerge(repo, r.trees[repo], r.branch, saved);
     if (c && c !== saved && saved.tests) c = { ...c, tests: { ...saved.tests, old: c.live !== saved.live || c.branch !== saved.branch } };
@@ -1464,15 +1517,18 @@ async function mergeNow(r) {
   return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
 }
 const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => { const p = projects().find(x => x.path === repo); return { path: repo, name: p?.name ?? path.basename(repo), push: !!p && canPush(p), ...lib.mergeLine(c) }; });
+// the earlier night this one holds, or why it doesn't: one line per repo
+const includedLines = r => Object.entries(r?.included ?? {}).map(([repo, x]) => ({ path: repo, name: projects().find(p => p.path === repo)?.name ?? path.basename(repo), ...lib.includedLine(x) })).filter(x => x.text);
 // npm test on the merged result, in a throwaway worktree. Only the machine's real hub may: the tests start private hub copies
 // that finish nights of their own, so a copy that tested too would start the tests again forever.
 const MERGE_TEST = process.env.HUB_MERGE_TEST || 'npm ci --no-fund --no-audit && npm test'; // tests inject a harmless command and a short limit
 const MERGE_TEST_MS = Number(process.env.HUB_MERGE_TEST_MS) || lib.MERGE_TEST_MIN * MIN;
 let mergeJob = null; // the check that is running: { child }
 const mergeTree = key => path.join(NIGHT, key, 'merge-check');
-async function dropMergeTree(dir) {
+const dropMergeTree = dir => dropTree(HUB_DIR, dir);
+async function dropTree(repo, dir) {
   await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // retries: a stopped test may still be writing
-  await git(HUB_DIR, ['worktree', 'remove', '--force', dir]).catch(() => {}); // the folder is gone; this takes git's note of it out
+  await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {}); // the folder is gone; this takes git's note of it out
 }
 const canTest = r => MAIN_HUB && !mergeJob && r.mergeCheck?.[HUB_DIR]?.state === 'clean' && r.wakeAt - Date.now() >= 12 * MIN;
 function runMergeTest(cwd, job) {
@@ -1753,7 +1809,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
 ${forYou.length ? `<section class="step"><h2>For you</h2>${open.length ? `<ul>${open.map(forYouLi).join('')}</ul>` : ''}${sorted.length ? `<h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul>` : ''}</section>` : ''}
-${mergeLines(r).map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
+${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
@@ -1860,7 +1916,7 @@ async function nightApi(req, res, [b, c]) {
     const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -2003,7 +2059,9 @@ async function nightApi(req, res, [b, c]) {
     if (!r) throw new HttpError(404, 'No such night');
     const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
-    const text = lib.reviewPrompt(await mergeNow(r), trees, q.drop, HUB_DIR);
+    const now = await mergeNow(r);
+    if (now.landed) throw new HttpError(409, 'That night is already merged.');
+    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn

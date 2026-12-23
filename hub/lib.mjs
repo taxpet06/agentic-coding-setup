@@ -132,8 +132,8 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, pushWhy, dueDay } from './public/status.js';
-import { replyStatus } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay } from './public/status.js';
+import { replyStatus, nightDay } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -576,6 +576,19 @@ export function mergeLine(c, { full = false, now = Date.now() } = {}) {
   if (c.uncommitted?.length) { parts.push(`${n(c.uncommitted.length, 'file was', 'files were')} never committed: ${list(c.uncommitted)}`); warn = true; }
   return { text: parts.join(' · '), warn };
 }
+// the earlier, unmerged night a new one started from (run.json included[repo], server.mjs includeNight; merged: as things stand now)
+// → the report's line { text, warn }; no text when there is nothing left to say
+export function includedLine({ key, why, merged }) {
+  const night = `the night of ${nightDay(key)}`;
+  if (why) return { text: merged ? '' : `Doesn’t contain ${night}, which isn’t merged yet: ${why}`, warn: true };
+  return { text: `Also contains ${night}, ${merged ? 'which is merged now' : 'not merged yet'}`, warn: false };
+}
+// the same for the night's agents, inside stepPrompt
+export function includedNote(x) {
+  if (!x) return '';
+  return x.why ? ` The night of ${nightDay(x.key)} (branch ${x.branch}) isn't merged yet and couldn't be included here: ${x.why}. Don't redo its work: read its version of each file you touch with \`git show ${x.branch}:<path>\`, and keep your diff small and away from the parts it changed.`
+    : ` The branch also contains the night of ${nightDay(x.key)} (branch ${x.branch}), which the owner hasn't merged yet: build on that work and don't redo it.`;
+}
 // the morning 'Review and merge' thread's first message. drop: step ids the owner switched off on the report
 // (untrusted: only this run's steps that made commits count). A step's commits are base..head in its own worktree;
 // steps from before head was recorded are found by the subject line commitStep gives them.
@@ -587,6 +600,8 @@ export function droppedSteps(r, drop) {
 export function reviewPrompt(r, trees, drop, hubDir) {
   let text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
   const out = droppedSteps(r, drop), sha = x => x ? x.slice(0, 10) : 'unknown';
+  const held = Object.entries(r.included ?? {}).map(([repo, x]) => [repo, x, includedLine(x).text]).filter(([, , t]) => t);
+  if (held.length) text += `\n\nEarlier nights:\n${held.map(([repo, x, t]) => `- ${repo}: ${t} (branch ${x.branch})`).join('\n')}\nWhere it contains one that isn't merged, merging this branch merges that night too, so summarise its commits as well.`;
   const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
   if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
   if (!out.length) return text;

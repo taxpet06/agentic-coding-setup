@@ -41,6 +41,10 @@ export function pushWhy(error) {
   const hit = PUSH_WHY.find(([re]) => re.test(error ?? ''));
   return hit ? hit[1].replace('$1', () => hit[0].exec(error)[1]) : error ?? '';
 }
+// a night's key → 'Dec 22'
+export const nightDay = key => new Date(`${key.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+// steps nobody should merge without looking: why, or null
+export const stepsOff = steps => steps.some(s => s.commit?.error) ? 'a step’s changes couldn’t all be saved' : steps.some(s => s.commit?.integrity?.length) ? 'a step may have weakened the tests' : null;
 // The morning report's 'Merge now': may this night be merged without an agent looking at it? r: the run with its merge check as things
 // stand now; drop: step ids switched off with Keep; hub: the hub repo's path, the only one whose merged result is tested.
 // → { ok: true, repos: [{ repo, commits, tests }] } (tests: how many passed, null when none were run) or { ok: false, why } (why null: nothing to merge, so nothing to say)
@@ -52,8 +56,9 @@ export function mergeReady(r, drop, hub) {
   if (!checks.length) return off(null);
   const out = steps.filter(s => s.commit?.commits > 0 && (drop ?? []).includes(s.id)).length;
   if (out) return off(`${n(out, 'step is', 'steps are')} switched off`);
-  if (steps.some(s => s.commit?.error)) return off('a step’s changes couldn’t all be saved');
-  if (steps.some(s => s.commit?.integrity?.length)) return off('a step may have weakened the tests');
+  const flagged = stepsOff(steps), old = Object.values(r.included ?? {}).find(x => x.off && !x.merged);
+  if (flagged) return off(flagged);
+  if (old) return off(`in the night of ${nightDay(old.key)}, ${old.off}`);
   for (const [repo, c] of checks) {
     if (c.uncommitted?.length) return off(`${n(c.uncommitted.length, 'file was', 'files were')} never committed`);
     if (c.state === 'conflict') return off(`${name(repo)} clashes with main`);

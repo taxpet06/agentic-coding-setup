@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -2315,6 +2315,7 @@ if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/s
 if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
 case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
+[ -f "${T}/work.sh" ] && sh "${T}/work.sh"
 say="$(cat "${T}/say-$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1)" 2>/dev/null || echo 'Did it.')"
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$say"'"}]}}'
@@ -2332,7 +2333,8 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     // a hub stopped while it printed the report never closed its browser session
     const nights = path.join(state, 'night');
     for (const key of fs.existsSync(nights) ? fs.readdirSync(nights) : []) spawnSync('agent-browser', ['--session', `night-${key}`, 'close'], { stdio: 'ignore', timeout: 15_000 });
-    fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // a turn's background push may still be writing here; a throw would skip the other hubs' cleanup and leave them running
+    try { fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
   });
   const start = async () => {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -2638,6 +2640,84 @@ async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check 
   const hook = (dir, name, text) => { const f = path.join(dir, 'hooks', name); fs.writeFileSync(f, `#!/bin/sh\n${text}\n`, { mode: 0o755 }); return f; };
   return { ...x, fs, path, view, tap, repos, ended, untouched, remote, hook, key };
 }
+// a night started on top of an earlier one: that night's branch has two commits, before() then decides what happened to it, and tonight's one step adds tonight.txt
+async function stackedNight(t, { main = true, before = () => {}, over = {}, older = true, pruned = false } = {}) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) }, env: () => ({ HUB_MERGE_TEST: 'echo "# pass 1"' }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stdout}${r.stderr}`); return r.stdout.trim(); };
+  const commit = (dir, f, text) => { fs.writeFileSync(path.join(dir, f), text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  const repo = n.repo, key = '2026-12-19', branch = `night/${key}`, tree = path.join(n.state, 'night', key, 'work', 'repo-1');
+  commit(repo, 'app.txt', 'one\n');
+  if (older) {
+    const base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'worktree', 'add', '-q', '-b', branch, tree);
+    commit(tree, 'app.txt', 'older night\n'); commit(tree, 'older.txt', 'o\n');
+    fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, branch, status: 'reported', notified: true, startAt: Date.now() - 86_400_000, endedAt: Date.now() - 8e7, wakeAt: Date.now() - 8e7, tz: 'UTC', cap: 50, trees: { [repo]: tree }, mergeCheck: {},
+      steps: [{ id: 'o', kind: 'task', title: 'Older step', status: 'done', summary: 'Done.', base, commit: { commits: 2, head: git(tree, 'rev-parse', 'HEAD'), ...over } }] }));
+  }
+  const x = { n, fs, path, repo, tree, branch, git, commit: (f, text) => commit(repo, f, text) };
+  before(x);
+  const state = () => [['rev-parse', 'HEAD'], ['status', '--porcelain'], ...(older ? [['for-each-ref', `refs/heads/${branch}`]] : [])].map(a => git(repo, ...a)), was = state();
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'echo new > tonight.txt\n');
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(v => v.run?.status === 'reported' && v.merge.length && v.run.report && !v.merge.some(m => /running/.test(m.text)));
+  fs.rmSync(path.join(n.T, 'work.sh')); // only the night's step writes a file, not a later review thread
+  const now = state(); if (pruned) { assert.equal(now[2], '', 'a merged night’s branch is cleaned up when the next one starts'); assert.ok(!fs.existsSync(tree)); now[2] = was[2]; }
+  assert.deepEqual(now, was, 'the live checkout and the older branch are as they were');
+  const step = v.run.steps[0], dir = v.run.trees[repo], prompt = (await n.call(`threads/${step.threadId}`)).turns[0].text;
+  assert.equal(step.status, 'done');
+  assert.deepEqual(git(dir, 'diff', '--name-only', `${step.base}..${step.commit.head}`), 'tonight.txt', 'the step’s range is only its own work'); assert.equal(step.commit.commits, 1);
+  return { ...x, v, dir, prompt, inc: v.run.included[repo], lines: v.included.map(l => l.text), old: () => n.call(`night?key=${key}`), report: fs.readFileSync(path.join(n.state, 'night', v.run.key, 'report.html'), 'utf8'), has: f => fs.existsSync(path.join(dir, f)) };
+}
+
+test('a night starts from the newest earlier night that isn’t merged, and from main when it can’t', { skip: process.platform === 'win32', timeout: 180_000 }, async t => {
+  const squash = x => { x.git(x.repo, 'merge', '-q', '--squash', x.branch); x.git(x.repo, 'commit', '-qm', 'squashed'); };
+  const [none, one, merged, squashed, clash, moved, broken, copy, flagged] = await Promise.all([
+    stackedNight(t, { older: false }),
+    stackedNight(t),
+    stackedNight(t, { pruned: true, before: x => x.git(x.repo, 'merge', '-q', '--no-ff', '--no-edit', x.branch) }),
+    stackedNight(t, { before: x => { squash(x); x.commit('later.txt', 'l'); } }),
+    stackedNight(t, { before: x => x.commit('app.txt', 'by the owner\n') }),
+    stackedNight(t, { before: x => x.commit('later.txt', 'l') }),
+    stackedNight(t, { before: x => { x.commit('later.txt', 'l'); x.git(x.repo, 'config', 'merge.verifySignatures', 'true'); } }),
+    stackedNight(t, { main: false }),
+    stackedNight(t, { over: { integrity: [{ file: 'a.test.js', what: 'skipped' }] } }),
+  ]);
+  for (const x of [none, merged, squashed, copy]) { assert.equal(x.inc, undefined); assert.deepEqual(x.lines, []); assert.doesNotMatch(x.prompt, /The branch also contains|couldn't be included/); }
+  assert.ok(!none.has('older.txt') && !copy.has('older.txt') && squashed.has('later.txt'));
+  for (const x of [one, moved]) {
+    assert.ok(x.has('older.txt')); assert.equal(x.inc.sha, x.git(x.repo, 'rev-parse', x.branch));
+    assert.deepEqual(x.lines, ['Also contains the night of Dec 19, not merged yet']);
+    assert.match(x.report, /<b>repo<\/b>: Also contains the night of Dec 19, not merged yet/);
+    assert.match(x.prompt, /also contains the night of Dec 19 \(branch night\/2026-12-19\)/);
+  }
+  assert.ok(moved.has('later.txt'), 'and what the owner did since');
+  assert.ok(!clash.has('older.txt')); assert.equal(clash.git(clash.dir, 'show', 'HEAD:app.txt'), 'by the owner');
+  assert.deepEqual(clash.lines, ['Doesn’t contain the night of Dec 19, which isn’t merged yet: it clashes with main in app.txt']);
+  assert.match(clash.prompt, /couldn't be included here: it clashes with main in app\.txt.*git show night\/2026-12-19:<path>/);
+  // git itself refusing the merge (here: an unsigned commit) falls back too, with nothing of the first try left
+  assert.ok(!broken.has('older.txt') && broken.has('later.txt')); assert.match(broken.lines[0], /^Doesn’t contain the night of Dec 19, which isn’t merged yet: .*signature/);
+  assert.equal(mergeReady({ ...flagged.v.run, landed: false }, [], flagged.repo).why, 'in the night of Dec 19, a step may have weakened the tests');
+
+  // the review thread is told; then the newer night is merged: the older one has nothing left to offer, and is cleaned up
+  const review = await one.n.call('night/review', 'POST', { key: one.v.run.key });
+  assert.match((await one.n.call(`threads/${review.id}`)).turns[0].text, /- .*repo: Also contains the night of Dec 19, not merged yet \(branch night\/2026-12-19\)/);
+  assert.equal((await one.old()).run.landed, false);
+  one.git(one.repo, 'merge', '-q', '--no-ff', '--no-edit', one.v.run.branch);
+  const old = await one.old(); assert.equal(old.run.landed, true); assert.deepEqual(old.merge, []);
+  assert.equal((await one.n.call('night/review', 'POST', { key: '2026-12-19' })).error, 'That night is already merged.');
+  let tap; for (let i = 0; /^(A push is running|An agent is working)/.test((tap = await one.n.call('night/merge', 'POST', { key: '2026-12-19' })).error); i++) { assert.ok(i < 100, 'the review thread’s push never ended'); await settled(100); }
+  assert.equal(tap.error, 'Nothing is left to merge.');
+
+  // the other order, with a merge or a squash: the newer still merges cleanly, and says the older is in
+  moved.git(moved.repo, 'merge', '-q', '--no-ff', '--no-edit', moved.branch); squash(flagged);
+  for (const x of [moved, flagged]) {
+    const v = await x.n.call(`night?key=${x.v.run.key}`);
+    assert.deepEqual(v.included.map(l => l.text), ['Also contains the night of Dec 19, which is merged now']); assert.match(v.merge[0].text, /^Merges cleanly/);
+    x.git(x.repo, 'merge', '-q', '--no-ff', '--no-edit', x.v.run.branch); assert.ok(x.fs.existsSync(x.path.join(x.repo, 'tonight.txt')));
+  }
+});
+
 const isWin = process.platform === 'win32'; // the fake claude and the git hooks here are shell scripts
 
 test('Merge now: two repos, a double tap, a changed graph and a held-back file: merged, pushed, notes kept, tidied', { skip: isWin, timeout: 120_000 }, async t => {
