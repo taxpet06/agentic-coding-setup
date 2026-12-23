@@ -133,7 +133,7 @@ export function matchProject(text, projects) {
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
 export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn } from './public/status.js';
-import { replyStatus, nightDay } from './public/status.js';
+import { replyStatus, nightDay, FEATURES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -1065,6 +1065,37 @@ export function refusedAdd(list, entries, at = Date.now()) {
 export function refusedNote(list) {
   const t = builtTitles(Array.isArray(list) ? list.filter(Boolean) : [], REFUSED_MAX, 1300);
   return t.length ? `\nThe owner turned these down at Review and merge (don't propose them again or anything close to them, unless you can say clearly what is different): ${t.join('; ')}.` : '';
+}
+
+// ---------- what the owner uses: a number per feature (status.js FEATURES) per day ----------
+// used.json: { on, since: the day counting began, known: { id: the day it joined the list here }, days: { day: { id: count } } }
+const daysBefore = (day, n) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10);
+const USED_KEEP = 60, USED_DAYS = 30, USED_NEW = 14, USED_ENOUGH = 7;
+// what the app sent: only listed ids with whole counts from 1 to 1000, or null
+export function checkUsed(v) {
+  const e = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : [];
+  return e.length && e.every(([k, n]) => Object.hasOwn(FEATURES, k) && Number.isInteger(n) && n > 0 && n <= 1000) ? v : null;
+}
+export function usedAdd(u, counts, today) {
+  if (u.on === false) return u;
+  const since = u.since ?? today, sum = { ...u.days?.[today] };
+  for (const [k, n] of Object.entries(counts)) sum[k] = (sum[k] ?? 0) + n;
+  return { on: true, since, known: Object.fromEntries(Object.keys(FEATURES).map(k => [k, u.known?.[k] ?? today])),
+    days: { ...Object.fromEntries(Object.entries(u.days ?? {}).filter(([d]) => d > daysBefore(today, USED_KEEP))), [today]: sum } };
+}
+// every feature, most used first. n: the last 30 days; ever: in the days kept; fresh: added after counting began and under 14 days ago
+export function usedRows(u, today) {
+  const days = Object.entries(u.days ?? {}), from = daysBefore(today, USED_DAYS);
+  return Object.entries(FEATURES).map(([id, label]) => ({ id, label, n: days.reduce((s, [d, c]) => s + (d > from ? c[id] ?? 0 : 0), 0), ever: days.some(([, c]) => c[id] > 0),
+    fresh: !!u.since && u.known?.[id] !== u.since && !(u.known?.[id] <= daysBefore(today, USED_NEW)) })).sort((a, b) => b.n - a.n);
+}
+// the ideas step's paragraph about them, '' until 7 of the last 30 days have counts, or while counting is off
+export function usedNote(u, today) {
+  const from = daysBefore(today, USED_DAYS);
+  if (u.on === false || Object.keys(u.days ?? {}).filter(d => d > from).length < USED_ENOUGH) return '';
+  const rows = usedRows(u, today), top = rows.filter(r => r.n).slice(0, 10), not = rows.filter(r => !r.n && !r.fresh);
+  return `\nWhat the owner uses (uses in the last 30 days, counted since ${u.since}): ${top.map(r => `${r.label} ${r.n}`).join(', ')}.${not.length ? ` Not used in that time: ${not.map(r => r.label).join(', ')}.` : ''}
+Let this steer the ideas, but read it with care: unused may mean hard to find, or simply new (a feature added after counting began is only called unused after ${USED_NEW} days). At most one of the five ideas may be to simplify or remove something. A removal is always a question for the owner under 'For you': never put it in the ideas file, because what is in there gets built by itself.`;
 }
 
 // ---------- when a Claude sign-in ends ----------

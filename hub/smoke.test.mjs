@@ -19,11 +19,11 @@ test('every file index.html links to exists', () => {
   for (const r of refs) assert.ok(fs.existsSync(path.join(PUBLIC, r)), `index.html links to ${r}, which isn't in hub/public`);
 });
 
-const themes = [...read('app.js').match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]);
+const themes = [...read('status.js').match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]);
 
-test('every theme was added fully: a THEMES row in app.js, a TOPS entry in index.html, its own block in app.css', () => {
+test('every theme was added fully: a THEMES row in status.js, a TOPS entry in index.html, its own block in app.css', () => {
   const tops = new Function(`${html.match(/const TOPS = \{[^\n]*\};/)[0]} return TOPS;`)(), css = read('app.css');
-  assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in app.js (got ${themes})`);
+  assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in status.js (got ${themes})`);
   for (const k of themes.filter(k => k !== 'dark')) { // dark is the plain :root, with no data-theme and the default top colour
     assert.ok(tops[k], `theme ${k} has no TOPS entry in index.html (its top-edge colour)`);
     const [t, shade] = k.split('-'), sel = `:root[data-theme="${t}"]${shade ? `[data-shade="${shade}"]` : ''} {`; // a "-dark" key is a shade, as hubTheme sets it
@@ -73,7 +73,7 @@ after(() => { if (hasBrowser) console.log(`smoke: ${themes.length} themes, ${che
 
 test('the app starts in every theme at phone and desktop size, with no page errors and nothing wider than the screen',
   { skip: !hasBrowser && 'agent-browser is not installed, so the browser pass is skipped (npm i -g agent-browser && agent-browser install)', timeout: LIMIT_MS }, async t => {
-  assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in app.js (got ${themes})`);
+  assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in status.js (got ${themes})`);
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-smoke-')); // never ~/.claude/hub
   const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'); // Coming up shows on the Threads screen in every theme

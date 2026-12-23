@@ -2353,6 +2353,17 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
 const utc = ms => new Date(ms).toISOString().slice(11, 16);
 const settled = ms => new Promise(r => setTimeout(r, ms));
 
+test('the Find improvements step is told what gets used, once 7 days have counts', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), ago = d => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'audit', 'memory'] } });
+  const known = Object.fromEntries(['star', 'fork'].map(k => [k, ago(6)]));
+  fs.writeFileSync(path.join(n.state, 'used.json'), JSON.stringify({ on: true, since: ago(6), known, days: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [ago(d), { star: 2 }])) }));
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  await n.until(v => v.run?.steps.some(s => s.kind === 'ideas' && s.status === 'done'));
+  const said = fs.readdirSync(path.join(n.state, 'threads')).filter(f => f.endsWith('.json')).map(f => fs.readFileSync(path.join(n.state, 'threads', f), 'utf8')).join();
+  assert.match(said, /What the owner uses \(uses in the last 30 days, counted since [\d-]+\): Star a file 14\. Not used in that time: Fork thread\./);
+});
+
 test('a night where Claude can’t start pauses, survives a restart, and ends with every step done once', { timeout: 90_000 }, async t => {
   const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
   n.mode('fail'); await n.start();

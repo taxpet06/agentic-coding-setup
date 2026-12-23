@@ -13,8 +13,8 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 
-const app = fs.readFileSync(path.join(import.meta.dirname, 'public/app.js'), 'utf8');
-const themes = [...app.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]); // as smoke.test.mjs reads them
+const status = fs.readFileSync(path.join(import.meta.dirname, 'public/status.js'), 'utf8');
+const themes = [...status.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]); // as smoke.test.mjs reads them
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
 // One measured run per theme; only one over the budget is measured twice more, and the median of the three counts. What that trades

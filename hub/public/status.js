@@ -247,3 +247,30 @@ export const visibleThemes = (keys, hidden, keep = []) => keys.filter(k => k ===
 // Coming up: a due date (YYYY-MM-DD) as 'Dec 29', with the year once it is far enough off to be mistaken for this one
 export const dueDay = (due, today) => new Date(`${due}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC',
   ...(Math.abs(Date.parse(due) - Date.parse(today)) > 300 * 86_400_000 && { year: 'numeric' }) });
+// every theme: key → [name, one line about it]. How to add one is at the settings part of app.js
+export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'],
+  dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'],
+  'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
+  sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
+  'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
+  orrery: ['Orrery', 'A tilted solar system in fine lines, one planet circling a small sun'],
+  riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
+  'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'],
+  kintsugi: ['Kintsugi', 'Broken porcelain mended with seams of gold'],
+  'kintsugi-dark': ['Kintsugi dark', 'The same repair on deep cobalt glaze'],
+  borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'],
+  'borealis-day': ['Borealis day', 'The same snowfield at midday, pale sky and a soft aurora'],
+  doodle: ['Doodle', 'Hand-drawn and always moving, like an animated pencil cursor'],
+  'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'],
+  banknote: ['Banknote', 'Fine engraved rosettes in green and rose ink on mint paper'],
+  'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'] };
+// what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
+export const FEATURES = {
+  machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen',
+  memory: 'What the hub remembers', thread: 'Opening a thread', file: 'Opening a file',
+  'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
+  'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
+  'pick-rows': 'Pick rows', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
+};

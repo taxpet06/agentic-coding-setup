@@ -1205,6 +1205,13 @@ const STARSF = path.join(STATE, 'stars.json');
 function starsFile() {
   try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
 }
+// what the owner uses, on the machine serving the app only (lib.usedAdd). A file that doesn't parse is an error, so a broken one can't switch counting back on
+const USEDF = path.join(STATE, 'used.json');
+function usedFile() {
+  try { return JSON.parse(fs.readFileSync(USEDF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'used.json isn’t valid JSON; fix or delete it.'); }
+}
+const counting = () => { try { return usedFile().on !== false; } catch { return false; } };
+const usedNote = () => { try { return lib.usedNote(usedFile(), zoneToday()); } catch (e) { log('used', e.message); return ''; } }; // never stops a night
 // a thread keeps its shortcuts after its folder leaves the index (the home folder did)
 const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p) || [...threads.values()].some(t => t.project?.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
@@ -1261,7 +1268,7 @@ Write .night/audit.md and attach it.` },
 3. Build its graph with graphify (use the graphify skill) on ${MEMORY}, so it lands in ${path.join(MEMORY, 'graphify-out', 'graph.json')}.
 ${(({ keep, skip }) => `4. Merge it with these project graphs, and only these: \`graphify merge-graphs ${path.join(MEMORY, 'graphify-out', 'graph.json')}${keep.map(g => ` ${JSON.stringify(g)}`).join('')} --out ${MEMORY_GRAPH}\`. Check that one query works on it.${skip.length ? `\nLeft out of the merge (don't add them back): ${skip.map(x => `${x.name} (${x.why})`).join('; ')}. Say so in one line each in .night/memory.md.` : ''}`)(lib.memoryGraphs(projects(), HOME, g => { try { return fs.statSync(g).size; } catch {} }))}
 Write .night/memory.md: what you added, changed and dropped in notes.md (no secrets), and how many projects went into the merged graph.` },
-  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}
+  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}${usedNote()}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
 function stepPrompt(r, step, dir, repo) {
@@ -2459,7 +2466,22 @@ async function local(req, res, parts) {
     if (since && !lib.SHA.test(since)) throw new HttpError(400, 'since must be a commit sha.');
     return json(res, 200, await newsSince(since));
   }
-  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing }); // pending: self-update (end of file) is waiting to restart
+  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing, counting: counting() }); // pending: self-update (end of file) is waiting to restart
+  if (a === 'used' && !b) { // 'What you use' in Settings; the counts come from app.js used()
+    let u = usedFile();
+    if (m === 'POST') {
+      const counts = lib.checkUsed(await body(req, 8000));
+      if (!counts) throw new HttpError(400, 'Not a count of known features.');
+      if (u.on !== false) writeJSON(USEDF, lib.usedAdd(usedFile(), counts, zoneToday()), 0o600); // read again: another device may have written meanwhile
+      return json(res, 200, { ok: true });
+    }
+    if (m === 'PUT') {
+      const { on } = await body(req);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true or false.');
+      writeJSON(USEDF, u = { ...usedFile(), on }, 0o600);
+    } else if (m === 'DELETE') writeJSON(USEDF, u = { on: u.on !== false }, 0o600);
+    if (['GET', 'PUT', 'DELETE'].includes(m)) return json(res, 200, { on: u.on !== false, since: u.since ?? null, rows: lib.usedRows(u, zoneToday()) });
+  }
   if (a === 'update' && m === 'POST') { // pull the hub repo now; asked on this machine (hub push), pass the word to the other hubs
     pullWanted = true;
     if (!fromPeer(req)) for (const d of await peerHubs()) getJSON(`http://${d.ip}:${PORT}/api/update`, 4000, { method: 'POST' }).catch(() => {});

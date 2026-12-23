@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, THEMES, nightDay as shortDay } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -456,6 +456,7 @@ function bootstrapLine(s) {
 }
 // Report a problem with this screen: the new-thread form on the machine serving the app, with this screen's facts typed under an empty first line
 async function reportProblem(hash = location.hash) {
+  used('report-problem');
   const i = await api('info');
   await askInHubRepo(i.id, reportText({ hash, theme: themeKey(), dark: getComputedStyle(document.documentElement).colorScheme === 'dark', auto: store.get('hub.theme', 'auto') === 'auto',
     w: innerWidth, h: innerHeight, dpr: devicePixelRatio, wide: document.body.classList.contains('wide'), standalone, ua: navigator.userAgent, version: i.code?.sha, machine: i.id, errors: window.hubErrors ?? [] }));
@@ -854,9 +855,10 @@ function nightScreen(id, params) {
       ticks++;
     };
     const isDeclined = x => (data.declined ?? []).some(d => d.action.trim().toLowerCase() === x.action.trim().toLowerCase());
-    const doIt = x => { saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
+    const doIt = x => { used('do-it'); saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
+      if (days) used('not-now');
       if (x.src) acted.add(x.id);
       try {
         data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
@@ -888,7 +890,7 @@ function nightScreen(id, params) {
     const live = r.status === 'running', done = r.steps.filter(s => s.status === 'done').length;
     const spent = {};
     for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
-    const used = Object.entries(spent).filter(([, x]) => x.five || x.week);
+    const spentOn = Object.entries(spent).filter(([, x]) => x.five || x.week);
     const day = new Date(r.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
     // steps switched off before Review and merge, remembered per night on this device; the review thread reverts them
     const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
@@ -897,7 +899,7 @@ function nightScreen(id, params) {
     // job: Merge now's own record (run.json mergeRun); merged: it did every repo, or main has it all some other way (r.landed), so nothing is left to review or keep
     const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !busy && (!!r.landed || (!!job && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length));
     const reviewBtn = !live && !merged && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', disabled: busy, onclick: async e => {
-      e.target.disabled = true;
+      e.target.disabled = true; used('review-merge');
       try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, reviewLabel()) : null;
     // 'Merge now': the same merge without an agent, only when status.js mergeReady allows it; one tap shows what it will do, the next does it
@@ -914,14 +916,14 @@ function nightScreen(id, params) {
         ...lines.map(x => h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, short(x.name)),
           h('div', { class: 'meta wrap num' }, [`${x.commits} ${x.commits === 1 ? 'commit' : 'commits'}`, x.tests == null ? 'no tests were run' : `${x.tests} ${x.tests === 1 ? 'test' : 'tests'} passed`, x.push ? 'will be pushed to GitHub' : 'stays on this machine'].join(' · '))))),
         h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', onclick: async e => {
-          e.target.disabled = true; e.target.textContent = 'Starting…';
+          e.target.disabled = true; e.target.textContent = 'Starting…'; used('merge-now');
           try { r.mergeRun = (await api(`${dev(id)}night/merge`, { method: 'POST', body: { key: r.key, drop: [...drop] } })).mergeRun; } catch (err) { toast(err.message); }
           asking = null; document.activeElement?.blur(); paint(); load(true);
         } }, lines.some(x => x.push) ? 'Merge and push' : 'Merge'), h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { asking = null; showNow(); nowBtn.focus(); } }, 'Cancel')));
     }
     if (reviewBtn) showNow();
     // the night changed the app's look: open its front end (/preview/<key>/, served by this hub) in a new tab on desktop, in place on the phone
-    const tryIt = data.preview && id === serving ? h('a', { class: 'btn quiet sm', href: `/preview/${r.key}/`, rel: 'noopener', onclick: e => { e.currentTarget.target = document.body.classList.contains('wide') ? '_blank' : ''; } }, 'Try it') : null;
+    const tryIt = data.preview && id === serving ? h('a', { class: 'btn quiet sm', href: `/preview/${r.key}/`, rel: 'noopener', onclick: e => { used('try-it'); e.currentTarget.target = document.body.classList.contains('wide') ? '_blank' : ''; } }, 'Try it') : null;
     const keep = s => reviewBtn && changed.has(s.id) ? h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !drop.has(s.id), 'aria-label': `Keep ${s.title}`, onchange: e => {
       e.target.checked ? drop.delete(s.id) : drop.add(s.id);
       try { drop.size ? localStorage.setItem(dropKey, JSON.stringify([...drop])) : localStorage.removeItem(dropKey); } catch {}
@@ -943,9 +945,9 @@ function nightScreen(id, params) {
       ...(live ? [] : data.merge ?? []).filter(x => !job || !job.repos[x.path] || (!busy && job.repos[x.path].state === 'failed')).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
       // Merge now, while it works and after (also after the reload the merge itself causes)
       job ? h('div', { role: 'status' }, Object.entries(job.repos).map(([p, x]) => { const l = mergeResult(x); return h('p', { class: `merge-ln num${l.warn ? ' warn' : ''}` }, h('b', {}, short(((projects ?? []).find(y => y.path === p)?.name ?? p).split(/[\\/]/).pop())), `: ${l.text}`); })) : null,
-      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}` }, icon('file', 'sm'), 'PDF') : null) : null,
+      reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}`, onclick: () => used('pdf') }, icon('file', 'sm'), 'PDF') : null) : null,
       ...(reviewBtn ? [nowOff, nowBox] : []),
-      used.length ? h('div', { class: 'group gap' }, used.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
+      spentOn.length ? h('div', { class: 'group gap' }, spentOn.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
       h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
   }
@@ -1039,6 +1041,7 @@ async function allThreads() {
     list && paint();
   }
   const tb = toolbar('Search threads', on, () => search());
+  countSearch(tb.q, 'search');
   onShowNight(() => search(0));
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
   const waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
@@ -1107,13 +1110,13 @@ async function allThreads() {
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
           el.classList.toggle('dim', done);
-          try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; }
+          try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; if (done) used('coming-tick'); }
           catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
         } })),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
           x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}${x.also ? `, ${x.also.length} joined` : ''}`, onclick: () => editComing(x) }, when, x.also ? h('span', {}, `· ${x.also.length} joined`) : null, icon('edit', 'sm')) : when,
           x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null)),
-        h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
+        h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { used('do-it'); saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
     };
     const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
     coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
@@ -1298,13 +1301,42 @@ const setBadge = list => { const n = unreadCount(list); if (!('setAppBadge' in n
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+// ---------- what you use: used(id) where a feature is really used adds one to today's count on the hub serving the app ----------
+// Ids from status.js FEATURES and numbers, nothing else. Sent at most once a minute and when the app is hidden; a failed send is
+// dropped. counting: the hub's switch (/api/version), null until it answers. Never in a /preview/ page or a test browser (unless hub.countTest is set)
+let tally = {}, tallyT = 0, counting = null;
+const countable = () => counting !== false && !location.pathname.startsWith('/preview/') && (!navigator.webdriver || !!store.get('hub.countTest'));
+function used(id) {
+  if (!countable()) return;
+  tally[id] = (tally[id] ?? 0) + 1;
+  tallyT ||= setTimeout(sendUsed, 60_000);
+}
+function dropUsed() { clearTimeout(tallyT); tallyT = 0; tally = {}; }
+function sendUsed() {
+  const body = JSON.stringify(tally);
+  if (!counting || body === '{}') { tallyT = 0; return; }
+  dropUsed();
+  fetch('/api/used', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: true }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sendUsed());
+// a theme counts once a day on each device
+function usedTheme() {
+  const day = new Date().toLocaleDateString('en-CA'), k = themeKey(), [was, ...ks] = store.get('hub.themeDay', '').split(' ');
+  if (!counting || !countable() || (was === day && ks.includes(k))) return;
+  store.set('hub.themeDay', [day, ...(was === day ? ks : []), k].join(' ')); used(`theme:${k}`);
+}
+// a search counts once, when typing starts; e.isTrusted: a box the app filled again itself isn't a new search
+function countSearch(q, id) {
+  let on = false;
+  q.addEventListener('input', e => { const now = !!q.value.trim(); if (now && !on && e.isTrusted) used(id); on = now; });
+}
 // By project shows the last 24 hours (plus anything working or waiting on you), grouped; History is everything, newest first
 const sortMode = () => store.get('hub.sort', 'project') === 'project' ? 'project' : 'history';
 const RECENT = 24 * 3600_000;
 const recent = t => t.status === 'running' || t.waiting || Date.now() - t.updatedAt < RECENT;
 function sortToggle(onChange, cls = 'seg sort') {
   return h('div', { class: cls, role: 'tablist', 'aria-label': 'Sort threads' }, [['project', 'By project'], ['history', 'History']].map(([m, label]) =>
-    h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); onChange(); } }, label)));
+    h('button', { role: 'tab', type: 'button', 'aria-selected': String(sortMode() === m), onclick: () => { store.set('hub.sort', m); if (m === 'history') used('history'); onChange(); } }, label)));
 }
 // the night shift's own threads stay out of every thread list until its Night chip is on (this device), as in recentFiles:
 // most threads are its. One that waits on the owner, or is open, always shows. Every list repaints when the choice changes
@@ -1461,6 +1493,8 @@ function settingSelects(t, id) {
   notes.value = t?.notes ?? '';
   // off by default; the thread screen saves it at once, the new-thread form sends it with the first message
   const untilDone = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: !!t?.untilDone?.on, 'aria-label': 'Until it’s done' });
+  untilDone.addEventListener('change', () => untilDone.checked && used('until-done'));
+  notes.addEventListener('change', () => notes.value.trim() && used('agent-notes'));
   return { model: sel('Model', 'Default', MODELS, t?.model), codexModel, effort: sel('Effort', 'Default', EFFORTS, t?.effort), mode: sel('Permissions', null, MODES, t?.mode ?? 'auto'), routing, notes, untilDone };
 }
 // what a message carries of its pickers, and the way back into them (Edit on a waiting message)
@@ -1502,7 +1536,7 @@ function recentNotes(box, id) {
   const el = h('div', { class: 'note-picks', role: 'group', 'aria-label': 'Notes used before' });
   const paint = () => {
     const rows = list.filter(n => n.text !== box.value.trim()).map(n => h('button', { type: 'button', class: 'note-pick', 'aria-label': n.text,
-      onclick: () => { box.value = n.text; box.dispatchEvent(new Event('input')); box.focus(); } }, n.text.split('\n')[0]));
+      onclick: () => { used('agent-notes'); box.value = n.text; box.dispatchEvent(new Event('input')); box.focus(); } }, n.text.split('\n')[0]));
     el.replaceChildren(...(rows.length ? [h('span', {}, 'Used before'), ...rows] : []));
   };
   const load = () => api(`${dev(id)}notes/recent`).then(r => { list = r; paint(); }).catch(() => {}); // an older hub without the route: no rows
@@ -1641,7 +1675,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
     send.disabled = true;
     try {
       const t = await sendOrWait(id, null, { text: text.value, project: proj.value || undefined, ...chosen(prov, set), untilDone: set.untilDone.checked }, att.take(), held);
-      saved.set(dkey, '');
+      saved.set(dkey, ''); used('new-thread');
       if (!t) { if (f.isConnected) location.hash = '#/threads'; return; } // it waits at the top of Threads
       location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`;
     } catch (err) { toast(err.message); send.disabled = false; }
@@ -1665,6 +1699,7 @@ function shortcuts(id, box) {
   const edit = body => api(`${dev(id)}shortcuts`, { method: 'POST', body: { project: at, ...body } }).then(r => { list = r; paint(); }, e => toast(e.message));
   const remove = s => edit({ text: s.text, remove: true }).then(() => toast('Shortcut removed', { label: 'Undo', onclick: () => edit({ text: s.text }) }));
   const fill = s => {
+    used('shortcut');
     box.value = s.text; box.dispatchEvent(new Event('input')); box.focus();
     const r = placeholderAt(s.text) ?? [s.text.length, s.text.length];
     box.setSelectionRange(...r);
@@ -1702,7 +1737,7 @@ function dictation(field, { placeholder = field.placeholder, onText = () => {} }
     onError: toast,
   };
   const d = speech ? createDictation(field, opts) : createRecorder(field, opts);
-  btn.addEventListener('click', () => (d.listening ? d.stop() : d.start()));
+  btn.addEventListener('click', () => { if (d.listening) return d.stop(); used('dictation'); d.start(); });
   field.addEventListener('input', e => { if (e.isTrusted && d.listening) d.stop(); }); // typing takes over from the mic
   const away = () => document.visibilityState === 'hidden' && d.stop();
   document.addEventListener('visibilitychange', away);
@@ -1932,12 +1967,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const untouched = chosen(prov, set);
   const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
-  async function askAbout() { if (t) await askInHubRepo(id, askAboutThread(t, id)); }
+  async function askAbout() { used('ask-thread'); if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
   async function doTonight() {
     const text = input.value.trim(), night = (await api('devices')).find(d => d.hub && d.info?.night?.enabled);
     if (!night) return toast('Night shift is off; turn it on in the Night tab');
     const task = await api(`${dev(night.id)}night/tasks`, { method: 'POST', body: { text, thread: { id: tid, title: t?.title ?? '', project: t?.project } } });
+    used('tonight');
     if (text) { input.value = ''; saved.set(dkey, ''); grow(); paintSend(); }
     toast(`Added to tonight · ${task.missing ? `hub (${short(task.missing)} isn’t on ${night.id})` : short(task.project)}`, { label: 'Undo', onclick: () =>
       api(`${dev(night.id)}night/tasks/${task.id}`, { method: 'DELETE' }).then(() => toast('Taken off tonight’s list'), e => toast(e.message)) });
@@ -1954,14 +1990,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     cmdsEl.replaceChildren(
       ...(q ? [] : [h('div', { class: 'chips' }, QUICK.filter(([label]) => label !== 'Save as notes' || showNextSteps(t)).map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Report a problem with this screen': 'A new thread in the hub repo, with this screen, theme, window size, browser and recent errors already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project', 'Save as notes': 'A dated notes folder with a plain summary, the exact numbers and every file you attached here' }[label],
         onclick: async () => {
-          closeCmds();
+          closeCmds(); used('quick-actions');
           try {
             if (cmd) await sendText(cmd);
             else if (label === 'Ask about this thread') await askAbout();
             else if (label === 'Report a problem with this screen') await reportProblem();
             else if (label === 'Do it tonight') await doTonight();
-            else if (label === 'Save as notes') await sendText(saveNotesText(tid));
-            else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
+            else if (label === 'Save as notes') { used('save-notes'); await sendText(saveNotesText(tid)); }
+            else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); used('fork'); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
           } catch (e) { toast(e.message); }
         } }, label)))]),
       ...(hits.length ? hits.map(c => h('button', { class: 'cmd', type: 'button', role: 'option', onclick: () => {
@@ -2020,11 +2056,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   // one tap fills the box and sends it the Send button's way, so the duplicate guard and the queue still apply
   const nextEl = h('div', { class: 'next-steps', role: 'group', 'aria-label': 'Quick follow-ups', hidden: true },
-    NEXT_STEPS.map(([label, text]) => h('button', { class: 'chip', type: 'button', title: text, onclick: () => { input.value = text; grow(); submit(false); } }, label)));
+    NEXT_STEPS.map(([label, text]) => h('button', { class: 'chip', type: 'button', title: text, onclick: () => { used('follow-up'); input.value = text; grow(); submit(false); } }, label)));
   // the last reply claims something nobody checked: name it under the reply, and one tap asks the agent to check it (a Stop hook could loop and burn usage)
   let doubts = [];
   const doubtEl = h('p', { class: 'note doubt', role: 'status', hidden: true });
   const finishBtn = h('button', { class: 'chip', type: 'button', hidden: true, onclick: () => {
+    used('follow-up');
     input.value = `Your last reply said: ${doubts.join('; ')}. Check these now with your tools and report what you saw; if something truly can't be checked, say why and what it needs.`; grow(); submit(false);
   } }, 'Finish it');
   nextEl.prepend(finishBtn);
@@ -2045,6 +2082,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     turnsEl.querySelector(`[data-id="${CSS.escape(turn.id)}"] .act[aria-pressed]`)?.focus({ preventScroll: true });
   }
   function usePicks(verb) {
+    used('pick-rows');
     const box = turnsEl.querySelector(`[data-id="${CSS.escape(picking)}"]`);
     const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
     input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
@@ -2499,6 +2537,7 @@ function fileFinder(id, start, here, hide) {
     }, 250);
   });
   tb.el.lastChild.hidden = true;
+  countSearch(tb.q, 'file-search');
   onlineHubs().catch(() => []).then(o => {
     if (closed) return;
     if (o.length) { on = o; tb.paintChips(o); }
@@ -2654,7 +2693,7 @@ function csvRows(text, sep) { // quoted fields, doubled quotes, newlines inside 
 }
 // a markdown file printed as a PDF on its machine (the morning report's page style), then opened in the PDF viewer
 async function openAsPdf(id, p, btn, reveal = false) {
-  btn.disabled = true; toast('Making the PDF…');
+  used('pdf'); btn.disabled = true; toast('Making the PDF…');
   try {
     const r = await api(`${dev(id)}fs/pdf`, { method: 'POST', body: { path: p, reveal } });
     document.querySelector('.toast')?.remove();
@@ -2685,7 +2724,7 @@ function fileView(id, params) {
   const starBtn = h('button', { class: 'btn quiet sm star', type: 'button', 'aria-pressed': 'false', onclick: async () => {
     const on = starBtn.getAttribute('aria-pressed') !== 'true';
     starBtn.setAttribute('aria-pressed', String(on));
-    try { await api(`${dev(id)}stars`, { method: 'POST', body: { path: p, remove: !on } }); toast(on ? 'Starred' : 'Unstarred'); }
+    try { await api(`${dev(id)}stars`, { method: 'POST', body: { path: p, remove: !on } }); if (on) used('star'); toast(on ? 'Starred' : 'Unstarred'); }
     catch (e) { starBtn.setAttribute('aria-pressed', String(!on)); toast(e.message); }
   } }, icon('star', 'sm'), 'Star');
   api(`${dev(id)}stars`).then(l => starBtn.setAttribute('aria-pressed', String(l.some(x => x.path === p))), () => {});
@@ -2759,6 +2798,7 @@ function fileView(id, params) {
     paintMarks(); paintPick(); paintTray();
   }
   function usePicks(verb) {
+    used('pick-rows');
     const mine = rows.filter((_, i) => chosen.has(i)), labels = mine.map(r => r.label);
     if (verb === 'Ask') return handOver(file => pickedLine('Ask', [`${labels.join(', ')} in ${file}`])); // marks and comments stay for later
     marks = markRows(marks, labels, verb);
@@ -2774,7 +2814,7 @@ function fileView(id, params) {
       if (page && !(Number.isInteger(n) && n > 0)) { toast('Type a page number'); return page.focus(); }
       if (!note.value.trim()) { toast('Type a note first'); return note.focus(); }
       comments.push(page ? { page: n, note: note.value.trim() } : { quote, note: note.value.trim() });
-      saved.set(ckey, JSON.stringify(comments)); getSelection()?.removeAllRanges(); close();
+      used('comment'); saved.set(ckey, JSON.stringify(comments)); getSelection()?.removeAllRanges(); close();
     };
     cBox.replaceChildren(h('form', { class: 'cmt-box', onsubmit: e => { e.preventDefault(); add(); } }, page ?? h('div', { class: 'q' }, `“${quote}”`), note,
       h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
@@ -2942,6 +2982,7 @@ const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search
   oninput: () => paintSide(false), onkeydown: e => { if (e.key === 'Escape' && sideQ.value) { sideQ.value = ''; paintSide(false); } } });
 // Keep the search node mounted permanently; repaints only replace the areas around it.
 side.replaceChildren(sideTop, sideQ, sideList);
+countSearch(sideQ, 'search');
 const drawSide = keptList(sideList);
 // mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
 const renaming = () => !!document.activeElement?.matches?.('.ren-field');
@@ -3011,24 +3052,8 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-// a new theme: a row here, its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"].
+// a new theme: a row in THEMES (status.js, which also makes it countable), its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"].
 // Nothing else: its Settings swatch is read from those tokens (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks all three places
-const THEMES = { dark: ['Default dark', 'Graphite, the original'], light: ['Default light', 'White panels on soft grey'], aero: ['Aero', 'Glossy glass over sky and bubbles'],
-  dorfic: ['DORFic', 'Orange glass and chrome, future-industrial'],
-  'dorfic-dark': ['DORFic dark', 'Smoked glass and orange light, the same world at night'],
-  sumi: ['Sumi', 'Ink on warm paper, signed with a vermilion seal'],
-  'sumi-dark': ['Sumi dark', 'Pale ink on sumi-black paper, the seal under a moon'],
-  orrery: ['Orrery', 'A tilted solar system in fine lines, one planet circling a small sun'],
-  riso: ['Riso', 'Blue and fluoro-pink ink on cream paper, a little off register'],
-  'riso-dark': ['Riso dark', 'Cream and fluoro-pink ink on navy stock, the same print at night'],
-  kintsugi: ['Kintsugi', 'Broken porcelain mended with seams of gold'],
-  'kintsugi-dark': ['Kintsugi dark', 'The same repair on deep cobalt glaze'],
-  borealis: ['Borealis', 'Northern lights drifting over a snowfield at night'],
-  'borealis-day': ['Borealis day', 'The same snowfield at midday, pale sky and a soft aurora'],
-  doodle: ['Doodle', 'Hand-drawn and always moving, like an animated pencil cursor'],
-  'doodle-dark': ['Doodle dark', 'The same sketchbook in chalk on charcoal'],
-  banknote: ['Banknote', 'Fine engraved rosettes in green and rose ink on mint paper'],
-  'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'] };
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
@@ -3085,6 +3110,38 @@ const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', 
 const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
 function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
+// 'What you use': the counts kept by the hub serving the app, for every device that opens it. Closed until tapped; hidden on an older hub
+function usageSection() {
+  const meta = h('div', { class: 'meta wrap num' }), list = h('div');
+  const load = () => api('used').then(paint, () => {});
+  const sw = h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'aria-label': 'Count what I use', onchange: async () => {
+    const on = sw.checked;
+    try { paint(await api('used', { method: 'PUT', body: { on } })); counting = on; if (!on) dropUsed(); } catch (e) { sw.checked = !on; toast(e.message); }
+  } });
+  let arming = 0; // Clear waits for a second tap, as in Memory
+  const calmDown = () => { clearTimeout(arming); arming = 0; clear.textContent = 'Clear'; clear.className = 'btn quiet sm'; };
+  const clear = h('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+    if (!arming) { clear.textContent = 'Clear all counts?'; clear.className = 'btn sm danger'; arming = setTimeout(calmDown, 4000); return; }
+    calmDown();
+    try { paint(await api('used', { method: 'DELETE' })); dropUsed(); store.set('hub.themeDay', ''); toast('Counts cleared'); } catch (e) { toast(e.message); }
+  } });
+  calmDown();
+  const names = rows => rows.map(r => r.fresh ? `${r.label} (new)` : r.label).join(', ');
+  const fold = h('details', { class: 'nstep use', ontoggle: () => fold.open && load() },
+    h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Features by use'), meta), icon('chev', 'chev')), list,
+    h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Count what I use'), h('div', { class: 'meta wrap' }, 'A number per feature per day, kept for 60 days on the machine this app comes from. No text, names or times.')), sw),
+    h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Clear the counts'), h('div', { class: 'meta wrap' }, 'Counting starts again from zero.')), clear));
+  const el = h('section', { hidden: true, 'aria-label': 'What you use' }, h('h2', { class: 'section' }, 'What you use'), h('div', { class: 'group' }, fold));
+  function paint({ on, since, rows }) {
+    el.hidden = false; sw.checked = on; clear.disabled = !since;
+    meta.textContent = [since ? `Last 30 days, counting since ${shortDay(since)}` : 'Nothing counted yet', on ? null : 'counting is off'].filter(Boolean).join(' · ');
+    const ever = rows.filter(r => r.ever), never = rows.filter(r => !r.ever), theme = r => r.id.startsWith('theme:');
+    list.replaceChildren(...since ? [...ever.map(r => h('div', { class: 'row use-row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, r.label)), h('span', { class: 'num' }, r.n ? r.n.toLocaleString() : 'not lately'))),
+      ...never.length ? [h('div', { class: 'row col' }, h('div', { class: 'name' }, 'Not used yet'), [never.filter(r => !theme(r)), never.filter(theme)].filter(x => x.length).map(x => h('div', { class: 'meta wrap' }, names(x))))] : []] : []);
+  }
+  load();
+  return el;
+}
 function settings() {
   // themes this device hasn't listed before are marked New until Settings closes; the very first visit marks none
   let seen = null; try { seen = JSON.parse(store.get('hub.themesSeen', 'null')); } catch {}
@@ -3131,6 +3188,7 @@ function settings() {
     ...choice('Motion', 'hub.motion', 'system', MOTION, setMotion),
     h('h2', { class: 'section' }, 'Memory'), h('div', { class: 'group' }, h('a', { class: 'row', href: '#/memory' },
       h('div', { class: 'body' }, h('div', { class: 'name' }, 'What the hub remembers'), h('div', { class: 'meta wrap' }, 'Your preferences, decisions and open threads, as agents read them')), icon('chev', 'chev'))),
+    usageSection(),
     h('h2', { class: 'section' }, 'Help'), h('div', { class: 'group' }, h('button', { class: 'row', type: 'button', onclick: () => reportProblem(lastScreen != null ? `${lastScreen || "#/"} (the screen open before Settings)` : location.hash).catch(e => toast(e.message)) },
       h('div', { class: 'body' }, h('div', { class: 'name' }, 'Report a problem with this screen'), h('div', { class: 'meta wrap' }, 'A new thread with the screen, theme, window size, browser and recent errors typed in. Nothing is sent until you tap Start.')), icon('chev', 'chev'))),
     served));
@@ -3373,7 +3431,10 @@ const updateNote = h('div', { class: 'note-card update-note', role: 'status', hi
 document.body.append(updateNote);
 async function checkCode() {
   try {
-    const { code, pending, waitingOn } = await api('version');
+    const { code, pending, waitingOn, counting: on } = await api('version');
+    counting = on ?? null; // an older hub doesn't say: nothing is sent
+    if (on === false) dropUsed();
+    usedTheme();
     const restarted = updateWait && !pending, moved = codeSeen && code !== codeSeen, worker = !previewKey && navigator.serviceWorker?.controller;
     // reload only once the new code is saved: on a slow network an earlier reload would open the same old copy again, and again
     const ready = !moved || !worker || await (await caches.match('/@now'))?.text() === code;
@@ -3430,6 +3491,8 @@ function route() {
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
   paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[0] === 'memory' ? 'settings' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
+  used(parts[0] === 'memory' ? 'memory' : parts[2] === 't' ? 'thread' : parts[2] === 'file' ? 'file' : navAt);
+  if (navAt === 'threads' && parts[2] !== 't' && sortMode() === 'history') used('history'); // it stays chosen, so opening the list with it is use too
   paintSide(!devicesCache || !sideAll);
   const slow = setTimeout(stillWaiting, 4000);
   onCleanup(() => clearTimeout(slow));

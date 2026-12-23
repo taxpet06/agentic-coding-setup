@@ -1093,6 +1093,10 @@ details.nstep > summary { min-height: 56px; }
 details.nstep > summary .chev { transition: transform 160ms var(--ease); }
 details.nstep[open] > summary .chev { transform: rotate(90deg); }
 details.nstep > summary:active { background: var(--press); }
+/* What you use (Settings): a long list, so its rows are tighter and only the number stands out */
+.use > :not(summary), .use > div > * + * { box-shadow: inset 0 1px 0 var(--seam); }
+.use-row { min-height: 40px; padding-block: 8px; }
+.use-row .name { font-weight: 400; }
 .nbody { padding: 0 14px 14px 35px; display: grid; gap: 10px; }
 .nbody .prose { font-size: 15px; }
 .nbody ul.hint { margin: 0; padding-left: 18px; }
