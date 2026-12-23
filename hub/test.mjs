@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -692,6 +692,15 @@ test('standing notes ride along with every turn, for both families', () => {
   assert.equal(withNotes('BASE', 'hints only', 'codex'), `[${line}]\nBASE`, 'Codex: prepended to the prompt');
   const long = withNotes('', 'x'.repeat(NOTES_MAX + 500), 'claude');
   assert.equal(long.split(': ')[1].length, NOTES_MAX, 'length is capped');
+});
+
+test('daytime Claude threads are asked for short progress updates, once and before the thread’s notes; night and Codex threads are not', () => {
+  const day = standing('BASE', { notes: 'no updates please', untilDone: { on: true } }, 'claude');
+  assert.equal(day.split(PROGRESS_NOTE).length - 1, 1, 'exactly once');
+  assert.ok(day.indexOf(PROGRESS_NOTE) < day.indexOf('no updates please'), 'the owner’s notes come after it, so they win');
+  assert.equal(standing('BASE', {}, 'claude'), `BASE\n\n${PROGRESS_NOTE}`, 'no notes needed');
+  assert.ok(!standing('BASE', { night: '2026-12-23', notes: 'x' }, 'claude').includes(PROGRESS_NOTE), 'night: nobody watches live');
+  assert.equal(standing('BASE', {}, 'codex'), 'BASE', 'Codex is left as it is');
 });
 
 test('a message sent twice in a row is caught unless the owner asks for it again', () => {
@@ -1853,6 +1862,8 @@ n=$(( $(cat "${T}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${T}/count"
 prev=; for a in "$@"; do [ "$prev" = --append-system-prompt ] && printf '%s' "$a" > "${T}/prompt-$n"; prev="$a"; done
 if echo "$in" | grep -q BLOCKME; then s='BLOCKED: need the PDF password'; elif [ $n -lt 3 ]; then s=MORE; else s=DONE; fi
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the book first."},{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"ls"}}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]}}'
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Did part %s.\\\\nSTATUS: %s"}]}}\\n' $n "$s"
 printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"}\\n' $n "$s"
 `, { mode: 0o755 });
@@ -1876,7 +1887,9 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '3', 'exactly 3 turns');
   assert.deepEqual(th.turns.filter(x => x.role === 'user').map(x => x.text), ['Translate the whole book', KEEP_GOING, KEEP_GOING]);
   assert.deepEqual(th.turns.filter(x => x.role === 'assistant').map(x => [x.status, x.untilDone]), [['done', true], ['done', true], ['done', true]]);
-  assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.deepEqual(th.turns.at(-1).items.filter(i => i.kind !== 'note').map(i => i.kind), ['text', 'tool', 'text'], 'a progress update before a tool call doesn’t end the turn');
+  assert.match(th.turns.at(-1).items.findLast(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.match((await call('threads')).find(x => x.id === made.id).preview, /^Did part 3/, 'the preview is the answer, not the update');
   assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
   assert.equal(th.sessions.codex, null, 'a Claude session is never saved as Codex’s');
   for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);

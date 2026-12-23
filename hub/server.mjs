@@ -94,8 +94,6 @@ function memoryPrefs() {
 }
 const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
-// the thread's own notes, plus the long-job line while "Until it's done" is on (never at night: that has its own steps)
-const standing = (text, t, family) => lib.withNotes(lib.withNotes(text, t.notes, family), t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', family);
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
@@ -336,7 +334,7 @@ const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approv
 const quietOf = t => lib.quietFor(t.turns.at(-1), Date.now(), waitingOnOwner(t.turns.at(-1)));
 const summary = t => {
   const last = t.turns.at(-1);
-  const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
+  const lastText = t.turns.flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(-1)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
   return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
@@ -538,7 +536,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', lib.standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -661,7 +659,7 @@ async function runTurn(t, turn, force) {
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
     await hubNoteReady;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
-    const hint = family !== 'codex' ? '' : standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
+    const hint = family !== 'codex' ? '' : lib.standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
       + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;

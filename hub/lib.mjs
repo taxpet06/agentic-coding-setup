@@ -138,6 +138,11 @@ import { replyStatus } from './public/status.js';
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
 export const UNTIL_DONE_NOTE = 'This is a long job: do all of it, not a sample. End your reply with exactly one last line: STATUS: DONE when everything is finished, STATUS: BLOCKED: <why> when you can\'t go on without the owner, or STATUS: MORE when work is left.';
+// every daytime Claude turn carries this: Opus 5.6 can go minutes without a word, which on a phone looks stuck
+export const PROGRESS_NOTE = 'Before work that needs several steps, say in one or two plain sentences what you are about to do. After that, write one short sentence alongside your next tool call when you start a major new part, change the plan, or launch something slow. Do not narrate every step, and do not stop to wait for a reply after an update.';
+// what a turn's instructions (text) end with: PROGRESS_NOTE (Claude, never at night: nobody watches), then the thread's own notes,
+// so the owner's win, then the long-job line while "Until it's done" is on (never at night: that has its own steps)
+export const standing = (text, t, family) => withNotes(withNotes(family === 'claude' && !t.night ? `${text}\n\n${PROGRESS_NOTE}` : text, t.notes, family), t.untilDone?.on && !t.night ? UNTIL_DONE_NOTE : '', family);
 export const KEEP_GOING = 'Keep going from where you stopped. Don\'t redo finished work.';
 // 'continue' when turns are left and the reply's last line says MORE, or it has no STATUS line and its to-do list
 // (the turn's latest TodoWrite) still has open items; anything else is 'stop'
