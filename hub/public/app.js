@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -642,6 +642,7 @@ function nightScreen(id, params) {
   let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
   let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
+  let picking = null, daysSaved = Promise.resolve(), daysSaving = 0; // picking: the row whose nights are open (a task's id or a built-in's kind); daysSaved: the last save, so quick taps arrive in order; daysSaving: how many are on their way
   let asking = null; // the night whose Merge now question is open
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
@@ -760,20 +761,39 @@ function nightScreen(id, params) {
       ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
       h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too.')];
   }
-  // what runs every night: your recurring tasks, then the built-in steps; each can be paused without deleting it
+  // the line under a repeating row: its nights in words, opening seven day buttons. A hub from before this sends no evening and gets no line.
+  function nights(x, k, name, save) {
+    if (data.evening === undefined) return null;
+    const isOpen = picking === k, days = x.days ?? WEEK, next = x.on && nextNight(x.days, data.evening);
+    const pick = async d => {
+      const now = days.includes(d) ? days.filter(y => y !== d) : [...days, d];
+      if (!now.length) return toast('Keep at least one night, or switch it off.');
+      x.days = now.length === 7 ? undefined : now;
+      ticks++; daysSaving++; // no poll may paint the old nights back until every tap is saved
+      repaint();
+      await (daysSaved = daysSaved.then(() => save(now)).catch(e => toast(e.message)));
+      if (!--daysSaving) { ticks++; load(true); check(); }
+    };
+    return h('div', { class: 'nights' },
+      h('button', { class: 'act', type: 'button', 'data-nights': k, disabled: k.startsWith('new-'), 'aria-expanded': String(isOpen), 'aria-label': `${nightsText(x.days)}${next ? `, next: ${next}` : ''}. Choose nights for ${name}`, onclick: () => { picking = isOpen ? null : k; repaint(); } },
+        [nightsText(x.days), next && `Next: ${next}`].filter(Boolean).join(' · '), icon('chev', `xs chev${isOpen ? ' down' : ''}`)),
+      isOpen ? h('div', { class: 'days', role: 'group', 'aria-label': `Nights for ${name}` }, WEEK.map(d => h('button', { class: 'chip', type: 'button', 'data-nights': `${k}/${d}`, 'aria-pressed': String(days.includes(d)), 'aria-label': `${DAY_NAMES[d]} night`, onclick: () => pick(d) }, DAY_NAMES[d].slice(0, 3)))) : null);
+  }
+  // what repeats: your recurring tasks, then the built-in steps; each can be paused without deleting it
   function everyNight() {
-    const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': `${label}: every night`, onchange });
-    const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', { class: `row${t.on ? '' : ' dim'}` },
+    const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': label, onchange });
+    const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', {}, h('div', { class: `row${t.on ? '' : ' dim'}` },
       h('button', { class: 'row-main', type: 'button', disabled: t.id.startsWith('new-'), onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
         h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
-      sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })));
-    const built = data.builtins.map(b => h('div', { class: `row${b.on ? '' : ' dim'}` },
+      sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })), nights(t, t.id, t.title, days => api(`${dev(id)}night/recurring/${t.id}`, { method: 'PATCH', body: { days } }))));
+    const built = data.builtins.map(b => h('div', {}, h('div', { class: `row${b.on ? '' : ' dim'}` },
       h('div', { class: 'body' }, h('div', { class: 'name' }, b.title), h('div', { class: 'meta wrap' }, b.desc)),
-      sw(b.on, b.title, e => { b.on = e.target.checked; setting({ skip: data.builtins.filter(x => !x.on).map(x => x.kind) }); })));
-    return [h('h2', { class: 'section' }, 'Every night'), addForm(true),
+      sw(b.on, b.title, e => { b.on = e.target.checked; setting({ skip: data.builtins.filter(x => !x.on).map(x => x.kind) }); })),
+      nights(b, b.kind, b.title, () => api(`${dev(id)}night/settings`, { method: 'PUT', body: { days: Object.fromEntries(data.builtins.filter(x => x.days).map(x => [x.kind, x.days])) } }))));
+    return [h('h2', { class: 'section' }, 'Repeating'), addForm(true),
       mine.length ? h('div', { class: 'group' }, mine) : null,
       h('h3', { class: 'sub' }, 'Built in'), h('div', { class: 'group' }, built),
-      h('p', { class: 'hint gap' }, 'These run every night after your tasks for tonight. Switch one off to skip it until you switch it back on.')];
+      h('p', { class: 'hint gap' }, 'These run after your tasks for tonight, on the nights you choose. Switch one off to skip it until you switch it back on.')];
   }
   function stepRow(s, tz, keep) { // keep: the Keep switch for a step that made code changes
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
@@ -922,13 +942,17 @@ function nightScreen(id, params) {
   }
   // a For you tick box keeps focus after a tap, and must still take a tick made on another device
   const heldTick = () => document.activeElement?.closest?.('.foryou input')?.dataset.line;
-  function repaint() { const held = heldTick(); paint(); if (held) content.querySelector(`.foryou input[data-line="${CSS.escape(held)}"]`)?.focus({ preventScroll: true }); }
+  function repaint() {
+    const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
+    paint();
+    if (held || day) content.querySelector(held ? `.foryou input[data-line="${CSS.escape(held)}"]` : `[data-nights="${CSS.escape(day)}"]`)?.focus({ preventScroll: true });
+  }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
     const at = ticks;
     try {
       const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
-      if (at !== ticks) return; // asked before a tick was saved
+      if (at !== ticks || daysSaving) return; // asked before a tick or a choice of nights was saved
       [data, projects, serving] = got;
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)

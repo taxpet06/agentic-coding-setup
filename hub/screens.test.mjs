@@ -44,6 +44,20 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
       const failed = await until(off); window.fetch = real;
       return !failed ? 'no error shown' : await until(() => !off()) ? 'back' : 'stuck';`), 'back');
   });
+  await t.test('a repeating row’s nights: quick taps all count, focus stays, the last one can’t go, and the switch keeps them', async () => {
+    const got = page(`location.hash = '#/threads'; await wait(200); location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)};
+      const line = () => document.querySelector('[data-nights="research"]'), day = d => document.querySelector('[data-nights="research/' + d + '"]'), state = () => fetch('/api/night').then(r => r.json()), days = async () => (await state()).builtins.find(b => b.kind === 'research').days;
+      if (!await until(line)) return 'no line';
+      const before = line().textContent, e = (await state()).evening, keep = (e + 1) % 7; line().focus(); line().click();
+      const big = [...document.querySelectorAll('.days button')].map(b => b.offsetWidth >= 44 && b.offsetHeight >= 44 && b.getAttribute('aria-pressed') === 'true');
+      for (const d of [0, 1, 2, 3, 4, 5, 6].filter(d => d !== keep)) { day(d).focus(); day(d).click(); }
+      const focus = document.activeElement === day([0, 1, 2, 3, 4, 5, 6].filter(d => d !== keep).at(-1)); day(keep).click();
+      let saved; for (let i = 0; i < 40 && (saved = await days())?.length !== 1; i++) await wait(100);
+      await wait(500); const word = line().textContent, names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      line().closest('.nights').previousElementSibling.querySelector('.switch').click(); await wait(500);
+      return [before, big, focus, saved[0] === keep, word === names[keep] + 's · Next: ' + names[keep] + ' night', (await days())[0] === keep, line().textContent === names[keep] + 's', line().getAttribute('aria-expanded')];`);
+    assert.deepEqual(got, ['Every night', Array(7).fill(true), true, true, true, true, true, 'true']);
+  });
   await t.test('Merge now asks first, names each project, goes away when a step is switched off, and shows the result', () => {
     assert.deepEqual(page(`const real = window.fetch, posts = [];
       const run = { key: '2026-01-02', branch: 'night/2026-01-02', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1', '/r/recipes': '/w/2' }, forYou: [],

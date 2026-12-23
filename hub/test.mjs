@@ -2379,6 +2379,61 @@ test('a night where Claude can’t start pauses, survives a restart, and ends wi
   assert.equal(v.run.why, 'Every step is done.');
 });
 
+test('a night belongs to the evening it starts, by the clock in its own zone', async () => {
+  const { eveningOf } = await import('./lib.mjs'), A = 'Europe/Athens', at = (iso, tz = A) => eveningOf(Date.parse(iso), tz);
+  assert.equal(at('2026-12-26T23:59+02:00'), 6, 'Saturday 23:59');
+  assert.equal(at('2026-12-27T00:00+02:00'), 6, 'midnight is still Saturday night');
+  assert.equal(at('2026-12-27T01:00+02:00'), 6, 'the owner’s bedtime');
+  assert.equal(at('2026-12-27T11:59+02:00'), 6);
+  assert.equal(at('2026-12-27T12:00+02:00'), 0, 'from noon it is Sunday’s');
+  assert.equal(at('2027-01-01T01:00+02:00'), 4, 'New Year’s night is Thursday night');
+  // the clock goes forward at 3:00 on Sunday 2027-03-28 and back at 4:00 on Sunday 2027-10-31
+  for (const [before, noon] of [['2027-03-28T01:00+02:00', '2027-03-28T12:00+03:00'], ['2027-03-28T04:00+03:00', '2027-03-28T12:00+03:00'], ['2027-10-31T03:30+03:00', '2027-10-31T12:00+02:00'], ['2027-10-31T11:59+02:00', '2027-10-31T12:00+02:00']])
+    assert.deepEqual([at(before), at(noon)], [6, 0], before);
+  assert.equal(at('2026-12-27T01:00+02:00', 'America/New_York'), 6, 'Saturday 18:00 there'); assert.equal(at('2026-12-27T01:00+02:00', 'Asia/Tokyo'), 6, 'Sunday 08:00 there');
+});
+
+test('chosen nights: old data runs nightly, bad days are refused, and the words', async () => {
+  const { checkDays, dueOn } = await import('./lib.mjs'), { nightsText, nextNight } = await import('./public/status.js');
+  for (const none of [undefined, null, []]) { assert.ok([0, 1, 2, 3, 4, 5, 6].every(d => dueOn(none, d))); assert.equal(nightsText(none), 'Every night'); assert.equal(nextNight(none, 3), null); }
+  for (const bad of [undefined, null, [], [7], [-1], [1.5], ['1'], [null], [1, 1], 3, '6', { 0: 6 }]) assert.equal(checkDays(bad), null, JSON.stringify(bad));
+  assert.deepEqual(checkDays([6, 0, 3]), [0, 3, 6]);
+  assert.deepEqual([[6], [5, 1, 3], [0, 6], [0, 1, 2, 3, 4, 5, 6]].map(nightsText), ['Saturdays', 'Mon, Wed, Fri', 'Sat, Sun', 'Every night']);
+  assert.deepEqual([nextNight([6], 3), nextNight([6], 6), nextNight([1, 3], 3), nextNight([1, 3], 4), nextNight([5], 6)], ['Saturday night', null, null, 'Monday night', 'Friday night']);
+});
+
+test('a night queues only what is due that evening, and choosing nights mid-run follows', { timeout: 60_000 }, async t => {
+  const { eveningOf } = await import('./lib.mjs');
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'audit'] } });
+  const today = eveningOf(Date.now(), 'UTC'), not = [0, 1, 2, 3, 4, 5, 6].filter(d => d !== today);
+  const x = (id, on, days) => ({ id, title: id, prompt: `Do WORD-${id.toUpperCase()}`, on, ...(days && { days }) });
+  n.edit(n.file, v => { v.recurring = [x('old', true), x('due', true, [today]), x('notdue', true, not), x('paused', false, [today])]; v.settings.days = { research: [today], ideas: not }; });
+  n.mode('fail'); await n.start(); // it can't start, so the list stays queued to look at
+  await n.call('night/start', 'POST');
+  let v = await n.until(y => y.brief.state === 'blocked');
+  const list = y => y.run.steps.map(s => s.recurringId ?? s.kind);
+  assert.equal(v.evening, today);
+  assert.deepEqual(list(v), ['old', 'due', 'research', 'memory'], 'old data runs, the step without days too');
+  assert.match((await n.call('night/check')).checks.find(c => c.id === 'queue').detail, /2 repeating, 2 built in$/);
+
+  await n.call('night/recurring/due', 'PATCH', { days: not }); await n.call('night/recurring/notdue', 'PATCH', { days: [today] });
+  assert.deepEqual(list(await n.call('night')).toSorted(), ['memory', 'notdue', 'old', 'research'], 'changed while it runs');
+  for (const days of [[], [7], [1, 1], ['1'], null]) {
+    assert.ok((await n.call('night/recurring/old', 'PATCH', { days, text: 'changed' })).error); assert.ok((await n.call('night/recurring', 'POST', { text: 'x', days })).error);
+    assert.ok((await n.call('night/settings', 'PUT', { days: { research: days } })).error);
+  }
+  for (const days of [{ nope: [1] }, { constructor: [1] }, [1], null]) assert.ok((await n.call('night/settings', 'PUT', { days })).error);
+  let saved = n.json(n.file);
+  assert.equal(saved.recurring.length, 4); assert.equal(saved.recurring[0].title, 'old'); assert.deepEqual(saved.settings.days, { research: [today], ideas: not }, 'nothing refused was saved');
+  await n.call('night/recurring/notdue', 'PATCH', { on: false }); await n.call('night/recurring/due', 'PATCH', { days: [6, 5, 4, 3, 2, 1, 0] });
+  saved = n.json(n.file);
+  assert.deepEqual(saved.recurring.find(y => y.id === 'notdue').days, [today], 'the switch keeps the nights'); assert.ok(!('days' in saved.recurring.find(y => y.id === 'due')), 'all seven is every night');
+
+  await n.stop(); n.edit(n.run(), r => { r.blocked.retryAt = Date.now() - 1; }); n.mode('ok'); await n.start();
+  v = await n.until(y => y.run?.status === 'reported');
+  assert.equal(v.run.rounds, 1, 'no extra Find improvements rounds on a night it isn’t due'); assert.ok(!list(v).includes('ideas'));
+});
+
 test('a night agent is told what is already open on Coming up', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });

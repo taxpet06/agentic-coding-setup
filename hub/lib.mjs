@@ -132,7 +132,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn } from './public/status.js';
 import { replyStatus, nightDay } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
@@ -432,6 +432,10 @@ function zoned(y, mo, d, h, mi, tz) {
 }
 const atClock = (ms, hm, days, tz) => { const p = zoneParts(ms, tz), [h, m] = hm.split(':').map(Number); return zoned(p.year, p.month, p.day + days, h, m, tz); };
 export const dayKey = (ms, tz) => { const p = zoneParts(ms, tz); return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`; };
+// the evening a night belongs to, 0 (Sunday) to 6: one that starts before noon is still the night of the day before
+export const eveningOf = (startAt, tz) => { const p = zoneParts(startAt, tz); return new Date(Date.UTC(p.year, p.month - 1, p.day - (p.hour < 12 ? 1 : 0))).getUTCDay(); };
+// the days sent for a repeating task → sorted, or null when they aren't whole numbers 0 to 6, at least one, none twice
+export const checkDays = v => Array.isArray(v) && v.length && v.every(d => Number.isInteger(d) && d >= 0 && d <= 6) && new Set(v).size === v.length ? v.toSorted() : null;
 // sleep/wake as "HH:MM" in the owner's zone → the night under way now, or else the next one. key: the date it starts.
 export function nightWindow(now, sleep, wake, tz = localZone()) {
   const from = start => { const w = atClock(start, wake, 0, tz); return w > start ? w : atClock(start, wake, 1, tz); };

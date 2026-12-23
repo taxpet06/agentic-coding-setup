@@ -1129,6 +1129,14 @@ details.nstep > summary:active { background: var(--press); }
 .night-m { margin-bottom: 16px; }
 .night-m .chip[aria-current="page"] { background: var(--text); color: var(--on-accent); }
 .night-m .chip { gap: 6px; }
+/* a repeating row's nights: one line under it, opening seven day buttons (44px each, on one line from 360px up) */
+.nights { margin-top: -12px; padding: 0 4px 4px; }
+.nights .act { min-height: 44px; padding: 0 10px; color: var(--text-2); font-size: 14px; }
+.nights .act .chev { width: 12px; height: 12px; transition: transform 160ms var(--ease); }
+.nights .act .chev.down { transform: rotate(90deg); }
+.days { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 2px; max-width: 420px; padding-bottom: 6px; }
+.days .chip { min-width: 44px; min-height: 44px; padding: 0; border-radius: var(--r-ctl); font-size: 14px; }
+body.wide .days { margin-left: 10px; } /* in line with the text; a phone needs the width */
 h3.sub { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 16px 4px 6px; }
 h3.sub .num { font-weight: 400; color: var(--text-3); }
 .row .meta.wrap { white-space: normal; overflow-wrap: anywhere; }

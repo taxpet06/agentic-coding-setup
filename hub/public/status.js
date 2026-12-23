@@ -43,6 +43,12 @@ export function pushWhy(error) {
 }
 // a night's key → 'Dec 22'
 export const nightDay = key => new Date(`${key.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+// which evenings a repeating night task runs on: 0 (Sunday) to 6; none saved means every night
+export const WEEK = [1, 2, 3, 4, 5, 6, 0], DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const dueOn = (days, evening) => !days?.length || days.includes(evening);
+export const nightsText = days => !days?.length || days.length === 7 ? 'Every night' : days.length === 1 ? `${DAY_NAMES[days[0]]}s` : WEEK.filter(d => days.includes(d)).map(d => DAY_NAMES[d].slice(0, 3)).join(', ');
+// 'Saturday night', or null when it runs on this evening
+export const nextNight = (days, evening) => dueOn(days, evening) ? null : `${DAY_NAMES[[1, 2, 3, 4, 5, 6].map(n => (evening + n) % 7).find(d => days.includes(d))]} night`;
 // steps nobody should merge without looking: why, or null
 export const stepsOff = steps => steps.some(s => s.commit?.error) ? 'a step’s changes couldn’t all be saved' : steps.some(s => s.commit?.integrity?.length) ? 'a step may have weakened the tests' : null;
 // The morning report's 'Merge now': may this night be merged without an agent looking at it? r: the run with its merge check as things

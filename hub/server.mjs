@@ -1159,11 +1159,16 @@ async function fanOut(what, mine) {
 // Settings and the task backlog: STATE/night.json. Each night: STATE/night/<key>/ (run.json, work/, shots/, report.*).
 const NIGHT = path.join(STATE, 'night');
 const NIGHTF = path.join(STATE, 'night.json');
-// tasks: one-off (done once, then gone from the list); recurring: run every night until removed or switched off
+// tasks: one-off (done once, then gone from the list); recurring: run every night, or on the evenings in days (0 is Sunday), until removed or switched off
 const night = { tasks: [], recurring: [], refused: [], ...readJSON(NIGHTF, {}) }; // refused: what the owner turned down (lib.refusedAdd)
-night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off
+night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], days: {}, ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off; days: { <built-in kind>: evenings }, missing means every night
 const nightZone = () => night.settings.tz || lib.localZone();
 const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
+// the evening of the night at work, or else of the next one to start
+const eveningNow = (now = Date.now()) => tonight?.status === 'running' ? lib.eveningOf(tonight.startAt, tonight.tz)
+  : lib.eveningOf(Math.max(now, lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone()).startAt), nightZone());
+const recurDue = (x, evening) => x.on && lib.dueOn(x.days, evening);
+const builtinDue = (kind, evening) => !night.settings.skip.includes(kind) && lib.dueOn(night.settings.days[kind], evening);
 const saveNight = () => writeJSON(NIGHTF, night);
 // For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
 const DECLINEDF = path.join(NIGHT, 'declined.json');
@@ -1332,22 +1337,22 @@ function importIdeas(r, dir) {
 }
 const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, account: t.account, status: 'queued' });
 const recurStep = x => ({ id: crypto.randomUUID(), kind: 'recurring', recurringId: x.id, title: x.title, prompt: x.prompt, repo: x.repo, account: x.account, source: 'recurring', status: 'queued' });
-const builtinSteps = kinds => kinds.filter(k => !night.settings.skip.includes(k)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
+const builtinSteps = (kinds, evening) => kinds.filter(k => builtinDue(k, evening)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
 // keep tonight's queue in step with a recurring task that was added, changed, paused or removed while it runs
 function syncRecurring(x) {
   if (tonight?.status !== 'running') return;
   const queued = tonight.steps.find(s => s.recurringId === x.id && s.status === 'queued'), seen = tonight.steps.some(s => s.recurringId === x.id);
-  if (!x.on || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
+  if (!recurDue(x, eveningNow()) || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
   else if (queued) Object.assign(queued, { title: x.title, prompt: x.prompt, repo: x.repo, account: x.account });
   else if (!seen) { const i = tonight.steps.findIndex(s => s.status === 'queued'); tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, recurStep(x)); }
   saveRun(tonight);
 }
 
 function startNight(key, wakeAt, now = Date.now(), manual = false) {
-  const queued = night.tasks.filter(t => t.status === 'queued');
+  const queued = night.tasks.filter(t => t.status === 'queued'), evening = lib.eveningOf(now, nightZone());
   const r = { key, state: STATE, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
-    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory']),
-      ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
+    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => recurDue(x, evening)).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory'], evening),
+      ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'], evening)] };
   saveRun(r); tonight = r; stayAwake(true);
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   if (MAIN_HUB) background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
@@ -1386,7 +1391,7 @@ async function startStep(r, step, p) {
 const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
-  if (step.recurringId && !night.recurring.some(x => x.on && x.id === step.recurringId)) { r.steps = r.steps.filter(s => s !== step); return; }
+  if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
   for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'notes', 'files', 'commit']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
@@ -1442,7 +1447,7 @@ async function nextStep(r, now) {
   let pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   const queued = () => r.steps.some(s => s.status === 'queued');
   // the list is done, or what's left waits for one account while another has room: another round of ideas, which queue their own work
-  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && !night.settings.skip.includes('ideas')) {
+  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && builtinDue('ideas', lib.eveningOf(r.startAt, r.tz))) {
     r.rounds++; r.steps.push({ id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' });
     pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   }
@@ -1878,7 +1883,7 @@ async function nightCheck(now = Date.now()) {
   try { const f = fs.statfsSync(HOME); free = f.bavail * f.bsize; } catch {}
   const repo = await git(HUB_DIR, ['status', '--porcelain', '-b']).then(lib.repoCheck, e => ({ ok: 'warn', detail: `Couldn’t read it: ${String(e.stderr || e.message).trim().split('\n')[0]}` }));
   const ab = command('agent-browser');
-  const built = Object.keys(STEPS).filter(k => !s.skip.includes(k)).length;
+  const evening = eveningNow(now), built = Object.keys(STEPS).filter(k => builtinDue(k, evening)).length;
   return [
     { id: 'on', label: 'Night shift', ...(s.enabled
       ? { ok: others.length ? 'warn' : true, detail: `On: ${me.id} works tonight.${others.length ? ` It’s also on for ${others.join(', ')}, which would spend the same accounts on the same work.` : ''}` }
@@ -1890,7 +1895,7 @@ async function nightCheck(now = Date.now()) {
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
     { id: 'awake', label: 'Stays awake', ...lib.awakeCheck(awakeHelper()?.label) },
     ...(WIN || isWsl() ? [{ id: 'lid', label: 'Closing the lid', ...lib.lidCheck(await lidCache.get()) }] : []),
-    { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => x.on).length} every night, ${built} built in` },
+    { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => recurDue(x, evening)).length} repeating, ${built} built in` },
     { id: 'repo', label: 'Hub repo', ...repo },
   ];
 }
@@ -1901,6 +1906,12 @@ function accountOf(a) {
   if (!a) return {};
   if (!accountIds().includes(a)) throw new HttpError(400, `Unknown account ${a}`);
   return { account: a };
+}
+// evenings from the app → what's saved: all seven is the same as none, every night
+function daysOf(v) {
+  const days = lib.checkDays(v);
+  if (!days) throw new HttpError(400, 'Days are whole numbers from 0 (Sunday) to 6, at least one, none twice.');
+  return days.length === 7 ? undefined : days;
 }
 // a project name from the app → where its work runs ({} for this setup and the hub)
 function projectOf(name) {
@@ -1937,8 +1948,8 @@ async function nightApi(req, res, [b, c]) {
     const key = want ?? tonight?.key ?? keys[0];
     const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
     const runs = keys.map(nightRow);
-    const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
+    const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -1951,6 +1962,10 @@ async function nightApi(req, res, [b, c]) {
     if (p.tz !== undefined) { if (p.tz !== null && !(str(p.tz, 80) && lib.validZone(p.tz))) throw new HttpError(400, `Unknown time zone ${p.tz}`); s.tz = p.tz; }
     if (p.tzAuto !== undefined) s.tzAuto = !!p.tzAuto;
     if (p.skip !== undefined) { if (!Array.isArray(p.skip) || p.skip.some(k => !STEPS[k])) throw new HttpError(400, 'Unknown built-in step.'); s.skip = [...new Set(p.skip)]; }
+    if (p.days !== undefined) { // the whole map, like skip
+      if (!p.days || typeof p.days !== 'object' || Array.isArray(p.days) || Object.keys(p.days).some(k => !Object.hasOwn(STEPS, k))) throw new HttpError(400, 'Unknown built-in step.');
+      s.days = Object.fromEntries(Object.entries(p.days).map(([k, v]) => [k, daysOf(v)]));
+    }
     night.settings = s; saveNight(); nightTick();
     return json(res, 200, { settings: s, brief: nightBrief() });
   }
@@ -2011,7 +2026,7 @@ async function nightApi(req, res, [b, c]) {
   if (b === 'recurring' && !c && m === 'POST') {
     const p = await body(req), text = str(p.text, 4000)?.trim();
     if (!text) throw new HttpError(400, 'Say what to do every night.');
-    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account) };
+    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account), ...(p.days !== undefined && { days: daysOf(p.days) }) };
     night.recurring.push(x); saveNight(); syncRecurring(x);
     return json(res, 201, x);
   }
@@ -2020,7 +2035,8 @@ async function nightApi(req, res, [b, c]) {
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
     if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
     else {
-      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
+      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
+      x.days = days;
       if (acct) { delete x.account; Object.assign(x, acct); }
       if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
       if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
