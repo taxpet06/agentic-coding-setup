@@ -58,6 +58,7 @@ They work on Linux, macOS and Windows.
 | `hub push <repo>...` | Commits and pushes your own repos |
 | `hub backup [list]`, `hub restore <date>` | See [Backup](#backup-wsl-only) |
 | `hub doctor` | Checks the setup and changes nothing: one OK / WARN / FAIL line per check, each with its fix |
+| `hub leetcode-history` | Lists the NeetCode 150 problems in this machine's threads, with dates. Changes nothing |
 | `hub selftest` | Tests the sync, the secret guard and the app's logic |
 
 ## Use it from a computer
@@ -356,6 +357,9 @@ Turning notifications on through one hub covers all of them, even when that one 
 ### LeetCode practice
 
 - An Auto thread that looks like LeetCode runs in `~/leetcode`, with coaching rules and a NeetCode 150 progress list.
+- The first time, it reads your old practice threads on that machine, fills in the list, and asks you what's wrong with it.
+- A problem you needed hints for comes back after 7 days, and 21 days after that if you needed hints again. Solve it alone and it's done.
+- "What next?" offers at most one of those before the next new problem. Say no and it won't ask again that day.
 - Anywhere else, typing LeetCode offers **Move it** to your practice thread or **Send here**.
 
 ### Model and effort

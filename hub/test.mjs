@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -204,6 +204,51 @@ test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () =>
     'Fix the bug at hub/server.mjs:720. It still routes to the hub repo.',
     '', null,
   ]) assert.equal(looksLikeLeetCode(no), false, String(no));
+});
+
+test('leetcode-history: NeetCode 150 problems by title, link and method name, and nothing from a passing word', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const names = problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8'));
+  assert.equal(names.length, 150);
+  const src = fs.readFileSync(path.join(import.meta.dirname, 'lib.mjs'), 'utf8').match(/METHODS = Object\.fromEntries\(`([^`]+)`/)[1];
+  for (const n of src.split(/[;\n]/).flatMap(x => x.split('=')[1].split('/'))) assert.ok(names.includes(n), `${n} is in progress.md`);
+
+  const at = Date.parse('2026-03-02T12:00:00');
+  const thread = (id, ...texts) => ({ id, updatedAt: at, turns: texts.map((text, i) => ({ role: 'user', text, at: at + i * 86_400_000 })) });
+  const found = (...texts) => leetcodeHistory([thread('t', ...texts)], names).map(r => r.problem);
+  const code = (...defs) => `class Solution:\n${defs.map(d => `    def ${d}\n`).join('')}`;
+  assert.deepEqual(found('leetcode', 'could valid sudoku be done in one pass?'), ['Valid Sudoku'], 'title');
+  assert.deepEqual(found('https://leetcode.com/problems/powx-n/description/ why not a loop?'), ['Pow(x, n)'], 'link');
+  assert.deepEqual(found(code('isAnagram(self, s, t):\n        return s == t')), ['Valid Anagram'], 'method name');
+  assert.deepEqual(found(code('coinChange(self, coins, amount):\n        pass')), ['Coin Change'], 'method that is the title in camelCase');
+  assert.deepEqual(found('leetcode', 'class MinStack:\n    def push(self, x):\n        pass'), ['Min Stack'], 'design class');
+  assert.deepEqual(found(code('isPalindrome(self, s):\n        return s == s[::-1]', 'partition(self, s):\n        return self.isPalindrome(s)')), ['Palindrome Partitioning'], 'a helper is not its own problem');
+  assert.deepEqual(found('167. Two Sum II - Input Array Is Sorted'), ['Two Sum II - Input Array Is Sorted'], 'the longer title only');
+  assert.deepEqual(found('leetcode: two sum iv is odd'), [], 'a sequel outside the list');
+  assert.deepEqual(found('leetcode: two sum i get, two sum 2 i do not'), ['Two Sum', 'Two Sum II - Input Array Is Sorted']);
+  assert.deepEqual(found('this leetcode one wants a search', 'is it just a binary search? do I need all subsets?'), [], 'a word or a technique');
+  assert.deepEqual(found('704. Binary Search'), ['Binary Search'], 'the same words as a heading');
+  assert.deepEqual(found(code('search(self, nums, target):\n        pass')), ['Binary Search']);
+  assert.deepEqual(found('33. Search in Rotated Sorted Array', code('search(self, nums, target):\n        pass')), ['Search in Rotated Sorted Array'], 'a shared method name');
+  assert.deepEqual(found('make a function valid sudoku for my game'), [], 'a thread that is not LeetCode');
+
+  const two = leetcodeHistory([thread('old', '1. Two Sum, help'), thread('new', 'neetcode', 'hm', 'two sum again')], names);
+  assert.deepEqual(two, [{ problem: 'Two Sum', at: at + 2 * 86_400_000, threads: ['new', 'old'] }], 'one row, last date, newest thread first');
+  assert.deepEqual(leetcodeHistory([null, {}, { id: 'x' }, { id: 'y', turns: [null, { role: 'user' }] }, { ...thread('n', '1. Two Sum, help'), night: '2026-03-02' }], names), [], 'night and broken threads');
+
+  // the command, on files: one good, one broken, one that is gone (a dead link)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-lc-')), dir = path.join(home, '.claude', 'hub', 'threads');
+  const run = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'leetcode-history'], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 60_000 });
+  try {
+    const none = run();
+    assert.equal(none.status, 0, none.stderr); assert.match(none.stdout, /^No NeetCode 150 problems/);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'good.json'), JSON.stringify(thread('good', '1. Two Sum, help')));
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{"id": "brok');
+    if (process.platform !== 'win32') fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'gone.json'));
+    const r = run();
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'Two Sum\t2026-03-02\tgood\n');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
 test('limitResetFrom', () => {

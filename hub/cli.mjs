@@ -12,6 +12,7 @@
 //   hub backup [list]    copy the hub's conversations, notes and lists to the Windows side (WSL only); list: what is there
 //   hub restore <date>   unpack one day's backup into a new folder and say how to swap it in
 //   hub doctor           check this machine's setup (read-only): one line per check, with its fix
+//   hub leetcode-history NeetCode 150 problems in this machine's threads: problem, date last worked on, thread ids (read-only)
 //   hub selftest         sanity-check push/secret guard against a throwaway repo, then the app's logic tests
 //   hub hook-start|hook-touch|hook-stop   Claude Code hooks (claude/settings.json)
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -565,9 +566,18 @@ switch (cmd) {
   case 'backup': case 'restore':
     try { await (cmd === 'backup' ? backup : restore)(rest[0]); } catch (e) { console.error(e.message); process.exit(1); }
     break;
+  case 'leetcode-history': { // for the practice folder's first turn (templates/leetcode/CLAUDE.md)
+    const dir = path.join(H, 'threads');
+    let files = []; try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch {} // no threads on this machine yet
+    const threads = files.map(f => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } });
+    const rows = leetcodeHistory(threads, problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8')));
+    for (const r of rows) console.log([r.problem, today(new Date(r.at)), r.threads.join(' ')].join('\t'));
+    if (!rows.length) console.log('No NeetCode 150 problems in the threads on this machine.');
+    break;
+  }
   case 'selftest': await selftest(); break;
   case 'doctor': await doctor(rest.includes('--json')); break;
   default:
-    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 16).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(SELF, 'utf8').split('\n').slice(1, 17).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
     process.exit(cmd ? 1 : 0);
 }

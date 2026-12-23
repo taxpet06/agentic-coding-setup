@@ -133,7 +133,7 @@ export function matchProject(text, projects) {
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
 export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, stepLine } from './public/status.js';
-import { replyStatus, nightDay, FEATURES } from './public/status.js';
+import { looksLikeLeetCode, replyStatus, nightDay, FEATURES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -1624,4 +1624,100 @@ export function popplerInstall(which, platform) {
   if (which('dnf')) return 'sudo dnf install poppler-utils';
   if (which('pacman')) return 'sudo pacman -S poppler';
   return 'install poppler-utils with your package manager';
+}
+
+// ---- hub leetcode-history: which NeetCode 150 problems the owner's old threads mention (never whether one was solved: code can't know that) ----
+// method or class name in a pasted solution → problem, only where it isn't the title in camelCase (twoSum, coinChange...).
+// A second problem with the same name comes after "/", and wins when the message or the one before it matches SHARED
+const METHODS = Object.fromEntries(`isAnagram=Valid Anagram;twoSum=Two Sum/Two Sum II - Input Array Is Sorted;topKFrequent=Top K Frequent Elements;encode=Encode and Decode Strings
+decode=Encode and Decode Strings;productExceptSelf=Product of Array Except Self;isValidSudoku=Valid Sudoku;longestConsecutive=Longest Consecutive Sequence
+isPalindrome=Valid Palindrome;threeSum=3Sum;maxArea=Container With Most Water;trap=Trapping Rain Water
+maxProfit=Best Time to Buy and Sell Stock/Best Time to Buy and Sell Stock with Cooldown;lengthOfLongestSubstring=Longest Substring Without Repeating Characters
+characterReplacement=Longest Repeating Character Replacement;checkInclusion=Permutation in String;minWindow=Minimum Window Substring;maxSlidingWindow=Sliding Window Maximum
+isValid=Valid Parentheses;MinStack=Min Stack;evalRPN=Evaluate Reverse Polish Notation;generateParenthesis=Generate Parentheses;largestRectangleArea=Largest Rectangle in Histogram
+search=Binary Search/Search in Rotated Sorted Array;searchMatrix=Search a 2D Matrix;minEatingSpeed=Koko Eating Bananas;findMin=Find Minimum in Rotated Sorted Array
+TimeMap=Time Based Key-Value Store;findMedianSortedArrays=Median of Two Sorted Arrays
+reverseList=Reverse Linked List;mergeTwoLists=Merge Two Sorted Lists;hasCycle=Linked List Cycle;removeNthFromEnd=Remove Nth Node From End of List
+copyRandomList=Copy List with Random Pointer;findDuplicate=Find the Duplicate Number;LRUCache=LRU Cache;mergeKLists=Merge k Sorted Lists;reverseKGroup=Reverse Nodes in k-Group
+invertTree=Invert Binary Tree;maxDepth=Maximum Depth of Binary Tree;isBalanced=Balanced Binary Tree;isSameTree=Same Tree;isSubtree=Subtree of Another Tree
+lowestCommonAncestor=Lowest Common Ancestor of a Binary Search Tree;levelOrder=Binary Tree Level Order Traversal;rightSideView=Binary Tree Right Side View
+goodNodes=Count Good Nodes in Binary Tree;isValidBST=Validate Binary Search Tree;kthSmallest=Kth Smallest Element in a BST
+buildTree=Construct Binary Tree from Preorder and Inorder Traversal;maxPathSum=Binary Tree Maximum Path Sum
+serialize=Serialize and Deserialize Binary Tree;deserialize=Serialize and Deserialize Binary Tree
+WordDictionary=Design Add and Search Words Data Structure;Trie=Implement Trie (Prefix Tree);PrefixTree=Implement Trie (Prefix Tree);findWords=Word Search II
+KthLargest=Kth Largest Element in a Stream;kClosest=K Closest Points to Origin;findKthLargest=Kth Largest Element in an Array;leastInterval=Task Scheduler
+Twitter=Design Twitter;MedianFinder=Find Median from Data Stream
+combinationSum2=Combination Sum II;permute=Permutations;subsetsWithDup=Subsets II;exist=Word Search;partition=Palindrome Partitioning
+letterCombinations=Letter Combinations of a Phone Number;solveNQueens=N-Queens
+numIslands=Number of Islands;islandsAndTreasure=Walls and Gates;orangesRotting=Rotting Oranges;pacificAtlantic=Pacific Atlantic Water Flow;solve=Surrounded Regions
+canFinish=Course Schedule;findOrder=Course Schedule II;validTree=Graph Valid Tree;countComponents=Number of Connected Components in an Undirected Graph
+findRedundantConnection=Redundant Connection;ladderLength=Word Ladder
+findItinerary=Reconstruct Itinerary;minCostConnectPoints=Min Cost to Connect All Points;swimInWater=Swim in Rising Water
+alienOrder=Alien Dictionary;foreignDictionary=Alien Dictionary;findCheapestPrice=Cheapest Flights Within K Stops
+climbStairs=Climbing Stairs;rob=House Robber/House Robber II;longestPalindrome=Longest Palindromic Substring;countSubstrings=Palindromic Substrings
+numDecodings=Decode Ways;maxProduct=Maximum Product Subarray;lengthOfLIS=Longest Increasing Subsequence;canPartition=Partition Equal Subset Sum
+change=Coin Change II;findTargetSumWays=Target Sum;isInterleave=Interleaving String;longestIncreasingPath=Longest Increasing Path in a Matrix
+numDistinct=Distinct Subsequences;minDistance=Edit Distance;maxCoins=Burst Balloons;isMatch=Regular Expression Matching
+maxSubArray=Maximum Subarray;canJump=Jump Game;jump=Jump Game II;canCompleteCircuit=Gas Station;isNStraightHand=Hand of Straights
+mergeTriplets=Merge Triplets to Form Target Triplet;checkValidString=Valid Parenthesis String
+insert=Insert Interval;merge=Merge Intervals;eraseOverlapIntervals=Non-overlapping Intervals;canAttendMeetings=Meeting Rooms;minMeetingRooms=Meeting Rooms II
+minInterval=Minimum Interval to Include Each Query
+rotate=Rotate Image;spiralOrder=Spiral Matrix;setZeroes=Set Matrix Zeroes;isHappy=Happy Number;myPow=Pow(x, n);multiply=Multiply Strings
+DetectSquares=Detect Squares;CountSquares=Detect Squares;hammingWeight=Number of 1 Bits;countBits=Counting Bits;getSum=Sum of Two Integers;reverse=Reverse Integer`
+  .split(/[;\n]/).map(x => x.split('=')).map(([k, v]) => [k, v.split('/')]));
+const SHARED = { twoSum: /\bnumbers\b/, maxProfit: /cooldown/i, search: /rotated/i, rob: /circular|circle|robber (ii|2)\b/i };
+// titles that are also everyday words or a technique ("isn't this just binary search?"): by title only as a heading, "704. Binary Search"
+const EVERYDAY = new Set(['Binary Search', 'LRU Cache', 'Subsets', 'Permutations', 'Word Search', 'Word Break', 'Target Sum', 'Edit Distance', 'Coin Change', 'Plus One',
+  'Single Number', 'Missing Number', 'Same Tree', 'Task Scheduler', 'Gas Station', 'Rotate Image']);
+const wordsOf = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// the problem names in progress.md, in its order
+export const problemNames = md => [...String(md).matchAll(/^\| (.+?) \| (?:solved|hints used|not yet) \|/gm)].map(m => m[1]);
+// one matcher for a list of names: (message, the one before it) → Set of names
+function problemMatcher(names) {
+  const camel = n => wordsOf(n).replace(/ (\w)/g, (_, c) => c.toUpperCase());
+  const known = new Set(names), byMethod = new Map(names.map(n => [camel(n), [n]]));
+  for (const [k, v] of Object.entries(METHODS)) byMethod.set(k, v);
+  const bySlug = new Map(names.map(n => [n === 'Pow(x, n)' ? 'powx-n' : wordsOf(n).replace(/ /g, '-'), n]));
+  // longest first, each hit blanked out: "Two Sum II" isn't also "Two Sum". Nor is a sequel outside the list ("Two Sum IV")
+  const titles = names.flatMap(n => EVERYDAY.has(n) ? [] : [n, ...(/ II - | \(/.test(n) ? [n.split(/ - | \(/)[0]] : [])].map(x => [wordsOf(x), n]))
+    .sort((a, b) => b[0].length - a[0].length)
+    .map(([w, n]) => [new RegExp(`\\b${w.replace(/ ii\b/, ' (?:ii|2)')}\\b(?! (?:ii|iii|iv|2|3|4|closest)\\b)`, 'g'), n]);
+  const headings = names.filter(n => EVERYDAY.has(n)).map(n => [new RegExp(`(?:^|\\s)\\d{1,4}\\.[ \\t]+${reEsc(n)}\\b(?![ \\t]+[A-Z])`), n]);
+  const nameIn = (m, text, before) => { const [a, b] = byMethod.get(m) ?? []; return b && (SHARED[m].test(text) || (m !== 'twoSum' && SHARED[m].test(before))) ? b : a; };
+  return (text, before = '') => {
+    const hits = new Set();
+    for (const [, slug] of text.matchAll(/leetcode\.com\/problems\/([a-z0-9-]+)/gi)) hits.add(bySlug.get(slug.toLowerCase()));
+    const plain = text.replace(/https?:\/\/\S+/g, ' ');
+    for (const [re, n] of headings) if (re.test(plain)) hits.add(n);
+    let w = wordsOf(plain);
+    for (const [re, n] of titles) w = w.replace(re, () => { hits.add(n); return '|'; });
+    // code: the methods of class Solution (or bare ones), minus helpers another method calls (isPalindrome inside partition); else a design class (MinStack)
+    const classes = [...text.matchAll(/^class (\w+)/gm)], sol = classes.findIndex(c => c[1] === 'Solution');
+    const isCodec = classes.some(c => c[1] === 'Codec');
+    const code = isCodec || !classes.length ? text : sol < 0 ? '' : text.slice(classes[sol].index, classes[sol + 1]?.index);
+    const defs = code.split(/^[ \t]*def (?=\w+\(self\b)/m).slice(1).map(d => [d.match(/^\w+/)[0], d]);
+    const found = defs.filter(([m]) => !defs.some(([o, body]) => o !== m && body.includes(`self.${m}(`))).map(([m]) => nameIn(m, text, before)).filter(Boolean);
+    const design = found.length || sol >= 0 ? null : classes.map(c => c[1]).find(c => /^[A-Z]/.test(c) && byMethod.has(c));
+    for (const n of design ? [nameIn(design, text, before)] : found) hits.add(n);
+    return [...hits].filter(n => known.has(n));
+  };
+}
+// threads: the parsed thread files → [{ problem, at (ms, last worked on), threads: ids, newest first }], in the list's order.
+// Night threads are skipped, and so is any thread where no message of the owner's looks like LeetCode
+export function leetcodeHistory(threads, names) {
+  const match = problemMatcher(names), seen = new Map(); // problem → Map(thread id → newest message)
+  for (const t of threads) {
+    if (!t?.id || t.night || !Array.isArray(t.turns)) continue;
+    const mine = t.turns.filter(x => x?.role === 'user' && typeof x.text === 'string');
+    if (!mine.some(x => looksLikeLeetCode(x.text))) continue;
+    mine.forEach((x, i) => { for (const n of match(x.text, mine[i - 1]?.text)) {
+      if (!seen.has(n)) seen.set(n, new Map());
+      seen.get(n).set(t.id, Math.max(seen.get(n).get(t.id) ?? 0, x.at ?? t.updatedAt ?? 0));
+    } });
+  }
+  return names.filter(n => seen.has(n)).map(problem => {
+    const by = [...seen.get(problem)].sort((a, b) => b[1] - a[1]);
+    return { problem, at: by[0][1], threads: by.map(([id]) => id) };
+  });
 }

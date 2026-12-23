@@ -421,6 +421,14 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The hub makes the folder the first time it is needed.
 - What counts: the word LeetCode or NeetCode, a `class Solution`, or a header like "121. Best Time to Buy and Sell Stock" (`status.js` `looksLikeLeetCode`).
 - `~/leetcode` is made from `hub/templates/leetcode`: coaching rules as CLAUDE.md and AGENTS.md, and a NeetCode 150 `progress.md` the agent keeps up to date.
+- An existing `~/leetcode` is never overwritten. To give one new rules, copy the template's CLAUDE.md over both its CLAUDE.md and AGENTS.md; `progress.md` stays as it is.
+- First time (every row "not yet"): the rules tell the agent to run `hub leetcode-history`, read those threads and fill in the rows. The command never says whether a problem was solved.
+- `hub leetcode-history` (`lib.mjs` `leetcodeHistory`, read-only) prints problem, date last worked on and thread ids, newest first. It takes this machine's day threads where a message of the owner's passes `looksLikeLeetCode`, and matches the names in the template's `progress.md`:
+  - by title; a title that is also an everyday word or a technique (`EVERYDAY`: Binary Search, Subsets) only as a numbered heading;
+  - by a `leetcode.com/problems/<slug>` link;
+  - by the method or class name in pasted Python (`METHODS`), leaving out helpers that another method calls. Two problems can share a name (`SHARED`: `search`, `maxProfit`, `rob`, `twoSum`): a word in that message or the one before picks the second.
+  - It can't see a problem that is only in a screenshot.
+- "Bring back" lives in the rules, not in code. A `hints used` row keeps every date it needed hints, so one date means due after 7 days and two or more means 21 days after the last. `Last offer:` under `Current topic:` stops a second offer the same day, in any thread.
 - Then `hub project` runs on it: git, a private GitHub repo when `gh` is logged in, and a place in the index.
 - In other threads the line is "Looks like LeetCode. Send it to your practice thread?" above the box. **Move it** opens the newest `~/leetcode` thread with the text in its box, or the new-thread form. The Send button still works as usual.
 
