@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
+import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 const N = 220;
@@ -32,7 +33,7 @@ test('a changed thread redraws only its own row, and the focused row keeps focus
     if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
     return out.data;
   };
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   const base = `http://127.0.0.1:${port}/`;
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) {
     if (i > 100 || hub.exitCode !== null) assert.fail(`the throwaway hub didn't start on port ${port}`);

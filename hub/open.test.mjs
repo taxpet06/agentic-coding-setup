@@ -9,6 +9,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { spawn, execFile, spawnSync } from 'node:child_process';
+import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 
@@ -56,7 +57,7 @@ test('the app opens from its saved copy when the network doesn’t answer', { sk
     const got = await page(`await until(() => window.hubStarted || document.getElementById('boot-fail')); await wait(50); return ${STAMPS};`);
     return { got, ms: Math.round(performance.now() - t0) };
   };
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); setNetwork(); hub.kill(); proxy.closeAllConnections(); proxy.close(); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); setNetwork(); proxy.closeAllConnections(); proxy.close(); await stopAndRemove(tmp, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
 
   await t.test('first ever visit, nothing saved', async () => {

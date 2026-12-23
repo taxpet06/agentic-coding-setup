@@ -8,6 +8,7 @@ import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { FEATURES, THEMES } from './public/status.js';
 import { checkUsed, usedAdd, usedRows, usedNote } from './lib.mjs';
+import { stopAndRemove } from './testhub.mjs';
 
 const day = n => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10); // day 0 is 2026-01-01
 const fill = (n, counts) => { let u = {}; for (let i = 0; i < n; i++) u = usedAdd(u, counts, day(i)); return u; };
@@ -62,7 +63,7 @@ async function hub(t, seed) {
   fs.mkdirSync(state); fs.mkdirSync(path.join(T, 'home')); fs.mkdirSync(path.join(T, 'repo'));
   if (seed) fs.writeFileSync(file, JSON.stringify(seed));
   const child = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: path.join(T, 'home'), HUB_DIR: path.join(T, 'repo'), HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '' }, stdio: 'ignore' });
-  t.after(() => { child.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(() => stopAndRemove(T, child));
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const call = (method, body, headers) => fetch(`${base}api/used`, { method, headers: { connection: 'close', 'content-type': 'application/json', ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) }).then(async r => ({ status: r.status, ...await r.json() }));
   return { base, call, T, read: () => JSON.parse(fs.readFileSync(file, 'utf8')), days: () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).days ?? {}; } catch { return {}; } } };

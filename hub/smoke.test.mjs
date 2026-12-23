@@ -8,6 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import vm from 'node:vm';
 import { spawn, spawnSync, execFile } from 'node:child_process';
+import { stopAndRemove } from './testhub.mjs';
 
 const PUBLIC = path.join(import.meta.dirname, 'public');
 const read = f => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
@@ -95,7 +96,7 @@ test('the app starts in every theme at phone and desktop size, with no page erro
   const close = (s, again) => new Promise(ok => execFile('agent-browser', ['--session', s, 'close'], { timeout: 60_000 }, e => ok(e && again ? close(s) : null)));
   t.after(async () => {
     await Promise.all(sessions.map(s => close(s, true)));
-    hub.kill(); fs.rmSync(state, { recursive: true, force: true });
+    await stopAndRemove(state, hub);
   });
 
   const base = `http://127.0.0.1:${port}/`;

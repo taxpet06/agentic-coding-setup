@@ -98,6 +98,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
 - Step threads belong to the project `<repo> · night`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
+- **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
+  - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
+  - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
+  - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
+  - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
+  - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
 
 ## Which nights
 
@@ -726,6 +732,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
 - Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
 - The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
+- A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.
 
 ## The multi-phase build prompt
 

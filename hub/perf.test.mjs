@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
+import { stopAndRemove } from './testhub.mjs';
 
 const status = fs.readFileSync(path.join(import.meta.dirname, 'public/status.js'), 'utf8');
 const themes = [...status.match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]); // as smoke.test.mjs reads them
@@ -43,7 +44,7 @@ test('every theme opens and closes the menu without a long stutter, on a 4x slow
     return out.data;
   };
   let ws;
-  t.after(() => { ws?.close(); spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true }); });
+  t.after(async () => { ws?.close(); spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
 
   const base = `http://127.0.0.1:${port}/`;
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) {

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
+import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 after(() => { if (hasBrowser) console.log(`screens: 1 theme (the default) in ${Math.round(performance.now() / 1000)} s`); });
@@ -23,7 +24,7 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   };
   const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms));
     const until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); }; ${body} })()`).result;
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
   ab('open', base); ab('set', 'viewport', '1280', '800');
@@ -128,7 +129,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
     const send = async v => { await until(box); type(box(), v); box().form.requestSubmit(); };
     const press = s => [...document.querySelectorAll('.out-acts button')].find(b => b.textContent === s).click(); ${body} })()`).result;
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   // connection: close, since the browser calls block this process long enough for a kept socket to go stale
   const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
@@ -228,7 +229,7 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   const end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: '2026-12-20', nights: 3, at: Date.now(), done: false, doneAt: null, settledBy: null, ...over });
   fs.writeFileSync(path.join(state, 'loose.json'), JSON.stringify([end('l1', 'Pick a colour'), end('l2', 'Return the library books'), end('l3', 'Fix the fence', { nights: 1 }), end('l4', 'Old and ticked', { done: true, doneAt: Date.now() }), end('l5', 'Call the plumber', { settledBy: 'Four' })]));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id;
   const ab = (s, ...args) => {
@@ -304,7 +305,7 @@ END
   fs.writeFileSync(path.join(state, 'night', '2026-12-21', 'run.json'), JSON.stringify({ key: '2026-12-21', state, branch: 'night/2026-12-21', status: 'reported', notified: true, why: 'Every step is done.', startAt: Date.now() - 9e6, endedAt: Date.now() - 1e6, wakeAt: Date.now(), tz: 'UTC', trees: {},
     steps: [{ id: 'a', kind: 'task', title: 'Find roles', status: 'done', summary: `The list ${'now '.repeat(60)}opens.`, repo: jobs, files: [{ name: 'apply-queue.md', stored: kept }] }] }));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(T, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const ab = (...args) => {
     const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
@@ -375,7 +376,7 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
   const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
     const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
     const field = (k, v) => { document.querySelector('.up-form input[type=' + k + ']').value = v; }; ${body} })()`).result;
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
   ab('open', `${base}#/threads`); ab('set', 'viewport', '390', '844');
@@ -435,7 +436,7 @@ test('night-shift threads stay behind the Night chip in every thread list and in
     const LISTS = { side: '.side-threads', main: '#app main' }, $ = (l, s) => document.querySelector(LISTS[l] + ' ' + s), all = (l, s) => [...document.querySelectorAll(LISTS[l] + ' ' + s)];
     const ids = l => all(l, 'a[href*="/t/"]').map(a => a.getAttribute('href').split('/t/')[1].split('?')[0]), chip = l => $(l, '.list-tools .chip'), more = l => all(l, 'button').find(b => /night threads$/.test(b.textContent));
     const type = (q, s) => { q.value = s; q.dispatchEvent(new Event('input')); }, sideQ = document.querySelector('.side-q'), mainQ = () => $('main', '.toolbar input'); ${body} })()`).result;
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); hub.kill(); fs.rmSync(state, { recursive: true, force: true, maxRetries: 5 }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const get = p => fetch(`${base}api/${p}`).then(r => r.json()), post = (p, body = {}) => fetch(`${base}api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
   const self = (await get('devices')).find(d => d.self).id;

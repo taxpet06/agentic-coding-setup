@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { stopAndRemove } from './testhub.mjs';
 
 test('machine status stream immediately reports a snapshot, forks, and archives', { timeout: 20_000 }, async t => {
   const state = await mkdtemp(path.join(tmpdir(), 'hub-status-test-'));
@@ -26,12 +27,7 @@ test('machine status stream immediately reports a snapshot, forks, and archives'
   child.stderr.resume();
   t.after(async () => {
     stop.abort();
-    if (child.exitCode === null && child.signalCode === null) {
-      const exit = once(child, 'exit');
-      child.kill('SIGTERM');
-      await exit;
-    }
-    await rm(state, {recursive:true,force:true});
+    await stopAndRemove(state, child);
   });
   await new Promise((resolve, reject) => {
     child.stdout.on('data', data => { if (String(data).includes(`127.0.0.1:${port}`)) resolve(); });
@@ -121,8 +117,7 @@ test('a hub waiting for a taken port binds once it frees up and says so once, no
   child.stderr.on('data', d => { out += d; });
   t.after(async () => {
     blocker.close();
-    if (child.exitCode === null && child.signalCode === null) { const exit = once(child, 'exit'); child.kill('SIGTERM'); await exit; }
-    await rm(state, {recursive:true,force:true});
+    await stopAndRemove(state, child);
   });
   const until = async (f, ms) => { for (const end = Date.now() + ms; !f(); await new Promise(r => setTimeout(r, 100))) if (Date.now() > end) assert.fail(`timed out; hub said:\n${out}`); };
   await until(() => out.includes(`listen 127.0.0.1:${port} failed: EADDRINUSE`), 15_000);
@@ -150,8 +145,7 @@ test('a private copy of the hub (HUB_STATE set) never starts a night shift on sc
   child.stdout.on('data', d => { out += d; });
   child.stderr.on('data', d => { out += d; });
   t.after(async () => {
-    if (child.exitCode === null && child.signalCode === null) { const exit = once(child, 'exit'); child.kill('SIGTERM'); await exit; }
-    await rm(state, {recursive:true,force:true});
+    await stopAndRemove(state, child);
   });
   const said = /night shift: not starting \S+ on schedule: this hub's state is .*private copy/;
   for (const end = Date.now() + 30_000; !said.test(out); await new Promise(r => setTimeout(r, 250))) if (Date.now() > end) assert.fail(`no reason logged; hub said:\n${out}`);

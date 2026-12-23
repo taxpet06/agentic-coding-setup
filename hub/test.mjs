@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
 import { looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -932,7 +933,7 @@ test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_00
     { id: 'a', role: 'assistant', status: 'done', startedAt: 7, items: [{ kind: 'file', id: '1', name: 'cv.pdf', size: 4, src: doc, stored: path.join(T, 'gone.pdf') }] }] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const r = await fetch(`${base}files/recent`);
@@ -969,7 +970,7 @@ test('GET /files/find: tracked and untracked files across projects, never ignore
   fs.writeFileSync(path.join(state, 'projects.tsv'), `home\t${T}\t-\t-\ncv\t${repo}\t-\t-\nbroken\t${path.join(T, 'nope')}\t-\t-\n`);
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const r = await fetch(`${base}files/find?q=resume`);
@@ -991,7 +992,7 @@ test('POST /threads/<id>/seen marks a thread read for every device without reord
     { id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const [before] = await (await fetch(`${base}threads`)).json();
@@ -1307,7 +1308,7 @@ test('another hub that dies mid-reply, or answers with something that isn’t JS
   });
   await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
-  t.after(() => { h.kill(); peer.closeAllConnections(); peer.close(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { peer.closeAllConnections(); peer.close(); await stopAndRemove(T, h); });
   const get = (p, ms = 5000) => fetch(`http://127.0.0.1:${port}/api/${p}`, { signal: AbortSignal.timeout(ms) });
   for (let i = 0; !(await get('version').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const row = async () => (await get('devices?fresh=1').then(r => r.json())).find(d => d.id === 'peer');
@@ -1330,7 +1331,7 @@ test('opening a long thread lands on its newest message, from a scrolled screen 
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: T }, stdio: 'ignore' });
   const ab = (...args) => JSON.parse(spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }).stdout.trim().split('\n').at(-1));
-  t.after(() => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, h); });
   const base = `http://127.0.0.1:${port}/`;
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
@@ -1572,7 +1573,7 @@ cp "$f" "${T}/got"; grep -q slow "$f" && sleep 1
 n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
 `, { mode: 0o755 });
   const hubs = [];
-  t.after(() => { for (const h of hubs) h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { await stopAndRemove(T, ...hubs); });
   async function hub(name, withWhisper) {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const state = path.join(T, name), home = path.join(T, `${name}-home`); fs.mkdirSync(home);
@@ -1608,7 +1609,7 @@ test('a private copy (HUB_STATE=elsewhere) never runs ./bootstrap.sh, even when 
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn, spawnSync } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-setup-'));
-  let h; t.after(() => { h?.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  let h; t.after(() => stopAndRemove(T, h));
   const repo = path.join(T, 'repo'), state = path.join(T, 'state'), home = path.join(T, 'home'), marker = path.join(T, 'ran');
   for (const d of [repo, state, home]) fs.mkdirSync(d);
   fs.writeFileSync(path.join(repo, 'bootstrap.sh'), 'echo real\n');
@@ -1904,7 +1905,7 @@ test('GET /changes: an invalid since is refused before git sees it; a missing or
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const repo = path.join(import.meta.dirname, '..');
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state') }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const get = q => fetch(`${base}changes${q}`).then(async r => [r.status, await r.json()]);
@@ -2042,8 +2043,8 @@ test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { tim
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pdfpage-')), state = path.join(T, 'state'), doc = path.join(T, 'two.pdf');
   fs.mkdirSync(state); fs.writeFileSync(doc, tinyPdf(2));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, TMPDIR: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/fs/`, q = `path=${encodeURIComponent(doc)}`;
   for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   assert.deepEqual(await (await fetch(`${base}pdfinfo?${q}`)).json(), { pages: 2, width: 200, height: 300 });
@@ -2115,7 +2116,7 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
 `, { mode: 0o755 });
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   assert.deepEqual((await fetch(`${base}info`).then(r => r.json())).ready, ['personal']);
@@ -2188,7 +2189,7 @@ console.log('{"type":"result","is_error":false,"result":"Did it."}');
   night('n', tree); night('lost', path.join(T, 'no-such-tree'));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, CLAUDE_CODE_ENABLE_TODO_TOOLS: undefined, CLAUDE_CODE_ENABLE_TASKS: undefined, HUB_DIR: hubDir, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
@@ -2253,7 +2254,7 @@ test('the app is gzipped and sent once per version; another machine’s file and
   });
   await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: `${bin}:${process.env.PATH}` }, stdio: 'ignore' });
-  t.after(() => { h.kill(); peer.close(); peer.closeAllConnections(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { peer.close(); peer.closeAllConnections(); await stopAndRemove(T, h); });
   const base = `http://127.0.0.1:${port}/`;
   for (let i = 0; !(await fetch(`${base}api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
 
@@ -2301,7 +2302,7 @@ async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [],
   const { spawn, spawnSync } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightpause-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
   const state = main ? path.join(home, '.claude', 'hub') : path.join(T, 'state'); // main: the default place, so this counts as the machine's real hub
-  for (const d of [bin, repo, state, ...accounts.map(a => path.join(home, `.claude-${a}`))]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [bin, repo, state, path.join(T, 'tmp'), ...accounts.map(a => path.join(home, `.claude-${a}`))]) fs.mkdirSync(d, { recursive: true });
   for (const a of accounts) fs.writeFileSync(path.join(home, `.claude-${a}`, '.claude.json'), '{}');
   const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
@@ -2327,19 +2328,18 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   fs.writeFileSync(file, JSON.stringify({ recurring: [], tasks: tasks.map(w => ({ id: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, source: 'you', status: 'queued', at: 1 })),
     settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, ...settings } }));
   let h, base;
-  const stop = async () => { if (h && h.exitCode === null && h.signalCode === null) { h.kill(); await new Promise(r => h.once('exit', r)); } };
+  const stop = () => stopHub(h);
   t.after(async () => {
     await stop();
     // a hub stopped while it printed the report never closed its browser session
     const nights = path.join(state, 'night');
     for (const key of fs.existsSync(nights) ? fs.readdirSync(nights) : []) spawnSync('agent-browser', ['--session', `night-${key}`, 'close'], { stdio: 'ignore', timeout: 15_000 });
-    // a turn's background push may still be writing here; a throw would skip the other hubs' cleanup and leave them running
-    try { fs.rmSync(T, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
+    await stopAndRemove(T);
   });
   const start = async () => {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     base = `http://127.0.0.1:${port}/api/`;
-    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), ...env(T) }, stdio: 'ignore' });
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, TMPDIR: path.join(T, 'tmp'), HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), ...env(T) }, stdio: 'ignore' });
     for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   };
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
@@ -2388,6 +2388,49 @@ test('a night where Claude can’t start pauses, survives a restart, and ends wi
   assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
   assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
   assert.equal(v.run.why, 'Every step is done.');
+});
+
+test('the night’s temporary folder: its path, and when the hub may use or delete it', async () => {
+  const { nightTmp, nightTmpOk } = await import('./lib.mjs'), dir = { isDirectory: () => true, uid: 7 };
+  assert.equal(nightTmp('/tmp', '2026-12-23'), path.join('/tmp', 'hub-night-2026-12-23')); assert.equal(nightTmp('/tmp', '2026-12-23-1842'), path.join('/tmp', 'hub-night-2026-12-23-1842'));
+  for (const bad of ['', '..', '../x', '2026-12-23/..', '2026-12-23/../..', 'copy-test-abc', '2026-12-23\n', undefined, null]) assert.equal(nightTmp('/tmp', bad), null, String(bad));
+  const ok = (d, st = dir, uid = 7) => nightTmpOk(d, st, '/tmp', uid), good = path.join('/tmp', 'hub-night-2026-12-23');
+  assert.equal(ok(good), true); assert.equal(ok(good, dir, undefined), true, 'Windows has no user ids');
+  for (const d of ['/tmp', '/tmp/', '/', '', undefined, '/tmp/hub-night-', '/tmp/hub-night-x', '/tmp/upk-1221', `${good}/`, `${good}/..`, '/var/hub-night-2026-12-23', '/tmp/a/hub-night-2026-12-23', '/tmp/a/../hub-night-2026-12-23']) assert.equal(ok(d), false, String(d));
+  assert.equal(ok(good, { isDirectory: () => false, uid: 7 }), false, 'a symlink or a file (lstat)'); assert.equal(ok(good, null), false, 'missing'); assert.equal(ok(good, { ...dir, uid: 0 }), false, 'someone else’s');
+});
+
+test('a night’s turns get their own temporary folder, gone when the night ends; daytime turns keep the machine’s', { skip: process.platform === 'win32', timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), old = '2026-12-17';
+  const n = await nightHub(t, { main: true, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) }, env: () => ({ HUB_MERGE_TEST: 'echo "# pass 1"' }) });
+  const tmp = path.join(n.T, 'tmp'), at = k => path.join(tmp, `hub-night-${k}`), there = f => fs.existsSync(f), outside = path.join(n.T, 'outside');
+  // left by a night a crash cut off; and three things that only look like it
+  for (const d of [at('2026-12-19'), at('notes'), outside]) { fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'f'), 'x'); }
+  fs.symlinkSync(outside, at('2026-12-18')); fs.writeFileSync(at('2026-12-16'), 'a file');
+  fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true }); // a step of an earlier night, which the owner carries on by hand
+  fs.writeFileSync(path.join(n.state, 'threads', 'hand.json'), JSON.stringify({ id: 'hand', title: 'Night · x', status: 'idle', updatedAt: 9, night: old, project: { name: 'repo · night', path: n.repo }, sessions: {}, queue: [], turns: [] }));
+  fs.writeFileSync(path.join(n.T, 'work.sh'), `echo "$TMPDIR $(stat -c %a "$TMPDIR" 2>/dev/null)" >> '${n.T}/used'; echo x > "$TMPDIR/clone-$$"\nwhile [ -f '${n.T}/hold' ]; do sleep 0.1; done\n`);
+  const idle = async id => { for (let i = 0; (await n.call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 200, 'thread stuck'); await settled(50); } };
+  const uses = async k => { for (let i = 0; n.read('used').length < k; i++) { assert.ok(i < 200, 'the turn did not start'); await settled(50); } return n.read('used').at(-1); };
+  fs.writeFileSync(path.join(n.T, 'hold'), ''); n.mode('ok'); await n.start();
+  await n.call('threads/hand/messages', 'POST', { text: 'go on' });
+  assert.equal(await uses(1), `${at(old)} 700`, 'made again for a turn of a finished night');
+
+  await n.call('night/start', 'POST');
+  assert.match(await uses(2), /\/tmp\/hub-night-\d{4}-\d\d-\d\d-\d{4} 700$/);
+  const key = n.json(n.run()).key, mine = at(key), step = n.json(n.run()).steps[0];
+  assert.match((await n.call(`threads/${step.threadId}`)).turns[0].text, /scratch files go in \$TMPDIR, not straight in \/tmp: the hub deletes that folder when the night ends/);
+  assert.ok(there(mine)); assert.ok(there(at(old)), 'never while a turn of that night is running'); assert.ok(!there(at('2026-12-19')), 'the crashed night’s is cleaned up');
+  for (const f of [path.join(at('notes'), 'f'), at('2026-12-18'), path.join(outside, 'f'), at('2026-12-16')]) assert.ok(there(f), `${f} is not the hub’s to delete`);
+
+  fs.rmSync(path.join(n.T, 'hold')); await idle('hand');
+  await n.until(v => v.run?.status === 'reported' && v.run.report && !v.merge.some(m => /running/.test(m.text)));
+  for (let i = 0; there(mine); i++) { assert.ok(i < 100, 'the night ended and its folder stayed'); await settled(50); }
+
+  const day = await n.call('threads', 'POST', { text: 'hello' }); await idle(day.id);
+  assert.equal((await uses(3)).split(' ')[0], tmp, 'a daytime thread');
+  await n.call('night/start', 'POST');
+  for (let i = 0; there(at(old)); i++) { assert.ok(i < 100, 'the folder of the thread carried on by hand stayed'); await settled(50); }
 });
 
 test('a night belongs to the evening it starts, by the clock in its own zone', async () => {
@@ -3286,7 +3329,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
 `, { mode: 0o755 });
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...env, HUB_PORT: String(port) }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
@@ -3386,7 +3429,7 @@ test('without a home-folder row: home threads, their shortcuts, files outside pr
   fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'Old', status: 'idle', updatedAt: 9, project: { name: 'home/ann', path: T }, turns: [] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   for (let i = 0; !(await call('info').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const get = async p => { const r = await call(p); assert.equal(r.status, 200, p); return r.json(); }, at = encodeURIComponent;
@@ -3404,7 +3447,7 @@ test('without a home-folder row: home threads, their shortcuts, files outside pr
 async function backupBox(t) {
   const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-backup-'));
-  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  t.after(() => stopAndRemove(T));
   const home = path.join(T, 'home'), state = path.join(home, '.claude', 'hub'), dest = path.join(T, 'HubBackup'), bin = path.join(T, 'bin');
   const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
   for (const [f, s] of Object.entries({
@@ -3495,7 +3538,7 @@ test('the main hub backs itself up once a day and logs a failure once; a private
   const start = async (state, extra = {}) => {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...b.env, HUB_DIR: b.T, HUB_PORT: String(port), HUB_STATE: state, HUB_BACKUP_DELAY_MS: '100', ...extra }, stdio: 'ignore' });
-    const stop = async () => { if (h.exitCode === null && h.signalCode === null) { h.kill(); await new Promise(r => h.once('exit', r)); } };
+    const stop = () => stopHub(h);
     t.after(stop);
     for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
     return stop;
@@ -3536,8 +3579,8 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
     for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   };
-  const stop = () => new Promise(r => { h.once('exit', r); h.kill(); });
-  t.after(async () => { if (h.exitCode === null && h.signalCode === null) await stop(); fs.rmSync(T, { recursive: true, force: true }); });
+  const stop = () => stopHub(h);
+  t.after(() => stopAndRemove(T, h));
   const call = async (p, method = 'GET', body) => { const r = await fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { ...(await r.json()), http: r.status }; };
   const count = async () => (await fetch(`${base}threads`).then(r => r.json())).length;
   const said = async id => { const x = await call(`threads/${id}`); return [...x.turns.filter(y => y.role === 'user'), ...x.queue].map(y => y.text); };

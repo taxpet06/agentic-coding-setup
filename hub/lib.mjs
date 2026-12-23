@@ -1486,6 +1486,10 @@ export const etagOf = v => `"${createHash('sha1').update(JSON.stringify(Array.is
 
 // a night's key: STATE/night/<key>/, its branch night/<key> and its preview /preview/<key>/
 export const NIGHT_KEY = /^\d{4}-\d\d-\d\d(-\d{4})?$/;
+// a night's temporary folder, <tmp>/hub-night-<key>, or null for a bad key. Kept short: Chrome puts a socket in it, and those paths stop at about 100 characters
+export const nightTmp = (tmp, key) => NIGHT_KEY.test(key) ? path.join(tmp, `hub-night-${key}`) : null;
+// may the hub use or delete dir? Only that exact folder, a real one (st is its lstat, so a symlink is refused), owned by this user (uid undefined on Windows)
+export const nightTmpOk = (dir, st, tmp, uid) => typeof dir === 'string' && dir === nightTmp(tmp, path.basename(dir).slice('hub-night-'.length)) && !!st?.isDirectory() && (uid === undefined || st.uid === uid);
 // /preview/<key>/<rest> → a file in that night's hub worktree's hub/public. { gone } when there's no such night or its
 // worktree was cleaned up (merged); { file: null } when the path escapes hub/public (../, %2e%2e%2f) or doesn't decode
 export function previewFile(key, rest, run, hubDir, exists) {

@@ -600,6 +600,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
     args = [...c.pre, ...(resumeId ? ['exec', 'resume', resumeId, ...img, '--json', '--skip-git-repo-check', ...cfg, '-'] : ['exec', ...img, '--json', '--skip-git-repo-check', ...cfg, '-'])];
   }
+  if (t.night) env = { ...env, ...nightTmpEnv(t.night) };
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
     const job = running.get(t.id); if (job) job.child = child;
@@ -702,7 +703,7 @@ async function runTurn(t, turn, force) {
     // (a resumed Claude session already holds its own partial work in the copied transcript)
     const carry = lib.contextFor(transcript, seen, intro) + (partial && (family === 'codex' || !resumeId)
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
-    await hubNoteReady;
+    await hubNoteReady; if (t.night) await tmpGone;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
     const hint = family !== 'codex' ? '' : lib.standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
@@ -1278,7 +1279,7 @@ function stepPrompt(r, step, dir, repo) {
   const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
-Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
+${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in /tmp: the hub deletes that folder when the night ends.\n' : ''}Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon. The first sentence must say, on its own and with no heading or label before it, what is different for the owner now: the report's first page and its closed rows show only that sentence.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
@@ -1386,11 +1387,31 @@ function startNight(key, wakeAt, now = Date.now(), manual = false) {
   if (MAIN_HUB) background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
 }
+// One temporary folder per night, for its agents' clones and scratch files: made when a turn needs it, deleted once the night is
+// over. Only the real hub has them: a private copy could share the machine's temp folder and the key with the real night.
+const tmpOk = dir => lib.nightTmpOk(dir, fs.lstatSync(dir, { throwIfNoEntry: false }), os.tmpdir(), process.getuid?.());
+let tmpGone = Promise.resolve(); // the delete that is running; a night turn waits for it, then makes the folder again
+function nightTmpEnv(key) {
+  const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
+  if (!dir) return {};
+  try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') { log('night temp folder', e.message); return {}; } }
+  if (!tmpOk(dir)) { log(`night temp folder: ${dir} is not this hub's own folder, so it isn't used`); return {}; }
+  return { TMPDIR: dir, ...(WIN && { TMP: dir, TEMP: dir }) };
+}
+async function dropNightTmp(key) {
+  const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
+  if (!dir || (tonight?.key === key && tonight.status === 'running') || (mergeJob && reported?.key === key) || [...running.keys()].some(id => threads.get(id)?.night === key)) return;
+  try {
+    if (!tmpOk(dir)) return;
+    await (tmpGone = fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(e => log('night temp folder', e.message)));
+  } catch (e) { log('night temp folder', e.message); }
+}
 // worktrees of earlier nights whose branch is merged are done with; nights older than KEEP_DAYS go entirely
 // (report, screenshots, worktree). An unmerged branch outlives its night: the commits stay in the repo.
 const KEEP_DAYS = 30;
 async function pruneNights(current) {
   if (!MAIN_HUB) return; // a copy's run.json points at the real worktrees and branches
+  for (const f of await fsp.readdir(os.tmpdir()).catch(() => [])) if (f.startsWith('hub-night-')) await dropNightTmp(f.slice('hub-night-'.length)); // a night a crash cut off, or one continued by hand
   for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
     if (merging) return; // it still has notes to copy; the next round is in 6 hours
     const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
@@ -1599,6 +1620,7 @@ async function testMerge(r) {
   log(`night shift ${r.key} merge check: ${lib.mergeLine(c).text}`);
   await writeReport(r).catch(e => log('night report', e));
   saveRun(r);
+  await dropNightTmp(r.key);
 }
 if (MAIN_HUB) for (const k of nightKeys()) if (fs.existsSync(mergeTree(k))) dropMergeTree(mergeTree(k)).catch(e => log('merge check cleanup', e.message)); // a restart cut it off
 // the night's one For you list: merged by the rules, then once more by a cheap model on a Claude account with room (lib.tidyPrompt).
@@ -1654,6 +1676,7 @@ async function finishNight(r, why) {
   saveRun(r);
   log(`night shift ${r.key} done: ${why}`);
   if (test) testMerge(r).catch(e => log('merge check', e)); // not awaited: the report is out, and is written again with the result
+  else await dropNightTmp(r.key);
 }
 // ---- 'Merge now' on the morning report: the merge without an agent, only when lib.mergeReady says so. Saved in run.json as
 // mergeRun { at, endedAt, repos: { path: { state, commits, live, branch, … } } } after every move, so a restart knows where it was.
