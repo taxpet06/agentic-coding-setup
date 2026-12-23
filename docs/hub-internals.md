@@ -1,0 +1,775 @@
+# Hub internals
+
+**Agents: don't read this whole file.** Run `grep -n '^## ' docs/hub-internals.md`, then read only the section for the feature you are changing.
+Section names match the headings in [HUB.md](../HUB.md), the owner's guide. That file says what a feature does; this one holds how it works: function names, file formats, API routes, prompts, matching rules, tests.
+
+When you change a feature: what the owner sees or does goes in `HUB.md`, everything else goes here under the same heading. One fact per bullet. Both files are public: no names, employers, addresses or real thread text.
+
+Paths without a folder are in `hub/`; `status.js`, `app.js` and `sw.js` are in `hub/public/`.
+
+## Overview
+
+- On desktop (1000px and wider) the open screen sits beside the sidebar.
+```
+iPhone (Home Screen PWA, https://<machine-a>.<tailnet>.ts.net)
+  │  tailscale serve (HTTPS, stamps your tailnet login)
+machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
+  ├─ /api/d/<machine-a>/...  → runs here
+  └─ /api/d/<machine-b>/...  → proxied over the tailnet to machine-b:7787 (peer checks `tailscale whois` = same owner)
+```
+
+- **Devices**: `tailscale status` lists peers; any peer answering `:7787/api/info` is a hub. Offline hubs stay listed with their last state.
+- Checked with real CLIs on one Linux machine (2026-11-17), except where noted:
+  - One thread ran personal → school → Codex → personal and kept its memory at every step.
+  - Stand-in `claude-personal`/`claude-school` scripts sent real-format limit events. The account fallback and the handoff lines worked, and Codex finished the turn.
+  - In the UI: the device list, accounts, a new thread, streaming output, the stop button state, and "Try again" on a limited account.
+- Not verified as of that date: proxying to a second hub (no other machine was online), and push notifications on a real iPhone (that needs the HTTPS step in HUB.md).
+
+## Use it
+
+- On Windows, `bootstrap.sh` installs Node, Claude Code, uv and Tailscale with winget/PowerShell, and writes `.cmd` launchers too.
+- `hub app` on Linux: systemd user service `hub-agent` plus `tailscale serve`. On Windows: logon task `HubAgent`, hidden.
+- `tailscale_up` runs `hub app`, `hub serve` and the background graph refresh.
+- `bootstrap.sh` on Windows needs Git Bash because Claude Code needs Git for Windows anyway.
+
+## Commands
+
+- `hub` is `hub/cli.mjs`.
+- State lives in `~/.claude/hub/`:
+  - `projects.tsv`: the index.
+  - `threads/`: one record per thread, `threads/<id>.json`.
+  - `accounts.json`: limits and usage.
+  - `push.json`: VAPID keys and phone subscriptions, mode 600.
+  - `failed`: sync problems, shown to the next session.
+- `hub selftest` covers git sync and `hub/test.mjs`.
+
+## Navigation
+
+- Accounts, Night and Files point at the open machine, or else the last one you opened.
+- Tapping anywhere else, or Escape, closes the menu.
+- Drag a bubble and let go, and it springs back with a wobble.
+- The logo is drawn to match the theme. While the menu is open the rest of the app dims.
+- The further you pull a bubble, the faster it springs back. The jelly wobble is played by the browser itself, not by JavaScript.
+- `hub/perf.test.mjs` opens and closes the menu in every theme at phone size on a 4x slower CPU and fails on a long frame gap.
+- In the same pass it drags a bubble and fails when JavaScript changed a scale, blur or shadow on one element more than 3 times. That per-frame redraw lags on iPhone but a desktop browser hides it (DESIGN.md, Motion).
+
+## Themes and motion
+
+- Every row in Settings shows a small picture of its theme. The logo, the tab icon and the strip behind the desktop app's window controls follow the theme.
+- Settings are kept in the browser, per address: `<machine>.<tailnet>.ts.net`, `hub.<tailnet>.ts.net` and localhost each remember their own.
+- **Match this device** is the default on a device that has never picked a theme. It switches the moment the system does, tab icon and window-controls strip included.
+- Its light and dark pair starts as the device's current theme and its twin (`TWINS` in `app.js`), else Default light and dark.
+- Theme looks:
+  - Aero: Frutiger Aero, sky and bubbles behind frosted glass, glossy gel buttons.
+  - DORFic: Aero's future-industrial subgenre. Warm frosted glass over a technical grid and orange light ribbons, orange gel buttons, a chrome-and-charcoal logo with a glowing core, glossy hexagon section bubbles. DORFic dark: smoked glass on a near-black grid, the orange ribbons as the light.
+  - Sumi and Sumi dark: ink on warm paper, the logo a vermilion seal.
+  - Orrery: hairline orbits around a warm sun, on midnight ink.
+  - Kintsugi and Kintsugi dark: white or cobalt porcelain mended with gold, the logo cracked and repaired too.
+  - Banknote and Banknote dark: a slowly turning engraved rosette on mint paper, and the same note glowing under a UV lamp.
+  - The full list is `THEMES` in `status.js`.
+- Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
+- **New** marks a theme until you leave Settings. The first visit marks nothing.
+- Every theme paints the strip behind the window controls in exactly its own top-edge colour, so the controls blend in.
+- Motion: the Windows setting is Settings → Accessibility → Visual effects → Animation effects.
+
+## What every machine shares
+
+- Everything here works on any address, shared or not.
+
+## What the hub remembers
+
+- The notes are `~/.claude/hub/memory/notes.md`. Settings shows one card per section: Preferences, Decisions, People and projects, Open threads.
+- Deleting a line writes a temp file, then renames it. If the night shift rewrote the file meanwhile and the line is gone, it says so.
+- **Pick up** opens the source thread when it's still on that machine, else the new-thread form with `Let's pick this up: <line>` typed but not sent.
+- It shows the machine you last opened, else this one. The chips are the ones Threads and Projects use.
+- `GET`/`DELETE /api/d/<machine>/memory`; `lib.mjs` `parseNotes`, `dropLine`.
+
+## What you use
+
+- The fixed feature list is `FEATURES` in `status.js`. `used('id')` in `app.js` adds one.
+- Stored for 60 days in `~/.claude/hub/used.json` through `/api/used`, on the machine serving the app. Each machine knows only what was used through it.
+- Once 7 days have counts, the Find improvements prompt gets the most used and the unused features (`usedNote`).
+
+## Night shift (work while you sleep)
+
+- Task order: Up next for tonight, Repeating, then the built-in steps.
+- **Remember what it learned** writes `~/.claude/hub/memory/notes.md`, turns it into `~/.claude/hub/memory/graphify-out/graph.json`, and merges that with each project's graph into `~/.claude/hub/memory/everything.json`.
+- The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
+- Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
+- Step threads belong to the project `<repo> · night`.
+- Built-in step prompts are `STEPS` in `server.mjs`.
+- **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
+  - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
+  - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
+  - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
+  - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
+  - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
+
+## Which nights
+
+- With no nights chosen, a task runs every night.
+- At least one night always stays on.
+- **Start now** follows the same evening rule.
+- Changing a repeating task's nights during a night adds it to or takes it off tonight's list. For a built-in step, as with its switch, it counts from the next night, except that extra Find improvements rounds stop at once.
+- The line also says `Next: Saturday night` when the task isn't due tonight. Several days read `Mon, Wed, Fri`; one reads `Saturdays`.
+- The on/off switch keeps the chosen nights.
+- A night belongs to the evening it starts in, in the night's time zone. One that starts before noon counts as the day before.
+- Saved in `night.json` as `days` on a recurring task and `settings.days` by built-in kind, 0 (Sunday) to 6. The API refuses anything else.
+- `lib.mjs` `eveningOf`, `checkDays`; `status.js` `dueOn`.
+
+## Ready for tonight?
+
+- **Check again** reruns it.
+- Checks: switched on here, the times, room and sign-in on each account, agent-browser, free disk space, what's queued (only what is due tonight), whether the hub repo can pull its updates.
+- **Stays awake** says what keeps the machine awake tonight.
+- **Closing the lid** (Windows and WSL) says whether closing it while plugged in would put it to sleep, with the setting to change. From `powercfg /qh`, read at most every 5 minutes.
+- **Claude starts** is the result of the test before bedtime, once that has run.
+- `GET /api/night/check`.
+
+## Test before bedtime
+
+- An account that is only out of usage isn't a failure.
+- Once per night, 45 minutes before a scheduled night: one real request (Haiku, one word) per logged-in Claude account.
+- It loads your user settings with their hooks off, so a broken settings file shows up. Any answer counts.
+- Kept in `night.json` as `bedtime`, so a restart doesn't repeat it. `server.mjs` `bedtimeTest`.
+
+## When Claude can't start
+
+- Both failed steps go back in the queue. Every 20 minutes it tries one step. A single odd failure stays a failed step.
+- The pause is in `run.json` (`blocked`), so it survives a hub restart. Stop still works.
+- If Claude never starts, or no try fits before 40 minutes to wake-up, the report's reason is `Claude couldn’t start: <error>` and the steps stay queued for the next night.
+- `lib.mjs` `neverStarted`, `sameError`.
+
+## Stays awake
+
+- It never changes a power setting.
+- Windows and WSL: a hidden PowerShell that calls `SetThreadExecutionState`. Linux: `systemd-inhibit`. macOS: `caffeinate`.
+- It stops when the night ends, is stopped, or the hub stops, and starts again if the hub restarts mid-night.
+- `platform.mjs` `awakeHelper`.
+
+## Quiet
+
+- The only notification besides the morning report is the warning before bedtime that Claude can't start.
+
+## Usage
+
+- With every account capped, the night stops early if no reset comes before morning.
+- A task that requires one account runs only there. Other steps go first while that account is full, and it starts as soon as the account resets.
+- If it never gets room, the report shows it as waiting for that account and it stays queued for the next night.
+
+## Nothing lands on main by itself
+
+- Worktrees are under `~/.claude/hub/night/<date>/work/`, on the branch `night/<date>`, with no upstream, so the hooks never push it.
+- Per repo, a new night starts from the newest earlier night whose work isn't in main yet, with main merged on top, so it also has what the owner did since. Merged and squash-merged nights are skipped.
+- The report (Night tab and PDF), the review thread and the night's agents are told about the included night. After the newer night is merged, the older report says `Already merged`. Merging the older one first works too.
+- If the older night clashes with main, or git fails, the new one starts from main and the line says why.
+- Keep switches and commit ranges cover only the new night's own steps. Steps switched off in the older night don't carry over.
+- `run.json` records it under `included`. A private copy of the hub always starts from main.
+
+## Morning report
+
+- Reports older than 30 days are deleted. An unmerged branch stays in its repo.
+- The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.
+- `server.mjs` `writeReport` puts **In short** on the first page: open For you items, merge lines, then the steps in groups (didn't finish; the owner's tasks and repeating ones; other steps with commits in the hub repo; the rest). Each links to `#step-N`. For you items the night already sorted come after the page break. Titles there are cut at 60 characters and a repo is only its folder name; the full titles head the sections.
+- Files: `~/.claude/hub/night/<date>/`, the PDF is `report.pdf`.
+- The PDF and the bug hunt's screenshots need agent-browser's Chrome.
+- The PDF is printed from a temporary copy, `report.print.html` (`shrink.mjs`): each picture becomes a JPEG at most 1400 px wide, one at a time. `report.html` and `shots/` keep the full-size files. If shrinking fails, takes over 60 seconds or has over 150 MB of pictures, the PDF prints at full size and the log says `pictures not shrunk`.
+
+## Review and merge
+
+- The **Keep** choice is remembered per night on that device.
+- With switches off the button says `Review and merge (2 left out)`. The review thread takes those commits out with `git revert` before merging.
+- Each step records its commit range, `base..head`, in `run.json`.
+- Every repo it merges is pushed after each turn, not just the hub repo.
+- Turned-down ideas are an Up next task switched off in the report, or one of the agent's ideas deleted from Up next. The newest 40 are in `~/.claude/hub/night.json` under `refused` (`lib.mjs` `refusedAdd`, `refusedNote`).
+
+## Does it still merge?
+
+- If main or the branch moves later, the merge is tried again when you open the Night screen, and the test result says `before the latest change`.
+- `git merge-tree` works the result out beside the checkout. Nothing there is checked out, merged, committed or stashed.
+- One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
+- Hub repo only, merge clean and at least 12 minutes left before wake-up: `npm ci` and `npm test` on the merged result in a throwaway worktree, `~/.claude/hub/night/<date>/merge-check`, 10 minutes at most, always removed.
+- The report and its notification don't wait. The line says `running the tests…`, and the report and PDF are written again with the result.
+- Saved in `run.json` as `mergeCheck` with both commit ids.
+- The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging.
+- Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
+- `lib.mjs` `parseMergeTree`, `parseTap`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command with `HUB_MERGE_TEST`.
+
+## Merge now
+
+- While it works, new messages wait in their queue.
+- The confirmation lists each repo with its commits, whether tests ran and whether it gets pushed.
+- Shown only when all of these hold:
+  - the night has ended, and no step is switched off with Keep on that device;
+  - every repo with commits merges cleanly as things stand, and nothing in a night worktree was left uncommitted;
+  - the hub repo's tests passed on exactly these two commits;
+  - no step has a commit error or a weakened-tests flag, an included night's steps too.
+- Otherwise the grey line reads like `Merge now is off: 1 test fails`.
+- It won't start while a turn, push, install, setup, merge check or night is running. While it works the hub neither pulls nor restarts.
+- Then, one repo at a time:
+  1. The live checkout must be on its main branch with no half-finished merge or rebase.
+  2. Changes already there are saved with the normal `hub push`. If main moved because of that, it goes on only when nothing but `graphify-out/` changed and the merge is still clean.
+  3. `git merge --no-ff`, taken back with `git merge --abort` if git stops.
+  4. The normal push. A refused push is reported, the merge stays.
+  5. The worktree's `.night/*.md` under 1 MB are copied to `~/.claude/hub/night/<date>/notes/`.
+  6. `git worktree remove` without `--force`, and `git branch -d`.
+- A repo that failed keeps its worktree and branch.
+- Each move is saved in `run.json` as `mergeRun`, so the result is there after the hub restarts onto the merged code.
+- If a restart cuts it off, a merge that was made still gets its push and tidying, and one that wasn't is taken back and reported.
+- Only the machine's real hub can do it: `POST /api/night/merge` with `{ key, drop }`.
+- The PDF isn't written again after the merge.
+- It shares `hub push`'s lock, `~/.claude/hub/sync.lock.d`, which names its owner's process, so a lock left by one that died is taken over at once.
+- `status.js` `mergeReady`, `mergeResult`; `server.mjs` `runMerge`.
+
+## Try it
+
+- The night's server changes aren't in it, and it never installs itself over the live app.
+- The link is gone once the branch is merged and its worktree cleaned up.
+- Shown when anything under `hub/public` changed in the night's hub worktree.
+- Served at `/preview/<night>/`: a new tab on desktop, the same tab on the phone. After the worktree is cleaned up it answers 404.
+
+## For you
+
+- Ticking a dated item also ticks it in **Coming up**, and the other way round.
+- Each step ends its summary with a `For you:` list, up to 5 lines. The report (Night tab and PDF) gathers them, each naming the step or steps that raised it.
+- **Do it** also fills in the project when the step named the repo.
+- Ticks are kept by the machine that ran the night, in that night's `run.json` (`ticks`, by item id), through `POST /api/night/tick` with `{ key, id, done }`.
+- A night from before this list existed still shows one line per step, with the ticks saved in that browser.
+- A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
+
+## One list, no repeats
+
+- Settled lines are never dropped. They name the step that dealt with them.
+- Later steps are told which undated lines earlier steps already raised (`tonightNote`, the newest 25), and end their summary with `Settled: <exact text>` when their work deals with one (`settledFrom`).
+- While the night runs, lines with the same or similar wording are merged by rules (`forYouList`).
+- When it ends, one small Haiku call on a Claude account with room also spots repeats in other words and lines a later step dealt with.
+- It gets the lines and the start of each finished step's summary, and can only answer with numbers.
+- It is held to the rules: never across two different repos or due dates, never two lines of one step, and only a finished step that ran after the line was raised can settle it.
+- A merged item keeps its longest original wording.
+- No account, a bad answer or 30 seconds without one: the list stays as the rules made it.
+- Settled lines keep **Do it** in **Already sorted by the night**.
+- Saved as `forYou` in `run.json`; each step keeps its own lines too.
+
+## Coming up
+
+- The list shows up to 3 items, with **N more** for the rest.
+- An item goes away 7 days after its due date, or 7 days after it was ticked.
+- Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days` in yellow.
+- Kept by the machine that ran the night in `~/.claude/hub/upcoming.json`, served at `GET /api/upcoming`, ticked with `POST /api/upcoming/<id>`.
+- The app asks every machine that's on through the per-machine route and shows them together. A tick counts on every device, and moving the night shift to another machine doesn't hide the old list.
+- Night agents are told what is already open (up to 15) and asked not to list it again unless something changed.
+- If a later night repeats an item's exact text with another date, the item moves to that date. A ticked item stays ticked.
+- Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
+- Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
+- `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
+
+## Loose ends
+
+- Each row shows its age and how many nights raised it.
+- Stored in `~/.claude/hub/loose.json`. Night agents are told not to raise open ones again.
+- A line ending in `[tonight only]` stays in its own report.
+- `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
+
+## Repeats in other words
+
+- Items brought back with **Split** are never joined again.
+- When a night ends, one small Haiku call on a Claude account with room looks at the open Coming up items that share a due date, and says which ask for the very same task. Skipped when none share one.
+- It can only answer with numbers, and the hub holds it to the rules: same due date, never two different repos, never one the owner typed or edited, never a ticked or removed one, and they must share a word.
+- The item that asks for every job the others ask for stays, with its id. Every original is kept inside it (`also`).
+- `POST /api/upcoming/<id>/split` brings them back.
+- Until then the joined item answers to all the old ids and wordings: a tick on last night's report still lands, a night repeating one adds nothing, and a reminder already sent isn't sent again.
+- A new date on the item's own text moves it. A new date on one of the other wordings can only make it earlier, since that may be just one of its jobs.
+- No account, a bad answer or no answer in 27 seconds: nothing changes.
+- The first time the machine's real hub starts with this, it does the same once for what is already saved, after copying the list to `upcoming.before-join.json`.
+- `lib.mjs` `repeatPrompt`, `repeatGroups`, `upcomingJoin`, `upcomingSplit`; `server.mjs` `tidyUpcoming`, `joinSaved`.
+
+## Deadlines from a thread or from you
+
+- A new date starts the item's reminders over. Reminders don't need the night shift.
+- Daytime Claude and Codex threads have an `add_deadline` tool (`mcp.mjs`). Night steps don't get it and are refused.
+- `POST /api/deadline` takes a real date, today or later, one line of up to 200 characters, at most 5 per turn, and only with the same per-start token as `attach_file`.
+- The thread line reads `Added to Coming up: <text>, due Dec 29`. **Undo** takes off only what that line added (`DELETE /api/threads/<id>/deadlines/<line id>`). If the deadline was already there, the line says so and has no Undo.
+- The item links back to its thread.
+- **Add a deadline** saves on the machine serving the app (`POST /api/upcoming`). Editing is `PATCH /api/upcoming/<id>`. Removing is `DELETE`, and its Undo is `POST` with `{ done: false }`.
+- A later night or thread repeating an item with the old date in slightly other words doesn't move it or add a second one (`ownDue`, `movedFrom`). A removed item isn't raised again by a night.
+- What the owner types is only merged with an item of the same words, never with a look-alike.
+- A machine that never had the night shift on uses its own time zone for reminders.
+- `GET /api/upcoming?v=2` answers `{ list, edit: true }`. An older hub sends the bare list, and the app then shows its items without the edit buttons.
+- `lib.mjs` `checkDeadline`, `upcomingPut`, `upcomingEdit`.
+
+## Set it up
+
+- A tagged machine belongs to the tailnet rather than to the owner: its key no longer expires, and rules written for the owner's user no longer cover it.
+- A tagged machine reports `tagged-devices` instead of the owner's login. That is why the hub saves the owner in `~/.claude/hub/owner.json` before tagging.
+- The second grant in the policy file is needed because a rule written for the owner's devices doesn't cover tagged ones.
+- `hub app` serves the machine's own address and also `svc:hub`. `hub app stop` drains the machine out of the Service first.
+
+## Who gets in
+
+- Tailscale stamps the login on each request and strips forged ones.
+- Without `owner.json` checks, two tagged machines would trust each other's `tagged-devices`.
+
+## Threads tab
+
+- **By project** groups clones of one repo on different machines as one group. Each row names its machine.
+- Message search shows an **In messages** section with a line around each match.
+- The **Night** chip is remembered per device and shows how many night threads are working. It covers these lists, the desktop sidebar and search.
+- A night thread that needs you, or that you have open, always shows. A search ends with how many it left out.
+- The machine chip choice is remembered too.
+
+## Thread names
+
+- Enter saves a rename, Escape cancels.
+- Auto-naming spends a sliver of the account's 5-hour window.
+- A rename doesn't count as activity, and it survives editing the first message.
+- Auto-name asks Haiku on the same account (no tools, no hooks, 20-second limit) for a 2 to 5 word name and swaps it in on every open screen.
+- Skipped for night threads, Codex turns, threads already renamed (also mid-call), and first messages under 6 words. An odd or failed answer keeps the old title.
+- `server.mjs` `autoName`, `lib.mjs` `cleanTitle`.
+
+## Projects tab
+
+- Below the list: a new project from a folder, and a rescan, for the chosen machine or all of them.
+- The row shows which machines have the project.
+- Clones of the same remote are one project however the remote is written (`git@github.com:a/b.git`, `https://github.com/A/b`, …).
+- Projects with no remote stay per machine.
+- With a machine chip picked, **Start on** isn't asked, and the rescan covers that machine only.
+- In the new-thread form, projects elsewhere are under *On other machines*. Picking one moves the draft to that machine.
+
+## Project status line
+
+- The first non-empty line of `.hub/status.txt`, cut to 120 characters, plain text, only the first 4 KB read, with "updated …" from the file's modified time.
+- Agents rewrite it when they change what it counts, for example from a script that runs after a tracker edit.
+- The newest copy wins when several machines have the project.
+- `GET /api/projects` adds `status: { text, at }`; `lib.mjs` `statusLine`.
+
+## Project topic words
+
+- `.hub/words.txt`: `#` lines skipped, first 4 KB. For example `resume, cv, cover letter, interview`.
+- Matched as whole words in any case, except one written in capitals only (`AT`, `CV`), which matches only in capitals so `AT` never catches "look at".
+- Read again only when the file changes (`lib.mjs` `topicWords`).
+
+## Is it on GitHub?
+
+- `behind by 4` alone stays grey: nothing is at risk.
+- `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
+- **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
+
+## Are its GitHub runs failing?
+
+- Tapping the line opens the newest failed run.
+- The row reads `GitHub runs failing ×3 since Nov 30`. It covers recent runs on the default branch.
+- Each hub runs `gh run list` in its GitHub repos in the background, one at a time, cached 15 minutes, only if `gh` is logged in (checked hourly). Clones on several machines show one line.
+
+## Same code
+
+- A hub restarts onto new code as soon as no turn is running, and an open app reloads within 20 seconds.
+- Settings names the machine serving the app.
+- A push tells every other hub to pull at once. Each also checks every 5 minutes.
+- The machine card reads `code abc1234 · 3h ago`, and `behind` compares with online peers.
+
+## Same setup
+
+- Messages sent meanwhile wait in their queue. **Setup update failed** shows the last 30 lines and **Fix with an agent**.
+- Setup files, compared at HEAD: `bootstrap.sh`, `claude/`, `codex/`, `agents-skills/`, `mcp.md`.
+- It waits until no turn, push, `npm ci` or night shift is running. There is no terminal, so its sudo step skips itself. 15-minute limit.
+- Full output: `~/.claude/hub/bootstrap.log`. `~/.claude/hub/setup.json` remembers which setup was last tried and how it went, so a failed run isn't retried until the setup changes again.
+- The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
+- Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now".
+
+## Same repos
+
+- `git pull --ff-only` in the turn's repo, for Claude and Codex turns. `hub push` after the turn reconciles.
+
+## Notifications from any machine
+
+- Hubs that were off catch up within 10 minutes of coming back.
+- The phone's subscription is shared with every other hub, with the keys it was made with.
+- Those keys only travel hub to hub. A browser asking for them is refused.
+
+## Which account runs
+
+- `pickProvider`: personal → school → Codex. Claude's stream reports each account's 5-hour usage (`rate_limit_event`).
+- Codex is used only when every Claude account is out.
+- Switching between Claude accounts copies the session transcript (`<config>/projects/<slug>/<id>.jsonl`) to the other profile and resumes the same session id.
+- The hub sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` on its Claude runs. Claude Code 2.1.341 and later otherwise refuses to resume another account's session.
+- Switching to or from Codex hands over a transcript of the turns the new agent missed, plus any partial work.
+
+## Any number of accounts
+
+- Choosing a Codex account in the app swaps the model list for Codex's own models.
+- Every `~/.claude-<name>` profile is a Claude account. `~/.codex` and any `~/.codex-<name>` are Codex accounts.
+- Colours come per family, so existing accounts keep theirs.
+
+## When a sign-in ends
+
+- Signing in again clears the warnings and reminders.
+- From `loginExpiresAt` in `claude auth status`. The hub keeps only that and `loggedIn`. An older Claude Code without the date shows nothing.
+- The Accounts screen reads "Sign-in ends Dec 30". The desktop sidebar shows the earliest date across machines, with the machine's name.
+- `hub doctor` warns too. **Ready for tonight?** warns when a sign-in ends before the wake-up time or within 3 days.
+- Notifications go out at 9:00 in the night's time zone, or the morning before if it ends earlier than 9:00. Each is noted in `~/.claude/hub/signin-reminders.json`, so none repeats.
+- `lib.mjs` `signInEnds`, `signInReminders`.
+
+## Routing
+
+- `lib.mjs` `matchProject` matches the first message against the project index: "game" finds `Github/me/3d-game`, "game to vercel" the `-vercel` sub-repo.
+- A name in the message scores 10, a topic word 1.
+- The thread's first line then reads `Working in <project>, from the word “resume”`.
+- With no match the turn runs in this repo, where CLAUDE.md's hub mode takes over.
+
+## LeetCode practice
+
+- The hub makes the folder the first time it is needed.
+- What counts: the word LeetCode or NeetCode, a `class Solution`, or a header like "121. Best Time to Buy and Sell Stock" (`status.js` `looksLikeLeetCode`).
+- `~/leetcode` is made from `hub/templates/leetcode`: coaching rules as CLAUDE.md and AGENTS.md, and a NeetCode 150 `progress.md` the agent keeps up to date.
+- An existing `~/leetcode` is never overwritten. To give one new rules, copy the template's CLAUDE.md over both its CLAUDE.md and AGENTS.md; `progress.md` stays as it is.
+- First time (every row "not yet"): the rules tell the agent to run `hub leetcode-history`, read those threads and fill in the rows. The command never says whether a problem was solved.
+- `hub leetcode-history` (`lib.mjs` `leetcodeHistory`, read-only) prints problem, date last worked on and thread ids, newest first. It takes this machine's day threads where a message of the owner's passes `looksLikeLeetCode`, and matches the names in the template's `progress.md`:
+  - by title; a title that is also an everyday word or a technique (`EVERYDAY`: Binary Search, Subsets) only as a numbered heading;
+  - by a `leetcode.com/problems/<slug>` link;
+  - by the method or class name in pasted Python (`METHODS`), leaving out helpers that another method calls. Two problems can share a name (`SHARED`: `search`, `maxProfit`, `rob`, `twoSum`): a word in that message or the one before picks the second.
+  - It can't see a problem that is only in a screenshot.
+- "Bring back" lives in the rules, not in code. A `hints used` row keeps every date it needed hints, so one date means due after 7 days and two or more means 21 days after the last. `Last offer:` under `Current topic:` stops a second offer the same day, in any thread.
+- Then `hub project` runs on it: git, a private GitHub repo when `gh` is logged in, and a place in the index.
+- In other threads the line is "Looks like LeetCode. Send it to your practice thread?" above the box. **Move it** opens the newest `~/leetcode` thread with the text in its box, or the new-thread form. The Send button still works as usual.
+
+## Model and effort
+
+- Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model and gets `model_reasoning_effort`.
+- Default means the account's own settings, or `HUB_CLAUDE_MODEL` if the unit sets it.
+
+## Permissions
+
+- Claude: `--permission-mode`; Ask me is `manual`, the default is `auto`. `HUB_PERMISSION_MODE` in the unit changes the default.
+- Codex: plan runs `read-only`, bypass runs `danger-full-access`, the rest `workspace-write`.
+- A sandbox refusal is a failed command or a reply that says `cannot enforce sandbox`, `Read-only file system`, `sandbox denied`, or a sandbox-blamed `Operation not permitted` (`lib.mjs` `sandboxBlock`).
+- **Run again with full access** also asks again. Night threads get the card without the button.
+
+## Approvals
+
+- Stopping the turn counts as a deny too. Codex has no prompts to relay.
+- Always in Ask me, and for commands in Accept edits.
+- `hub/mcp.mjs` is Claude's `--permission-prompt-tool` and the hub's stdio MCP server. It posts the request to the hub with a per-start token.
+
+## Questions
+
+- Claude's AskUserQuestion goes through the same relay as approvals. The answers go back as `updatedInput.answers`, the format Claude Code expects.
+
+## Notes for the agent
+
+- Up to 5 notes used in that machine's other threads show under the box.
+- Claude gets the notes in `--append-system-prompt`, Codex at the top of the prompt (`lib.mjs` `withNotes`).
+- The settings line shows **Notes** while they are set. Clear the box to drop them.
+- Recent notes: newest first, tap one to edit and save it (`GET /api/notes/recent`, `lib.mjs` `recentNotes`).
+- Preferences: that section of `~/.claude/hub/memory/notes.md`, up to 1500 characters, whole lines, source tags dropped, re-read at most once a minute. Every turn carries it, night shift included (`lib.mjs` `prefsFrom`, `server.mjs` `memoryNote`).
+- Progress updates: one line on daytime Claude turns, placed before the thread's notes so those can switch it off (`lib.mjs` `PROGRESS_NOTE`). Not on night steps, not on Codex.
+
+## Until it’s done
+
+- The **Keep going** chip under a reply still works one tap at a time.
+- Switching it on again starts a fresh 5.
+- The new-thread form has the switch too: “Keeps going by itself, up to 5 more turns”.
+- While on, every turn's instructions ask the agent to do all of it and end with one last line: `STATUS: DONE`, `STATUS: BLOCKED: <why>` or `STATUS: MORE`.
+- The hub keeps going when a turn finishes (not failed, stopped or out of every account) with `MORE`, or with no STATUS line and its to-do list still open, and nothing of the owner's is queued.
+- It queues “Keep going from where you stopped. Don't redo finished work.” through the normal queue, with no notification for that turn.
+- The last turn (DONE, BLOCKED, or after 5 keep-goings) notifies as usual. BLOCKED reads `<project> · needs you` with its reason.
+- The thread band shows **Until done · 3 left**. The STATUS line is hidden on screen but kept in the record.
+- The message that starts the job keeps the switch on.
+- Saved at once on the thread as `untilDone: { on, left }` (`PATCH /api/d/<machine>/threads/<id> {untilDone}`).
+- Forks start with it off, and night threads don't offer it. Account limits and fallbacks work as for any turn.
+- `lib.mjs` `untilDoneNext`, `status.js` `replyStatus`.
+
+## Queue and stop
+
+- A LinkedIn safety link in a message is swapped for the real link inside it.
+- Every message joins the thread's queue. It runs at once if the thread is idle, otherwise after the current turn ends, whether it finished, failed or was stopped.
+- Editing a queued message pulls it back into the input.
+- The repeat check compares text and attachments while the first copy is queued or running, or within a minute of it. The text stays in the box, and **Send again** queues it anyway.
+- With more queued, only failures send a notification.
+- Safety links look like `linkedin.com/safety/go/?url=…`. They are swapped before queueing, so the thread, its title, Claude and Codex all see the real page (`lib.mjs` `unwrapLinks`). Messages already sent stay as they were.
+
+## Edit and Retry
+
+- What is dropped is kept in `threads/archive/<id>.rewound.jsonl`. The message goes out in a fresh session that gets a recap of the earlier turns.
+
+## Stuck turns
+
+- The threshold is 10 minutes (`HUB_QUIET_MIN`). The warning is on the thread band and its rows, in warn yellow.
+- One notification per quiet spell, `<project> · quiet for 10 min`. It clears as soon as the agent prints again.
+- Time on an Allow/Deny or question card doesn't count.
+- Night threads get a `Quiet for N min at <time>` note in the turn instead (`lib.mjs` `quietFor`).
+- An interrupted turn sends one `<project> · interrupted` notification, not for night threads.
+- **Continue** shows while it is the thread's last turn, and asks the agent to check what was already done and carry on.
+
+## Unread and the app badge
+
+- Night threads never get a dot or count; the morning report covers them.
+- The dot is in the theme's accent, in the Threads list, the desktop sidebar and on a project folder holding such a thread.
+- Opening a thread marks it read, and so does a reply finishing while it's on screen and the app is in front.
+- Read state lives on the thread's machine: `seenAt`, set by `POST /api/d/<machine>/threads/<id>/seen`, so phone and laptop agree.
+- The icon count covers every machine each time the app paints the Threads list. Each push sets it too, but only counts the sending machine's threads until the app next opens.
+- iOS shows the number only on the Home Screen app, and only with notifications turned on for it.
+- `isUnread`, `unreadCount` in `status.js`.
+
+## Slow network
+
+- A screen with no data after 4 seconds says **Waiting for `<machine>`…**.
+- Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
+- The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
+- Agent state itself is never saved.
+- `sw.js`, tested by `open.test.mjs`.
+
+## No connection
+
+- A message turns **Not sent** after 24 hours, or when the hub refuses it.
+- The row has **Send now** and **Edit**.
+- One gap: a machine still running older hub code can start a new thread twice if its answer was lost, until that machine updates.
+- Counts as no answer: no network, the hub answers 502, 503 or 504, or nothing within 15 seconds.
+- The row reads **Waiting for connection. Sends when Hub is open.** **Edit** puts it back into the box with the settings picked for it.
+- A waiting message sits in its thread; a waiting new thread sits at the top of Threads.
+- It tries again when the network returns, when Hub comes to the front, and every 15 seconds while on screen, oldest first and from one tab at a time.
+- **Not sent** gives the reason. If the thread was archived or deleted, the text is kept in Threads and **Edit in a new thread** reuses it.
+- With files the box keeps the message and says **No connection. Your message is still here.**
+- Each message and new thread carries a random `clientId` (8 to 64 letters, digits, `-` or `_`), kept in the thread's record. The hub answers a repeat with the first result, also after a restart.
+- Without a `clientId` (an older app) everything works as before. Older hub code ignores it.
+- Code: the outbox part of `app.js` (one `hub.outbox.<clientId>` key per message in the browser's storage), and `clientIdOf` / `alreadySent` in `server.mjs`.
+
+## Shortcuts
+
+- An example: "I submitted <company>, <role>, <city>. Update the tracker."
+- **Save as shortcut** shows when the box has text and a project is picked. The same text is kept once.
+- Removing one offers **Undo**. An undone shortcut comes back at the end of the row.
+- Stored per machine in `~/.claude/hub/shortcuts.json`, never in a repo.
+- `GET /api/shortcuts?project=<path>` and `POST /api/shortcuts {project, text, remove?}` only accept a project from that machine's index or the hub repo.
+- A hub on older code shows no chips.
+- `lib.mjs` `editShortcuts`, `status.js` `placeholderAt`.
+
+## Commands in a thread
+
+- **Ask about this thread** is for questions like "why is this stuck".
+- Review is `/code-review`.
+- **Fork**: the first turn gets a recap. A fork of a night thread is an ordinary daytime thread: it asks, notifies and uses any account, and works in the real repo instead of the night's worktree.
+- **Ask about this thread**: a new thread on the same machine in this repo, with the thread's title, id, record path (`~/.claude/hub/threads/<id>.json`), status and last account already typed.
+- **Do it tonight**:
+  - With text, the box is then cleared. Empty, the task is "Carry on with the work in this thread: <title>".
+  - The task ends with a line naming the thread and its record, so the night agent reads it first. It runs in the thread's project (no project: the hub repo).
+  - It goes to the machine with the night shift on, which may not be the thread's machine. If the project isn't there it runs in the hub repo and the notice says so.
+  - The notice reads `Added to tonight · <project>` with **Undo**. With the night shift off everywhere it says so and adds nothing.
+  - `lib.mjs` `tonightTask`, the same `POST /api/night/tasks` the Night tab uses.
+- **How they run**: a message starting with `/` goes to Claude first thing in the prompt, so it runs as a command. Output that comes only in the turn's final result (like `/usage` and `/context`) shows in the chat.
+- On Codex, `/skill-name` becomes "read that skill and follow it", and `/code-review` becomes a review prompt. Claude-only built-ins are hidden there.
+- The list is filtered as you type, and picking one fills in `/name `.
+- It's cached from Claude's start-of-turn event in `~/.claude/hub/commands.json`. Until a turn has run, the skills folder stands in.
+- **Skill routing**: a global `UserPromptSubmit` hook tells every Claude session (terminal, both accounts, the app) to load `stack-router` first. Codex turns get the same instruction prepended.
+- The skills each turn loaded show as labels under the agent's name.
+- **Skills: Manual** keeps the hook quiet (`HUB_ROUTING=manual`), tells Claude to use a skill only when invoked from the `/` menu, and drops Codex's stack-router line. New threads start with your last choice.
+
+## Report a problem with this screen
+
+- It opens on the machine serving the app, in this repo, with an empty first line for the owner.
+- Then: the screen, theme, window size, installed or not, browser, app version, machine and the last 5 errors this session, so the agent can open the same screen with agent-browser before fixing it.
+- From Settings it describes the screen that was open before.
+- `status.js` `reportText`.
+
+## Dictation
+
+- With no Whisper installed, the mic stays hidden in browsers without speech recognition.
+- Typing, sending, leaving the app or 20 seconds of silence stop it too.
+- Uses the browser's speech recognition where there is one (Safari, Chrome, Edge), one utterance at a time with an automatic restart, because continuous mode repeats words on iOS.
+- If the mic is blocked or Dictation is off in iOS Settings, a message tells you which one.
+- When recording, the audio goes to the hub serving the app, and the text lands at the cursor. It stops by itself at 5 minutes.
+- The hub uses the first of: `HUB_WHISPER_CMD` (a full command line with `{file}` that prints the text), `whisper-cli` (whisper.cpp, with the model file in `HUB_WHISPER_MODEL`), `faster-whisper`, `whisper-ctranslate2`, `whisper`.
+- `uv` and `pipx` both install to `~/.local/bin`, which the hub adds to its PATH.
+- `hub doctor` shows which one it found, and prints the right install line for that machine.
+
+## Pick rows
+
+- Needs 3+ rows. In a reply, only under the last finished one. In a file, a table of any length or a numbered list of 3+ items.
+- A bar above the box offers the four actions. Lines read like "Done: #9 Acme (Engineer), #13 Example Co", or "About #9 …: " for Ask, so several groups go in one message (`rowLabel`, `pickedLine` in `status.js`).
+- In files:
+  - Tags are kept per file on that device, like comments. The same button on a tagged row takes its tag off.
+  - Marks and comments share the tray and one button (`Send 6 marks and 1 comment`). It types a line per row into the thread the file came from, or a new thread in the file's project, and never sends it.
+  - Ask types a question about the rows and leaves the tags alone.
+  - A row with an ID like `APP-1203` is named by it, since numbering can restart in each table. Rows with the same name get their heading added.
+  - A marked row that is no longer in the file is listed in the tray.
+  - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
+  - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
+
+## Tool calls
+
+- The agent's latest to-do list shows as a plan card at the top of the turn.
+
+## Change summary
+
+- `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- The reason comes from `~/.claude/hub/failed`, saved on the card as `pushError`.
+- **Try again** is `POST /api/sync/push`. Once it works, every card of that repo turns to Pushed, on every open screen.
+- **Fix with an agent** opens a new thread in that project with the ask typed in, not sent.
+- A repo that isn't in the index, or isn't the owner's to push, shows only the reason.
+- **After every turn**: `hub push <repo>` with the same allow-list and secret guard as the hooks, then a push notification to every phone subscribed on any hub ("<project> · done", first line of the answer).
+- It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
+
+## New projects
+
+- It refuses the whole home folder unless that is already a git repo with commits.
+- "New project from a folder…" is in the new-thread project picker too. It browses every drive on Windows, and hidden folders on request.
+- It runs `hub project <folder>`: `git init` (secret-looking files go into `.gitignore` before the first commit), a private GitHub repo via `gh`, the index, and a graphify graph in the background.
+- Folders outside `~` are remembered in `~/.claude/hub/roots.txt`.
+- The home folder is refused because everything in it would be committed.
+
+## What counts as a project
+
+- `hub scan` lists a folder when its `.git` is a file (worktrees, submodules) or a folder with a `HEAD` in it, so an empty `.git` doesn't count.
+- It looks up to 5 folders deep under home, and skips dot-folders, `node_modules`, `snap`, `AppData` and `Library`.
+- The home folder is left out because its graph would map everything in it. Old threads in the home folder keep working there.
+- `hub scan --graph` writes one line per project to `~/.claude/hub/bg.log` with how long its graph took (`graph <folder>: 12.3 s`, or `failed after …`). The limit is 10 minutes each.
+
+## Files
+
+- On desktop, Files is under the machine in the sidebar. It has a filter, and hidden files on request.
+- Code and text have line numbers and a wrap toggle (first 1 MB). Markdown shows rendered or as source, CSV as a table, images tap to actual size.
+- Secret-looking: `.env*`, keys, `.ssh/`, credentials.
+- Files from disk never run in the app: raw bytes go out with a no-scripts sandbox and `nosniff`, and anything that isn't an image or PDF downloads.
+- Share is the iPhone share sheet. Ask the agent opens a new thread in the file's project with its path typed. On the phone everything but Download and Ask the agent sits behind More.
+- Editing will add a Save to the same viewer.
+
+## Find a file
+
+- Searches 250 ms after the last key. Every word has to appear. Files whose own name matches come first, then the newest.
+- Each row shows the file name, its project and folder, and when it last changed. Back from the viewer returns to the same search.
+- It covers tracked and new files, never ignored ones like `node_modules`. It skips a project that is the whole home folder, and a repo that fails.
+- `GET /api/files/find?q=` (2 to 100 characters): `git ls-files -co --exclude-standard` per project, 5 s limit each, cached a minute, top 30 with full paths (`lib.mjs` `findFiles`).
+
+## Starred files
+
+- Up to 3 per project show as chips on Projects. Up to 30 per machine.
+- A file that has moved or been deleted shows greyed, with **Remove**. Newest first.
+- A file belongs to the deepest project folder holding it, so it doesn't also show under a project that is the whole home folder.
+- Stored per machine in `~/.claude/hub/stars.json`, never in a repo.
+- `GET /api/stars` (each entry `{device, path, name}`, plus `gone` when the file is missing) and `POST /api/stars {path, remove?}`, which checks the path the way the viewer does (`lib.mjs` `editStars`).
+
+## File paths in replies
+
+- Back returns to the thread.
+- Linked: inline code like `hub/server.mjs:1586`, or a bare `/home/…`, `~/…` or `C:\…` path in the text. Underlined in the theme's accent, opened on the thread's machine.
+- Relative paths (a slash and a file extension) resolve against the thread's project, or the hub repo for Auto threads without one. `~` is the home folder in that path, else in the hub repo's.
+- URLs, globs, slash commands and the owner's own messages are left alone.
+- A `:line` suffix opens the code at that line, highlighted. Markdown opens as source.
+- A bare path with a space in it links only inside code.
+- `status.js` `filePathIn`, `PATH_IN_TEXT`.
+
+## Attachments
+
+- Any type: PDF, CSV, code, zip, images. Files keep their names under `~/.claude/hub/uploads/<thread>/`, and the agent is told the paths.
+- Tapping one in the thread opens it in the file viewer. Images open full size, and old attachments without a stored path download.
+- From the picker, by pasting, or by dropping onto the composer.
+- The phone downscales images to JPEG. Claude opens them with Read; Codex gets them as `--image`.
+
+## Files from the agent
+
+- Folders, secret-looking files and anything over 50 MB are refused.
+- Every turn gets the hub's `attach_file` tool (`hub/mcp.mjs`). Claude: `--mcp-config` plus a line in its system prompt saying the user can't see this disk. Codex: `mcp_servers.hub` with the tool pre-approved.
+- Images show a preview. Cards open in the file viewer or download. A refusal gives the agent a reason.
+
+## Windows files on WSL
+
+- Every turn's hub note (Claude's `--append-system-prompt`, the top of Codex's prompt) says where the Windows folders are, found once with `powershell.exe` + `wslpath`.
+- It also says that a USB stick or other drive not under `/mnt` can be listed and copied with `powershell.exe` (`Get-Volume`, `Copy-Item`) without sudo.
+- `platform.mjs` `wslNote`. Other machines get nothing extra.
+
+## Setup check
+
+- `GET /api/d/<machine>/doctor` (`hub doctor --json`, read-only, kept 5 minutes, `?fresh=1` reruns it), fetched once when the Machines screen opens. A hub on older code shows no line.
+- **Fix with an agent** opens the new-thread form on that machine, in this repo, with "Run hub doctor on this machine and fix each problem…" typed but not sent.
+- **Agent tools** WARNs when claude, codex, graphify or agent-browser is behind its newest release (npm / PyPI), with the update commands as the fix. Looked up at most every 12 hours and kept in `~/.claude/hub/tool-versions.json`; offline, it skips the lookup.
+
+## Leftover code maps
+
+- The warning gives their total size. The hub removes neither these nor an empty `~/.git` by itself.
+- **Code maps** WARNs when folders in `~/.claude/hub/graphs` belong to no project in the index.
+- Anything under a folder in `roots.txt` is left out, as its drive may just not be mounted.
+- **Home folder** WARNs about an empty `~/.git`. The fix is `rmdir ~/.git`, which refuses if it isn't empty.
+
+## Updates
+
+- An edit or the hooks' `git pull` counts as a code change. The restart waits for running turns and pushes, so a hub never keeps starting turns against files that moved.
+- The dismissable note reads "Hub update ready. It starts when the running turn finishes (N running)." While it shows, the app checks every 5 seconds instead of 20, and reloads once the hub has restarted.
+- `GET /api/version` reports `pending`, `waitingOn` and `pushing`.
+- `hub/approve.mjs` stays as a stub of `mcp.mjs` for hubs still on older code.
+
+## What's new
+
+- It lists the app's commit titles, newest first, up to 8 with **and N more**.
+- Only commits that touch `hub/` or `HUB.md` count, not dependency or skill updates, and not this file.
+- The first time a device opens the app it just remembers where things are and shows nothing. It never shows inside a **Try it** preview.
+- `GET /api/changes?since=<commit>` (`lib.mjs` `whatsNew`). Each device keeps its own mark in `hub.seenHead`.
+
+## Backup (WSL only)
+
+- Without WSL, `hub doctor` says "not set up on this machine".
+- It runs shortly after the hub starts or when the day changes, and writes `hub-<date>.tar.gz`.
+- **In it**: `threads/` (archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `loose.json`, `shortcuts.json`, `projects.tsv`.
+- **Not in it**: `uploads/`, `push.json`, `accounts.json`.
+- A hub with no conversations makes none.
+- A failure writes one line a day to `hub app logs`.
+
+## Safety rails (deliberate)
+
+- The default for `HUB_PUSH_ONLY` is the repo owner's GitHub account (`pushOnly` in `lib.mjs`).
+- Pull at session start is `--ff-only`. When it can't, it says whether GitHub was unreachable, both sides have new commits, or something local is in the way.
+- Push fetches first. Unreachable is reported as that and retried on the next push. With nothing new on GitHub it pushes straight away.
+- Otherwise it does `pull --rebase --autostash`, or a normal merge (`pull --no-rebase`) when the unpushed commits include a merge, so conflicts settled in it stay settled.
+- Clashes only in `graphify-out/` take the remote copy. Any other conflict aborts and is reported.
+- In the hub repo, the auto-commit leaves out any **new** file outside `hub/ claude/ codex/ agents-skills/ bin/ graphify-out/ .impeccable/ .claude/`, top-level `UPPERCASE.md`, `*.sh`, `.gitignore`/`.gitattributes` (`PUBLIC_OK` in `lib.mjs`). A new file in `docs/` is held back too.
+- The rest still syncs. The held-back names go to `~/.claude/hub/failed`. Edits to tracked files are unaffected.
+- Agents in no-project threads (not night threads) are told the folder is a public repo pushed after every turn.
+- One global lock, the folder `~/.claude/hub/sync.lock.d`, queues sessions that finish at once.
+- Graphs for repos without `graphify-out/` go in `~/.claude/hub/graphs/`, so they never appear in a repo's diff.
+
+## Open-source alternatives (not installed)
+
+- With Happy, the index, graphs, sync hooks and CLAUDE.md routing work unchanged, because they live in Claude Code hooks rather than in the client.
+
+## The tests
+
+- `test.mjs`, `status.test.mjs`, `smoke.test.mjs`, `screens.test.mjs`, `rows.test.mjs` and `used.test.mjs` run at the same time. Then `open.test.mjs`, then `perf.test.mjs`, each on its own, because a busy machine would spoil what they measure.
+- **Smoke** opens every theme at phone and desktop size on all 7 main screens and looks for page errors, a blank screen and anything wider than the screen.
+- Four browsers share out the themes on one private hub. It fails if any combination was never looked at, or if a screen never replaced the one before it.
+- Checks that don't depend on the theme (focus after a refresh, a missing thread, Match this device) run once.
+- **Perf** goes through each theme with the drag and style watch, then measures the menu once. Only a theme over the 50 ms budget is measured twice more, and the middle result counts. The trade: a theme that stutters only now and then can pass on one lucky run.
+- Each browser file prints a line such as `smoke: 16 themes, 224 screens in 55 s`. A jump there means something got slower.
+- The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
+- Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
+- The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
+- A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.
+
+## The multi-phase build prompt
+
+This is what was built. Hand it to an agent on a fresh setup, or to extend this one. Each phase lists its acceptance check. Status: **all phases done** (2026-11-17).
+
+> **Goal.** Make `agentic-coding-setup` the single entry point for all coding on a machine. One Claude Code session opened from an iPhone in this repo must be able to work on any local project by name, understand it through its graphify graph, and leave every touched GitHub repo pulled, committed and pushed, with notifications, without the user ever naming a path or running git. Prefer native Claude Code features and existing CLIs over new services. Keep it to shell plus hooks, no daemon or database, and make it idempotent through `bootstrap.sh`.
+>
+> **Phase 1: Discovery (index).** Write `bin/hub scan`. Find every git repo under `$HOME` (prune dot-dirs, `node_modules`, `snap`; depth 5; nested repos and worktrees count). Write `~/.claude/hub/projects.tsv` as `name<TAB>path<TAB>origin<TAB>graph`, with name = path relative to `$HOME` so `grep` finds a project by any path fragment. `hub find <word>` greps it.
+> *Accept:* scan finishes in under a second, `hub find game` returns `Github/me/3d-game`, paths with spaces survive.
+>
+> **Phase 2: Understanding (graphs).** `hub scan --graph`. For repos with `graphify-out/graph.json`, run `graphify update <repo>` (AST, no LLM). Otherwise run `graphify extract <repo> --code-only --out ~/.claude/hub/graphs/<slug>` so nothing is added to the repo. The graph column points at whichever exists. Run it in the background from `tailscale_up`.
+> *Accept:* every code repo gets a graph path. No new untracked files appear in any repo.
+>
+> **Phase 3: Routing (the abstraction).** In this repo's `CLAUDE.md`, add "Hub mode": project name → `hub find` → work there with absolute paths, load that repo's `CLAUDE.md`, query its graph before grepping, never run git by hand. `bootstrap.sh` writes a gitignored `.claude/settings.local.json` with `additionalDirectories: [$HOME]` so a session in this repo can edit any project.
+> *Accept:* a session here, told "what does the scoring code in the game do", answers from that project's graph without asking for a path.
+>
+> **Phase 4: Sync (always up to date).** Global hooks in `claude/settings.json`, so every session on the machine syncs, not just hub ones:
+> - `SessionStart` → `hub hook-start`: print and clear queued sync failures (lands in context), then detached `hub pull` (`--ff-only`, every repo with an upstream).
+> - `PostToolUse Edit|Write|MultiEdit|NotebookEdit` → `hub hook-touch`: record the edited file's repo per session.
+> - `Stop` (every turn, so long-lived phone sessions still push) → `hub hook-stop`: detached `hub push` of the touched repos plus the cwd repo.
+>
+> `push` = owner allowlist → secret guard → `commit -m "auto-sync from <host>"` → `fetch` → only if GitHub has new commits, `pull --rebase --autostash` (a merge instead when unpushed commits include one; abort and report on conflict) → `push`. Failures go to `~/.claude/hub/failed` and to ntfy if `HUB_NTFY_TOPIC` is set. `hub selftest` must prove a change gets pushed and a `.env` never does.
+> *Accept:* `hub selftest` passes. Editing a file in an owned repo from a session puts an `auto-sync` commit on GitHub within seconds of the turn ending.
+>
+> **Phase 5: Phone (iOS + notifications).** Use Claude Code's native `claude remote-control`, which drives local sessions from the Claude iOS app with push notifications. `hub serve` starts `claude-personal remote-control --name hub --permission-mode auto` in tmux session `hub`, in this repo, and is idempotent. `tailscale_up` calls it. Document Happy as the open-source client alternative and ntfy as the open-source notifier.
+> *Accept:* after `tailscale_up`, the Claude iOS app lists session "hub" under Code. A finished task sends a push notification.
+>
+> **Phase 6: Portability.** `bootstrap.sh` installs `hub`, warns about missing `jq` and `tmux`, writes the local permission file, runs the first `hub scan`. README gets a row. Hook paths use one fixed home folder, which bootstrap already rewrites to `$HOME`.
+> *Accept:* on a second machine, `git pull && ./bootstrap.sh && tailscale_up` gives the same phone experience with that machine's repos.
+>
+> **Later, only if needed:** a cross-repo graph (`graphify merge-graphs`) once projects start depending on each other; per-repo locks if the global lock ever queues noticeably; a Happy-based `hub serve --happy` if you start using Codex from the phone.

@@ -1,8 +1,9 @@
 // The hub's stdio MCP server, started inside every agent turn:
 //   approve      Claude's --permission-prompt-tool: permission prompts and AskUserQuestion go to the phone
 //   attach_file  put a file from this machine into the chat, where the owner can open or download it
-// HUB_TOOLS picks which ones this agent sees (Codex never asks permission, so it only gets attach_file).
-// ponytail: hand-rolled JSON-RPC over newline-delimited stdio; the MCP SDK isn't worth a dependency for two tools.
+//   add_deadline put a dated to-do in the owner's Coming up list (daytime threads only)
+// HUB_TOOLS picks which ones this agent sees (Codex never asks permission, so it doesn't get approve).
+// ponytail: hand-rolled JSON-RPC over newline-delimited stdio; the MCP SDK isn't worth a dependency for three tools.
 import readline from 'node:readline';
 import path from 'node:path';
 
@@ -33,6 +34,16 @@ const TOOLS = {
         const r = await hub('attach', { path: path.resolve(String(a.path ?? '')), caption: a.caption }, 60_000);
         return r.error ? `Not attached: ${r.error}` : `Attached ${r.name} (${r.size} bytes). The user can open it in the app.`;
       } catch (e) { return `Not attached: the Hub app didn't answer (${e.message}).`; }
+    },
+  },
+  add_deadline: {
+    description: 'Put a deadline in the owner\'s Coming up list: it shows on their main screen, with a phone notification two days before and on the day. Use it when the owner asks to be reminded of something, or when you find a real deadline that someone set and the owner must act on (a bill, an application, a form). Never for a date you guessed, and never for one that has already passed. The owner sees each one in the chat and can undo it.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', description: 'What the owner has to do, in plain words on one line, up to 200 characters, without the date' }, due: { type: 'string', description: 'The day it is due, YYYY-MM-DD, today or later' } }, required: ['action', 'due'] },
+    async run(a) {
+      try {
+        const r = await hub('deadline', { action: a.action, due: a.due }, 60_000);
+        return r.error ? `Not added: ${r.error}` : r.said;
+      } catch (e) { return `Not added: the Hub app didn't answer (${e.message}).`; }
     },
   },
 };

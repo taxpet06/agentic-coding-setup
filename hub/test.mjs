@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, KEEP_GOING } from './lib.mjs';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
+import { leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
@@ -22,6 +23,19 @@ test('thread status has the same provider and state for summaries and detailed v
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'failed'}), 'failed');
   assert.equal(stateOf({...summary,status:'idle',lastStatus:'done'}), 'done');
   assert.equal(providerOf({turns:[{provider:'school'}]}), 'school');
+});
+
+test('the model picker offers exactly the models the server accepts, older ones included', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(path.join(import.meta.dirname, 'public', 'app.js'), 'utf8').match(/^const MODELS = \{(.*)\};$/m)[1];
+  assert.deepEqual([...src.matchAll(/'(claude-[^']+)': '[^']+'/g)].map(m => m[1]), MODELS);
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5']) assert.ok(MODELS.includes(id), `threads saved with ${id} keep working`);
+});
+
+test('every Opus and Sonnet in the picker has its own effort level: newer Claude Code ignores the top-level one', async () => {
+  const fs = await import('node:fs');
+  const { modelSettings } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'claude', 'settings.json'), 'utf8'));
+  for (const id of MODELS.filter(m => /opus|sonnet/.test(m))) assert.ok(modelSettings[id]?.effortLevel, `add ${id} to modelSettings in claude/settings.json`);
 });
 
 test('unread: a reply finished after the owner last opened the thread, or an agent waits on them; never night threads', () => {
@@ -190,6 +204,51 @@ test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () =>
     'Fix the bug at hub/server.mjs:720. It still routes to the hub repo.',
     '', null,
   ]) assert.equal(looksLikeLeetCode(no), false, String(no));
+});
+
+test('leetcode-history: NeetCode 150 problems by title, link and method name, and nothing from a passing word', async () => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const names = problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8'));
+  assert.equal(names.length, 150);
+  const src = fs.readFileSync(path.join(import.meta.dirname, 'lib.mjs'), 'utf8').match(/METHODS = Object\.fromEntries\(`([^`]+)`/)[1];
+  for (const n of src.split(/[;\n]/).flatMap(x => x.split('=')[1].split('/'))) assert.ok(names.includes(n), `${n} is in progress.md`);
+
+  const at = Date.parse('2026-03-02T12:00:00');
+  const thread = (id, ...texts) => ({ id, updatedAt: at, turns: texts.map((text, i) => ({ role: 'user', text, at: at + i * 86_400_000 })) });
+  const found = (...texts) => leetcodeHistory([thread('t', ...texts)], names).map(r => r.problem);
+  const code = (...defs) => `class Solution:\n${defs.map(d => `    def ${d}\n`).join('')}`;
+  assert.deepEqual(found('leetcode', 'could valid sudoku be done in one pass?'), ['Valid Sudoku'], 'title');
+  assert.deepEqual(found('https://leetcode.com/problems/powx-n/description/ why not a loop?'), ['Pow(x, n)'], 'link');
+  assert.deepEqual(found(code('isAnagram(self, s, t):\n        return s == t')), ['Valid Anagram'], 'method name');
+  assert.deepEqual(found(code('coinChange(self, coins, amount):\n        pass')), ['Coin Change'], 'method that is the title in camelCase');
+  assert.deepEqual(found('leetcode', 'class MinStack:\n    def push(self, x):\n        pass'), ['Min Stack'], 'design class');
+  assert.deepEqual(found(code('isPalindrome(self, s):\n        return s == s[::-1]', 'partition(self, s):\n        return self.isPalindrome(s)')), ['Palindrome Partitioning'], 'a helper is not its own problem');
+  assert.deepEqual(found('167. Two Sum II - Input Array Is Sorted'), ['Two Sum II - Input Array Is Sorted'], 'the longer title only');
+  assert.deepEqual(found('leetcode: two sum iv is odd'), [], 'a sequel outside the list');
+  assert.deepEqual(found('leetcode: two sum i get, two sum 2 i do not'), ['Two Sum', 'Two Sum II - Input Array Is Sorted']);
+  assert.deepEqual(found('this leetcode one wants a search', 'is it just a binary search? do I need all subsets?'), [], 'a word or a technique');
+  assert.deepEqual(found('704. Binary Search'), ['Binary Search'], 'the same words as a heading');
+  assert.deepEqual(found(code('search(self, nums, target):\n        pass')), ['Binary Search']);
+  assert.deepEqual(found('33. Search in Rotated Sorted Array', code('search(self, nums, target):\n        pass')), ['Search in Rotated Sorted Array'], 'a shared method name');
+  assert.deepEqual(found('make a function valid sudoku for my game'), [], 'a thread that is not LeetCode');
+
+  const two = leetcodeHistory([thread('old', '1. Two Sum, help'), thread('new', 'neetcode', 'hm', 'two sum again')], names);
+  assert.deepEqual(two, [{ problem: 'Two Sum', at: at + 2 * 86_400_000, threads: ['new', 'old'] }], 'one row, last date, newest thread first');
+  assert.deepEqual(leetcodeHistory([null, {}, { id: 'x' }, { id: 'y', turns: [null, { role: 'user' }] }, { ...thread('n', '1. Two Sum, help'), night: '2026-03-02' }], names), [], 'night and broken threads');
+
+  // the command, on files: one good, one broken, one that is gone (a dead link)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-lc-')), dir = path.join(home, '.claude', 'hub', 'threads');
+  const run = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'leetcode-history'], { encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home }, timeout: 60_000 });
+  try {
+    const none = run();
+    assert.equal(none.status, 0, none.stderr); assert.match(none.stdout, /^No NeetCode 150 problems/);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'good.json'), JSON.stringify(thread('good', '1. Two Sum, help')));
+    fs.writeFileSync(path.join(dir, 'broken.json'), '{"id": "brok');
+    if (process.platform !== 'win32') fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'gone.json'));
+    const r = run();
+    assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'Two Sum\t2026-03-02\tgood\n');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
 test('limitResetFrom', () => {
@@ -694,6 +753,17 @@ test('standing notes ride along with every turn, for both families', () => {
   assert.equal(long.split(': ')[1].length, NOTES_MAX, 'length is capped');
 });
 
+test('daytime Claude threads are asked for short progress updates, once and before the thread’s notes; night and Codex threads are not', () => {
+  const day = standing('BASE', { notes: 'no updates please', untilDone: { on: true } }, 'claude');
+  assert.equal(day.split(PROGRESS_NOTE).length - 1, 1, 'exactly once');
+  assert.ok(day.indexOf(PROGRESS_NOTE) < day.indexOf('no updates please'), 'the owner’s notes come after it, so they win');
+  assert.equal(standing('BASE', {}, 'claude'), `BASE\n\n${PROGRESS_NOTE}`, 'no notes needed');
+  assert.ok(!standing('BASE', { night: '2026-12-23', notes: 'x' }, 'claude').includes(PROGRESS_NOTE), 'night: nobody watches live');
+  assert.equal(standing('BASE', {}, 'codex'), 'BASE', 'Codex is left as it is');
+  const fork = standing('BASE', { notes: 'hints only', wasNight: { repo: '/r' } }, 'claude'); // a night thread carried on in the day
+  assert.ok(fork.includes(PROGRESS_NOTE) && fork.indexOf('hints only') < fork.indexOf('daytime fork of a night shift thread'), 'a fork of a night thread gets the updates and the fork note');
+});
+
 test('a message sent twice in a row is caught unless the owner asks for it again', () => {
   const prev = { text: 'how do we fix it', attach: [], at: now - 15_000 };
   assert.equal(isDuplicate(prev, { text: '  how do we fix it ' }, now), true, 'same trimmed text within 60 s');
@@ -854,6 +924,8 @@ test('recent files: gone files skipped, the copy before the original, newest fir
   assert.equal(recentFiles(Array.from({ length: 5 }, (_, i) => ({ id: `t${i}`, updatedAt: i, turns: [{ items: [file('x', `/p${i}`)] }] })), () => true, 3).length, 3, 'capped');
   const review = { id: 'r', updatedAt: 1, turns: [{ role: 'user', text: "Review the night shift's work from 2026-12-19: ..." }, { role: 'assistant', items: [file('c.png', '/up/c.png')] }] };
   assert.equal(recentFiles([review], exists)[0].night, true, 'the Review and merge thread counts as night');
+  const dayFork = { id: 'df', wasNight: { at: 50 }, updatedAt: 60, turns: [...night.turns, { role: 'assistant', startedAt: 55, items: [file('d.txt', '/up/d.txt')] }] };
+  assert.deepEqual(recentFiles([dayFork], exists).map(f => [f.name, f.night]), [['c.png', true], ['d.txt', false]], 'a daytime fork: copied files are night, its own are day');
   assert.deepEqual(recentFiles([], exists), []);
 });
 
@@ -906,7 +978,7 @@ test('GET /files/recent answers JSON from the threads on disk', { timeout: 30_00
     { id: 'a', role: 'assistant', status: 'done', startedAt: 7, items: [{ kind: 'file', id: '1', name: 'cv.pdf', size: 4, src: doc, stored: path.join(T, 'gone.pdf') }] }] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const r = await fetch(`${base}files/recent`);
@@ -943,7 +1015,7 @@ test('GET /files/find: tracked and untracked files across projects, never ignore
   fs.writeFileSync(path.join(state, 'projects.tsv'), `home\t${T}\t-\t-\ncv\t${repo}\t-\t-\nbroken\t${path.join(T, 'nope')}\t-\t-\n`);
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const r = await fetch(`${base}files/find?q=resume`);
@@ -965,7 +1037,7 @@ test('POST /threads/<id>/seen marks a thread read for every device without reord
     { id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(async () => { h.kill(); await new Promise(r => h.exitCode !== null ? r() : h.once('exit', r)); fs.rmSync(T, { recursive: true, force: true }); }); // a hub still saving a thread would leave the folder not empty
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const [before] = await (await fetch(`${base}threads`)).json();
@@ -1040,6 +1112,44 @@ test('rowLabel names a picked row by its number and next cells; pickedLine write
   assert.equal(pickedLine('Ask', ['#9 Snowflake (Intern)']), 'About #9 Snowflake (Intern): ');
 });
 
+test('fileLabels: an ID names the row, and every row of a file gets its own label', () => {
+  const row = (n, under, ...cells) => ({ n, under, cells });
+  assert.deepEqual(fileLabels([
+    row(1, 'New', '1', 'APP-1203', 'Acme Rail', 'Technology Summer Internship', 'Leeds'),
+    row(1, 'Later', '1', '`APP-1210`', 'Globex', 'Data Intern'), // numbering restarts
+    row(2, 'Done', 'APP-1188', 'Initech', '—', 'QA Intern'), // no # column
+  ]), ['APP-1203 Acme Rail (Technology Summer Internship)', 'APP-1210 Globex (Data Intern)', 'APP-1188 Initech (QA Intern)']);
+  assert.deepEqual(fileLabels([row(1, 'New', '1', 'Acme', 'Intern'), row(2, 'New', '2', 'Globex', 'Intern')]), ['#1 Acme (Intern)', '#2 Globex (Intern)'], 'no ID: as in a reply');
+  assert.deepEqual(fileLabels([row(1, 'New', '1', 'Acme', 'Intern', 'Leeds'), row(1, 'Closed', '1', 'Acme', 'Intern', 'York'), row(1, 'Closed', '1', 'Acme', 'Intern', 'Bath'), row(2, '', 'Globex')]),
+    ['#1 Acme (Intern), under “New”', '#1 Acme (Intern), under “Closed”', '#1 Acme (Intern), under “Closed”, number 2', '#2 Globex'], 'the same name twice: told apart');
+  assert.equal(rowLabel(['1', 'APP-1203', 'Acme Rail', 'Intern'], 1), '#1 APP-1203 (Acme Rail)', 'replies: unchanged');
+});
+
+test('marks: a second tap clears, the tray counts them, and the message has a line for each', () => {
+  let m = markRows({}, ['a', 'b'], 'Done');
+  assert.deepEqual(m, { a: 'Done', b: 'Done' });
+  assert.deepEqual(markRows(m, ['b', 'c'], 'Done'), { a: 'Done', b: 'Done', c: 'Done' }, 'a mix: all marked');
+  assert.deepEqual(markRows(m, ['a'], 'Done'), { b: 'Done' });
+  m = markRows(markRows(m, ['a'], 'Later'), ['c'], 'Skip');
+  assert.deepEqual(m, { a: 'Later', b: 'Done', c: 'Skip' });
+  assert.deepEqual(trayWords(m, 1), { count: '1 done, 1 later, 1 skip', send: 'Send 3 marks and 1 comment' });
+  assert.equal(trayWords({ a: 'Done' }, 0).send, 'Send 1 mark');
+  assert.deepEqual(trayWords({}, 2), { count: '2 comments', send: 'Send comments' });
+  assert.equal(markedText('`q.md`', m, []), 'Rows I marked in `q.md`:\nDone: b\nLater: a\nSkip: c');
+  assert.equal(markedText('q.md', { a: 'Done' }, [{ quote: 'x', note: 'y' }]), 'Rows I marked in q.md:\nDone: a\n\nComments on q.md:\n1. > "x"\n   y');
+  assert.equal(markedText('q.md', {}, [{ page: 2, note: 'y' }]), commentsText('q.md', [{ page: 2, note: 'y' }]), 'comments alone: as before');
+});
+
+test('fileProject: the repo the file was opened for, else the innermost project holding it', () => {
+  const ps = [{ name: 'home', path: '/h' }, { name: 'jobs', path: '/h/jobs' }, { name: 'sub', path: '/h/jobs/sub' }, { name: 'win', path: 'C:\\w' }];
+  assert.equal(fileProject(ps, '/h/.claude/hub/uploads/t/f/queue.md', '/h/jobs').name, 'jobs');
+  assert.equal(fileProject(ps, '/h/jobs/sub/a.md', null).name, 'sub');
+  assert.equal(fileProject(ps, '/h/jobs/a.md', '/gone').name, 'jobs', 'an unknown repo: the path decides');
+  assert.equal(fileProject(ps, 'C:\\w\\a.md').name, 'win');
+  assert.equal(fileProject(ps, '/h/jobs-old/a.md').name, 'home');
+  assert.equal(fileProject(ps, '/tmp/a.md'), undefined);
+});
+
 test('commentsText turns the file viewer comments into one numbered message', () => {
   assert.equal(commentsText('a.md', []), '');
   assert.equal(commentsText('a.md', null), '');
@@ -1109,6 +1219,17 @@ test('the ideas step hears what the backlog already holds: newest first, deduped
   assert.deepEqual(builtTitles([]), []);
 });
 
+test('trimTasks: a finished night task keeps only what is still read; the rest keep everything', () => {
+  const full = status => ({ id: status, title: `T ${status}`, why: 'w', prompt: 'p', source: 'agent', status, at: 1, from: 'k0', night: 'k1', repo: '/r', project: 'r', account: 'claude' });
+  const before = ['done', 'failed', 'queued', 'running'].map(full), after = trimTasks(before);
+  assert.deepEqual(after[0], { id: 'done', title: 'T done', source: 'agent', status: 'done', at: 1, night: 'k1', project: 'r' });
+  assert.deepEqual(after.slice(1), before.slice(1));
+  assert.equal(before[0].prompt, 'p', 'the input is left alone');
+  assert.deepEqual(Object.keys(trimTasks([{ id: 'a', title: 'A', status: 'done', prompt: 'p' }])[0]), ['id', 'title', 'status'], 'no empty keys');
+  assert.deepEqual(trimTasks(after), after, 'trimming twice changes nothing');
+  assert.deepEqual(builtTitles(after), builtTitles(before), 'the ideas step still hears the same titles');
+});
+
 test('what the owner turned down at Review and merge: deduped, newest first, capped, and told to the ideas step only when there is any', () => {
   const r = { steps: [{ id: 'a', taskId: 't1', title: 'Dark mode', commit: { commits: 2 } }, { id: 'b', title: 'No change', commit: { commits: 0 } }] };
   assert.deepEqual(droppedSteps(r, ['a', 'b', 'zzz', 7]).map(s => s.id), ['a'], 'only this run\'s steps that made commits');
@@ -1154,6 +1275,39 @@ test('Review and merge lists the steps the owner left out, with their commit ran
   assert.equal(reviewPrompt(r, trees, [...Array(100).fill('x'), 'a'], hub), plain, 'only the first 100 ids are read');
 });
 
+test('the merge the hub tried: git’s answer, the test run’s output, and the report’s line', () => {
+  const id = 'a'.repeat(40);
+  assert.deepEqual(parseMergeTree(0, `${id}\0`), { state: 'clean', tree: id });
+  assert.deepEqual(parseMergeTree(1, `${id}\0hub/app.css\0a b é.txt\0`), { state: 'conflict', files: ['hub/app.css', 'a b é.txt'] });
+  for (const [code, out] of [[1, ''], [128, ''], [null, undefined], [129, `${id}\0`]]) assert.equal(parseMergeTree(code, out), null, 'no answer is never clean, and exit 1 alone is no clash');
+
+  const bad = (name, why, pad = '') => `${pad}not ok 1 - ${name}\n${pad}  ---\n${pad}  duration_ms: 1\n${pad}  type: 'test'\n${pad}  location: 'x'\n${pad}  failureType: '${why}'\n${pad}  ...\n`;
+  const tap = `ok 1 - fine\n${bad('inner \\# 2 \\\\ x', 'testCodeFailure', '    ')}${bad('outer', 'subtestsFailed')}${bad('kid', 'cancelledByParent', '    ')}${bad('slow', 'testTimeoutFailure')}not ok 9 - later # TODO\n# pass 3\n# fail 3\n`;
+  assert.deepEqual(parseTap(tap), { pass: 3, fail: 2, names: ['inner # 2 \\ x', 'slow'] });
+  assert.deepEqual(parseTap('# pass 145\n# fail 0\n# pass 1\n'), { pass: 146, fail: 0, names: [] }, 'npm test is two runs');
+  assert.equal(parseTap('npm error nope'), null);
+
+  const line = (c, o) => { const x = mergeLine({ files: [], uncommitted: [], ...c }, o); return [x.text, x.warn]; };
+  assert.deepEqual(line({ state: 'clean' }), ['Merges cleanly', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [] } }), ['Merges cleanly · 146 tests pass', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [], old: true } }), ['Merges cleanly · 146 tests passed before the latest change', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { pass: 145, fail: 1, names: ['x y'] } }), ['Merges cleanly · 1 test fails: x y', true]);
+  assert.deepEqual(line({ state: 'clean', tests: { running: 1000 } }, { now: 2000 }), ['Merges cleanly · running the tests…', false]);
+  assert.deepEqual(line({ state: 'clean', tests: { running: 1000 } }, { now: 3_600_000 }), ['Merges cleanly · the tests didn’t finish: the hub restarted', true]);
+  assert.deepEqual(line({ state: 'conflict', files: ['hub/public/app.css', 'hub/public/app.js'], tests: { pass: 1, fail: 0, old: true } }), ['Clashes with main in app.css, app.js', true]);
+  assert.deepEqual(line({ state: 'conflict', files: ['a/SKILL.md', 'b/SKILL.md'] }), ['Clashes with main in a/SKILL.md, b/SKILL.md', true], 'the same name twice: whole paths');
+  assert.deepEqual(line({ state: 'conflict', files: [...'abcdefg'] }), ['Clashes with main in a, b, c, d, e and 2 more', true]);
+  assert.deepEqual(line({ state: 'none', uncommitted: ['x/jobs.csv', 'notes/'] }), ['2 files were never committed: jobs.csv, notes', true]);
+  assert.deepEqual(line({ state: 'unknown', error: 'not a git repository' }), ['Not checked: not a git repository', true]);
+
+  const r = { key: 'k', branch: 'night/k', report: '/r', trees: { '/h': '/w' }, steps: [{ id: 'a', title: 'A', base: 'b', commit: { commits: 1, head: 'h' } }],
+    mergeCheck: { '/h': { state: 'conflict', files: ['hub/public/app.css'], uncommitted: [], live: 'c'.repeat(40), branch: 'd'.repeat(40) } } };
+  const say = drop => reviewPrompt(r, [['/h', '/w']], drop, '/h');
+  assert.match(say(), /already tried this merge.*\n- \/h \(main at cccccccccc, night branch at dddddddddd\): Clashes with main in hub\/public\/app\.css\n/);
+  assert.match(say(), /ask me before merging/); assert.doesNotMatch(say(), /full branch/);
+  assert.match(say(['a']), /covered the full branch, including the steps I left out/);
+});
+
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
   const run = { trees: { '/live/hub': '/n/work/hub-abc' } }, there = d => d === '/n/work/hub-abc';
   const at = (key, rest, r = run, ex = there) => previewFile(key, rest, r, '/live/hub', ex);
@@ -1179,6 +1333,62 @@ test('thread titles cut at a word boundary with an ellipsis, and only when too l
   assert.equal(word, 'y'.repeat(79) + '…', 'one 120-char word still gets cut');
   assert.equal(titleOf('see ' + 'z'.repeat(120)), 'see ' + 'z'.repeat(75) + '…', 'a space too early does not leave a stub title');
   assert.equal(titleOf(undefined), '');
+});
+
+test('another hub that dies mid-reply, or answers with something that isn’t JSON, never hangs or crashes this one', { timeout: 40_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-peer-')), bin = path.join(T, 'bin'), home = path.join(T, 'home');
+  fs.mkdirSync(bin); fs.mkdirSync(home);
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  // a stand-in tailscale: this machine, and one peer at 127.0.0.2 that the test plays
+  const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, HostName: name, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  fs.writeFileSync(path.join(T, 'status.json'), JSON.stringify({ Self: node('me', '127.0.0.3'), Peer: { a: node('peer', '127.0.0.2') }, User: { 1: { LoginName: 'o@x' } } }));
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat "${T}/status.json"\nexit 1\n`, { mode: 0o755 });
+  let info = 'half';
+  const peer = http.createServer((q, r) => {
+    if (q.url === '/api/info' && info === 'half') { r.writeHead(200, { 'content-length': 100 }); r.write('{"a":'); return setTimeout(() => r.destroy(), 30); }
+    if (q.url === '/api/info') return r.end(info);
+    r.writeHead(200, { 'content-type': 'text/event-stream' }); r.write('data: 1\n\n'); setTimeout(() => r.destroy(), 100); // a stream cut off by a restart
+  });
+  await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { peer.closeAllConnections(); peer.close(); await stopAndRemove(T, h); });
+  const get = (p, ms = 5000) => fetch(`http://127.0.0.1:${port}/api/${p}`, { signal: AbortSignal.timeout(ms) });
+  for (let i = 0; !(await get('version').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const row = async () => (await get('devices?fresh=1').then(r => r.json())).find(d => d.id === 'peer');
+  assert.equal((await row()).hub, false, 'cut off mid-reply: the machine list still answers, without it');
+  info = '<html>'; assert.equal((await row()).hub, false, 'not JSON: the hub survives');
+  info = '{"id":"peer"}'; assert.equal((await row()).hub, true, 'and finds it again once it answers properly');
+  const s = await get('d/peer/events');
+  await assert.rejects(s.text(), e => e.name !== 'TimeoutError', 'its cut-off event stream ends here too, so the app reconnects');
+  assert.equal(h.exitCode, null);
+});
+
+test('opening a long thread lands on its newest message, from a scrolled screen too', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  if (spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status !== 0) return t.skip('agent-browser is not installed');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-land-')), session = `hub-land-${process.pid}`, at = Date.now();
+  fs.mkdirSync(path.join(T, 'threads'));
+  for (const id of ['one', 'two']) fs.writeFileSync(path.join(T, 'threads', `${id}.json`), JSON.stringify({ id, title: id, auto: true, project: null, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, queue: [],
+    turns: Array.from({ length: 8 }, (_, i) => [{ id: `u${i}`, role: 'user', text: `Question ${i}`, at }, { id: `a${i}`, role: 'assistant', provider: null, status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'A paragraph.\n\n'.repeat(20) }] }]).flat() }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: T }, stdio: 'ignore' });
+  const ab = (...args) => JSON.parse(spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }).stdout.trim().split('\n').at(-1));
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, h); });
+  const base = `http://127.0.0.1:${port}/`;
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+  const left = ab('eval', `(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), d = document.documentElement, out = [];
+    for (const id of ['one', 'two', 'one', 'two']) { location.hash = '#/d/${encodeURIComponent(self)}/t/' + id; await w(1000); out.push(Math.round(d.scrollHeight - innerHeight - scrollY)); }
+    scrollBy(0, -900); await w(300); const y = scrollY, box = document.querySelector('form.composer textarea'); // reading further up: a growing message box must not pull the page down
+    box.value = 'a\\nb\\nc\\nd'; box.dispatchEvent(new Event('input', { bubbles: true })); await w(300);
+    return { out, pulled: scrollY - y, tall: d.scrollHeight > 3 * innerHeight }; })()`).data.result;
+  assert.ok(left.tall, 'the thread is long enough to scroll');
+  assert.ok(left.out.every(px => px <= 5), `opened this many px above the newest message: ${left.out}`);
+  assert.equal(left.pulled, 0, 'a reader who scrolled up stays where they are');
 });
 
 test('cleanTitle: a model answer becomes a short title, or null to keep the old one', () => {
@@ -1285,6 +1495,19 @@ test('night prompt: ticked Coming up items are listed so they are not raised aga
   const many = doneNote(Array.from({ length: 15 }, (_, i) => ({ action: `a${i}`, due: '2026-12-21', done: true, doneAt: i }))).split('\n');
   assert.equal(many.length, 11, 'header plus 10 lines');
   assert.equal(many[1], '- a14 (due 2026-12-21)', 'newest first');
+});
+
+test('night prompt: open Coming up items are listed so they are not written again in other words', () => {
+  assert.equal(openNote([]), '', 'absent without entries');
+  assert.equal(openNote([{ action: 'Ticked', due: '2026-12-30', done: true }]), '', 'ticked items left out');
+  const long = `Send the ${'very '.repeat(60)}long form`;
+  const [head, ...lines] = openNote([{ action: long, due: '2027-01-06' }, { action: 'Ticked', due: '2026-12-01', done: true }, { action: 'Take the Snowflake test', due: '2026-12-29', done: false }]).split('\n');
+  assert.match(head, /^Already on the owner's screen.*Don't list one of these again.*unless something about it changed.*copy its text exactly and give the new date:$/);
+  assert.deepEqual(lines, ['- Take the Snowflake test (due 2026-12-29)', `- ${long} (due 2027-01-06)`], 'soonest first, text uncut');
+  assert.equal(upcomingId(forYouFrom(`For you:\n${lines[1]}`).items[0].action), upcomingId(long), 'a copied line is the same item');
+  const many = openNote(Array.from({ length: 20 }, (_, i) => ({ action: `a${i}`, due: `2027-01-${31 - i}` }))).split('\n');
+  assert.equal(many.length, 16, 'header plus 15 lines');
+  assert.deepEqual([many[1], many[15]], ['- a19 (due 2027-01-12)', '- a5 (due 2027-01-26)']);
 });
 
 test('memoryGraphs: the merged memory graph leaves out the home folder and oversized graphs', () => {
@@ -1395,7 +1618,7 @@ cp "$f" "${T}/got"; grep -q slow "$f" && sleep 1
 n=$(basename "$f"); printf 'hello\\nfrom the fake\\n' > "$d/\${n%.*}.txt"
 `, { mode: 0o755 });
   const hubs = [];
-  t.after(() => { for (const h of hubs) h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(async () => { await stopAndRemove(T, ...hubs); });
   async function hub(name, withWhisper) {
     const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const state = path.join(T, name), home = path.join(T, `${name}-home`); fs.mkdirSync(home);
@@ -1431,7 +1654,7 @@ test('a private copy (HUB_STATE=elsewhere) never runs ./bootstrap.sh, even when 
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn, spawnSync } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-setup-'));
-  let h; t.after(() => { h?.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  let h; t.after(() => stopAndRemove(T, h));
   const repo = path.join(T, 'repo'), state = path.join(T, 'state'), home = path.join(T, 'home'), marker = path.join(T, 'ran');
   for (const d of [repo, state, home]) fs.mkdirSync(d);
   fs.writeFileSync(path.join(repo, 'bootstrap.sh'), 'echo real\n');
@@ -1500,6 +1723,114 @@ test('hub push: rebase conflicts only in graphify-out/ take the remote graph and
   assert.ok(!fs.existsSync(path.join(c.b, '.git', 'rebase-merge')) && !fs.existsSync(path.join(c.b, '.git', 'rebase-apply')));
 });
 
+test('hub push: a merge settled by hand survives, offline is not called a conflict, a real conflict loses nothing', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-mergesync-'));
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const home = path.join(T, 'home'), H = path.join(home, '.claude', 'hub'); fs.mkdirSync(H, { recursive: true });
+  const id = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const env = { ...process.env, ...id, HOME: home, USERPROFILE: home, HUB_PUSH_ONLY: '.', HUB_DIR: T, HUB_NTFY_TOPIC: '' };
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const write = (dir, files) => { for (const [f, s] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); } };
+  const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  const commit = (dir, msg, files) => { write(dir, files); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', msg); };
+  const hub = (...a) => {
+    fs.rmSync(path.join(H, 'failed'), { force: true });
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 });
+    assert.equal(r.status, 0, r.stderr);
+    try { return fs.readFileSync(path.join(H, 'failed'), 'utf8'); } catch { return ''; }
+  };
+  const graph = n => ({ 'graphify-out/graph.json': `{"built":"${n}"}\n` });
+  // this machine merged a night branch and settled a.js by hand; `other` is what another machine pushed meanwhile
+  const merged = (name, other) => {
+    const remote = path.join(T, `${name}.git`), a = path.join(T, `${name}-other`), b = path.join(T, `${name}-mine`);
+    git(T, 'init', '-q', '--bare', '-b', 'main', remote);
+    git(T, 'clone', '-q', remote, a); git(a, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    commit(a, 'base', { 'a.js': 'one\n', ...graph('base') }); git(a, 'push', '-q', '-u', 'origin', 'main');
+    git(T, 'clone', '-q', remote, b);
+    git(b, 'switch', '-qc', 'night'); commit(b, 'night', { 'a.js': 'night\n' });
+    git(b, 'switch', '-q', 'main'); commit(b, 'day', { 'a.js': 'day\n', ...graph('mine') });
+    assert.notEqual(spawnSync('git', ['-C', b, 'merge', '-q', 'night'], { env }).status, 0, 'the merge needs settling');
+    commit(b, 'merge night', { 'a.js': 'settled\n' });
+    if (other) { commit(a, 'other machine', other); git(a, 'push', '-q'); }
+    return { remote, a, b, merge: git(b, 'rev-parse', 'HEAD') };
+  };
+  const pushed = (m, why) => {
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), git(m.remote, 'rev-parse', 'main'), `${why}: pushed`);
+    git(m.remote, 'merge-base', '--is-ancestor', m.merge, 'main'); // the hand-made merge commit itself is on the remote
+    assert.equal(git(m.remote, 'show', 'main:a.js'), 'settled', why);
+    assert.equal(git(m.b, 'status', '--porcelain'), '', why);
+  };
+
+  await t.test('nothing new on the remote', () => {
+    const m = merged('quiet');
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'quiet');
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge, 'no extra commit');
+  });
+  await t.test('an unrelated commit on the remote', () => {
+    const m = merged('news', { 'c.js': 'theirs\n' });
+    write(m.b, { 'd.js': 'uncommitted\n' });
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'news');
+    assert.deepEqual([read(m.b, 'c.js'), git(m.remote, 'show', 'main:d.js')], ['theirs\n', 'uncommitted']);
+  });
+  await t.test('a clash only in graphify-out/ takes the remote graph', () => {
+    const m = merged('graph', graph('theirs'));
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'graph');
+    assert.equal(read(m.b, 'graphify-out/graph.json'), graph('theirs')['graphify-out/graph.json']);
+    assert.match(fs.readFileSync(path.join(H, 'agent.log'), 'utf8'), /graph-mine: settled merge conflicts in graphify-out\//);
+  });
+  await t.test('a real conflict aborts and leaves everything as it was', () => {
+    const m = merged('clash', { 'a.js': 'theirs\n', ...graph('theirs') });
+    assert.match(hub('push', m.b), /clash-mine: pull conflicts with remote, resolve by hand\n$/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge);
+    assert.equal(git(m.b, 'status', '--porcelain'), '');
+    assert.ok(!fs.existsSync(path.join(m.b, '.git', 'MERGE_HEAD')));
+    assert.deepEqual([read(m.b, 'a.js'), read(m.b, 'graphify-out/graph.json')], ['settled\n', '{"built":"mine"}\n']);
+    assert.equal(git(m.remote, 'rev-parse', 'main'), git(m.a, 'rev-parse', 'HEAD'), 'nothing pushed');
+  });
+  await t.test('an unreachable remote is retried later, not called a conflict', () => {
+    const m = merged('offline');
+    fs.renameSync(m.remote, `${m.remote}.away`);
+    const said = hub('push', m.b);
+    assert.match(said, /offline-mine: couldn't reach GitHub, will retry on the next push\n$/);
+    assert.doesNotMatch(said, /conflict/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge);
+    fs.renameSync(`${m.remote}.away`, m.remote);
+    assert.equal(hub('push', m.b), '');
+    pushed(m, 'back online');
+  });
+  await t.test('a merge still being settled is left alone', () => {
+    const m = merged('busy');
+    git(m.b, 'switch', '-qc', 'more', 'HEAD~1'); commit(m.b, 'more', { 'a.js': 'more\n' }); git(m.b, 'switch', '-q', 'main');
+    assert.notEqual(spawnSync('git', ['-C', m.b, 'merge', '-q', 'more'], { env }).status, 0);
+    const before = read(m.b, 'a.js');
+    assert.match(before, /<<<<<<</);
+    assert.match(hub('push', m.b), /busy-mine: mid-merge, left alone\n$/);
+    assert.equal(git(m.b, 'rev-parse', 'HEAD'), m.merge, 'conflict markers were not committed');
+    assert.ok(fs.existsSync(path.join(m.b, '.git', 'MERGE_HEAD')));
+    assert.equal(read(m.b, 'a.js'), before);
+  });
+  await t.test('hub pull says why it could not update', () => {
+    const both = merged('both', { 'c.js': 'theirs\n' }), away = merged('away'), dirty = merged('dirty'), fine = merged('fine');
+    fs.renameSync(away.remote, `${away.remote}.away`);
+    git(dirty.b, 'push', '-q'); git(dirty.a, 'pull', '-q'); commit(dirty.a, 'newer', { 'a.js': 'newer\n' }); git(dirty.a, 'push', '-q');
+    write(dirty.b, { 'a.js': 'unsaved\n' });
+    git(fine.b, 'push', '-q'); // `fine-other` is now simply behind
+    fs.writeFileSync(path.join(H, 'projects.tsv'), [both.b, away.b, dirty.b, fine.a].map(p => `${path.basename(p)}\t${p}\t-\t-\n`).join(''));
+    const said = hub('pull').trim().split('\n');
+    assert.equal(said.length, 3, said.join('\n'));
+    assert.match(said[0], /both-mine: both this machine and GitHub have new commits/);
+    assert.match(said[1], /away-mine: couldn't reach GitHub/);
+    assert.match(said[2], /dirty-mine: .*uncommitted changes/);
+    assert.equal(read(dirty.b, 'a.js'), 'unsaved\n');
+    assert.equal(git(fine.a, 'rev-parse', 'HEAD'), fine.merge, 'a repo that is only behind still updates');
+  });
+});
+
 test('night audit skips test suites in copied third-party skills', async () => {
   const fs = await import('node:fs'), path = await import('node:path');
   // server.mjs starts the hub on import, so read the prompt text instead
@@ -1520,9 +1851,9 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   list = upcomingAdd(list, [{ action: 'take the  Snowflake test.', due: '2026-12-28' }], { night: '2026-12-19' });
   assert.equal(list.length, 1);
   assert.equal(list[0].id, upcomingId('Take the Snowflake test'));
-  assert.deepEqual([list[0].due, list[0].night, list[0].done], ['2026-12-28', '2026-12-18', false]);
+  assert.deepEqual([list[0].due, list[0].night, list[0].done], ['2026-12-28', '2026-12-19', false]);
   list = upcomingAdd(list, [{ action: 'Take the Snowflake test', due: '2027-01-02' }]);
-  assert.equal(list[0].due, '2026-12-28'); // a later date never moves it back
+  assert.equal(list[0].due, '2026-12-28'); // a later date with no newer night behind it doesn't move it
   const at = (d, h) => Date.parse(`${d}T${String(h).padStart(2, '0')}:00:00Z`);
   assert.equal(upcomingLive(list, at('2027-01-04', 12)).length, 1);
   assert.equal(upcomingLive(list, at('2027-01-05', 12)).length, 0); // 8 days past due
@@ -1557,7 +1888,7 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   const day = upcomingAdd([], [{ action: 'Pay the electricity bill', due: '2027-01-05' }, { action: 'Book the dentist appointment', due: '2027-01-05' },
     { action: 'Send the Amazon cover letter', due: '2027-01-05' }, { action: 'Send the rent payment', due: '2027-01-05' }]);
   assert.equal(day.length, 4);
-  assert.equal(upcomingAdd(two, [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
+  assert.equal(upcomingAdd([{ ...two[0], repo: '/home/x/site' }], [{ action: full.replace('Snowflake', 'Snowflake round two'), due: '2026-12-29', repo: '/home/x/jobs' }]).length, 2);
   assert.equal(upcomingAdd(two, [{ action: terse.replace('too', 'again'), due: '2026-12-30' }]).length, 2);
   // a night re-raising a task the owner ticked, in new words, on the same day: still one ticked item (2026-12-21's Arc pair)
   const arc = upcomingAdd([{ ...upcomingAdd([], [{ action: 'Move anything you still need out of Arc', due: '2026-12-22' }])[0], done: true, doneAt: 5 }],
@@ -1568,6 +1899,32 @@ test('Coming up: same or similar action merges (earliest due, longer text), expi
   // filler words don't hide the same task: 2026-12-21's two Snowflake wordings
   assert.equal(similarAction(full, 'Take the Snowflake HackerRank coding test, and do the 20-minute voice interview with it'), true);
   assert.equal(similarAction('', ''), false);
+});
+
+test('Coming up: a newer night moves an exact repeat to its date; a repo and no repo can be one task, two repos never', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), text = 'Take the Snowflake coding test', from = night => ({ night, from: `step ${night}` });
+  const first = { ...upcomingAdd([], [{ action: text, due: '2026-12-24' }], from('2026-12-20'))[0], remindedAt: ['2026-12-24:2'] };
+  const moved = upcomingAdd([first], [{ action: `${text}.`, due: '2026-12-31' }], from('2026-12-22-1842'));
+  assert.deepEqual(moved.map(x => [x.id, x.due, x.night]), [[first.id, '2026-12-31', '2026-12-22-1842']]);
+  assert.deepEqual(['2026-12-24', '2026-12-29', '2026-12-31'].map(d => upcomingReminders(moved, at(d)).map(x => x.slot)), [[], ['2026-12-31:2'], ['2026-12-31:0']], 'reminders follow the new date');
+  assert.deepEqual(upcomingAdd(moved, []), moved, 'reading the list back changes nothing');
+  assert.equal(upcomingAdd(moved, [{ action: text, due: '2027-01-02' }], from('2026-12-22-1842'))[0].due, '2026-12-31', 'same night: the earlier date');
+  assert.equal(upcomingAdd(moved, [{ action: text, due: '2026-12-30' }], from('2026-12-23'))[0].due, '2026-12-30', 'a newer night can move it earlier too');
+  const ticked = upcomingAdd([{ ...first, done: true, doneAt: 5 }], [{ action: text, due: '2026-12-31' }], from('2026-12-22'));
+  assert.deepEqual(ticked.map(x => [x.done, x.doneAt]), [[true, 5]], 'ticked stays ticked');
+  // the new date is also a look-alike's date: the exact item still gets it
+  const pair = [{ ...upcomingAdd([], [{ action: 'Take the Snowflake coding test online', due: '2026-12-31' }], from('2026-12-20'))[0] }, first];
+  assert.deepEqual(upcomingAdd(pair, [{ action: text, due: '2026-12-31' }], from('2026-12-22')).map(x => x.due), ['2026-12-31', '2026-12-31']);
+
+  const short = { action: 'Apply to the Acme summer internship', due: '2027-02-21' }, full = { ...short, action: 'Apply to the Acme summer internship in Tampere' };
+  const A = { repo: '/home/x/jobs', project: 'jobs' }, B = { repo: '/home/x/site', project: 'site' };
+  for (const [one, two] of [[short, { ...full, ...A }], [{ ...short, ...A }, full]])
+    assert.deepEqual(upcomingAdd(upcomingAdd([], [one]), [two]).map(x => [x.action, x.repo, x.project]), [[full.action, A.repo, A.project]], 'one item, the known repo kept');
+  assert.equal(upcomingAdd(upcomingAdd([], [{ ...short, ...A }]), [{ ...full, ...B }]).length, 2, 'two repos stay apart');
+  assert.deepEqual(upcomingAdd([], [short, { ...full, ...A }, { ...full, action: `${full.action} office`, ...B }]).map(x => x.repo), [A.repo, B.repo], 'no repo in between does not join them');
+  // one company, one date, two tasks
+  const two = [{ action: text, due: '2026-12-29' }, { action: 'Do the Snowflake voice interview', due: '2026-12-29', ...A }];
+  assert.equal(upcomingAdd([], two).length, 2);
 });
 
 test('What\'s new: only commits that touch hub/ or HUB.md, "night: " dropped, newest first, capped', () => {
@@ -1593,7 +1950,7 @@ test('GET /changes: an invalid since is refused before git sees it; a missing or
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const repo = path.join(import.meta.dirname, '..');
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state') }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   const get = q => fetch(`${base}changes${q}`).then(async r => [r.status, await r.json()]);
@@ -1731,8 +2088,8 @@ test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { tim
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pdfpage-')), state = path.join(T, 'state'), doc = path.join(T, 'two.pdf');
   fs.mkdirSync(state); fs.writeFileSync(doc, tinyPdf(2));
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
-  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, TMPDIR: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/fs/`, q = `path=${encodeURIComponent(doc)}`;
   for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   assert.deepEqual(await (await fetch(`${base}pdfinfo?${q}`)).json(), { pages: 2, width: 200, height: 300 });
@@ -1797,12 +2154,14 @@ n=$(( $(cat "${T}/count" 2>/dev/null || echo 0) + 1 )); echo $n > "${T}/count"
 prev=; for a in "$@"; do [ "$prev" = --append-system-prompt ] && printf '%s' "$a" > "${T}/prompt-$n"; prev="$a"; done
 if echo "$in" | grep -q BLOCKME; then s='BLOCKED: need the PDF password'; elif [ $n -lt 3 ]; then s=MORE; else s=DONE; fi
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the book first."},{"type":"tool_use","id":"u1","name":"Bash","input":{"command":"ls"}}]}}'
+echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"u1","content":"ok"}]}}'
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":"Did part %s.\\\\nSTATUS: %s"}]}}\\n' $n "$s"
 printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"}\\n' $n "$s"
 `, { mode: 0o755 });
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
-  t.after(() => { h.kill(); fs.rmSync(T, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(T, h));
   const base = `http://127.0.0.1:${port}/api/`;
   for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
   assert.deepEqual((await fetch(`${base}info`).then(r => r.json())).ready, ['personal']);
@@ -1820,10 +2179,13 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '3', 'exactly 3 turns');
   assert.deepEqual(th.turns.filter(x => x.role === 'user').map(x => x.text), ['Translate the whole book', KEEP_GOING, KEEP_GOING]);
   assert.deepEqual(th.turns.filter(x => x.role === 'assistant').map(x => [x.status, x.untilDone]), [['done', true], ['done', true], ['done', true]]);
-  assert.match(th.turns.at(-1).items.find(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.deepEqual(th.turns.at(-1).items.filter(i => i.kind !== 'note').map(i => i.kind), ['text', 'tool', 'text'], 'a progress update before a tool call doesn’t end the turn');
+  assert.match(th.turns.at(-1).items.findLast(i => i.kind === 'text').text, /STATUS: DONE$/, 'the record keeps the line');
+  assert.match((await call('threads')).find(x => x.id === made.id).preview, /^Did part 3/, 'the preview is the answer, not the update');
   assert.deepEqual(th.untilDone, { on: false, left: 3 }, 'two keep-goings used, then off');
+  assert.equal(th.sessions.codex, null, 'a Claude session is never saved as Codex’s');
   for (const n of [1, 2, 3]) assert.ok(fs.readFileSync(path.join(T, `prompt-${n}`), 'utf8').includes(UNTIL_DONE_NOTE), `turn ${n} was told`);
-  await new Promise(r => setTimeout(r, 300));
+  for (let i = 0; i < 100 && notes().length < 1; i++) await new Promise(r => setTimeout(r, 100)); // it goes out after the push
   assert.deepEqual(notes(), ['hub · done'], 'one notification, for the last turn');
   // switched on again: a fresh 5; BLOCKED ends it with a "needs you" buzz
   assert.deepEqual(await call(`threads/${made.id}`, 'PATCH', { untilDone: true }), { untilDone: { on: true, left: 5 } });
@@ -1831,7 +2193,7 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   th = await settle(made.id, 8);
   assert.equal(fs.readFileSync(path.join(T, 'count'), 'utf8').trim(), '4');
   assert.deepEqual(th.untilDone, { on: false, left: 5 });
-  await new Promise(r => setTimeout(r, 300));
+  for (let i = 0; i < 100 && notes().length < 2; i++) await new Promise(r => setTimeout(r, 100)); // it goes out after the push
   assert.deepEqual(notes(), ['hub · done', 'hub · needs you']);
   // Stop switches it off; with it off a turn's instructions don't carry the line
   await call(`threads/${made.id}`, 'PATCH', { untilDone: true });
@@ -1840,4 +2202,1655 @@ printf '{"type":"result","is_error":false,"result":"Did part %s.\\\\nSTATUS: %s"
   await call(`threads/${made.id}/messages`, 'POST', { text: 'one more' });
   await settle(made.id, 10);
   assert.ok(!fs.readFileSync(path.join(T, 'prompt-5'), 'utf8').includes(UNTIL_DONE_NOTE));
+});
+
+test('forking a night thread gives a daytime one: asks, notifies, shows unread, any account, in the real repo', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightfork-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'repo'), hubDir = path.join(T, 'hubrepo');
+  const tree = path.join(state, 'night', '2026-12-20', 'work', 'repo-abc123'); // never made: the night was merged, its worktree is gone
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads'), path.dirname(path.dirname(tree)), repo, hubDir]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: keeps its arguments and folder, then asks the hub for permission the way mcp.mjs does
+  const fake = path.join(T, 'fake.mjs');
+  fs.writeFileSync(fake, `import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(); }
+fs.writeFileSync(${JSON.stringify(path.join(T, 'run.json'))}, JSON.stringify({ args, cwd: process.cwd(), todo: [process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, process.env.CLAUDE_CODE_ENABLE_TASKS] }));
+console.log('{"type":"system","subtype":"init","session_id":"s1"}');
+const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
+const said = await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) }).then(r => r.json());
+fs.writeFileSync(${JSON.stringify(path.join(T, 'said.json'))}, JSON.stringify(said));
+console.log('{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}');
+console.log('{"type":"result","is_error":false,"result":"Did it."}');
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  const run = { key: '2026-12-20', branch: 'night/2026-12-20', status: 'done', notified: true, startAt: Date.now(), wakeAt: Date.now(), cap: 50, rounds: 0, steps: [], trees: { [repo]: tree } };
+  fs.writeFileSync(path.join(state, 'night', '2026-12-20', 'run.json'), JSON.stringify(run));
+  const night = (id, dir) => fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: 'Night · x', status: 'idle', updatedAt: 9, night: '2026-12-20', account: 'school', providerChoice: 'school', provider: 'school', alsoPush: ['/x'],
+    project: { name: 'repo · night', path: dir }, sessions: { claude: null, codex: null }, queue: [],
+    turns: [{ id: 'u', role: 'user', text: '[Night shift on dell. The owner is asleep]', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }] }));
+  night('n', tree); night('lost', path.join(T, 'no-such-tree'));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, CLAUDE_CODE_ENABLE_TODO_TOOLS: undefined, CLAUDE_CODE_ENABLE_TASKS: undefined, HUB_DIR: hubDir, HUB_PORT: String(port), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+
+  const made = await call('threads/n/fork', 'POST');
+  assert.equal(made.night, false); assert.equal(isUnread(made), false, 'a fresh fork is not unread');
+  let f = await call(`threads/${made.id}`);
+  for (const k of ['night', 'account', 'alsoPush', 'providerChoice']) assert.ok(!(k in f), `${k} is dropped`);
+  assert.deepEqual(f.project, { name: 'repo', path: repo });
+  assert.equal((await call('threads/n')).night, '2026-12-20', 'the original stays a night thread');
+  assert.equal((await call(`threads/${(await call('threads/lost/fork', 'POST')).id}`)).project, null, 'no such tree in run.json and the folder is gone: the hub repo');
+
+  // the pinned account (school) isn't here, so this turn only runs because the pin is gone
+  await call(`threads/${made.id}/messages`, 'POST', { text: 'carry on' });
+  let ask;
+  for (let i = 0; !ask; i++) { ask = (await call(`threads/${made.id}`)).turns.at(-1).items?.find(x => x.kind === 'approval'); assert.ok(i < 300, 'never asked'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(ask.status, 'pending', 'waits for the owner instead of declining');
+  await call(`threads/${made.id}/approvals/${ask.id}`, 'POST', { allow: true });
+  for (let i = 0; ; i++) { f = await call(`threads/${made.id}`); if (f.status === 'idle' && f.turns.length === 4) break; assert.ok(i < 300, 'thread stuck'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(f.turns.at(-1).status, 'done', JSON.stringify(f.turns.at(-1).items));
+  const got = JSON.parse(fs.readFileSync(path.join(T, 'run.json'), 'utf8'));
+  assert.equal(fs.realpathSync(got.cwd), fs.realpathSync(repo));
+  assert.ok(!got.args.includes('--disallowedTools'), 'no night tool list');
+  assert.deepEqual(got.todo, ['1', '0'], 'Claude is given TodoWrite, which the plan card draws');
+  assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /to-do list with the TodoWrite tool/);
+  assert.match(got.args[got.args.indexOf('--append-system-prompt') + 1], /daytime fork.*night\/2026-12-20/, 'told that the night rules are over');
+  assert.equal(isUnread((await call('threads')).find(x => x.id === made.id)), true);
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  for (let i = 0; i < 100 && notes().length < 2; i++) await new Promise(r => setTimeout(r, 100)); // the second goes out after the push
+  assert.deepEqual(notes(), ['repo · needs you', 'repo · done']);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(T, 'said.json'), 'utf8')).allow, true);
+});
+
+test('a reply from another hub keeps its file safety headers, name and cache; without a cache-control it is never stored', async () => {
+  const { proxyHeaders } = await import('./lib.mjs');
+  const file = { 'content-type': 'image/svg+xml', 'content-security-policy': "sandbox; default-src 'none'", 'x-content-type-options': 'nosniff', 'content-disposition': 'inline', 'cache-control': 'private, no-cache' };
+  assert.deepEqual(proxyHeaders({ ...file, connection: 'keep-alive', 'set-cookie': ['a=b'] }), file);
+  assert.deepEqual(proxyHeaders({}), { 'content-type': 'application/json', 'cache-control': 'no-store' });
+});
+
+test('slowRoute: only the requests another hub may take minutes over', async () => {
+  const { slowRoute } = await import('./lib.mjs');
+  for (const r of ['projects', 'scan', 'transcribe', 'sync/push', 'sync', 'doctor?fresh=1', 'fs/pdf', 'fs/pdfpage?path=%2Fa.pdf&page=1']) assert.ok(slowRoute(r), r);
+  for (const r of ['threads', 'info', 'events', 'fs/raw?path=/projects', 'threads/doctor', 'fs?path=/scan', 'night']) assert.ok(!slowRoute(r), r);
+});
+
+// a fake tailnet: this hub on 127.0.0.1, a fake second hub on 127.0.0.2 (Linux answers on all of 127.0.0.0/8)
+test('the app is gzipped and sent once per version; another machine’s file and an 11 s job come through whole', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net'), http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-proxy-')), bin = path.join(T, 'bin');
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  fs.mkdirSync(bin);
+  const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  fs.writeFileSync(path.join(T, 'status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('two', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh\ncat '${T}/status.json'\n`, { mode: 0o755 });
+  const csp = "sandbox; default-src 'none'";
+  const peer = http.createServer((q, r) => {
+    if (q.url.startsWith('/api/fs/raw')) { r.writeHead(200, { 'content-type': 'image/svg+xml', 'content-security-policy': csp }); return r.end('<svg/>'); }
+    if (q.url === '/api/projects' && q.method === 'POST') return setTimeout(() => r.end('{"ok":true}'), 11_000);
+    r.end(q.url === '/api/info' ? '{"version":2,"accounts":{}}' : '[]');
+  });
+  await new Promise(ok => peer.listen(port, '127.0.0.2', ok));
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: `${bin}:${process.env.PATH}` }, stdio: 'ignore' });
+  t.after(async () => { peer.close(); peer.closeAllConnections(); await stopAndRemove(T, h); });
+  const base = `http://127.0.0.1:${port}/`;
+  for (let i = 0; !(await fetch(`${base}api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+
+  const app = await fetch(`${base}app.js`), etag = app.headers.get('etag');
+  assert.equal(app.headers.get('content-encoding'), 'gzip');
+  assert.equal(await app.text(), fs.readFileSync(path.join(import.meta.dirname, 'public', 'app.js'), 'utf8'));
+  assert.equal((await fetch(`${base}app.js`, { headers: { 'if-none-match': etag } })).status, 304);
+  const plain = await fetch(`${base}app.js`, { headers: { 'accept-encoding': 'identity' } });
+  assert.equal(plain.headers.get('content-encoding'), null); await plain.body.cancel();
+
+  assert.ok((await fetch(`${base}api/devices?fresh=1`).then(r => r.json())).find(d => d.id === 'two')?.hub, 'the fake second hub was found');
+  assert.equal((await fetch(`${base}api/d/two/fs/raw?path=/a.svg`)).headers.get('content-security-policy'), csp);
+  const slow = await fetch(`${base}api/d/two/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.deepEqual([slow.status, await slow.json()], [200, { ok: true }]);
+});
+
+test('neverStarted, sameError, plainError, startTest: when Claude didn’t start, and whether it is the same reason', async () => {
+  const { neverStarted, sameError, plainError, startTest, bedtimeCheck, bedtimeDue } = await import('./lib.mjs');
+  const note = text => ({ kind: 'note', tone: 'error', text }), turn = (...items) => ({ status: 'failed', items });
+  assert.equal(neverStarted(turn(note('boom'))), 'boom');
+  assert.equal(neverStarted(turn({ kind: 'note', text: 'fyi' }, note('boom'))), 'boom');
+  for (const x of [turn({ kind: 'text', text: 'hi' }, note('boom')), turn({ kind: 'tool', name: 'Bash' }, note('boom')), turn(note('Every account is out right now.')), turn(), { status: 'stopped', items: [note('x')] }, { status: 'done', items: [] }, undefined])
+    assert.equal(neverStarted(x), null, JSON.stringify(x));
+  const raw = 'Contact your administrator.\n\nDetail: /mnt/c/Program Files/App/settings.json: Settings file could not be read: EIO: i/o error, stat \'/mnt/c/Program Files/App/settings.json\'';
+  assert.ok(sameError(raw, raw.toUpperCase().replaceAll('/APP/', '/OTHER/')));
+  assert.ok(sameError('API Error 500, request req_01ab', 'api error 503, request req_99zz'));
+  assert.ok(!sameError(raw, 'Invalid API key')); assert.ok(!sameError(raw, undefined));
+  assert.equal(plainError(raw), 'settings.json: Settings file could not be read');
+  assert.equal(plainError('See https://example.com/a/b and/or run /login.'), 'See https://example.com/a/b and/or run /login');
+  assert.deepEqual(startTest({ code: 0, out: 'anything' }), { ok: true });
+  assert.deepEqual(startTest({ code: 1, out: 'You’ve hit your limit · resets 3am' }), { ok: true, out: true });
+  assert.deepEqual(startTest({ code: 1, err: raw }), { ok: false, error: 'settings.json: Settings file could not be read' });
+  assert.equal(startTest({ code: 0, out: '' }).ok, false);
+  const a = { label: 'A', ok: true }, b = { label: 'B', ok: false, error: 'boom' };
+  assert.deepEqual(bedtimeCheck({ at: 0, accounts: [a, b] }, () => '11 PM'), { ok: 'warn', detail: 'Tested at 11 PM. A answered. B couldn’t start: boom.' });
+  assert.equal(bedtimeCheck({ at: 0, accounts: [b] }, String).ok, false); assert.equal(bedtimeCheck({ at: 0, accounts: [a] }, String).ok, true);
+  const w = { key: 'k', startAt: 100 * 60_000, inside: false };
+  assert.deepEqual([bedtimeDue(54 * 60_000, w), bedtimeDue(55 * 60_000, w, 'j'), bedtimeDue(60 * 60_000, w, 'k'), bedtimeDue(101 * 60_000, { ...w, inside: true })], [false, true, false, false]);
+});
+
+// a private hub in a throwaway home with a throwaway repo and a fake claude. T/mode says how each account starts: 'fail', 'limit',
+// 'fail-once' or 'ok' (T/mode-<account> wins). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
+async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false, env = () => ({}) }) {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nightpause-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  const state = main ? path.join(home, '.claude', 'hub') : path.join(T, 'state'); // main: the default place, so this counts as the machine's real hub
+  for (const d of [bin, repo, state, path.join(T, 'tmp'), ...accounts.map(a => path.join(home, `.claude-${a}`))]) fs.mkdirSync(d, { recursive: true });
+  for (const a of accounts) fs.writeFileSync(path.join(home, `.claude-${a}`, '.claude.json'), '{}');
+  const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { cat "${T}/auth" 2>/dev/null || echo '{"loggedIn":true}'; exit 0; }
+in=$(cat); mode=$(cat "${T}/mode-\${CLAUDE_CONFIG_DIR##*.claude-}" 2>/dev/null || cat "${T}/mode")
+case "$*" in *haiku*) echo "$*" >> "${T}/asked";; esac
+echo x >> "${T}/tries"
+if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
+if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
+if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
+case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
+echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
+[ -f "${T}/work.sh" ] && sh "${T}/work.sh"
+say="$(cat "${T}/say-$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1)" 2>/dev/null || echo 'Did it.')"
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$say"'"}]}}'
+echo '{"type":"result","is_error":false,"result":"Did it."}'
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); // no tailnet: a main hub here must never pick up real phones and buzz them
+  const read = f => { try { return fs.readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+  const file = path.join(state, 'night.json'), json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ recurring: [], tasks: tasks.map(w => ({ id: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, source: 'you', status: 'queued', at: 1 })),
+    settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, ...settings } }));
+  let h, base;
+  const stop = () => stopHub(h);
+  t.after(async () => {
+    await stop();
+    // a hub stopped while it printed the report never closed its browser session
+    const nights = path.join(state, 'night');
+    for (const key of fs.existsSync(nights) ? fs.readdirSync(nights) : []) spawnSync('agent-browser', ['--session', `night-${key}`, 'close'], { stdio: 'ignore', timeout: 15_000 });
+    await stopAndRemove(T);
+  });
+  const start = async () => {
+    const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    base = `http://127.0.0.1:${port}/api/`;
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...genv, HOME: home, TMPDIR: path.join(T, 'tmp'), HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), ...env(T) }, stdio: 'ignore' });
+    for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  };
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
+  const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
+  return { T, repo, start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+    run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
+    edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
+    notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
+}
+const utc = ms => new Date(ms).toISOString().slice(11, 16);
+const settled = ms => new Promise(r => setTimeout(r, ms));
+
+test('the Find improvements step is told what gets used, once 7 days have counts', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), ago = d => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'audit', 'memory'] } });
+  const known = Object.fromEntries(['star', 'fork'].map(k => [k, ago(6)]));
+  fs.writeFileSync(path.join(n.state, 'used.json'), JSON.stringify({ on: true, since: ago(6), known, days: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [ago(d), { star: 2 }])) }));
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  await n.until(v => v.run?.steps.some(s => s.kind === 'ideas' && s.status === 'done'));
+  const said = fs.readdirSync(path.join(n.state, 'threads')).filter(f => f.endsWith('.json')).map(f => fs.readFileSync(path.join(n.state, 'threads', f), 'utf8')).join();
+  assert.match(said, /What the owner uses \(uses in the last 30 days, counted since [\d-]+\): Star a file 14\. Not used in that time: Fork thread\./);
+});
+
+test('a night where Claude can’t start pauses, survives a restart, and ends with every step done once', { timeout: 90_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  let v = await n.until(x => x.brief.state === 'blocked');
+  assert.deepEqual(v.run.steps.map(s => [s.status, s.threadId]), [['queued', undefined], ['queued', undefined], ['queued', undefined]]);
+  assert.deepEqual(n.json(n.file).tasks.map(x => [x.id, x.status, x.prompt]), ['A', 'B', 'C'].map(w => [`t-${w}`, 'queued', `Do WORD-${w}`]), 'the tasks are back in line, whole');
+  assert.equal(v.brief.blocked.error, 'settings.json: Settings file could not be read');
+  const wait = v.run.blocked.retryAt - Date.now(), since = v.run.blocked.since;
+  assert.ok(wait > 18 * 60_000 && wait <= 20 * 60_000, `next try in ${wait} ms`);
+  await n.poke(); await settled(500); await n.poke();
+  assert.equal(n.read('tries').length, 2, 'nothing starts during the pause');
+
+  const due = () => n.edit(n.run(), r => { r.blocked.retryAt = Date.now() - 1; }); // 20 minutes later
+  await n.stop(); due(); await n.start();
+  v = await n.until(x => x.brief.state === 'blocked');
+  assert.equal(n.read('tries').length, 3, 'one try, not one per step');
+  assert.ok(v.run.steps.every(s => s.status === 'queued')); assert.equal(v.run.blocked.since, since); assert.ok(v.run.blocked.retryAt > Date.now() + 18 * 60_000);
+
+  await n.stop(); due(); n.mode('ok'); await n.start();
+  v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
+  assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
+  assert.equal(v.run.why, 'Every step is done.');
+});
+
+test('the night’s temporary folder: its path, and when the hub may use or delete it', async () => {
+  const { nightTmp, nightTmpOk } = await import('./lib.mjs'), dir = { isDirectory: () => true, uid: 7 };
+  assert.equal(nightTmp('/tmp', '2026-12-23'), path.join('/tmp', 'hub-night-2026-12-23')); assert.equal(nightTmp('/tmp', '2026-12-23-1842'), path.join('/tmp', 'hub-night-2026-12-23-1842'));
+  for (const bad of ['', '..', '../x', '2026-12-23/..', '2026-12-23/../..', 'copy-test-abc', '2026-12-23\n', undefined, null]) assert.equal(nightTmp('/tmp', bad), null, String(bad));
+  const ok = (d, st = dir, uid = 7) => nightTmpOk(d, st, '/tmp', uid), good = path.join('/tmp', 'hub-night-2026-12-23');
+  assert.equal(ok(good), true); assert.equal(ok(good, dir, undefined), true, 'Windows has no user ids');
+  for (const d of ['/tmp', '/tmp/', '/', '', undefined, '/tmp/hub-night-', '/tmp/hub-night-x', '/tmp/upk-1221', `${good}/`, `${good}/..`, '/var/hub-night-2026-12-23', '/tmp/a/hub-night-2026-12-23', '/tmp/a/../hub-night-2026-12-23']) assert.equal(ok(d), false, String(d));
+  assert.equal(ok(good, { isDirectory: () => false, uid: 7 }), false, 'a symlink or a file (lstat)'); assert.equal(ok(good, null), false, 'missing'); assert.equal(ok(good, { ...dir, uid: 0 }), false, 'someone else’s');
+});
+
+test('a night’s turns get their own temporary folder, gone when the night ends; daytime turns keep the machine’s', { skip: process.platform === 'win32', timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), old = '2026-12-17';
+  const n = await nightHub(t, { main: true, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) }, env: () => ({ HUB_MERGE_TEST: 'echo "# pass 1"' }) });
+  const tmp = path.join(n.T, 'tmp'), at = k => path.join(tmp, `hub-night-${k}`), there = f => fs.existsSync(f), outside = path.join(n.T, 'outside');
+  // left by a night a crash cut off; and three things that only look like it
+  for (const d of [at('2026-12-19'), at('notes'), outside]) { fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'f'), 'x'); }
+  fs.symlinkSync(outside, at('2026-12-18')); fs.writeFileSync(at('2026-12-16'), 'a file');
+  fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true }); // a step of an earlier night, which the owner carries on by hand
+  fs.writeFileSync(path.join(n.state, 'threads', 'hand.json'), JSON.stringify({ id: 'hand', title: 'Night · x', status: 'idle', updatedAt: 9, night: old, project: { name: 'repo · night', path: n.repo }, sessions: {}, queue: [], turns: [] }));
+  fs.writeFileSync(path.join(n.T, 'work.sh'), `echo "$TMPDIR $(stat -c %a "$TMPDIR" 2>/dev/null)" >> '${n.T}/used'; echo x > "$TMPDIR/clone-$$"\nwhile [ -f '${n.T}/hold' ]; do sleep 0.1; done\n`);
+  const idle = async id => { for (let i = 0; (await n.call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 200, 'thread stuck'); await settled(50); } };
+  const uses = async k => { for (let i = 0; n.read('used').length < k; i++) { assert.ok(i < 200, 'the turn did not start'); await settled(50); } return n.read('used').at(-1); };
+  fs.writeFileSync(path.join(n.T, 'hold'), ''); n.mode('ok'); await n.start();
+  await n.call('threads/hand/messages', 'POST', { text: 'go on' });
+  assert.equal(await uses(1), `${at(old)} 700`, 'made again for a turn of a finished night');
+
+  await n.call('night/start', 'POST');
+  assert.match(await uses(2), /\/tmp\/hub-night-\d{4}-\d\d-\d\d-\d{4} 700$/);
+  const key = n.json(n.run()).key, mine = at(key), step = n.json(n.run()).steps[0];
+  assert.match((await n.call(`threads/${step.threadId}`)).turns[0].text, /scratch files go in \$TMPDIR, not straight in \/tmp: the hub deletes that folder when the night ends/);
+  assert.ok(there(mine)); assert.ok(there(at(old)), 'never while a turn of that night is running'); assert.ok(!there(at('2026-12-19')), 'the crashed night’s is cleaned up');
+  for (const f of [path.join(at('notes'), 'f'), at('2026-12-18'), path.join(outside, 'f'), at('2026-12-16')]) assert.ok(there(f), `${f} is not the hub’s to delete`);
+
+  fs.rmSync(path.join(n.T, 'hold')); await idle('hand');
+  await n.until(v => v.run?.status === 'reported' && v.run.report && !v.merge.some(m => /running/.test(m.text)));
+  for (let i = 0; there(mine); i++) { assert.ok(i < 100, 'the night ended and its folder stayed'); await settled(50); }
+
+  const day = await n.call('threads', 'POST', { text: 'hello' }); await idle(day.id);
+  assert.equal((await uses(3)).split(' ')[0], tmp, 'a daytime thread');
+  await n.call('night/start', 'POST');
+  for (let i = 0; there(at(old)); i++) { assert.ok(i < 100, 'the folder of the thread carried on by hand stayed'); await settled(50); }
+});
+
+test('a night belongs to the evening it starts, by the clock in its own zone', async () => {
+  const { eveningOf } = await import('./lib.mjs'), A = 'Europe/Athens', at = (iso, tz = A) => eveningOf(Date.parse(iso), tz);
+  assert.equal(at('2026-12-26T23:59+02:00'), 6, 'Saturday 23:59');
+  assert.equal(at('2026-12-27T00:00+02:00'), 6, 'midnight is still Saturday night');
+  assert.equal(at('2026-12-27T01:00+02:00'), 6, 'the owner’s bedtime');
+  assert.equal(at('2026-12-27T11:59+02:00'), 6);
+  assert.equal(at('2026-12-27T12:00+02:00'), 0, 'from noon it is Sunday’s');
+  assert.equal(at('2027-01-01T01:00+02:00'), 4, 'New Year’s night is Thursday night');
+  // the clock goes forward at 3:00 on Sunday 2027-03-28 and back at 4:00 on Sunday 2027-10-31
+  for (const [before, noon] of [['2027-03-28T01:00+02:00', '2027-03-28T12:00+03:00'], ['2027-03-28T04:00+03:00', '2027-03-28T12:00+03:00'], ['2027-10-31T03:30+03:00', '2027-10-31T12:00+02:00'], ['2027-10-31T11:59+02:00', '2027-10-31T12:00+02:00']])
+    assert.deepEqual([at(before), at(noon)], [6, 0], before);
+  assert.equal(at('2026-12-27T01:00+02:00', 'America/New_York'), 6, 'Saturday 18:00 there'); assert.equal(at('2026-12-27T01:00+02:00', 'Asia/Tokyo'), 6, 'Sunday 08:00 there');
+});
+
+test('chosen nights: old data runs nightly, bad days are refused, and the words', async () => {
+  const { checkDays, dueOn } = await import('./lib.mjs'), { nightsText, nextNight } = await import('./public/status.js');
+  for (const none of [undefined, null, []]) { assert.ok([0, 1, 2, 3, 4, 5, 6].every(d => dueOn(none, d))); assert.equal(nightsText(none), 'Every night'); assert.equal(nextNight(none, 3), null); }
+  for (const bad of [undefined, null, [], [7], [-1], [1.5], ['1'], [null], [1, 1], 3, '6', { 0: 6 }]) assert.equal(checkDays(bad), null, JSON.stringify(bad));
+  assert.deepEqual(checkDays([6, 0, 3]), [0, 3, 6]);
+  assert.deepEqual([[6], [5, 1, 3], [0, 6], [0, 1, 2, 3, 4, 5, 6]].map(nightsText), ['Saturdays', 'Mon, Wed, Fri', 'Sat, Sun', 'Every night']);
+  assert.deepEqual([nextNight([6], 3), nextNight([6], 6), nextNight([1, 3], 3), nextNight([1, 3], 4), nextNight([5], 6)], ['Saturday night', null, null, 'Monday night', 'Friday night']);
+});
+
+test('a night queues only what is due that evening, and choosing nights mid-run follows', { timeout: 60_000 }, async t => {
+  const { eveningOf } = await import('./lib.mjs');
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'audit'] } });
+  const today = eveningOf(Date.now(), 'UTC'), not = [0, 1, 2, 3, 4, 5, 6].filter(d => d !== today);
+  const x = (id, on, days) => ({ id, title: id, prompt: `Do WORD-${id.toUpperCase()}`, on, ...(days && { days }) });
+  n.edit(n.file, v => { v.recurring = [x('old', true), x('due', true, [today]), x('notdue', true, not), x('paused', false, [today])]; v.settings.days = { research: [today], ideas: not }; });
+  n.mode('fail'); await n.start(); // it can't start, so the list stays queued to look at
+  await n.call('night/start', 'POST');
+  let v = await n.until(y => y.brief.state === 'blocked');
+  const list = y => y.run.steps.map(s => s.recurringId ?? s.kind);
+  assert.equal(v.evening, today);
+  assert.deepEqual(list(v), ['old', 'due', 'research', 'memory'], 'old data runs, the step without days too');
+  assert.match((await n.call('night/check')).checks.find(c => c.id === 'queue').detail, /2 repeating, 2 built in$/);
+
+  await n.call('night/recurring/due', 'PATCH', { days: not }); await n.call('night/recurring/notdue', 'PATCH', { days: [today] });
+  assert.deepEqual(list(await n.call('night')).toSorted(), ['memory', 'notdue', 'old', 'research'], 'changed while it runs');
+  for (const days of [[], [7], [1, 1], ['1'], null]) {
+    assert.ok((await n.call('night/recurring/old', 'PATCH', { days, text: 'changed' })).error); assert.ok((await n.call('night/recurring', 'POST', { text: 'x', days })).error);
+    assert.ok((await n.call('night/settings', 'PUT', { days: { research: days } })).error);
+  }
+  for (const days of [{ nope: [1] }, { constructor: [1] }, [1], null]) assert.ok((await n.call('night/settings', 'PUT', { days })).error);
+  let saved = n.json(n.file);
+  assert.equal(saved.recurring.length, 4); assert.equal(saved.recurring[0].title, 'old'); assert.deepEqual(saved.settings.days, { research: [today], ideas: not }, 'nothing refused was saved');
+  await n.call('night/recurring/notdue', 'PATCH', { on: false }); await n.call('night/recurring/due', 'PATCH', { days: [6, 5, 4, 3, 2, 1, 0] });
+  saved = n.json(n.file);
+  assert.deepEqual(saved.recurring.find(y => y.id === 'notdue').days, [today], 'the switch keeps the nights'); assert.ok(!('days' in saved.recurring.find(y => y.id === 'due')), 'all seven is every night');
+
+  await n.stop(); n.edit(n.run(), r => { r.blocked.retryAt = Date.now() - 1; }); n.mode('ok'); await n.start();
+  v = await n.until(y => y.run?.status === 'reported');
+  assert.equal(v.run.rounds, 1, 'no extra Find improvements rounds on a night it isn’t due'); assert.ok(!list(v).includes('ideas'));
+});
+
+test('a night agent is told what is already open on Coming up', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  const due = expires(9).slice(0, 10), item = (action, done) => ({ ...upcomingAdd([], [{ action, due }])[0], done, doneAt: done ? Date.now() : null });
+  fs.writeFileSync(path.join(n.state, 'upcoming.json'), JSON.stringify([item('Pay the WORD-OPEN electricity bill', false), item('Book the WORD-TICKED dentist', true)]));
+  n.mode('ok'); await n.start();
+  await n.call('night/start', 'POST');
+  await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.read('ran'), ['WORD-TICKED', 'WORD-OPEN', 'WORD-A'], 'done list, open list, then the task');
+});
+
+// a night's steps, one a minute: { title, forYou: ['text' | {action, repo, due}], settled, status }
+const ran = (...steps) => steps.map((s, i) => ({ id: `s${i + 1}`, status: 'done', endedAt: (i + 1) * 60_000, summary: '', ...s, forYou: (s.forYou ?? []).map(x => typeof x === 'string' ? { action: x, repo: null } : { repo: null, ...x }) }));
+const brief = l => l.map(x => [x.id, x.from.length, x.settledBy]);
+
+const DAY_MS = 86_400_000, night1 = (list, day, ...lines) => looseAdd(list, forYouList(ran({ forYou: lines })), { night: `2026-01-${String(day).padStart(2, '0')}`, now: now + day * DAY_MS });
+const ends = l => l.map(x => [x.action, x.nights, x.first.slice(8), x.last.slice(8)]);
+
+test('[tonight only]: taken off the line wherever it sits, kept on the item unless another step meant it for longer', () => {
+  const { items } = forYouFrom('Done.\nFor you:\n- Try it after merging [tonight only]\n- Run the setup script [repo: /r/a] [Tonight only]\n- Merge the branch [tonight only] [repo: /r/a]\n- Pay the bill');
+  assert.deepEqual(items, [{ action: 'Try it after merging', repo: null, tonight: true }, { action: 'Run the setup script', repo: '/r/a', tonight: true }, { action: 'Merge the branch', repo: '/r/a', tonight: true }, { action: 'Pay the bill', repo: null }]);
+  const list = forYouList(ran({ forYou: [items[0], items[1]] }, { forYou: ['Run the setup script'] }));
+  assert.deepEqual(list.map(x => !!x.tonight), [true, false]);
+  assert.deepEqual(looseAdd([], list, { night: '2026-01-01', now }).map(x => x.action), ['Run the setup script']);
+});
+
+test('Loose ends: undated items carry over, similar words are one item, different repos stay apart', () => {
+  let l = night1([], 1, 'Help Sam resend the return email with smaller photos', 'Decide on a colour', { action: 'Pay the bill', due: '2026-02-01' }, { action: 'Update the packages', repo: '/r/a' }, { action: 'Update the packages', repo: '/r/b' });
+  assert.equal(l.length, 4, 'the dated one lives in Coming up'); assert.equal(new Set(l.map(x => x.id)).size, 4, 'the same words in two repos have their own ids');
+  l = night1(l, 2, 'Help Sam resend that return email with smaller attachments, under 25 MB');
+  l = night1(l, 2, 'Help Sam resend that return email with smaller attachments, under 25 MB'); // a night that ends twice counts once
+  l = night1(l, 4, 'Ask Sam: was the return email resent with smaller photos', { action: 'Update the packages', repo: '/r/b' });
+  assert.deepEqual(ends(l), [['Update the packages', 2, '01', '04'], ['Help Sam resend that return email with smaller attachments, under 25 MB', 3, '01', '04'], ['Decide on a colour', 1, '01', '01'], ['Update the packages', 1, '01', '01']].sort((a, b) => ends(l).findIndex(x => x.join() === a.join()) - ends(l).findIndex(x => x.join() === b.join())));
+  assert.equal(looseTwin({ action: 'Update the packages', repo: '/r/b' }, l).nights, 2); assert.equal(looseTwin({ action: 'Decide on a colour', due: '2026-02-01' }, l), null);
+  assert.equal(night1([], 1, 'Apply to the Berlin summer internship', 'Apply to the Paris summer internship').length, 2, 'two lines of one night are two things');
+});
+
+test('Loose ends: a ticked item stays ticked for 14 days, then comes back as new; untouched ones go after 30; the cap drops ticked first', () => {
+  const l = night1([], 1, 'Decide on a colour'), at = now + DAY_MS;
+  looseTick(l[0], true, at);
+  assert.deepEqual([night1(l, 14, 'Decide on a colour')[0].done, night1(l, 14, 'Decide on a colour')[0].nights], [true, 1]);
+  const back = night1(l, 16, 'Decide on a colour')[0]; assert.deepEqual([back.done, back.nights, back.first], [false, 1, '2026-01-16']);
+  assert.equal(looseLive(l, at + 30 * DAY_MS).length, 1); assert.equal(looseLive(l, at + 30 * DAY_MS + 1).length, 0);
+  const many = Array.from({ length: LOOSE_MAX + 5 }, (_, i) => ({ id: `i${i}`, action: 'x', at: at + i, done: i > LOOSE_MAX - 3 }));
+  const kept = looseLive([...many, null, { id: 'bad' }], at + 200);
+  assert.deepEqual([kept.length, kept.filter(x => x.done).length], [LOOSE_MAX, 2]);
+  // ticked in the report before the list was saved
+  const items = forYouList(ran({ forYou: ['Decide on a colour'] })); assert.equal(looseAdd([], items, { night: '2026-01-01', ticks: { 's1:0': now }, now })[0].done, true);
+});
+
+test('Loose ends: Settled marks an item without deleting it, a later night reopens it, and the prompt names only what is open', () => {
+  let l = night1([], 1, 'Decide on a colour for the page', 'Send the invoice to the landlord', 'Buy more storage');
+  looseSettle(l, settledFrom('Settled: Send the invoice to the landlord').items, 'Post');
+  assert.deepEqual(l.map(x => x.settledBy), [null, 'Post', null]);
+  const no = decline([], 'Buy more storage', 14, now); assert.ok(looseDeclined(l[2], no));
+  const note = looseNote(l, no); assert.match(note, /Settled: <exact text>[^]*\n- Decide on a colour for the page$/); assert.doesNotMatch(note, /invoice|storage/);
+  assert.equal(looseNote([]), ''); assert.equal(looseNote(night1([], 1, ...Array.from({ length: 30 }, (_, i) => `x${i}`))).split('\n- ').length, 26);
+  l = night1(l, 2, 'Send the invoice to the landlord'); assert.equal(l.find(x => /invoice/.test(x.action)).settledBy, null);
+  // settled the night it was raised again: marked, and nothing new is added
+  l = looseAdd(l, forYouList(ran({ forYou: ['Send the invoice to the landlord', 'Water the plants'] }, { title: 'Later', settled: [{ action: 'Send the invoice to the landlord', repo: null }, { action: 'Water the plants', repo: null }] })), { night: '2026-01-03', now: now + 3 * DAY_MS });
+  assert.deepEqual([l.length, l.find(x => /invoice/.test(x.action)).settledBy], [3, 'Later']);
+});
+
+test('Loose ends: the first list comes from the last 14 days, without branch lines or ticked, declined and settled ones', () => {
+  const night = (day, steps, over) => ({ key: `2026-01-${day}`, status: 'reported', startAt: now - (20 - day) * DAY_MS, endedAt: now - (20 - day) * DAY_MS + 1, steps: ran(...steps), ...over });
+  const runs = [night(19, [{ forYou: ['Decide on the page colour', 'Buy more storage', 'Pay the landlord'] }]), night(18, [{ forYou: ['Decide on a page colour', 'Merge night/2026-01-17 first', 'After merging, run the script', 'Pay the landlord', 'Water the plants', 'Not now please'] }, { title: 'B', settled: [{ action: 'Water the plants', repo: null }] }], { ticks: { 's1:3': now } }),
+    night('05', [{ forYou: ['Too old'] }]), night(20, [{ forYou: ['Still running'] }], { status: 'running' }), null];
+  assert.deepEqual(ends(looseFill(runs, decline([], 'Not now please', 14, now), now)).sort(), [['Buy more storage', 1, '19', '19'], ['Decide on the page colour', 2, '18', '19']]);
+});
+
+test('Loose ends in a real night: filled once, told to the agent, carried over, ticked in either place, a broken file kept aside', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), file = path.join(n.state, 'loose.json');
+  const old = path.join(n.state, 'night', '2020-01-01', 'run.json'), at = Date.now() - 2 * DAY_MS; fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, JSON.stringify({ key: '2020-01-01', state: n.state, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: ran({ title: 'Old', forYou: ['Ask WORD-LOOSE about the garden fence', 'Send the invoice to the landlord', 'Try it after merging'] }) }));
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-WORD-${w}`), lines.join('\\n'));
+  say('A', 'Looked.', 'For you:', '- Decide on a colour for the page', '- Send the invoice to the new landlord', '- Merge this branch [tonight only]'); say('B', 'Asked.', 'Settled: Ask WORD-LOOSE about the garden fence');
+  n.mode('ok'); await n.start(); assert.equal(n.json(file).length, 2, 'filled at the first start');
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(path.join(n.state, 'night', x.run.key, 'run.json')).report), key = v.run.key, by = w => n.json(file).find(x => x.action.includes(w));
+  assert.deepEqual(n.read('ran').slice(0, 2), ['WORD-LOOSE', 'WORD-A'], 'the prompt lists it');
+  assert.deepEqual(v.run.forYou.map(x => x.action), ['Decide on a colour for the page', 'Send the invoice to the new landlord', 'Merge this branch'], 'the report shows all three, without the marker');
+  assert.deepEqual([n.json(file).length, by('invoice').nights, by('fence').settledBy], [3, 2, 'Task B']);
+  assert.deepEqual(v.loose.map(x => x.action), ['Ask WORD-LOOSE about the garden fence'], 'only what tonight’s own list doesn’t have');
+  assert.equal((await n.call('night?key=2020-01-01')).loose, undefined);
+
+  const colour = v.run.forYou[0], ticks = async () => Object.keys((await n.call('night')).run.ticks ?? {});
+  await n.call('night/tick', 'POST', { key, id: colour.id, done: true }); assert.equal(by('colour').done, true, 'the report ticks Loose ends');
+  await n.call('night/loose', 'POST', { id: by('colour').id, done: false }); assert.deepEqual(await ticks(), [], 'and the other way round');
+  for (const bad of [{ id: 'nope', done: true }, { id: by('colour').id, done: 'yes' }]) assert.ok((await n.call('night/loose', 'POST', bad)).error);
+  n.edit(file, l => { l.find(x => /fence/.test(x.action)).at -= 20 * DAY_MS; });
+  await n.call('night/decline', 'POST', { action: 'Ask WORD-LOOSE about the garden fence' }); assert.ok(Date.now() - by('fence').at < DAY_MS, 'Not now keeps it for when the two weeks are over');
+
+  await n.stop(); fs.writeFileSync(file, '[{"id": "half'); await n.start();
+  assert.deepEqual((await n.call('night')).loose, []);
+  const aside = fs.readdirSync(n.state).filter(f => f.startsWith('loose.broken-')); assert.equal(aside.length, 1);
+  assert.equal(fs.readFileSync(path.join(n.state, aside[0]), 'utf8'), '[{"id": "half');
+  await n.stop(); await n.start(); assert.deepEqual(n.json(file), [], 'not filled a second time');
+});
+
+test('Settled lines: read in any shape, taken out of the summary, the For you list still found', () => {
+  const s = settledFrom('Fixed it.\n\nFor you:\n- Log in again\n\n- **Settled:** "Push the 3 commits." [repo: /r/a]\nsettled: `Pick a colour`');
+  assert.deepEqual(s.items, [{ action: 'Push the 3 commits.', repo: '/r/a' }, { action: 'Pick a colour', repo: null }]);
+  assert.deepEqual(forYouFrom(s.text), { text: 'Fixed it.', items: [{ action: 'Log in again', repo: null }] });
+  assert.deepEqual(settledFrom('Done.\n**Settled**:\n- One\n- Two\nThe end.\n- kept'), { text: 'Done.\nThe end.\n- kept', items: [{ action: 'One', repo: null }, { action: 'Two', repo: null }] });
+  for (const t of ['', 'We settled on blue.\n- Unsettled: no']) assert.deepEqual(settledFrom(t), { text: t, items: [] });
+});
+
+test('For you list: repeats merge; other repos, other dates and one step’s own lines stay apart', () => {
+  const l = forYouList(ran(
+    { title: 'A', forYou: ['Send the waiting commits to GitHub', { action: 'Take the coding test', due: '2027-01-05' }] },
+    { title: 'B', forYou: ['send the waiting  commits to GitHub.', { action: 'Take the coding test', due: '2027-01-06' }, 'Take the coding test'] },
+    { title: 'C', forYou: [{ action: 'Send all 27 waiting commits to GitHub today', repo: '/r/a' }] },
+    { title: 'D', forYou: [{ action: 'Send the waiting commits to GitHub', repo: '/r/b' }] }));
+  assert.deepEqual(l.map(x => [x.action, x.repo, x.due, x.from.join('')]), [
+    ['Send all 27 waiting commits to GitHub today', '/r/a', null, 'ABC'], ['Take the coding test', null, '2027-01-05', 'A'],
+    ['Take the coding test', null, '2027-01-06', 'B'], ['Take the coding test', null, null, 'B'], ['Send the waiting commits to GitHub', '/r/b', null, 'D']]);
+  assert.deepEqual(l[0].lines, ['s1:0', 's2:0', 's3:0']); assert.equal(l[0].id, 's1:0');
+  assert.equal(forYouList(ran({ title: 'A', forYou: ['Decide about the blue button colour', 'Decide about the green button colour'] })).length, 2);
+  assert.deepEqual(forYouList([]), []);
+});
+
+test('For you list: a Settled line moves an item only when a finished later step says so, and only one item', () => {
+  const push = 'Decide whether the push step should be fixed', by = (...s) => brief(forYouList(ran({ title: 'A', forYou: [push] }, ...s)));
+  const settled = [{ action: push, repo: null }];
+  assert.deepEqual(by({ title: 'B', settled }), [['s1:0', 1, 'B']]);
+  assert.deepEqual(by({ title: 'B', settled, status: 'failed' }), [['s1:0', 1, null]]);
+  assert.deepEqual(by({ title: 'B', settled }, { title: 'C', forYou: [push] }), [['s1:0', 2, null]], 'raised again afterwards: still open');
+  assert.deepEqual(brief(forYouList(ran({ title: 'A', settled }, { title: 'B', forYou: [push], settled }))), [['s2:0', 1, null]], 'not by an earlier step, nor by itself');
+  const long = `Decide ${'very '.repeat(60)}carefully`, line = tonightNote(ran({ title: 'A', forYou: [long] })).split('\n')[1];
+  assert.ok(line.length < 210);
+  assert.equal(forYouList(ran({ title: 'A', forYou: [long] }, { title: 'B', settled: settledFrom(`Settled: ${line.slice(2)}`).items }))[0].settledBy, 'B', 'the cut copy from the prompt');
+  const two = r => brief(forYouList(ran({ title: 'A', forYou: [{ action: push, repo: '/r/a' }] }, { title: 'B', forYou: [{ action: push, repo: '/r/b' }] }, { title: 'C', settled: [{ action: push, repo: r }] }))).map(x => x[2]);
+  assert.deepEqual([two(null), two('/r/b')], [[null, null], [null, 'C']], 'two repos: only the one it names');
+});
+
+test('For you list: the model’s reply is held to the rules, and a bad one changes nothing', () => {
+  const steps = ran(
+    { title: 'A', forYou: ['Renew the sign-in', { action: 'Pay the bill', due: '2027-01-05' }, { action: 'Push main', repo: '/r/a' }] },
+    { title: 'B', forYou: ['Do the login again: the sign-in on this computer ends soon', { action: 'Pay that bill online', due: '2027-01-06' }, { action: 'Push the branch', repo: '/r/b' }, 'Water plants'] },
+    { title: 'C', summary: 'Signed in.' }, { title: 'D', status: 'failed' });
+  const plain = forYouList(steps), as = v => forYouList(steps, typeof v === 'string' ? v : JSON.stringify(v));
+  assert.equal(plain.length, 7);
+  const good = as('Sure:\n```json\n{"same": [[4, 1]], "settled": [{"line": 4, "step": 3}]}\n```');
+  assert.deepEqual([good.length, good[0].action, good[0].lines, good[0].settledBy], [6, 'Do the login again: the sign-in on this computer ends soon', ['s1:0', 's2:0'], 'C'], 'the longest wording, settled through either line');
+  for (const [why, v] of Object.entries({
+    'no JSON': 'ok', 'broken JSON': '{"same": [[1, 4]', 'not lists': { same: 'x', settled: { line: 1 } }, 'null': 'null', 'an array': [[1, 4]],
+    'unknown numbers': { same: [[1, 99], [0, 1], [1.5, 4], ['1', 4], [-1, 1]], settled: [{ line: 99, step: 3 }, { line: 1, step: 9 }, { line: 1 }, null] },
+    'the same line twice': { same: [[1, 1]] }, 'two due dates': { same: [[2, 5]] }, 'two repos': { same: [[3, 6]] }, 'nothing in common': { same: [[1, 7]] }, 'everything at once': { same: [[1, 2, 3, 4, 5, 6, 7]] },
+    'one step’s own lines': { same: [[4, 7]] }, 'an earlier step, its own step, a failed one': { settled: [{ line: 4, step: 1 }, { line: 4, step: 2 }, { line: 1, step: 4 }] } }))
+    assert.deepEqual(as(v), plain, why);
+  const ask = tidyPrompt(steps);
+  assert.match(ask, /\n4\. Do the login again.*\(raised by step 2\)\n/); assert.match(ask, /\n3\. C: Signed in\.$/); assert.ok(!ask.includes('4. D: '));
+  assert.equal(tidyPrompt(ran({ title: 'A' })), '');
+});
+
+test('For you list: what earlier steps raised goes into the next step’s prompt, undated and open only', () => {
+  assert.equal(tonightNote([]), '');
+  const note = tonightNote(ran({ title: 'A', forYou: ['Pick a colour', { action: 'Pay', due: '2027-01-05' }, { action: 'Push main', repo: '/r/a' }] }, { title: 'B', settled: [{ action: 'Pick a colour', repo: null }] })).split('\n');
+  assert.deepEqual(note.slice(1), ['- Push main [repo: /r/a]']); assert.match(note[0], /`Settled: <exact text>`/);
+  assert.equal(tonightNote(ran(...Array.from({ length: 30 }, (_, i) => ({ title: 'A', forYou: [`${'abcdefghij'[i % 10].repeat(4 + i)}`] })))).split('\n').length, 26);
+});
+
+test('For you ticks: any merged line counts, unticking clears them all; an old night has no list; a dated item finds its twin', () => {
+  const r = { status: 'running', steps: ran({ title: 'A', forYou: ['Pick a colour'] }, { title: 'B', forYou: ['Pick a colour'] }) }, [x] = forYouOf(r);
+  tickItem(r, x, true, 5); assert.deepEqual(r.ticks, { 's1:0': 5 });
+  r.ticks['s2:0'] = 6; tickItem(r, x, false); assert.deepEqual(r.ticks, {});
+  assert.equal(forYouOf({ ...r, status: 'reported' }), null); assert.equal(forYouOf(null), null);
+  const list = upcomingAdd([], [{ action: 'Take the online coding test', due: '2027-01-05' }, { action: 'Pay the bill', due: '2027-01-05' }]);
+  const twin = (action, due) => upcomingTwin({ action, due, repo: null }, list)?.action;
+  assert.deepEqual([twin('Take the coding test online, in one sitting', '2027-01-05'), twin('pay the bill.', '2027-01-09'), twin('Take the coding test online now', '2027-01-06'), twin('Pay the bill', null)], ['Take the online coding test', 'Pay the bill', undefined, undefined]);
+});
+
+// invented items: a coding test in three wordings (the second also asks for an interview), a gym, two banks
+const REPEATS = [['t1', 'Do the Acme coding test, 90 minutes in one sitting'], ['t2', 'Finish the online assessment and the voice interview for Acme; both links are in your emails'], ['t3', 'Take the Acme assessment', '/r/jobs'],
+  ['g1', 'Cancel the gym trial'], ['b1', 'Renew the bank card', '/r/a'], ['b2', 'Order a new bank card', '/r/b']].map(([id, action, repo = null]) => ({ id, action, repo, project: repo && repo.slice(3), due: '2027-01-05', done: false, night: '2027-01-01', from: 'A', remindedAt: [] }));
+const joinedList = (list = REPEATS, all = 't2', ids = ['t1', 't2', 't3']) => upcomingJoin(list, [{ all, ids }]);
+
+test('Coming up repeats: what is asked, and only an exact answer counts', () => {
+  assert.deepEqual(repeatItems(REPEATS).map(x => x.id), REPEATS.map(x => x.id));
+  for (const [why, l] of Object.entries({ 'two dates': [REPEATS[0], { ...REPEATS[1], due: '2027-01-06' }], 'two repos': [REPEATS[4], REPEATS[5]], ticked: [REPEATS[0], { ...REPEATS[1], done: true }], one: [REPEATS[0]] }))
+    { assert.deepEqual(repeatItems(l), [], why); assert.equal(repeatPrompt(repeatItems(l)), ''); }
+  assert.match(repeatPrompt(REPEATS), /\n3\. Take the Acme assessment \(due 2027-01-05\) \[\/r\/jobs\]\n/);
+  const as = v => repeatGroups(REPEATS, typeof v === 'string' ? v : JSON.stringify(v));
+  assert.deepEqual(as('Sure:\n```json\n{"same": [{"lines": [1, 2, 3], "all": 2}]}\n```'), [{ all: 't2', ids: ['t1', 't2', 't3'] }]);
+  for (const v of ['ok', '{"same": [{"lines": [1, 2', 'null', [[1, 2]], { same: 'x' }, { same: [[1, 2], null, { lines: [1, 2] }, { lines: [1, 2], all: 3 }, { lines: [1], all: 1 }, { lines: [1, 1], all: 1 }, { lines: [1, 99], all: 1 }, { lines: ['1', 2], all: 2 }] }])
+    assert.deepEqual(as(v), [], JSON.stringify(v));
+  assert.equal(as({ same: [{ lines: [1, 2], all: 2 }, { lines: [2, 3], all: 2 }] }).length, 1, 'a line in two groups counts once');
+});
+
+test('Coming up repeats: the rules hold whatever the model says', () => {
+  const both = (a, b) => { const l = [{ ...REPEATS[0], ...a }, { ...REPEATS[1], ...b }]; return upcomingJoin(l, [{ all: 't2', ids: ['t1', 't2'] }]).length; };
+  assert.equal(both(), 1);
+  for (const x of [{ due: '2027-01-06' }, { ownDue: true }, { ownText: true }, { done: true }, { done: true, removed: true }]) assert.deepEqual([both(x), both({}, x)], [2, 2], JSON.stringify(x));
+  assert.equal(both({ repo: '/r/a' }, { repo: '/r/b' }), 2); assert.equal(both({ repo: '/r/a' }), 1);
+  for (const ids of [['t2', 'g1'], ['t1', 't2', 'gone'], ['t2', 'b1', 'b2']]) assert.equal(joinedList(REPEATS, 't2', ids).length, 6, `${ids}: nothing in common, gone meanwhile, two repos`);
+});
+
+test('Coming up repeats: a joined item keeps every wording, answers to them all, and reminds once', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), l = joinedList(REPEATS.map(x => x.id === 't1' ? { ...x, remindedAt: ['2027-01-05:2'] } : x)), x = l.find(y => y.also);
+  assert.deepEqual([l.length, x.id, x.action, x.repo, x.also.map(w => w.id)], [4, 't2', REPEATS[1].action, '/r/jobs', ['t2', 't1', 't3']]);
+  assert.deepEqual(upcomingAdd(l, []), l, 'reading it back changes nothing');
+  assert.deepEqual(upcomingReminders([x], at('2027-01-03')), []); assert.equal(upcomingReminders([x], at('2027-01-05')).length, 1);
+  for (const w of REPEATS.slice(0, 3)) {
+    assert.equal(upcomingFind(l, w.id), x); assert.equal(upcomingTwin({ action: w.action, due: w.due }, l), x);
+    assert.deepEqual(upcomingAdd(l, [{ action: `${w.action}.`, due: w.due }], { night: '2027-01-02' }).map(y => y.also), l.map(y => y.also), 'raised again: nothing new');
+    assert.deepEqual(upcomingAdd(l.map(y => y === x ? { ...y, done: true, doneAt: 1 } : y), [{ action: w.action, due: w.due }], { night: '2027-01-02' }).find(y => y.id === 't2').done, true, 'ticked stays ticked');
+  }
+  const more = upcomingAdd(l, [{ action: 'Do the Acme coding test in one sitting of 90 minutes, before the end of the day', due: '2027-01-05' }]);
+  assert.deepEqual([more.length, more.find(y => y.also).action, more.find(y => y.also).also.length], [4, x.action, 4], 'a longer look-alike never replaces the text');
+  const due = (action, d) => upcomingAdd(l, [{ action, due: d }], { night: '2027-01-02' }).find(y => y.also).due;
+  assert.deepEqual([due(REPEATS[1].action, '2027-01-09'), due(REPEATS[0].action, '2027-01-09'), due(REPEATS[0].action, '2027-01-04')], ['2027-01-09', '2027-01-05', '2027-01-04'], 'one of its jobs can’t push the rest later');
+  assert.deepEqual(upcomingAdd([{ ...REPEATS[0], id: 'p', action: 'Do the Acme coding test in 90 minutes, one sitting' }, x], []).map(y => [y.id, y.action, y.also.length]), [['p', x.action, 4]], 'a look-alike saved before it takes it in whole');
+  const typed = d => upcomingPut(l, { action: REPEATS[0].action, due: d }, true);
+  assert.deepEqual([typed('2027-01-05').added, typed('2027-01-05').item.id, typed('2027-01-08').added], [false, 't2', true]);
+  // joined again with one more: still flat
+  const extra = { ...REPEATS[0], id: 't4', action: 'Sit the Acme exam' }, again = upcomingJoin([...l, extra], [{ all: 't2', ids: ['t2', 't4'] }]).find(y => y.also);
+  assert.deepEqual(again.also.map(w => [w.id, !!w.also]), [['t2', false], ['t1', false], ['t3', false], ['t4', false]]);
+});
+
+test('Coming up repeats: Split brings every one back, and they are never joined again', () => {
+  const l = joinedList(), x = { ...l.find(y => y.also), remindedAt: ['2027-01-05:2'] }, back = upcomingSplit(l.map(y => y.id === 't2' ? x : y), x);
+  assert.deepEqual(back.map(y => [y.id, y.action, y.repo]).sort(), REPEATS.map(y => [y.id, y.action, y.repo]).sort());
+  assert.ok(back.every(y => !y.also)); assert.deepEqual(back.find(y => y.id === 't3').remindedAt, ['2027-01-05:2'], 'a reminder already sent isn’t repeated');
+  assert.equal(joinedList(back).length, 6); assert.ok(!repeatItems(back.filter(y => /^t/.test(y.id))).length, 'and not asked about');
+  const alike = back.map(y => y.id === 't1' ? { ...y, action: `${REPEATS[2].action} now` } : y);
+  assert.equal(upcomingAdd(alike, []).length, 6, 'similar words don’t either');
+  const mine = upcomingEdit({ ...x }, { action: 'Acme things', due: '2027-01-07' }), own = upcomingSplit([mine], mine);
+  assert.deepEqual(own.map(y => [y.action, y.due, !!y.ownDue, !!y.ownText]), [['Acme things', '2027-01-07', true, true], [REPEATS[0].action, '2027-01-07', true, false], [REPEATS[2].action, '2027-01-07', true, false]], 'what the owner changed stays');
+  assert.deepEqual(upcomingSplit(l, l.find(y => !y.also)), l);
+});
+
+test('a night’s end joins Coming up’s repeats; ticks and Split through the app; a bad answer changes nothing', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), due = expires(9).slice(0, 10), saved = REPEATS.slice(0, 2).map(x => ({ ...x, due }));
+  for (const answer of ['{"same": [{"lines": [1, 2', '{"same": [{"lines": [1, 2], "all": 2}]}']) {
+    const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), f = path.join(n.state, 'upcoming.json');
+    fs.writeFileSync(f, JSON.stringify(saved)); fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Looked.\\nFor you:\\n- ${saved[0].action} (due ${due})`); fs.writeFileSync(path.join(n.T, 'tidy'), answer);
+    n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+    const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report);
+    if (!answer.endsWith('}')) { assert.deepEqual((await n.call('upcoming')).map(x => x.id).sort(), ['t1', 't2']); await n.stop(); continue; }
+    assert.ok(!fs.existsSync(path.join(n.state, 'upcoming.before-join.json')), 'a private copy never runs the first-start pass');
+    const one = async () => { const l = await n.call('upcoming'); assert.equal(l.length, 1); return l[0]; };
+    assert.deepEqual([(await one()).id, (await one()).also.length], ['t2', 2]);
+    await n.call('night/tick', 'POST', { key: v.run.key, id: v.run.forYou[0].id, done: true }); assert.equal((await one()).done, true, 'the report’s line has the other wording');
+    await n.call('upcoming/t1', 'POST', { done: false }); assert.equal((await one()).done, false, 'an old id still lands');
+    assert.deepEqual((await n.call('night')).run.ticks ?? {}, {});
+    assert.equal((await n.call('upcoming/t2/split', 'POST')).count, 2); assert.equal((await n.call('upcoming')).length, 2);
+    assert.match((await n.call('upcoming/t2/split', 'POST')).error, /no longer joined/);
+  }
+});
+
+test('the first start of the real hub joins what was saved, once, after a copy', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), due = expires(9).slice(0, 10), saved = JSON.stringify(REPEATS.slice(0, 2).map(x => ({ ...x, due })));
+  const n = await nightHub(t, { main: true }), f = path.join(n.state, 'upcoming.json'), copy = path.join(n.state, 'upcoming.before-join.json');
+  fs.writeFileSync(f, saved); fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [{"lines": [1, 2], "all": 2}]}'); n.mode('ok'); await n.start();
+  for (let i = 0; n.json(f).length > 1; i++) { assert.ok(i < 200, 'never joined'); await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(fs.readFileSync(copy, 'utf8'), saved); assert.equal(n.read('asked').length, 1);
+  await n.stop(); fs.writeFileSync(f, saved); await n.start(); await new Promise(r => setTimeout(r, 7000));
+  assert.deepEqual([n.json(f).length, n.read('asked').length], [2, 1], 'a second start leaves it alone');
+});
+
+test('a step’s result as one plain sentence', async () => {
+  const { stepLine } = await import('./lib.mjs');
+  for (const [text, line] of [
+    ['## What I did\n\nThe menu opens faster now. All tests pass.', 'The menu opens faster now.'],
+    ['What I did\n\n**What changed**\n\n---\n\nThe menu opens faster now.', 'The menu opens faster now.'],
+    ['**The menu opens faster now.** It took 2 s before.', 'The menu opens faster now.'],
+    ['**What I did:** the menu opens faster now.', 'The menu opens faster now.'],
+    ['I built it and tested it. The menu opens faster now.', 'The menu opens faster now.'],
+    ['Done.', 'Done.'],
+    ['- **Menu:** opens [faster](https://x.y/a_b) now\n- Second thing', 'Menu: opens faster now'],
+    ['Changes:\n1. The menu opens faster. Twice.', 'The menu opens faster.'],
+    ['I wrote five ideas to `.night/ideas.json` with Opus 5.6 in snake_case_name, best first. Next.', 'I wrote five ideas to .night/ideas.json with Opus 5.6 in snake_case_name, best first.'],
+    ['Pick a tool, e.g. This one. Then go.', 'Pick a tool, e.g. This one.'],
+    ['The menu on the phone opens\nfaster now. More.', 'The menu on the phone opens faster now.'],
+    ['| a | b |\n|---|---|\n| 1 | 2 |\n\n```sh\nnpm test. Now.\n```\nThe menu opens faster now.', 'The menu opens faster now.'],
+    ['The <b>menu</b> is <script>alert(1)</script> fixed. Yes.', 'The <b>menu</b> is <script>alert(1)</script> fixed.'],
+    ['Contact your administrator.\n\nDetail: /etc/x.json: Settings file could not be read: EIO: i/o error, stat', '/etc/x.json: Settings file could not be read'],
+    ['', ''], [null, ''], ['## Only a heading\n\n---', ''], ['```\nnever closed', ''],
+  ]) assert.equal(stepLine(text), line, JSON.stringify(text));
+  const long = stepLine(`The menu ${'really '.repeat(60)}opens.`);
+  assert.ok(long.length <= 161 && long.endsWith('really…'), long);
+});
+
+test('a night ends with one For you list, and its ticks and Coming up’s follow each other', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), due = expires(9).slice(0, 10);
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-WORD-${w}`), lines.join('\\n'));
+  say('A', 'Looked.', 'For you:', '- Send the waiting commits to GitHub', '- Decide on a colour', `- Pay the electricity bill (due ${due})`);
+  say('B', 'Looked too.', 'For you:', '- Send the waiting commits to GitHub.', '- Choose which colour to use on the page');
+  say('C', 'Sent them.', 'Settled: Send the waiting commits to GitHub');
+  fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [[1, 3]], "settled": []}'); // the settled line isn't asked about: 1 colour, 2 bill, 3 colour
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => { if (x.run?.status === 'running') assert.ok(Array.isArray(x.run.forYou), 'the list so far'); return x.run?.status === 'reported' && !!n.json(n.run()).report; });
+  assert.deepEqual(v.run.forYou.map(x => [x.action, x.due, x.from.length, x.settledBy]), [['Send the waiting commits to GitHub.', null, 2, 'Task C'], ['Choose which colour to use on the page', null, 2, null], ['Pay the electricity bill', due, 1, null]]);
+  assert.deepEqual(n.json(n.run()).forYou, v.run.forYou); assert.equal(v.run.steps[2].summary, 'Sent them.');
+  assert.match(fs.readFileSync(path.join(n.T, 'question'), 'utf8'), /Finished steps:\n1\. Task A: Looked\./);
+  const html = fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8'), brief = html.slice(html.indexOf('<section class="brief">'), html.indexOf('</section>'));
+  assert.match(brief, /<h3>For you<\/h3><ul><li>Choose which colour/); assert.equal(html.split('Pay the electricity bill').length, 2, 'For you is printed once');
+  assert.match(brief, /Your tasks and repeating tasks<\/h3><ul><li><a href="#step-1">Looked\.<\/a> <span class="meta">Task A<\/span>/); assert.match(html, /<section class="step done" id="step-1">/);
+  assert.match(html, /Already sorted by the night \(1\)<\/h3><ul><li>Send the waiting commits to GitHub\. <span class="meta">\(sorted by: Task C\)/);
+
+  const [sent, colour, bill] = v.run.forYou, tick = (x, done, key = v.run.key) => n.call('night/tick', 'POST', { key, id: x.id ?? x, done }), ticked = async () => Object.keys((await n.call('night')).run.ticks ?? {});
+  const [up] = await n.call('upcoming'); assert.equal(up.done, false);
+  await tick(bill, true); assert.equal((await n.call('upcoming'))[0].done, true, 'the report ticks Coming up');
+  await n.call(`upcoming/${up.id}`, 'POST', { done: false }); assert.deepEqual(await ticked(), [], 'and Coming up unticks the report');
+  await n.call(`upcoming/${up.id}`, 'POST', { done: true }); await tick(colour.lines[1], true); await tick(sent, true);
+  for (const bad of [tick('nope', true), tick(sent, 'yes'), tick(sent, true, '../../x'), tick(sent, true, '2020-01-01')]) assert.ok((await bad).error);
+  await n.stop(); await n.start();
+  assert.deepEqual((await ticked()).sort(), [sent.id, colour.id, bill.id].sort(), 'kept across a restart');
+});
+
+test('no usable answer from the model: the night still ends, with the list the rules made', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  fs.writeFileSync(path.join(n.T, 'say-WORD-A'), 'Looked.\\nFor you:\\n- Pick a colour'); fs.writeFileSync(path.join(n.T, 'tidy'), '{"same": [[1, 2');
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report);
+  assert.deepEqual(brief(v.run.forYou).map(x => x.slice(1)), [[1, null]]);
+});
+
+test('one odd failed start doesn’t pause the night', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail-once'); await n.start();
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => { assert.notEqual(x.brief.state, 'blocked'); return x.run?.status === 'reported'; });
+  assert.deepEqual(v.run.steps.map(s => s.status), ['failed', 'done', 'done']);
+});
+
+test('stop during a pause ends the night, says why, and keeps the tasks', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  await n.until(x => x.brief.state === 'blocked');
+  await n.call('night/stop', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.equal(v.run.why, 'Claude couldn’t start: settings.json: Settings file could not be read.');
+  assert.deepEqual(v.run.steps.map(s => s.status), ['skipped', 'skipped']);
+  assert.deepEqual(n.json(n.file).tasks.map(x => x.status), ['queued', 'queued']);
+});
+
+test('a pause with no try left before the cutoff ends the night with the real reason', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 55 * 60_000) } }); // cutoff in about 15 minutes, the next try in 20
+  n.mode('fail'); await n.start();
+  await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.match(v.run.why, /^Claude couldn’t start: /);
+});
+
+test('the report’s PDF gets smaller pictures, all pages, and a full-size print when shrinking fails', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), zlib = await import('node:zlib'), { spawnSync } = await import('node:child_process');
+  const { writePrintCopy } = await import('./shrink.mjs');
+  const png = (w, h, alpha) => { // a soft pattern with some noise, like a photo
+    const n = alpha ? 4 : 3, raw = Buffer.alloc((w * n + 1) * h);
+    for (let y = 0, i = 0; y < h; y++) { i++; for (let x = 0; x < w; x++) { for (let c = 0; c < 3; c++) raw[i++] = ((x + y * (c + 1)) >> 3 & 127) + Math.random() * 24; if (alpha) raw[i++] = x < w / 2 ? 0 : 255; } }
+    const chunk = (type, d) => { const b = Buffer.concat([Buffer.from(type), d]), o = Buffer.alloc(b.length + 8); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(zlib.crc32(b), b.length + 4); return o; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = alpha ? 6 : 2;
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 1 })), chunk('IEND', Buffer.alloc(0))]);
+  };
+  const pics = { 'wide.png': png(2800, 700), 'tall 100%.png': png(780, 4000), 'clear.png': png(600, 400, true), 'broken.png': Buffer.concat([png(50, 50).subarray(0, 40), Buffer.from('nonsense')]) };
+  const total = Object.values(pics).reduce((n, b) => n + b.length, 0);
+
+  const n0 = fs.mkdtempSync(path.join((await import('node:os')).tmpdir(), 'hub-shrink-')); t.after(() => fs.rmSync(n0, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(n0, 'shots')); fs.writeFileSync(path.join(n0, 'shots', 'a.png'), ''); fs.truncateSync(path.join(n0, 'shots', 'a.png'), 151e6);
+  assert.throws(() => writePrintCopy(path.join(n0, 'out.html'), '<img src="shots/a.png">', n0), /151 MB of pictures/, 'too much for the laptop’s memory');
+
+  const real = spawnSync('sh', ['-c', 'command -v agent-browser'], { encoding: 'utf8' }).stdout.trim();
+  if (!real) return t.skip('agent-browser is not installed');
+  const print = async (key, broken) => { // a night that only has to write its report; each its own key, so its own browser session
+    const n = await nightHub(t, {}), night = path.join(n.state, 'night', key), up = path.join(n.T, 'up');
+    fs.mkdirSync(night, { recursive: true }); fs.mkdirSync(up);
+    fs.writeFileSync(path.join(n.T, 'pixel.js'), `(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); x.drawImage(document.images[2], 0, 0); return 'left: ' + x.getImageData(20, 20, 1, 1).data.join(); })()`);
+    // the hub's home here is a throwaway one, without agent-browser's Chrome
+    fs.writeFileSync(path.join(n.bin, 'agent-browser'), `#!/bin/sh\n${broken ? `case "$*" in *eval*) echo 'canvas went away' >&2; exit 1;; esac\n` : `case "$*" in *' pdf '*) HOME='${process.env.HOME}' '${real}' "$1" "$2" eval "$(cat '${n.T}/pixel.js')" > '${n.T}/pixel';; esac\n`}HOME='${process.env.HOME}' exec '${real}' "$@"\n`, { mode: 0o755 });
+    const files = Object.entries(pics).map(([name, b]) => { fs.writeFileSync(path.join(up, name), b); return { name, stored: path.join(up, name), image: true, caption: name }; });
+    fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'running', stop: true, startAt: Date.now() - 9e6, wakeAt: Date.now() + 9e6, tz: 'UTC', cap: 50, rounds: 3, trees: {},
+      steps: [{ id: 's', kind: 'task', title: 'Pictures', status: 'done', summary: 'Made pictures.', files }] }));
+    n.mode('ok'); await n.start(); await n.until(() => n.json(n.run()).pdf);
+    const pdf = fs.readFileSync(path.join(night, 'report.pdf')), text = pdf.toString('latin1');
+    for (const [name, b] of Object.entries(pics)) assert.ok(fs.readFileSync(path.join(night, 'shots', `${Object.keys(pics).indexOf(name)}-${name}`)).equals(b), 'the original is untouched');
+    assert.match(fs.readFileSync(path.join(night, 'report.html'), 'utf8'), /<img src="shots\/0-wide\.png">/);
+    assert.ok(!fs.existsSync(path.join(night, 'report.print.html')), 'the print copy is gone');
+    return { size: pdf.length, pages: text.match(/\/Type\s*\/Page\b/g)?.length, jpegs: text.match(/DCTDecode/g)?.length ?? 0, pixel: n.read('pixel').join(), log: fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8') };
+  };
+  const [small, full] = await Promise.all([print('2099-01-01'), print('2099-01-02', true)]);
+  assert.ok(small.size < total / 4, `${small.size} bytes from ${total}`); assert.equal(small.jpegs, 3, 'all but the broken one');
+  assert.match(small.pixel, /left: 25[45],25[45],25[45],255/, 'see-through parts are white'); assert.doesNotMatch(small.log, /not shrunk/);
+  assert.ok(small.pages >= 4, `${small.pages} pages`); assert.equal(small.pages, full.pages, 'the same pages either way');
+  assert.equal(full.jpegs, 0); assert.equal(full.log.match(/pictures not shrunk, printing them full size: canvas went away/g)?.length, 1);
+});
+
+// a night with nothing left to do but end: its work is already on the branch in a worktree, and the hub finishes it on its first tick
+async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_000, env = {} }) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, env: T => ({ HUB_MERGE_TEST: `sh '${T}/suite.sh'`, ...env }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout; };
+  const put = (dir, f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  const commit = (dir, f, text) => { put(dir, f, text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  fs.writeFileSync(path.join(n.T, 'suite.sh'), `echo "$PWD" > '${n.T}/tested'; env | grep '^HUB_' > '${n.T}/hubenv'; ls > '${n.T}/merged'\n${suite}\n`);
+  commit(n.repo, 'hub/app.css', 'one\n'); commit(n.repo, 'hub/app.js', 'one\n');
+  const night = path.join(n.state, 'night', '2026-12-20'), tree = path.join(night, 'work', 'repo-1');
+  git(n.repo, 'worktree', 'add', '-q', '-b', 'night/2026-12-20', tree);
+  work({ n, tree, put: (f, x) => put(tree, f, x), commit: (f, x) => commit(tree, f, x), live: (f, x) => commit(n.repo, f, x) });
+  // the owner's half-done work in the live checkout: one file staged, one not
+  put(n.repo, 'staged.txt', 's'); git(n.repo, 'add', 'staged.txt'); put(n.repo, 'loose.txt', 'l');
+  const trees = { [n.repo]: tree }, broken = path.join(n.T, 'broken');
+  fs.mkdirSync(broken); trees[broken] = tree; // not a git repo: git fails there
+  fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key: '2026-12-20', state: n.state, branch: 'night/2026-12-20', status: 'running', stop: true, startAt: Date.now() - 9e6, wakeAt: Date.now() + wake, tz: 'UTC', cap: 50, rounds: 3, trees,
+    steps: [{ id: 's', kind: 'task', title: 'Nicer page', status: 'done', base: 'x', commit: { commits: 1, head: 'h' } }] }));
+  const live = () => [['rev-parse', 'HEAD'], ['symbolic-ref', 'HEAD'], ['ls-files', '-s'], ['status', '--porcelain'], ['diff'], ['stash', 'list']].map(a => git(n.repo, ...a));
+  const before = live();
+  n.mode('ok'); await n.start();
+  const lines = async () => (await n.call('night?key=2026-12-20')).merge.map(x => x.text), saved = () => n.json(n.run()).mergeCheck[n.repo];
+  await n.until(x => x.merge.length && !x.merge[0].text.includes('running') && n.json(n.run()).mergeCheck);
+  for (let i = 0; fs.existsSync(path.join(night, 'merge-check')); i++) { assert.ok(i < 100, 'the temporary worktree stayed'); await settled(100); }
+  assert.deepEqual(live(), before, 'the live checkout is as it was');
+  assert.equal(git(n.repo, 'worktree', 'list').trim().split('\n').length, 2, 'only the live checkout and the night’s own worktree');
+  assert.match((await lines())[1], /^Not checked: not a git repository/);
+  const report = () => fs.readFileSync(path.join(night, 'report.html'), 'utf8');
+  for (let i = 0; report().includes('running the tests'); i++) { assert.ok(i < 300, 'the report was not written again'); await settled(100); }
+  return { n, tree, lines, saved, report, commit: (f, x) => commit(n.repo, f, x), git, tested: () => n.read('tested') };
+}
+
+test('a night’s end tries the merge: clean with tests, failing tests, a time limit, and too close to wake-up', { timeout: 120_000 }, async t => {
+  const work = x => { x.commit('hub/app.css', 'two\n'); x.live('hub/other.js', 'new on main\n'); };
+  const [ok, bad, slow, late] = await Promise.all([
+    mergeNight(t, { work, suite: 'echo "# pass 146"' }),
+    mergeNight(t, { work, suite: `printf "not ok 3 - the menu opens\\n  ---\\n  failureType: 'testCodeFailure'\\n# pass 145\\n"; exit 1` }),
+    mergeNight(t, { work, suite: 'sleep 60', env: { HUB_MERGE_TEST_MS: '700' } }),
+    mergeNight(t, { work, wake: 10 * 60_000 }),
+  ]);
+  assert.equal((await ok.lines())[0], 'Merges cleanly · 146 tests pass');
+  assert.match(ok.tested()[0], /\/night\/2026-12-20\/merge-check\/hub$/);
+  assert.deepEqual(ok.n.read('merged'), ['app.css', 'app.js', 'other.js'], 'the merged files, main’s newest included');
+  assert.deepEqual(ok.n.read('hubenv'), [], 'nothing points the tests at the live hub');
+  assert.match(ok.report(), /<p class="merge"><b>repo<\/b>: Merges cleanly · 146 tests pass<\/p>/);
+  assert.equal((await bad.lines())[0], 'Merges cleanly · 1 test fails: the menu opens');
+  assert.match(bad.report(), /<p class="merge warn"><b>repo<\/b>: Merges cleanly · 1 test fails/);
+  assert.equal((await slow.lines())[0], 'Merges cleanly · the tests didn’t finish: they took over 10 minutes');
+  assert.equal((await late.lines())[0], 'Merges cleanly'); assert.deepEqual(late.tested(), [], 'no time for the tests');
+
+  // main moves afterwards: the merge is tried again, the test result says it is from before
+  const was = ok.saved();
+  ok.commit('later.txt', 'x');
+  assert.equal((await ok.lines())[0], 'Merges cleanly · 146 tests passed before the latest change');
+  ok.commit('hub/app.css', 'three\n');
+  assert.equal((await ok.lines())[0], 'Clashes with main in app.css');
+  assert.deepEqual(ok.saved(), was, 'the night’s own check stays in run.json, with both ids'); assert.ok(was.live && was.branch);
+  const made = await ok.n.call('night/review', 'POST', { key: '2026-12-20', drop: ['s'] });
+  const said = (await ok.n.call(`threads/${made.id}`)).turns[0].text;
+  assert.match(said, /Clashes with main in hub\/app\.css/); assert.match(said, /covered the full branch/);
+  assert.equal(ok.tested().length, 1, 'reading and reviewing never start the tests again');
+  // merged by hand and cleaned up: nothing left to say about that repo
+  ok.git(ok.n.repo, 'worktree', 'remove', '--force', ok.tree); ok.git(ok.n.repo, 'branch', '-D', 'night/2026-12-20');
+  assert.deepEqual((await ok.lines()).map(x => x.slice(0, 11)), ['Not checked'], 'only the broken repo’s line is left');
+});
+
+test('a night’s end names clashing and uncommitted files, and a private copy never starts the tests', { timeout: 120_000 }, async t => {
+  const [clash, copy, left] = await Promise.all([
+    mergeNight(t, { work: x => { for (const f of ['hub/app.css', 'hub/app.js']) { x.commit(f, 'night\n'); x.live(f, 'day\n'); } x.commit('fine.txt', 'x'); x.put('Doodle list é.csv', 'x'); } }),
+    mergeNight(t, { main: false, work: x => x.commit('hub/app.css', 'two\n'), suite: 'echo "# pass 1"' }),
+    mergeNight(t, { work: x => x.put('jobs.csv', 'x') }),
+  ]);
+  assert.equal((await clash.lines())[0], 'Clashes with main in app.css, app.js · 1 file was never committed: Doodle list é.csv');
+  assert.deepEqual(clash.saved().files, ['hub/app.css', 'hub/app.js']); assert.deepEqual(clash.tested(), []);
+  assert.equal((await copy.lines())[0], 'Merges cleanly'); assert.deepEqual(copy.tested(), [], 'a copy never starts npm test');
+  assert.equal((await left.lines())[0], '1 file was never committed: jobs.csv', 'no commits, but files left behind');
+});
+
+// ---- Merge now: real git repos and a bare remote, all in a throwaway folder with a throwaway home (nightHub), so nothing here can reach a real one
+async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check = {}, run = {} } = {}) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const put = (dir, f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  const commit = (dir, f, text) => { put(dir, f, text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  const key = '2026-12-20', night = path.join(n.state, 'night', key), other = path.join(n.T, 'recipes'), trees = {}, mergeCheck = {};
+  fs.mkdirSync(other); git(other, 'init', '-q'); fs.mkdirSync(path.join(n.home, '.claude', 'hub'), { recursive: true });
+  for (const [repo, name] of [[n.repo, 'repo'], [other, 'recipes']]) {
+    commit(repo, 'hub/app.js', 'one\n'); commit(repo, 'graphify-out/graph.json', '{}\n');
+    git(n.T, 'init', '-q', '--bare', `${name}.git`); git(repo, 'remote', 'add', 'origin', path.join(n.T, `${name}.git`)); git(repo, 'push', '-q', '-u', 'origin', 'HEAD');
+    const tree = trees[repo] = path.join(night, 'work', `${name}-1`);
+    git(repo, 'worktree', 'add', '-q', '-b', `night/${key}`, tree); fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.night/\n');
+    commit(tree, 'hub/night.js', 'night\n'); commit(tree, 'hub/night2.js', 'night\n');
+    put(tree, '.night/audit.md', `notes of ${name}`); put(tree, '.night/big.md', 'x'.repeat(1_000_001)); put(tree, '.night/shot.png', 'x');
+  }
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), [n.repo, other].map(p => `${path.basename(p)}\t${p}\t${git(p, 'remote', 'get-url', 'origin')}\t-\n`).join(''));
+  const x = { n, other, tree: trees[n.repo], trees, put, commit, git, night };
+  for (const [repo, tree] of Object.entries(trees)) mergeCheck[repo] = { state: 'clean', files: [], uncommitted: [], commits: 2, live: git(repo, 'rev-parse', 'HEAD'), branch: git(tree, 'rev-parse', 'HEAD'), ...(repo === n.repo ? { tests: { pass: 146, fail: 0, names: [] } } : {}), ...check };
+  const heads = { [n.repo]: mergeCheck[n.repo].live, [other]: mergeCheck[other].live };
+  setup(x);
+  fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'reported', notified: true, startAt: Date.now() - 9e6, wakeAt: Date.now() - 1000, endedAt: Date.now() - 2000, tz: 'UTC', cap: 50, trees, mergeCheck,
+    steps: [{ id: 's', kind: 'task', title: 'Nicer page', status: 'done', base: 'x', commit: { commits: 1, head: 'h' } }], ...run }));
+  n.mode(mode); await n.start();
+  const view = () => n.call(`night?key=${key}`), tap = (drop = []) => n.call('night/merge', 'POST', { key, drop });
+  const repos = () => { const j = n.json(path.join(night, 'run.json')).mergeRun?.repos ?? {}; return [j[n.repo], j[other]]; };
+  const ended = async () => { for (let i = 0; !n.json(path.join(night, 'run.json')).mergeRun?.endedAt; i++) { assert.ok(i < 300, `stuck: ${JSON.stringify(repos())}`); await settled(100); } return repos(); };
+  const untouched = repo => { assert.equal(git(repo, 'rev-parse', 'HEAD'), heads[repo]); assert.ok(fs.existsSync(trees[repo])); assert.ok(git(repo, 'branch', '--list', `night/${key}`)); };
+  const remote = repo => git(path.join(n.T, `${path.basename(repo)}.git`), 'rev-parse', 'HEAD');
+  const hook = (dir, name, text) => { const f = path.join(dir, 'hooks', name); fs.writeFileSync(f, `#!/bin/sh\n${text}\n`, { mode: 0o755 }); return f; };
+  return { ...x, fs, path, view, tap, repos, ended, untouched, remote, hook, key };
+}
+// a night started on top of an earlier one: that night's branch has two commits, before() then decides what happened to it, and tonight's one step adds tonight.txt
+async function stackedNight(t, { main = true, before = () => {}, over = {}, older = true, pruned = false } = {}) {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) }, env: () => ({ HUB_MERGE_TEST: 'echo "# pass 1"' }) });
+  const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stdout}${r.stderr}`); return r.stdout.trim(); };
+  const commit = (dir, f, text) => { fs.writeFileSync(path.join(dir, f), text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
+  const repo = n.repo, key = '2026-12-19', branch = `night/${key}`, tree = path.join(n.state, 'night', key, 'work', 'repo-1');
+  commit(repo, 'app.txt', 'one\n');
+  if (older) {
+    const base = git(repo, 'rev-parse', 'HEAD');
+    git(repo, 'worktree', 'add', '-q', '-b', branch, tree);
+    commit(tree, 'app.txt', 'older night\n'); commit(tree, 'older.txt', 'o\n');
+    fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, branch, status: 'reported', notified: true, startAt: Date.now() - 86_400_000, endedAt: Date.now() - 8e7, wakeAt: Date.now() - 8e7, tz: 'UTC', cap: 50, trees: { [repo]: tree }, mergeCheck: {},
+      steps: [{ id: 'o', kind: 'task', title: 'Older step', status: 'done', summary: 'Done.', base, commit: { commits: 2, head: git(tree, 'rev-parse', 'HEAD'), ...over } }] }));
+  }
+  const x = { n, fs, path, repo, tree, branch, git, commit: (f, text) => commit(repo, f, text) };
+  before(x);
+  const state = () => [['rev-parse', 'HEAD'], ['status', '--porcelain'], ...(older ? [['for-each-ref', `refs/heads/${branch}`]] : [])].map(a => git(repo, ...a)), was = state();
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'echo new > tonight.txt\n');
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(v => v.run?.status === 'reported' && v.merge.length && v.run.report && !v.merge.some(m => /running/.test(m.text)));
+  fs.rmSync(path.join(n.T, 'work.sh')); // only the night's step writes a file, not a later review thread
+  const now = state(); if (pruned) { assert.equal(now[2], '', 'a merged night’s branch is cleaned up when the next one starts'); assert.ok(!fs.existsSync(tree)); now[2] = was[2]; }
+  assert.deepEqual(now, was, 'the live checkout and the older branch are as they were');
+  const step = v.run.steps[0], dir = v.run.trees[repo], prompt = (await n.call(`threads/${step.threadId}`)).turns[0].text;
+  assert.equal(step.status, 'done');
+  assert.deepEqual(git(dir, 'diff', '--name-only', `${step.base}..${step.commit.head}`), 'tonight.txt', 'the step’s range is only its own work'); assert.equal(step.commit.commits, 1);
+  return { ...x, v, dir, prompt, inc: v.run.included[repo], lines: v.included.map(l => l.text), old: () => n.call(`night?key=${key}`), report: fs.readFileSync(path.join(n.state, 'night', v.run.key, 'report.html'), 'utf8'), has: f => fs.existsSync(path.join(dir, f)) };
+}
+
+test('a night starts from the newest earlier night that isn’t merged, and from main when it can’t', { skip: process.platform === 'win32', timeout: 180_000 }, async t => {
+  const squash = x => { x.git(x.repo, 'merge', '-q', '--squash', x.branch); x.git(x.repo, 'commit', '-qm', 'squashed'); };
+  const [none, one, merged, squashed, clash, moved, broken, copy, flagged] = await Promise.all([
+    stackedNight(t, { older: false }),
+    stackedNight(t),
+    stackedNight(t, { pruned: true, before: x => x.git(x.repo, 'merge', '-q', '--no-ff', '--no-edit', x.branch) }),
+    stackedNight(t, { before: x => { squash(x); x.commit('later.txt', 'l'); } }),
+    stackedNight(t, { before: x => x.commit('app.txt', 'by the owner\n') }),
+    stackedNight(t, { before: x => x.commit('later.txt', 'l') }),
+    stackedNight(t, { before: x => { x.commit('later.txt', 'l'); x.git(x.repo, 'config', 'merge.verifySignatures', 'true'); } }),
+    stackedNight(t, { main: false }),
+    stackedNight(t, { over: { integrity: [{ file: 'a.test.js', what: 'skipped' }] } }),
+  ]);
+  for (const x of [none, merged, squashed, copy]) { assert.equal(x.inc, undefined); assert.deepEqual(x.lines, []); assert.doesNotMatch(x.prompt, /The branch also contains|couldn't be included/); }
+  assert.ok(!none.has('older.txt') && !copy.has('older.txt') && squashed.has('later.txt'));
+  for (const x of [one, moved]) {
+    assert.ok(x.has('older.txt')); assert.equal(x.inc.sha, x.git(x.repo, 'rev-parse', x.branch));
+    assert.deepEqual(x.lines, ['Also contains the night of Dec 19, not merged yet']);
+    assert.match(x.report, /<b>repo<\/b>: Also contains the night of Dec 19, not merged yet/);
+    assert.match(x.prompt, /also contains the night of Dec 19 \(branch night\/2026-12-19\)/);
+  }
+  assert.ok(moved.has('later.txt'), 'and what the owner did since');
+  assert.ok(!clash.has('older.txt')); assert.equal(clash.git(clash.dir, 'show', 'HEAD:app.txt'), 'by the owner');
+  assert.deepEqual(clash.lines, ['Doesn’t contain the night of Dec 19, which isn’t merged yet: it clashes with main in app.txt']);
+  assert.match(clash.prompt, /couldn't be included here: it clashes with main in app\.txt.*git show night\/2026-12-19:<path>/);
+  // git itself refusing the merge (here: an unsigned commit) falls back too, with nothing of the first try left
+  assert.ok(!broken.has('older.txt') && broken.has('later.txt')); assert.match(broken.lines[0], /^Doesn’t contain the night of Dec 19, which isn’t merged yet: .*signature/);
+  assert.equal(mergeReady({ ...flagged.v.run, landed: false }, [], flagged.repo).why, 'in the night of Dec 19, a step may have weakened the tests');
+
+  // the review thread is told; then the newer night is merged: the older one has nothing left to offer, and is cleaned up
+  const review = await one.n.call('night/review', 'POST', { key: one.v.run.key });
+  assert.match((await one.n.call(`threads/${review.id}`)).turns[0].text, /- .*repo: Also contains the night of Dec 19, not merged yet \(branch night\/2026-12-19\)/);
+  assert.equal((await one.old()).run.landed, false);
+  one.git(one.repo, 'merge', '-q', '--no-ff', '--no-edit', one.v.run.branch);
+  const old = await one.old(); assert.equal(old.run.landed, true); assert.deepEqual(old.merge, []);
+  assert.equal((await one.n.call('night/review', 'POST', { key: '2026-12-19' })).error, 'That night is already merged.');
+  let tap; for (let i = 0; /^(A push is running|An agent is working)/.test((tap = await one.n.call('night/merge', 'POST', { key: '2026-12-19' })).error); i++) { assert.ok(i < 100, 'the review thread’s push never ended'); await settled(100); }
+  assert.equal(tap.error, 'Nothing is left to merge.');
+
+  // the other order, with a merge or a squash: the newer still merges cleanly, and says the older is in
+  moved.git(moved.repo, 'merge', '-q', '--no-ff', '--no-edit', moved.branch); squash(flagged);
+  for (const x of [moved, flagged]) {
+    const v = await x.n.call(`night?key=${x.v.run.key}`);
+    assert.deepEqual(v.included.map(l => l.text), ['Also contains the night of Dec 19, which is merged now']); assert.match(v.merge[0].text, /^Merges cleanly/);
+    x.git(x.repo, 'merge', '-q', '--no-ff', '--no-edit', x.v.run.branch); assert.ok(x.fs.existsSync(x.path.join(x.repo, 'tonight.txt')));
+  }
+});
+
+const isWin = process.platform === 'win32'; // the fake claude and the git hooks here are shell scripts
+
+test('Merge now: two repos, a double tap, a changed graph and a held-back file: merged, pushed, notes kept, tidied', { skip: isWin, timeout: 120_000 }, async t => {
+  const x = await landNight(t, { setup: x => { x.put(x.n.repo, 'graphify-out/graph.json', '{"new":1}\n'); x.put(x.n.repo, 'holiday.csv', 'private'); } });
+  const v = await x.view(); assert.deepEqual(v.merge.map(m => m.push), [true, true]);
+  x.hook(x.path.join(x.n.repo, '.git'), 'pre-merge-commit', `while [ ! -f '${x.n.T}/go' ]; do sleep 0.1; done`);
+  const taps = await Promise.all([x.tap(), x.tap(), x.tap()]);
+  assert.ok(taps.every(r => !r.error), JSON.stringify(taps));
+  for (let i = 0; x.repos()[0].state !== 'merging'; i++) { assert.ok(i < 200, JSON.stringify(x.repos())); await settled(50); }
+  const at = x.n.json(x.path.join(x.night, 'run.json')).mergeRun.at;
+  assert.equal((await x.tap()).mergeRun.at, at, 'a tap while it works joins it');
+  // nothing else starts meanwhile; a message waits in its queue and goes out afterwards
+  assert.match((await x.n.call('night/start', 'POST')).error, /being merged|Too close/);
+  const th = await x.n.call('threads', 'POST', { text: 'Do WORD-Q', project: 'recipes' });
+  await settled(300); assert.deepEqual(x.n.read('ran'), []);
+  x.fs.writeFileSync(x.path.join(x.n.T, 'go'), '');
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed, a.kept, b.state, b.pushed, b.kept], ['done', true, undefined, 'done', true, undefined]);
+  for (const repo of [x.n.repo, x.other]) {
+    assert.equal(x.git(repo, 'log', '--merges', '--oneline', '--grep', 'night/').split('\n').length, 1, 'merged once');
+    assert.equal(x.remote(repo), x.git(repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.trees[repo])); assert.equal(x.git(repo, 'branch', '--list', 'night/*'), '');
+    assert.equal(x.git(repo, 'stash', 'list'), '');
+  }
+  assert.equal(x.git(x.n.repo, 'status', '--porcelain'), '?? holiday.csv', 'held back, still there');
+  assert.deepEqual(x.fs.readdirSync(x.path.join(x.night, 'notes')).sort(), ['audit.md', 'recipes-1-audit.md']);
+  for (let i = 0; !x.n.read('ran').length; i++) { assert.ok(i < 100, `the waiting message never ran: ${JSON.stringify(th)}`); await settled(100); }
+  let last; for (let i = 0; /^A push is running/.test((last = await x.tap()).error); i++) { assert.ok(i < 100, 'that message’s push never ended'); await settled(100); }
+  assert.equal(last.error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
+});
+
+test('Merge now refuses, with the reason, and touches nothing', { skip: isWin, timeout: 120_000 }, async t => {
+  const x = await landNight(t), f = x.path.join(x.night, 'run.json'), was = x.n.json(f), hub = x.n.repo;
+  const says = async (re, change, drop) => { const v = structuredClone(was); change?.(v); x.fs.writeFileSync(f, JSON.stringify(v)); assert.match((await x.tap(drop)).error, re); assert.equal(x.n.json(f).mergeRun, undefined); x.untouched(hub); x.untouched(x.other); };
+  // tests failing, a dropped step, a flagged one. A refused tap keeps the run in memory, so each needs a hub that hasn't seen it
+  const fresh = async (...a) => { await x.n.stop(); await x.n.start(); await says(...a); };
+  await says(/1 test fails/, v => { v.mergeCheck[hub].tests = { pass: 145, fail: 1, names: ['the menu opens'] }; });
+  await fresh(/1 step is switched off/, null, ['s']);
+  await fresh(/weakened the tests/, v => { v.steps[0].commit.integrity = [{ file: 'a.test.js', what: 'skipped' }]; });
+  x.put(x.tree, 'forgotten.txt', 'x'); await fresh(/never committed/); x.fs.rmSync(x.path.join(x.tree, 'forgotten.txt'));
+  // main moved: real changes that still merge, then a clash
+  x.commit(hub, 'hub/day.js', 'day\n');
+  await x.n.stop(); await x.n.start(); assert.match((await x.tap()).error, /something changed since the tests ran/);
+  x.commit(hub, 'hub/night.js', 'day\n');
+  assert.match((await x.tap()).error, /repo clashes with main/); assert.ok(x.fs.existsSync(x.tree));
+});
+
+test('Merge now stops when the live checkout isn’t ready, and the other repo still merges', { skip: isWin, timeout: 120_000 }, async t => {
+  const real = x => x.put(x.n.repo, 'hub/app.js', 'edited by the owner\n');
+  const [moved, secret, branch, half, hooked] = await Promise.all([
+    landNight(t, { setup: real }),
+    landNight(t, { setup: x => { real(x); x.put(x.n.repo, 'hub/auth.json', '{}'); } }),
+    landNight(t, { setup: x => x.git(x.n.repo, 'checkout', '-q', '-b', 'experiment') }),
+    landNight(t, { setup: x => { x.git(x.n.repo, 'checkout', '-q', '-b', 'side'); x.commit(x.n.repo, 'side.txt', 's'); x.git(x.n.repo, 'checkout', '-q', '-'); x.git(x.n.repo, 'merge', '-q', '--no-ff', '--no-commit', 'side'); } }),
+    landNight(t),
+  ]);
+  hooked.hook(hooked.path.join(hooked.n.repo, '.git'), 'pre-merge-commit', 'echo "the project check failed" >&2; exit 1');
+  const ends = await Promise.all([moved, secret, branch, half, hooked].map(async x => { assert.equal((await x.tap()).error, undefined); return x.ended(); }));
+  assert.ok(ends.every(([a, b]) => a.state === 'failed' && b.state === 'done' && b.pushed), JSON.stringify(ends));
+  assert.deepEqual(ends.map(([a]) => a.why), ['Main changed since the test. Use Review and merge.',
+    'The unsaved changes in the live checkout couldn’t be saved. Held back because a file looks like it holds a password or key: hub/auth.json.',
+    'The live checkout is on the branch experiment, not on main.', 'An earlier merge or rebase is half finished in the live checkout.',
+    'Git stopped: the project check failed. The live checkout is back as it was.']);
+  for (const x of [secret, branch, half, hooked]) x.untouched(x.n.repo);
+  assert.equal(moved.git(moved.n.repo, 'show', 'HEAD:hub/app.js'), 'edited by the owner'); assert.ok(moved.fs.existsSync(moved.tree)); // saved, not merged
+  assert.equal(secret.git(secret.n.repo, 'status', '--porcelain'), 'M hub/app.js\n?? hub/auth.json');
+  assert.ok(half.fs.existsSync(half.path.join(half.n.repo, '.git', 'MERGE_HEAD')), 'someone else’s merge is left alone');
+  assert.equal(hooked.git(hooked.n.repo, 'status', '--porcelain'), '');
+  // the reason gone, a second tap does the rest and keeps the first result
+  hooked.fs.rmSync(hooked.path.join(hooked.n.repo, '.git', 'hooks', 'pre-merge-commit'));
+  assert.equal((await hooked.tap()).error, undefined); const [a, b] = await hooked.ended();
+  assert.deepEqual([a.state, a.pushed, b.state], ['done', true, 'done']);
+});
+
+test('Merge now: a refused push is reported and the merge stays; a private copy can’t merge', { skip: isWin, timeout: 90_000 }, async t => {
+  const [x, copy] = await Promise.all([landNight(t), landNight(t, { main: false })]);
+  x.hook(x.path.join(x.n.T, 'repo.git'), 'pre-receive', 'exit 1');
+  assert.equal((await x.tap()).error, undefined);
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed, a.why, b.pushed], ['done', false, 'GitHub refused the push.', true]);
+  assert.equal(x.git(x.n.repo, 'show', 'HEAD:hub/night.js'), 'night'); assert.notEqual(x.remote(x.n.repo), x.git(x.n.repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.tree));
+  assert.match((await copy.tap()).error, /private copy/); copy.untouched(copy.n.repo);
+});
+
+test('Merge now, cut off by a restart: a made merge is pushed and tidied, an unmade one is taken back', { skip: isWin, timeout: 120_000 }, async t => {
+  const cutRun = (x, repo, v) => x.n.edit(x.path.join(x.night, 'run.json'), r => { r.mergeRun = { at: 1, endedAt: null, repos: { [repo]: { commits: 2, live: r.mergeCheck[repo].live, branch: r.mergeCheck[repo].branch, ...v } } }; });
+  // the real thing: the hub and its push are killed while the push hangs
+  const x = await landNight(t);
+  x.hook(x.path.join(x.n.repo, '.git'), 'pre-push', `[ -f '${x.n.T}/go' ] || { echo $PPID > '${x.n.T}/pid'; while [ ! -f '${x.n.T}/go' ]; do sleep 0.1; done; exit 1; }`);
+  assert.equal((await x.tap()).error, undefined);
+  for (let i = 0; !x.n.read('pid').length; i++) { assert.ok(i < 200, JSON.stringify(x.repos())); await settled(50); }
+  assert.equal(x.repos()[0].state, 'pushing');
+  await x.n.stop(); x.fs.writeFileSync(x.path.join(x.n.T, 'go'), ''); await x.n.start();
+  const [a, b] = await x.ended();
+  assert.deepEqual([a.state, a.pushed], ['done', true], JSON.stringify(a)); assert.equal(x.remote(x.n.repo), x.git(x.n.repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.tree));
+  assert.equal(b.state, 'failed'); assert.match(b.why, /restarted before it was merged/); x.untouched(x.other);
+  assert.equal((await x.tap()).error, undefined); assert.equal((await x.ended())[1].state, 'done', 'and can be merged with another tap');
+
+  // cut off inside git: its unfinished merge is ours to take back
+  const y = await landNight(t), crypto = await import('node:crypto'); await y.n.stop();
+  const before = y.git(y.n.repo, 'rev-parse', 'HEAD');
+  y.git(y.n.repo, 'merge', '-q', '--no-ff', '--no-commit', 'night/2026-12-20');
+  y.fs.mkdirSync(y.path.join(y.n.state, 'sync.lock.d')); y.fs.writeFileSync(y.path.join(y.n.state, 'sync.lock.d', 'pid'), '999999999'); // the lock its dead owner left
+  cutRun(y, y.n.repo, { state: 'merging', before, was: crypto.createHash('sha1').update('').digest('hex') });
+  await y.n.start(); const [c] = await y.ended();
+  assert.equal(c.state, 'failed'); assert.match(c.why, /Nothing changed/); y.untouched(y.n.repo); assert.equal(y.git(y.n.repo, 'status', '--porcelain'), '');
+});
+
+test('the test before bedtime: one notification when no account starts, none after a restart, a warning when only one fails', { timeout: 90_000 }, async t => {
+  const now = Date.now();
+  const n = await nightHub(t, { main: true, accounts: ['personal', 'school'], settings: { enabled: true, sleep: utc(now + 30 * 60_000), wake: utc(now + 8 * 3_600_000) } });
+  const line = async () => (await n.call('night/check')).checks.find(c => c.id === 'bedtime');
+  const tested = async () => { for (let i = 0; !(await line()); i++) { assert.ok(i < 100, 'never tested'); await n.poke(); await settled(100); } await settled(300); return line(); };
+  const again = async () => { await n.stop(); n.edit(n.file, x => { delete x.bedtime; }); await n.start(); };
+  n.mode('fail'); await n.start();
+  let c = await tested();
+  assert.equal(c.ok, false); assert.match(c.detail, /Claude personal couldn’t start: settings\.json: Settings file could not be read\. Claude school couldn’t start/);
+  assert.deepEqual(n.notes(), ['Tonight’s night shift won’t start']);
+  assert.equal(n.read('asked').length, 2, 'one request per account');
+  assert.match(n.read('asked')[0], /--setting-sources user --settings \{"disableAllHooks":true\}/, 'reads the user settings, runs no hooks');
+  await n.stop(); await n.start(); await n.poke(); await settled(500); await n.poke();
+  assert.equal(n.read('asked').length, 2); assert.equal(n.notes().length, 1, 'not again after a restart');
+
+  n.mode('ok', 'school'); await again(); c = await tested();
+  assert.equal(c.ok, 'warn'); assert.match(c.detail, /Claude school answered/);
+  n.mode('limit', 'school'); await again(); c = await tested();
+  assert.equal(c.ok, 'warn'); assert.match(c.detail, /Claude school starts, but is out of usage/);
+  assert.equal(n.notes().length, 1, 'one account failing never buzzes');
+});
+
+test('a private copy never runs the test before bedtime', { timeout: 30_000 }, async t => {
+  const n = await nightHub(t, { settings: { enabled: true, sleep: utc(Date.now() + 30 * 60_000), wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('fail'); await n.start(); await n.poke(); await settled(500);
+  assert.deepEqual(n.read('asked'), []);
+});
+
+test('when a sign-in ends: unknown, far away, 7 days, last day, past, renewed; reminders 3 days before and on the last day', async () => {
+  const { authStatus, signInEnds, signInCommand, signInReminders, accountChecks } = await import('./lib.mjs');
+  const iso = '2027-03-30T18:15:40.941Z', at = (d, h = 12) => Date.parse(`2027-03-${d}T${String(h).padStart(2, '0')}:00:00Z`);
+  assert.deepEqual(authStatus(JSON.stringify({ loggedIn: true, email: 'a@example.com', loginExpiresAt: iso })), { loggedIn: true, loginExpiresAt: iso }, 'nothing else is kept');
+  for (const x of [undefined, null, 5, '', 'soon']) {
+    assert.deepEqual(authStatus(JSON.stringify({ loggedIn: true, loginExpiresAt: x })), { loggedIn: true });
+    assert.equal(signInEnds(x, at(29), 'UTC'), null);
+    assert.deepEqual(signInReminders([{ id: 'personal', loginExpiresAt: x }], {}, at(29), 'UTC'), []);
+  }
+  assert.deepEqual(authStatus('not json'), { loggedIn: false });
+  const show = now => { const e = signInEnds(iso, now, 'UTC'); return [e.days, e.soon, e.text]; };
+  assert.deepEqual(show(at('01')), [29, false, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(22, 23)), [8, false, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(23, 0)), [7, true, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(30)), [0, true, 'Sign-in ends Mar 30']);
+  assert.deepEqual(show(at(30, 20)), [0, true, 'Sign-in ended Mar 30']);
+  assert.deepEqual(show(at(31)), [-1, true, 'Sign-in ended Mar 30']);
+  assert.equal(signInEnds('2027-03-30T23:00:00Z', at(29), 'Europe/Athens').text, 'Sign-in ends Mar 31', 'the day in the owner’s zone');
+  assert.equal(signInCommand('lab'), 'CLAUDE_CONFIG_DIR=~/.claude-lab claude auth login');
+  assert.equal(signInCommand('lab', true), '$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-lab"; claude auth login');
+
+  const owed = (now, sent = {}, d = iso, tz = 'UTC') => signInReminders([{ id: 'personal', loginExpiresAt: d }], sent, now, tz).map(x => [x.key, x.when]);
+  const three = [['personal:2027-03-30:3', 'ends in 3 days']], last = [['personal:2027-03-30:0', 'ends today']];
+  assert.deepEqual([owed(at(26)), owed(at(27, 8)), owed(at(28)), owed(at(31))], [[], [], [], []]);
+  assert.deepEqual([owed(at(27, 9)), owed(at(30, 9))], [three, last]);
+  assert.deepEqual(owed(at(27, 7), {}, iso, 'Europe/Athens').length, 1, '9:00 in the owner’s zone');
+  assert.deepEqual(owed(at(27), { [three[0][0]]: 1 }), [], 'never twice');
+  assert.deepEqual(owed(at(30), {}, '2027-04-30T18:00:00Z'), [], 'signed in again: quiet');
+  assert.equal(owed(Date.parse('2027-04-27T12:00:00Z'), { [three[0][0]]: 1 }, '2027-04-30T18:00:00Z').length, 1, 'and the new date gets its own');
+  assert.deepEqual([owed(at(29, 9), {}, '2027-03-30T03:00:00Z'), owed(at(30, 9), {}, '2027-03-30T03:00:00Z')], [[['personal:2027-03-30:0', 'ends tomorrow']], []], 'ends before 9:00: told the morning before');
+
+  const check = (now, wakeAt, room = { ok: true }) => accountChecks([{ id: 'personal', label: 'P', loggedIn: true, room, a: { signIn: { ...signInEnds(iso, now, 'UTC'), fix: 'FIX' } } }], () => '', wakeAt)[0];
+  assert.deepEqual([check(at(26), at(27)).ok, check(at(26), at(27)).detail], [true, 'Will have room']);
+  assert.deepEqual([check(at(27), at(28)).ok, check(at(27), at(28)).detail], ['warn', 'Will have room. Sign-in ends Mar 30. To renew it, run: FIX']);
+  assert.equal(check(at(26), at(31)).ok, 'warn', 'ends before the wake-up');
+  assert.equal(check(at(27), at(28), { ok: false, why: 'out of usage' }).ok, false, 'no room anywhere still fails');
+});
+
+// a zone where it is around noon now, so 9:00 has passed and the day doesn't turn mid-test
+const noonZone = () => { const d = 12 - new Date().getUTCHours(); return `Etc/GMT${d > 0 ? '-' : '+'}${Math.abs(d)}`; };
+const expires = days => new Date(Date.now() + days * 86_400_000).toISOString();
+
+test('sign-in reminder: one push, not again after a restart, fresh after a new sign-in; the email stays out', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main: true, settings: { tz: noonZone() } });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] })); // a phone nothing can reach
+  const sign = days => n.auth({ loggedIn: true, email: 'secret@example.com', loginExpiresAt: expires(days) });
+  sign(3); await n.start(); await settled(300);
+  assert.deepEqual(n.notes(), ['Claude personal: sign-in ends in 3 days']);
+  const info = await n.call('info');
+  assert.match(info.accounts.personal.signIn.text, /^Sign-in ends \w+ \d+$/); assert.equal(info.accounts.personal.signIn.soon, true);
+  assert.ok(!JSON.stringify(info).includes('secret@'));
+  assert.equal((await n.call('night/check')).checks.find(c => c.id === 'acct-personal').ok, 'warn');
+  await n.stop(); await n.start(); await settled(300);
+  assert.equal(n.notes().length, 1, 'a restart doesn’t repeat it');
+  await n.stop(); sign(30); await n.start(); await settled(300);
+  assert.equal(n.notes().length, 1); assert.equal((await n.call('info')).accounts.personal.signIn.soon, false, 'signed in again: the warning is gone');
+  await n.stop(); sign(0.05); await n.start(); await settled(300);
+  assert.deepEqual(n.notes().at(-1), 'Claude personal: sign-in ends today');
+  for (const f of ['agent.log', 'signin-reminders.json', 'accounts.json']) assert.ok(!fs.existsSync(path.join(n.state, f)) || !fs.readFileSync(path.join(n.state, f), 'utf8').includes('secret@'), f);
+  assert.ok(!fs.existsSync(path.join(n.state, 'upcoming.json')));
+
+  // hub doctor: the date, a warning with the command when it's near, and the plain line on an older Claude Code
+  fs.writeFileSync(path.join(n.home, '.claude-personal', '.credentials.json'), '');
+  const doctor = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'doctor'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: n.home, PATH: [n.bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } }).stdout.split('\n').find(l => l.includes('Account claude-personal'));
+  assert.match(doctor(), /^WARN .*logged in, sign-in ends \w+ \d+  Fix: CLAUDE_CONFIG_DIR=~\/\.claude-personal claude auth login$/);
+  sign(30); assert.match(doctor(), /^OK .*logged in, sign-in ends \w+ \d+$/);
+  n.auth({ loggedIn: true }); assert.match(doctor(), /^OK .*: logged in$/);
+});
+
+test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { settings: { tz: noonZone() } });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  n.auth({ loggedIn: true, loginExpiresAt: expires(3) }); await n.start(); await settled(300);
+  assert.equal((await n.call('info')).accounts.personal.signIn.soon, true);
+  assert.ok(!fs.existsSync(path.join(n.state, 'signin-reminders.json')));
+});
+
+test('failedReason: the newest line about this repo, also when a session start emptied the file meanwhile', async () => {
+  const { failedReason } = await import('./lib.mjs');
+  const line = (dir, why) => `2026-01-02 03:04 ${dir}: ${why}\n`, B = s => Buffer.from(s);
+  const old = line('/r/é', 'old'), mine = line('/r/é', 'first') + line('/r/é/sub', 'not ours') + line('/r/é', 'push rejected') + line('/other', 'x');
+  assert.equal(failedReason('/r/é', B(old + mine), B(old).length), 'push rejected');
+  assert.equal(failedReason('/r/é', B(old), B(old).length), null, 'nothing new');
+  assert.equal(failedReason('/r/é', B(line('/r/é', 'new')), 500), 'new', 'the file got shorter');
+  assert.equal(failedReason('/r/é', B(''), 500), null);
+  assert.equal(failedReason('/r/é', B(''), B(old).length, B(old + mine)), 'push rejected', 'our line was already moved to failed.seen');
+  assert.equal(failedReason('/r/é', B(''), B(old).length, B(old)), null, 'only an old line was moved');
+});
+
+test('pushWhy: each message hub push writes has its plain sentence; anything else is shown as it is', async () => {
+  const { pushWhy } = await import('./public/status.js'), fs = await import('node:fs'), path = await import('node:path');
+  const known = [['pull conflicts with remote, resolve by hand', /different changes to the same lines/], ["couldn't reach GitHub, will retry on the next push", /couldn’t be reached/], ['push rejected', /refused the push/],
+    ['secret-looking file would be committed (.env a.pem); gitignore it', /password or key: \.env a\.pem\.$/], ['commit failed (pre-commit hook?)', /couldn’t be saved as a commit/], ['mid-rebase, left alone', /half finished/], ['mid-merge, left alone', /half finished/]];
+  const cli = fs.readFileSync(path.join(import.meta.dirname, 'cli.mjs'), 'utf8');
+  for (const [msg, want] of known) { assert.match(pushWhy(msg), want); assert.ok(cli.includes(`\${r}: ${msg.split(' (')[0]}`), `cli.mjs still writes "${msg}"`); }
+  assert.equal(pushWhy('left out of the public repo: x'), 'left out of the public repo: x');
+  assert.equal(pushWhy(undefined), '');
+});
+
+test('a turn whose push fails keeps the reason and says so in its one notification; Try again turns the saved cards to pushed', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-notpushed-')));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), repo = path.join(T, 'app'), remote = path.join(T, 'app.git');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(home, '.claude'), state, path.join(T, 'hubdir')]) fs.mkdirSync(d, { recursive: true });
+  fs.symlinkSync(state, path.join(home, '.claude', 'hub')); // hub push writes `failed` under HOME; still a private copy to the hub
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const env = { ...process.env, HOME: home, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', HUB_PUSH_ONLY: '.', HUB_NTFY_TOPIC: '', HUB_DIR: path.join(T, 'hubdir'), HUB_STATE: state, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, repo); git('-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); git('-C', repo, 'add', '-A'); git('-C', repo, 'commit', '-qm', 'base'); git('-C', repo, 'push', '-q', '-u', 'origin', 'main');
+  // the remote takes a second, empties `failed` like a session start would, and says no
+  const failed = path.join(state, 'failed'), hook = path.join(remote, 'hooks', 'pre-receive');
+  fs.writeFileSync(failed, `2026-01-02 03:04 ${repo}: an old problem that is not this one\n`);
+  fs.writeFileSync(hook, `#!/bin/sh\nsleep 1\ncat '${failed}' >> '${failed}.seen'\n: > '${failed}'\nexit 1\n`, { mode: 0o755 });
+  const index = path.join(state, 'projects.tsv'), listed = `app\t${repo}\t${remote}\t-\n`; fs.writeFileSync(index, listed);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null; echo more >> new.txt
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Did it."}]}}'
+echo '{"type":"result","is_error":false,"result":"Did it."}'
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...env, HUB_PORT: String(port) }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const base = `http://127.0.0.1:${port}/api/`;
+  const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await new Promise(r => setTimeout(r, 50)); } assert.fail(`never: ${what}`); };
+  await until('hub up', () => fetch(`${base}info`).then(r => r.ok, () => false));
+  const notes = () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length));
+  const card = th => th.turns.at(-1).items?.find(i => i.kind === 'changes'), get = id => call(`threads/${id}`), onDisk = id => JSON.parse(fs.readFileSync(path.join(state, 'threads', `${id}.json`), 'utf8'));
+  const turn = async () => {
+    const { id } = await call('threads', 'POST', { text: 'do it', project: 'app' });
+    const idle = await until('idle', async () => { const th = await get(id); return th.status === 'idle' && card(th) && th; });
+    assert.equal(card(idle).push, 'pending', 'idle before the push is through');
+    return { id, card: await until('push result', async () => { const c = card(await get(id)); return c.push !== 'pending' && c; }) };
+  };
+  const one = await turn();
+  assert.deepEqual([one.card.push, one.card.pushError, one.card.pushTo], ['unpushed', 'push rejected', { name: 'app', path: repo }]);
+  await until('notification', () => notes().length);
+  assert.deepEqual(notes(), ['app · done, not pushed'], 'one notification');
+  fs.writeFileSync(index, `app\t${repo}\t-\t-\n`); // not one the push route takes: the reason, but nothing to try again with
+  const two = await turn();
+  assert.deepEqual([two.card.pushError, two.card.pushTo], ['push rejected', undefined]);
+  fs.writeFileSync(index, listed);
+  assert.equal((await call('sync/push', 'POST', { path: repo })).error, 'push rejected');
+  assert.equal(card(await get(one.id)).push, 'unpushed');
+  fs.rmSync(hook);
+  const at = (await get(one.id)).updatedAt;
+  assert.equal((await call('sync/push', 'POST', { path: repo })).error, null);
+  for (const { id } of [one, two]) for (const th of [await get(id), onDisk(id)]) {
+    const c = card(th); assert.deepEqual([c.push, c.pushError, c.pushTo, c.head], ['pushed', undefined, undefined, git('-C', remote, 'rev-parse', '--short', 'main')]);
+  }
+  assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
+});
+
+// ---------- what counts as a project ----------
+test('sameDir, leftoverGraphs and removeCommand', () => {
+  assert.ok(sameDir('/home/ann', '/home/ann/', path.posix)); assert.ok(!sameDir('/home/ann', '/home/ann/x', path.posix)); assert.ok(!sameDir('/home/ann', '/home/Ann', path.posix));
+  assert.ok(sameDir('C:\\Users\\Ann', 'c:/users/ann/', path.win32)); assert.ok(!sameDir('C:\\Users\\Ann', 'D:\\Users\\Ann', path.win32));
+  const dirs = ['app', 'gone', 'mnt_usb_app', 'mnt_usb_app_sub', 'mnt_usb_apple', 'D__work'];
+  assert.deepEqual(leftoverGraphs(dirs, ['app'], ['mnt_usb_app', 'D__']), ['gone', 'mnt_usb_apple']);
+  assert.deepEqual(leftoverGraphs(dirs, [], []), [], 'no index: nothing can be told');
+  assert.equal(removeCommand(["/g/it's $(x)", '/g/b']), `rm -rf -- '/g/it'\\''s $(x)' '/g/b'`);
+  assert.equal(removeCommand(["C:\\g\\it's", 'C:\\g\\b'], true), "Remove-Item -Recurse -Force -LiteralPath 'C:\\g\\it''s', 'C:\\g\\b'");
+});
+
+test('hub scan: real repos only, never the home folder unless roots.txt names it; graph times; the doctor lines', { skip: process.platform === 'win32' && 'uses a fake graphify shell script', timeout: 120_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-scan-'))), home = path.join(T, 'home'), H = path.join(home, '.claude', 'hub'), bin = path.join(T, 'bin');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  for (const d of [H, bin, path.join(home, '.git'), path.join(home, 'empty', '.git')]) fs.mkdirSync(d, { recursive: true });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), HUB_NTFY_TOPIC: '', GIT_CEILING_DIRECTORIES: T, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); };
+  const hub = (h, ...a) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env: { ...env, HOME: h }, timeout: 60_000 });
+  const listed = (h = home, ...a) => { const r = hub(h, 'scan', ...a); assert.equal(r.status, 0, r.stderr); return fs.readFileSync(path.join(H, 'projects.tsv'), 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')[1]).sort(); };
+  const doctor = label => JSON.parse(hub(home, 'doctor', '--json').stdout).find(c => c.label === label);
+  const app = path.join(home, 'app'), sub = path.join(app, 'lib', 'sub'), tree = path.join(home, 'tree'), inside = [app, sub, tree].sort();
+  git('init', '-q', app); git('-C', app, 'commit', '-q', '--allow-empty', '-m', 'x'); git('init', '-q', sub); git('-C', app, 'worktree', 'add', '-q', tree);
+  assert.ok(fs.statSync(path.join(tree, '.git')).isFile());
+
+  // an empty .git, at home or anywhere else, is no project; doctor says how to clear the one at home
+  assert.deepEqual(listed(), inside);
+  assert.deepEqual([doctor('Home folder').ok, doctor('Home folder').fix], ['warn', 'rmdir ~/.git']);
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${home}\n`); assert.deepEqual(listed(), inside, 'named in roots.txt, but not a repo');
+  fs.rmSync(path.join(H, 'roots.txt'));
+  const refused = hub(home, 'project', home, '--local'); assert.equal(refused.status, 1); assert.match(refused.stderr, /whole home folder/); assert.deepEqual(fs.readdirSync(path.join(home, '.git')), []);
+
+  // a real repo at home stays out, by any path to it, until roots.txt names it
+  git('init', '-q', home); assert.equal(doctor('Home folder'), undefined);
+  assert.deepEqual(listed(), inside);
+  fs.symlinkSync(home, path.join(T, 'link')); hub(path.join(T, 'link'), 'scan');
+  assert.ok(!fs.readFileSync(path.join(H, 'projects.tsv'), 'utf8').split('\n').some(l => l.split('\t')[1] === path.join(T, 'link')));
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${T}\n`); assert.deepEqual(listed(), inside, 'a root above home does not bring it in');
+  assert.equal(hub(home, 'project', home, '--local').status, 1, 'a repo with no commits yet would commit everything');
+  fs.writeFileSync(path.join(H, 'roots.txt'), `${home}/\r\n`); assert.deepEqual(listed(), [home, ...inside]);
+
+  assert.deepEqual(hub(home, 'find', 'sub').stdout.trim().split('\t').slice(0, 2), ['app/lib/sub', sub]);
+
+  // graphs: one line each with its time; a folder no project uses is a leftover, one on an unplugged drive is not
+  const fake = code => fs.writeFileSync(path.join(bin, 'graphify'), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+  const times = () => fs.readFileSync(path.join(H, 'bg.log'), 'utf8').split('\n').filter(l => / graph /.test(l));
+  fs.writeFileSync(path.join(H, 'roots.txt'), '/nowhere/usb/work\n');
+  fake(0); listed(home, '--graph'); assert.equal(times().length, 3); assert.match(times()[0], /^\d{4}-\S+Z graph \/.*: \d+\.\d s$/);
+  fake(1); listed(home, '--graph'); assert.equal(times().length, 6); assert.match(times()[5], /: failed after \d+\.\d s$/);
+  const maps = path.join(H, 'graphs'), put = (d, n) => { fs.mkdirSync(path.join(maps, d, 'cache'), { recursive: true }); fs.writeFileSync(path.join(maps, d, 'cache', 'graph.json'), Buffer.alloc(n)); };
+  put('app', 10); put('app_lib_sub', 10); put('nowhere_usb_work', 10); put('nowhere_usb_work_inner', 10);
+  assert.equal(doctor('Code maps').ok, true);
+  put('gone', 3e6); const m = doctor('Code maps');
+  assert.deepEqual([m.ok, m.fix], ['warn', `rm -rf -- '${path.join(maps, 'gone')}'`]); assert.match(m.detail, /^1 in .* belongs to no project any more \(3 MB\)$/);
+  assert.ok(fs.existsSync(path.join(maps, 'gone')), 'doctor removes nothing');
+  assert.equal(spawnSync('bash', ['-c', m.fix]).status, 0); assert.equal(doctor('Code maps').ok, true); assert.ok(fs.existsSync(path.join(maps, 'app')));
+});
+
+test('without a home-folder row: home threads, their shortcuts, files outside projects, stars and the folder browser still work', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn, execFileSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nohome-')), state = path.join(T, 'state'), repo = path.join(T, 'cv'), note = path.join(T, 'note.txt');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true }); fs.mkdirSync(path.join(T, '.git')); fs.writeFileSync(note, 'hello');
+  execFileSync('git', ['init', '-q', repo]);
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `cv\t${repo}\t-\t-\n`);
+  fs.writeFileSync(path.join(state, 'shortcuts.json'), JSON.stringify({ [T]: [{ text: 'tidy up' }] }));
+  fs.writeFileSync(path.join(state, 'threads', 'x.json'), JSON.stringify({ id: 'x', title: 'Old', status: 'idle', updatedAt: 9, project: { name: 'home/ann', path: T }, turns: [] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  for (let i = 0; !(await call('info').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const get = async p => { const r = await call(p); assert.equal(r.status, 200, p); return r.json(); }, at = encodeURIComponent;
+  assert.equal((await get('threads/x')).project.path, T);
+  assert.equal((await get(`shortcuts?project=${at(T)}`))[0].text, 'tidy up');
+  assert.equal((await call(`shortcuts?project=${at('/etc')}`)).status, 404);
+  assert.equal(await (await call(`fs/raw?path=${at(note)}`)).text(), 'hello');
+  assert.equal((await call('stars', { path: note })).status, 200); assert.equal((await get('stars')).length, 1);
+  assert.deepEqual((await get('projects')).map(p => p.name), ['cv']);
+  const dir = await get(`fs?path=${at(T)}`); assert.deepEqual([dir.project, dir.git], [null, false]);
+  assert.deepEqual([dir.entries.find(e => e.name === 'cv')].map(e => [e.project, e.git]), [['cv', true]]);
+});
+
+// ---------- backup: always a throwaway HOME and HUB_BACKUP_DIR, never the owner's data ----------
+async function backupBox(t) {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-backup-'));
+  t.after(() => stopAndRemove(T));
+  const home = path.join(T, 'home'), state = path.join(home, '.claude', 'hub'), dest = path.join(T, 'HubBackup'), bin = path.join(T, 'bin');
+  const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
+  for (const [f, s] of Object.entries({
+    'threads/a.json': '{"id":"a","turns":[]}', 'threads/b.json': '{"id":"b","turns":[]}', 'threads/archive/c.json': '{"id":"c"}', 'threads/a.json.99.tmp': '{"half',
+    'memory/notes.md': '# notes', 'memory/everything.json': '{}', 'memory/graphify-out/graph.json': '{}', 'night.json': '{}', 'upcoming.json': '[]', 'loose.json': '[]', 'shortcuts.json': '{}', 'projects.tsv': 'x\t/x\t-\t-\n',
+    'push.json': 'secret', 'accounts.json': '{}', 'agent.log': 'x', 'agent.pid': '1', 'night/k/report.md': 'x', 'uploads/a/p.jpg': 'x',
+  })) put(path.join(state, f), s);
+  fs.mkdirSync(bin);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, HUB_BACKUP_DIR: dest, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const hub = (...a) => { const r = spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const { today } = await import('./backup.mjs');
+  const live = () => fs.readdirSync(state, { recursive: true }).filter(f => fs.statSync(path.join(state, f)).isFile()).sort().map(f => [f, fs.readFileSync(path.join(state, f), 'utf8')]);
+  return { fs, spawnSync, T, home, state, dest, bin, env, put, hub, live, day: today(), file: d => path.join(dest, `hub-${d}.tar.gz`) };
+}
+const noTar = process.platform === 'win32' && 'backups are made on WSL only';
+
+test('hub backup / restore: only the chosen files, back again in a new folder, live data untouched', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  let r = b.hub('backup'); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /1 kept.*Attachments are not included/);
+  assert.deepEqual(fs.readdirSync(b.dest), [`hub-${b.day}.tar.gz`], 'no temporary file left');
+  assert.match(b.hub('backup', 'list').out, new RegExp(`^${b.day}  under 1 MB$`, 'm'));
+  const before = b.live(), out = path.join(b.home, '.claude', `hub-restored-${b.day}`);
+  r = b.hub('restore', b.day); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /2 conversations, 1 archived/); assert.match(r.out, /Attachments .* not in backups/);
+  assert.deepEqual(fs.readdirSync(out, { recursive: true }).filter(f => fs.statSync(path.join(out, f)).isFile()).sort(),
+    ['loose.json', 'memory/notes.md', 'night.json', 'projects.tsv', 'shortcuts.json', 'threads/a.json', 'threads/archive/c.json', 'threads/b.json', 'upcoming.json']);
+  assert.deepEqual(b.live(), before);
+  const again = b.hub('restore', b.day); assert.equal(again.code, 1); assert.match(again.err, /already exists/);
+  // the printed steps, run as printed (all but stopping and starting the hub): the backup is live, the newer data is set aside, the rest stays
+  b.put(path.join(b.state, 'threads', 'a.json'), '{"id":"newer"}'); b.put(path.join(b.state, 'threads', 'later.json'), '{}');
+  const steps = r.out.split('\n').filter(l => /^ {5}mkdir/.test(l)); assert.equal(steps.length, 2);
+  for (const s of steps) { const x = b.spawnSync('bash', ['-c', s], { env: b.env, encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); }
+  assert.deepEqual(b.live().filter(([f]) => f !== 'threads/a.json.99.tmp'), before.filter(([f]) => f !== 'threads/a.json.99.tmp'));
+  const aside = fs.readdirSync(path.join(b.home, '.claude')).find(f => f.startsWith('hub-before-restore-'));
+  assert.equal(fs.readFileSync(path.join(b.home, '.claude', aside, 'threads', 'a.json'), 'utf8'), '{"id":"newer"}');
+});
+
+test('hub backup: keeps 7, leaves other files alone, and a failed one costs nothing', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  for (let d = 1; d <= 9; d++) b.put(b.file(`2020-01-0${d}`), `old ${d}`);
+  const others = ['hub-2020-01-01.tar.gz.bak', 'hub-2020-1-1.tar.gz', 'my-hub-2020-01-01.tar.gz', 'photo.jpg', `hub-2020-01-01.tar.gz.${process.pid}.tmp`]; // the last: a backup still being written
+  for (const f of others) b.put(path.join(b.dest, f), 'mine');
+  const seen = () => fs.readdirSync(b.dest).sort().map(f => [f, fs.readFileSync(path.join(b.dest, f), 'utf8')]);
+  const before = seen(), realTar = b.spawnSync('which', ['tar'], { encoding: 'utf8' }).stdout.trim();
+  const fake = s => fs.writeFileSync(path.join(b.bin, 'tar'), `#!/bin/sh\ncase "$1" in -czf) ${s};; esac\nexec ${realTar} "$@"\n`, { mode: 0o755 });
+  fake('echo part > "$2"; echo "No space left on device" >&2; exit 2');
+  let r = b.hub('backup'); assert.equal(r.code, 1); assert.match(r.err, /No space left/); assert.deepEqual(seen(), before);
+  fake('echo garbage > "$2"; exit 0'); // tar says fine, the file isn't
+  r = b.hub('backup'); assert.equal(r.code, 1); assert.deepEqual(seen(), before);
+  fs.rmSync(path.join(b.bin, 'tar'));
+  const dead = b.spawnSync(process.execPath, ['-e', '']).pid; b.put(path.join(b.dest, `hub-2020-01-02.tar.gz.${dead}.tmp`), 'cut off');
+  r = b.hub('backup'); assert.equal(r.code, 0, r.err);
+  assert.deepEqual(fs.readdirSync(b.dest).sort(), [...others, ...[4, 5, 6, 7, 8, 9].map(d => `hub-2020-01-0${d}.tar.gz`), `hub-${b.day}.tar.gz`].sort());
+  // an emptied hub never replaces a good backup
+  const good = fs.readFileSync(b.file(b.day)); fs.rmSync(path.join(b.state, 'threads'), { recursive: true });
+  assert.match(b.hub('backup').out, /nothing to back up/); assert.deepEqual(fs.readFileSync(b.file(b.day)), good);
+});
+
+test('hub restore refuses bad dates, paths that lead out, links, and names a damaged conversation', { skip: noTar }, async t => {
+  const b = await backupBox(t), { fs } = b;
+  for (const d of ['', '../../x', '2026-1-1', '2026-01-01/..', 'today']) { const r = b.hub('restore', d); assert.equal(r.code, 1); assert.match(r.err, /usage: hub restore/); }
+  assert.match(b.hub('restore', '2020-01-01').err, /no backup for/);
+  const src = path.join(b.T, 'src', 'in'); b.put(path.join(src, 'threads', 'x.json'), '{}'); b.put(path.join(b.T, 'src', 'evil.json'), '{}'); b.put(path.join(src, 'push.json'), 'x');
+  const pack = (d, ...a) => { fs.mkdirSync(b.dest, { recursive: true }); const r = b.spawnSync('tar', ['-czPf', b.file(d), '-C', src, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  pack('2020-01-01', '../evil.json'); pack('2020-01-02', path.join(b.T, 'src', 'evil.json')); pack('2020-01-03', 'threads/../../evil.json'); pack('2020-01-04', 'push.json');
+  fs.symlinkSync('/etc', path.join(src, 'threads', 'link')); pack('2020-01-05', 'threads');
+  for (let i = 1; i <= 5; i++) { const r = b.hub('restore', `2020-01-0${i}`); assert.equal(r.code, 1); assert.match(r.err, /nothing was unpacked/); }
+  assert.deepEqual(fs.readdirSync(path.join(b.home, '.claude')), ['hub']);
+  b.put(path.join(b.state, 'threads', 'b.json'), '{"half'); assert.equal(b.hub('backup').code, 0);
+  const r = b.hub('restore', b.day); assert.equal(r.code, 1); assert.match(r.err, /1 damaged.*threads\/b\.json/);
+});
+
+test('hub doctor: the Backup line, and no destination for a made-up HOME', { skip: noTar, timeout: 120_000 }, async t => {
+  const b = await backupBox(t), line = () => JSON.parse(b.hub('doctor', '--json').out).find(c => c.label === 'Backup');
+  const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return d; }, { today } = await import('./backup.mjs');
+  assert.deepEqual([line().ok, line().fix], ['warn', 'hub backup']);
+  b.put(b.file(today(ago(4))), Buffer.alloc(5e6)); assert.deepEqual([line().ok, line().detail], ['warn', '4 days ago, 5 MB, 1 kept']);
+  b.put(b.file(today(ago(3))), 'x'); assert.equal(line().ok, true);
+  b.put(b.file(b.day), Buffer.alloc(5e6)); assert.deepEqual([line().ok, line().detail], [true, 'today, 5 MB, 3 kept']);
+  delete b.env.HUB_BACKUP_DIR; // this home isn't the user's real one, so even on WSL the real folder is out of reach
+  assert.deepEqual([line().ok, line().detail], [true, 'not set up on this machine']);
+  for (const a of [['backup'], ['backup', 'list'], ['restore', b.day]]) { const r = b.hub(...a); assert.equal(r.code, 0); assert.match(r.out, /not set up on this machine/); }
+});
+
+test('the main hub backs itself up once a day and logs a failure once; a private copy never does', { skip: noTar, timeout: 60_000 }, async t => {
+  const b = await backupBox(t), { fs } = b, net = await import('node:net'), { spawn } = await import('node:child_process');
+  const start = async (state, extra = {}) => {
+    const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+    const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...b.env, HUB_DIR: b.T, HUB_PORT: String(port), HUB_STATE: state, HUB_BACKUP_DELAY_MS: '100', ...extra }, stdio: 'ignore' });
+    const stop = () => stopHub(h);
+    t.after(stop);
+    for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/api/info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+    return stop;
+  };
+  const until = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 100)); assert.ok(f()); };
+  const copy = path.join(b.T, 'copy'); fs.cpSync(b.state, copy, { recursive: true });
+  let stop = await start(copy); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fs.existsSync(b.dest), false, 'the private copy made a backup');
+  const nowhere = path.join(b.T, 'not', 'mounted'), fails = () => (fs.readFileSync(path.join(b.state, 'agent.log'), 'utf8').match(/daily backup failed/g) ?? []).length;
+  stop = await start(b.state, { HUB_BACKUP_DIR: nowhere }); await until(() => fails() === 1); await stop();
+  stop = await start(b.state, { HUB_BACKUP_DIR: nowhere }); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fails(), 1, 'a restart on the same day logs it again');
+  stop = await start(b.state); await until(() => fs.existsSync(b.file(b.day))); await stop();
+  const at = fs.statSync(b.file(b.day)).mtimeMs;
+  stop = await start(b.state); await new Promise(r => setTimeout(r, 2000)); await stop();
+  assert.equal(fs.statSync(b.file(b.day)).mtimeMs, at, 'one a day');
+});
+
+// ---------- clientId: the app may send a message twice when it never got the first answer ----------
+test('the same clientId twice, at once, after a restart, or for a new thread gives one message and one thread', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-clientid-'));
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), repo = path.join(T, 'repo');
+  for (const d of [bin, path.join(home, '.claude-personal'), repo]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: answers at once, except HOLD, which keeps the thread busy so later messages queue
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+in=$(cat); case "$in" in *HOLD*) exec sleep 30;; esac
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const base = `http://127.0.0.1:${port}/api/`;
+  let h;
+  const start = async () => {
+    h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: repo, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+    for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  };
+  const stop = () => stopHub(h);
+  t.after(() => stopAndRemove(T, h));
+  const call = async (p, method = 'GET', body) => { const r = await fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { ...(await r.json()), http: r.status }; };
+  const count = async () => (await fetch(`${base}threads`).then(r => r.json())).length;
+  const said = async id => { const x = await call(`threads/${id}`); return [...x.turns.filter(y => y.role === 'user'), ...x.queue].map(y => y.text); };
+  const idle = async id => { for (let i = 0; (await call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 100, 'thread stuck'); await new Promise(r => setTimeout(r, 100)); } };
+  await start();
+
+  // new threads: at once, then again
+  const first = { text: 'first', clientId: 'thread-00000001' };
+  const two = await Promise.all([call('threads', 'POST', first), call('threads', 'POST', first)]);
+  assert.equal(two[0].id, two[1].id); assert.equal(await count(), 1);
+  const id = two[0].id; await idle(id);
+  assert.equal((await call('threads', 'POST', first)).id, id);
+  assert.deepEqual(await said(id), ['first']);
+  // messages: again after it ran, and two at once
+  const m = { text: 'second', clientId: 'message-0000001' };
+  assert.equal((await call(`threads/${id}/messages`, 'POST', m)).http, 202); await idle(id);
+  assert.equal((await call(`threads/${id}/messages`, 'POST', m)).http, 202);
+  const hold = { text: 'HOLD', clientId: 'message-0000002' };
+  assert.deepEqual((await Promise.all([1, 2].map(() => call(`threads/${id}/messages`, 'POST', hold)))).map(x => x.http), [202, 202]);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // the double-tap check still holds for a different clientId, and for none
+  for (const clientId of ['message-0000003', undefined]) assert.equal((await call(`threads/${id}/messages`, 'POST', { text: 'HOLD', clientId })).http, 409);
+  // queued: found there too, and one the owner removed stays removed
+  const q = { text: 'queued', clientId: 'message-0000004' };
+  for (let i = 0; i < 2; i++) await call(`threads/${id}/messages`, 'POST', q);
+  const { queue } = await call(`threads/${id}`);
+  assert.deepEqual(queue.map(x => x.clientId), [q.clientId]);
+  await call(`threads/${id}/queue/${queue[0].id}`, 'DELETE');
+  await call(`threads/${id}/messages`, 'POST', q);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // a fork is its own thread: the old id still answers with the original
+  await call(`threads/${id}/fork`, 'POST');
+  assert.equal((await call('threads', 'POST', first)).id, id); assert.equal(await count(), 2);
+  for (const clientId of ['short', 'has spaces in it', 'x'.repeat(65), 12345678, {}]) {
+    assert.equal((await call(`threads/${id}/messages`, 'POST', { text: 'bad', clientId })).http, 400);
+    assert.equal((await call('threads', 'POST', { text: 'bad', clientId })).http, 400);
+  }
+
+  await stop(); await start();
+  assert.equal((await call('threads', 'POST', first)).id, id); assert.equal(await count(), 2);
+  for (const x of [m, hold, q]) assert.equal((await call(`threads/${id}/messages`, 'POST', x)).http, 202);
+  assert.deepEqual(await said(id), ['first', 'second', 'HOLD']);
+  // without a clientId: as before
+  await call('threads', 'POST', { text: 'old app' }); await call('threads', 'POST', { text: 'old app' });
+  assert.equal(await count(), 4);
+});
+
+test('setup scripts: a .trash folder in the skills is neither captured nor installed; skills, dotfiles and links still are', { skip: process.platform === 'win32' && 'needs rsync and real links' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-trash-')); t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const root = path.join(import.meta.dirname, '..');
+  const put = (...p) => { const f = path.join(T, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); };
+  const run = (script, env = {}) => { const r = spawnSync('bash', ['-c', script], { env: { ...process.env, HOME: path.join(T, 'home'), ...env }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const skills = d => { put(d, 'good', 'SKILL.md'); put(d, 'good', '.dot'); put(d, '.trash', 'old', 'SKILL.md'); fs.symlinkSync('../../.agents/skills/x', path.join(T, d, 'link')); }; // dangling, like the repo's own links
+  const copied = (d, link = true) => { assert.deepEqual(fs.readdirSync(path.join(T, d)).sort(), link ? ['good', 'link'] : ['good'], d); assert.ok(fs.existsSync(path.join(T, d, 'good', '.dot')), d); };
+  // capture.sh whole, in a throwaway home and repo; the second round fakes Git Bash through uname
+  skills('home/.claude/skills'); put('home', '.agents/skills/good/SKILL.md'); put('home', '.codex/skills/good/SKILL.md'); put('home', '.codex/rules/r');
+  for (const f of ['.claude/CLAUDE.md', '.claude/settings.json', '.codex/AGENTS.md', '.codex/config.toml', '.codex/hooks.json']) put('home', f);
+  put('bin', 'uname'); fs.writeFileSync(path.join(T, 'bin', 'uname'), '#!/bin/sh\necho MINGW64_NT\n', { mode: 0o755 }); fs.chmodSync(path.join(T, 'bin', 'uname'), 0o755);
+  for (const [repo, env] of [['linux', {}], ['windows', { PATH: `${path.join(T, 'bin')}${path.delimiter}${process.env.PATH}` }]]) {
+    for (const d of ['claude/skills', 'agents-skills', 'codex/rules', 'codex/skills']) put(repo, d, 'deleted', 'SKILL.md');
+    fs.copyFileSync(path.join(root, 'capture.sh'), path.join(T, repo, 'capture.sh'));
+    if (repo === 'windows') { // there the repo's links are kept, not copied: the link is already in it
+      fs.symlinkSync('../../.agents/skills/x', path.join(T, repo, 'claude/skills/link'));
+      run(`git init -q '${T}/windows' && git -C '${T}/windows' add claude/skills/link`);
+    }
+    run(`bash '${T}/${repo}/capture.sh'`, env);
+    copied(`${repo}/claude/skills`);
+  }
+  // bootstrap.sh installs far too much to run here: only its copy function, both branches
+  const fn = fs.readFileSync(path.join(root, 'bootstrap.sh'), 'utf8').match(/^copy_tree\(\) \{[\s\S]*?^\}/m)[0];
+  skills('repo/skills');
+  for (const WIN of ['', '1']) {
+    fs.mkdirSync(path.join(T, `out${WIN}`));
+    run(`set -uo pipefail; R='${T}/repo'; LINKS=skills/link; WIN=${WIN}\n${fn}\ncopy_tree "$R/skills" '${T}/out${WIN}'`);
+    copied(`out${WIN}`, !WIN);
+  }
+});
+
+test('a deadline’s input: a real date, today or later, one line of up to 200 characters', () => {
+  const ok = (action, due) => checkDeadline({ action, due }, '2026-12-22').error ?? 'ok';
+  assert.deepEqual(checkDeadline({ action: ' Pay the bill ', due: '2026-12-22' }, '2026-12-22'), { action: 'Pay the bill', due: '2026-12-22' }, 'today is fine');
+  assert.match(ok('Pay', '2026-12-21'), /passed/);
+  for (const d of ['2027-02-30', '2027-13-01', '27-01-01', 'tomorrow', '', null, 20270101, ['2027-01-01']]) assert.match(ok('Pay', d), /real date/, String(d));
+  assert.equal(ok('Pay', '2028-02-29'), 'ok');
+  for (const a of ['', '  ', null, 5, {}]) assert.match(ok(a, '2027-01-01'), /Say what/, String(a));
+  assert.match(ok('Pay\nthe bill', '2027-01-01'), /one line/); assert.match(ok('x'.repeat(201), '2027-01-01'), /200/); assert.equal(ok('x'.repeat(200), '2027-01-01'), 'ok');
+  assert.deepEqual(checkDeadline({ due: '2027-01-01' }, '2026-12-22'), { due: '2027-01-01' }, 'an edit may send one field');
+  assert.deepEqual([dueDay('2026-12-29', '2026-12-22'), dueDay('2027-01-05', '2026-12-22'), dueDay('2027-12-29', '2026-12-22')], ['Dec 29', 'Jan 5', 'Dec 29, 2027']);
+});
+
+test('a deadline from a thread or the owner: folds into one that is there, comes back after a tick, look-alikes the owner typed stay', () => {
+  const thread = { id: 't1', title: 'College bills' }, bill = { action: 'Pay the December tuition bill', due: '2027-01-05', project: 'money', repo: '/r/money', thread, made: 'm1' };
+  const a = upcomingPut([], bill);
+  assert.equal(a.added, true); assert.deepEqual([a.item.thread, a.item.project, a.item.made, a.item.due], [thread, 'money', 'm1', '2027-01-05']);
+  assert.deepEqual(upcomingAdd(a.list, []), a.list, 'reading it back changes nothing');
+  const again = upcomingPut(a.list, { ...bill, action: 'pay the december tuition bill.', made: 'm2' });
+  assert.deepEqual([again.added, again.list.length, again.item.made], [false, 1, 'm1'], 'the item keeps the line that created it');
+  const similar = upcomingPut(a.list, { ...bill, action: 'Pay the December tuition bill online', made: 'm2' });
+  assert.deepEqual([similar.added, similar.list.length], [false, 1]);
+  // ticked: the same date is still done; a later one is next month's
+  const done = [{ ...a.item, done: true, doneAt: 5 }];
+  assert.deepEqual([upcomingPut(done, bill)].map(r => [r.added, r.item.done]), [[false, true]]);
+  assert.deepEqual([upcomingPut(done, { ...bill, due: '2027-02-05' })].map(r => [r.added, r.item.done, r.item.due, r.list.length]), [[true, false, '2027-02-05', 1]]);
+  // taken off: a night doesn't bring it back, asking for it again does
+  const off = [upcomingRemove({ ...a.item }, 5)];
+  assert.deepEqual(upcomingAdd(off, [{ action: bill.action, due: '2027-01-06' }], { night: '2026-12-23' }).map(x => [x.done, x.removed]), [[true, true]]);
+  assert.deepEqual([upcomingPut(off, bill)].map(r => [r.added, r.item.done, r.item.removed, r.list.length]), [[true, false, undefined, 1]]);
+  // typed by the owner: the same words are the same item with the new date, a look-alike is its own item and stays one
+  const mine = upcomingPut(a.list, { action: bill.action, due: '2027-01-09' }, true);
+  assert.deepEqual([mine.added, mine.list.length, mine.item.due, mine.item.ownDue], [false, 1, '2027-01-09', true]);
+  const near = upcomingPut(a.list, { action: 'Pay the December tuition bill for my sister', due: '2027-01-05' }, true);
+  assert.equal(near.added, true); assert.equal(upcomingAdd(near.list, []).length, 2);
+  // reworded by the owner, then the first words typed again: two items
+  const re = upcomingPut([upcomingEdit({ ...a.item }, { action: 'Ring the bursar' })], { action: bill.action, due: '2027-02-05' }, true);
+  assert.equal(re.added, true); assert.deepEqual(upcomingAdd(re.list, []).map(x => x.action), ['Ring the bursar', bill.action]); assert.equal(new Set(re.list.map(x => x.id)).size, 2);
+});
+
+test('a date the owner set survives later nights, and moving it starts its reminders over', () => {
+  const at = d => Date.parse(`${d}T10:00:00Z`), text = 'Take the online coding test', slots = (l, d) => upcomingReminders(l, at(d)).map(x => x.slot);
+  const [x] = upcomingAdd([], [{ action: text, due: '2026-12-29' }], { night: '2026-12-20' }); x.remindedAt = ['2026-12-29:2', '2026-12-29:0'];
+  const moved = [upcomingEdit({ ...x }, { due: '2027-01-05' })];
+  assert.deepEqual([slots(moved, '2026-12-29'), slots(moved, '2027-01-03'), slots(moved, '2027-01-05')], [[], ['2027-01-05:2'], ['2027-01-05:0']]);
+  assert.deepEqual(slots([upcomingEdit({ ...moved[0] }, { due: '2026-12-29' })], '2026-12-29'), ['2026-12-29:0'], 'moved back: due again too');
+  for (const [action, due] of [[text, '2026-12-29'], [text, '2026-12-24'], [`${text}, 90 minutes`, '2026-12-29'], [`${text}, 90 minutes`, '2027-01-05']]) {
+    const l = upcomingAdd(moved, [{ action, due }], { night: '2026-12-23' });
+    assert.deepEqual(l.map(y => y.due), ['2027-01-05'], `${action} ${due}`); assert.deepEqual(upcomingAdd(l, []), l);
+    assert.equal(upcomingTwin({ action, due }, moved), moved[0], 'its line in the morning report still finds it');
+  }
+  const words = [upcomingEdit({ ...x }, { action: 'Coding test' })];
+  assert.deepEqual(upcomingAdd(words, [{ action: text, due: '2026-12-31' }], { night: '2026-12-23' }).map(y => [y.action, y.due]), [['Coding test', '2026-12-31']], 'only the words were the owner’s: a night can still move the date');
+});
+
+// a claude and a codex that start the hub's MCP server exactly as they were told to, send it T/calls.json and write what came back to T/out.json
+async function toolHub(t, opts = {}) {
+  const fs = await import('node:fs'), n = await nightHub(t, opts), f = x => path.join(n.T, x);
+  fs.mkdirSync(path.join(n.home, '.codex'), { recursive: true });
+  fs.writeFileSync(f('agent.mjs'), `import fs from 'node:fs'; import { spawn } from 'node:child_process';
+const T = ${JSON.stringify(n.T)}, [who, ...args] = process.argv.slice(2);
+if (args[0] === 'auth') { console.log('{"loggedIn":true}'); process.exit(); }
+if (args[0] === 'login') process.exit(0);
+if (who === 'claude' && !args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+if (who === 'codex' && args[0] !== 'exec') process.exit(1);
+const cfg = k => args.find(a => a.startsWith('mcp_servers.hub.' + k + '='))?.slice(('mcp_servers.hub.' + k + '=').length);
+const hub = who === 'claude' ? JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub
+  : { command: JSON.parse(cfg('command')), args: JSON.parse(cfg('args')), env: Object.fromEntries([...cfg('env').matchAll(/(\\w+)=("(?:[^"\\\\]|\\\\.)*")/g)].map(m => [m[1], JSON.parse(m[2])])) };
+const calls = fs.existsSync(T + '/calls.json') ? JSON.parse(fs.readFileSync(T + '/calls.json')) : [];
+const p = spawn(hub.command, hub.args, { env: { ...process.env, ...hub.env }, stdio: ['pipe', 'pipe', 'inherit'] }), wait = [];
+let buf = ''; p.stdout.on('data', d => { buf += d; for (let i; (i = buf.indexOf('\\n')) >= 0; buf = buf.slice(i + 1)) wait.shift()(JSON.parse(buf.slice(0, i))); });
+const ask = (method, params) => new Promise(r => { wait.push(r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\\n'); });
+const tools = (await ask('tools/list')).result.tools.map(x => x.name), said = [];
+for (const a of calls) { const r = await ask('tools/call', { name: 'add_deadline', arguments: a }); said.push(r.result?.content[0].text ?? r.error.message); }
+const raw = tok => fetch(hub.env.HUB_URL + '/api/deadline', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01' }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
+const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN) };
+fs.writeFileSync(T + '/out.json', JSON.stringify(out)); p.kill();
+if (who === 'claude') { console.log('{"type":"system","subtype":"init","session_id":"s1"}'); console.log('{"type":"result","is_error":false,"result":"ok"}'); }
+else { console.log('{"type":"thread.started","thread_id":"c1"}'); console.log('{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ok"}}'); console.log('{"type":"turn.completed","usage":{}}'); }
+process.exit();
+`);
+  for (const who of ['claude', 'codex']) fs.writeFileSync(path.join(n.bin, who), `#!/bin/sh\nexec "${process.execPath}" "${f('agent.mjs')}" ${who} "$@"\n`, { mode: 0o755 });
+  const turn = async (calls, providerChoice = 'personal') => {
+    fs.rmSync(f('out.json'), { force: true }); fs.writeFileSync(f('calls.json'), JSON.stringify(calls));
+    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice });
+    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
+  };
+  return { ...n, f, turn };
+}
+
+test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its own, at most 5 a turn, a wrong token is refused', { timeout: 60_000 }, async t => {
+  const n = await toolHub(t, { settings: { tz: noonZone() } }); await n.start();
+  const day = k => dayKey(Date.now() + k * 86_400_000, noonZone()), d = k => dueDay(day(k), day(0)), list = () => n.call('upcoming');
+  const bill = { action: 'Pay the December tuition bill', due: day(9) };
+  const one = await n.turn([bill, bill, { action: 'Too late', due: day(-1) }, { action: 'Never', due: '2027-02-30' }]);
+  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline']);
+  assert.deepEqual(one.said, [`Added, due ${d(9)}`, `Already there, due ${d(9)}`, 'Not added: That date has already passed.', 'Not added: That isn’t a real date (YYYY-MM-DD).']);
+  assert.deepEqual(one.wrong, [403, 'Not a hub turn.']);
+  assert.deepEqual(one.lines.map(x => [x.action, x.due, x.added]), [[bill.action, bill.due, true]], 'one line, not one per repeat');
+  assert.deepEqual((await list()).map(x => [x.action, x.due, x.thread]), [[bill.action, bill.due, { id: one.th.id, title: one.th.title }]]);
+
+  // Codex gets the tool too; its repeat is a line without Undo, and undoing it anyway leaves the item alone
+  const two = await n.turn([bill], 'codex');
+  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline'], [`Already there, due ${d(9)}`], [false]]);
+  assert.match((await n.call(`threads/${two.th.id}/deadlines/${two.lines[0].id}`, 'DELETE')).error, /Nothing to undo/);
+  assert.equal((await list()).length, 1);
+  assert.equal((await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE')).undone, true);
+  assert.deepEqual(await list(), []);
+  assert.equal((await n.call(`threads/${one.th.id}`)).turns.at(-1).items.find(x => x.kind === 'deadline').undone, true, 'the line says so after a reload');
+  // the owner typed it back in: the old line's Undo can't reach that one
+  assert.equal((await n.call('upcoming', 'POST', bill)).added, true);
+  await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE'); assert.equal((await list()).length, 1);
+
+  const six = await n.turn(['Book the dentist', 'Renew the passport', 'Send the rent', 'Return the library books', 'Call the landlord', 'Buy train tickets'].map((action, i) => ({ action, due: day(i) })));
+  assert.deepEqual(six.said.map(s => s.split(/[,:]/)[0]), ['Added', 'Added', 'Added', 'Added', 'Added', 'Not added']); assert.equal((await list()).length, 6);
+});
+
+test('a night step has no add_deadline, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
+  const n = await toolHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }); await n.start();
+  await n.call('night/start', 'POST'); await n.until(x => x.run?.status === 'reported');
+  const out = n.json(n.f('out.json'));
+  assert.deepEqual(out.tools, ['approve', 'attach_file']); assert.equal(out.direct[0], 200); assert.match(out.direct[1], /night step/);
+  assert.deepEqual(await n.call('upcoming'), []);
+});
+
+test('Coming up by hand: add, change, remove and bring back; reminders come without a night shift ever set up, and again after a move', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), zone = noonZone(), day = k => dayKey(Date.now() + k * 86_400_000, zone);
+  const n = await nightHub(t, { main: true, env: () => ({ TZ: zone }) });
+  fs.rmSync(n.file); // never switched on, no zone chosen: the machine's own
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  fs.writeFileSync(path.join(n.state, 'upcoming.json'), JSON.stringify([{ id: 'old', action: 'An item from before', due: day(2) }, { id: 'late', action: 'Long overdue', due: day(-3) }])); // none of the newer fields
+  await n.start(); await settled(300);
+  assert.deepEqual(n.notes(), ['Due in 2 days']);
+  await n.stop(); await n.start(); await settled(300); assert.equal(n.notes().length, 1, 'a restart doesn’t repeat it');
+
+  assert.equal((await n.call('upcoming/old', 'PATCH', { due: day(0) })).due, day(0));
+  await n.stop(); await n.start(); await settled(300); assert.deepEqual(n.notes(), ['Due in 2 days', 'Due today'], 'moved: reminded for the new date');
+
+  const v2 = await n.call('upcoming?v=2'); assert.equal(v2.edit, true); assert.equal(v2.list.length, 2); assert.ok(Array.isArray(await n.call('upcoming')), 'an older app still gets a bare list');
+  assert.match((await n.call('upcoming', 'POST', { action: 'No date' })).error, /real date/); assert.match((await n.call('upcoming', 'POST', { due: day(3) })).error, /Say what/);
+  const { item } = await n.call('upcoming', 'POST', { action: 'Send the form', due: day(5) });
+  assert.equal((await n.call('upcoming/late', 'PATCH', { action: 'Reply to them', due: day(-3) })).action, 'Reply to them', 'an overdue one can be reworded');
+  assert.match((await n.call('upcoming/late', 'PATCH', { due: day(-1) })).error, /passed/);
+  assert.match((await n.call('upcoming/late', 'PATCH', { action: 'send the form.' })).error, /already/);
+  await n.call(`upcoming/${item.id}`, 'DELETE'); assert.ok(!(await n.call('upcoming')).some(x => x.id === item.id));
+  assert.match((await n.call(`upcoming/${item.id}`, 'PATCH', { due: day(6) })).error, /no longer/);
+  await n.call(`upcoming/${item.id}`, 'POST', { done: false });
+  assert.deepEqual((await n.call('upcoming')).filter(x => x.id === item.id).map(x => [x.action, x.due, x.done]), [['Send the form', day(5), false]], 'Undo brings it back whole');
 });

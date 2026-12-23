@@ -11,6 +11,8 @@ To save a new skill/plugin/setting from this machine: `./capture.sh`, review `gi
 Never commit credentials: `.credentials.json`, `.claude.json`, `auth.json`, `history.jsonl`, `projects/`, `sessions/`, `*.sqlite`.
 
 ## Hub mode (this repo is the phone entry point; see HUB.md)
+`HUB.md` is the user guide. `docs/hub-internals.md` says how each feature works inside: read it by section (`grep -n '^## ' docs/hub-internals.md`), only when changing that feature. After a change, what the owner sees or does goes in `HUB.md`, everything else under the same heading in the internals file.
+
 When the user names a project ("do X for battlefield"):
 1. `hub find battlefield` → name, path, graph. Several hits: pick the top-level repo unless the request names a sub-repo; ask only if truly ambiguous. No hit: `hub scan`, then retry.
 2. Work in that path with absolute paths (`$HOME` is an additional directory here). Load that repo's own `CLAUDE.md` first.

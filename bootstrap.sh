@@ -58,9 +58,9 @@ done
 # hooks hardcode the source machine's node path and home; point them at this machine's
 sed -i "s#/home/petros/#$HOME/#g; s#/usr/bin/node#$(command -v node)#g" ~/.claude/settings.json   # home first + trailing slash, so a $HOME like /home/petros_x is not rewritten twice
 mkdir -p ~/.claude/hooks
-copy_tree() {   # cp -a $1/. $2/, but on Windows skip the link placeholders (the real skills are copied below)
-  [ -z "$WIN" ] && { cp -a "$1/." "$2/"; return; }
-  local e; for e in "$1"/* "$1"/.[!.]*; do [ -e "$e" ] && ! grep -qxF "${e#$R/}" <<<"$LINKS" && cp -a "$e" "$2/"; done; return 0
+copy_tree() {   # cp -a $1/. $2/ without a top-level .trash (Claude's own bin for replaced skills); on Windows also skip the link placeholders (the real skills are copied below)
+  [ -z "$WIN" ] && { find "$1" -mindepth 1 -maxdepth 1 ! -name .trash -exec cp -a {} "$2/" \;; return; }
+  local e; for e in "$1"/* "$1"/.[!.]*; do [ -e "$e" ] && [ "${e##*/}" != .trash ] && ! grep -qxF "${e#$R/}" <<<"$LINKS" && cp -a "$e" "$2/"; done; return 0
 }
 copy_tree "$R/claude/skills" ~/.claude/skills
 copy_tree "$R/agents-skills" ~/.agents/skills

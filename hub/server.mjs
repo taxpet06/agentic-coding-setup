@@ -10,14 +10,17 @@ import readline from 'node:readline';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
-import { WIN, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid } from './platform.mjs';
+import { writePrintCopy } from './shrink.mjs';
+import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
+import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
 
-const execFileP = promisify(execFile);
+const execFileP = promisify(execFile), gzip = promisify(zlib.gzip);
 // windowsHide: the hub runs without a console on Windows, so every git/tailscale call would otherwise flash a cmd window
 const run = (cmd, args, opts = {}) => execFileP(cmd, args, { windowsHide: true, ...opts });
 const HOME = os.homedir();
@@ -38,12 +41,15 @@ const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
-const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals and /api/attach
+const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach and /api/deadline
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
-const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools });
+const DAY_TOOLS = t => t.night ? '' : ',add_deadline'; // a night step lists its deadlines under 'For you'
+const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools + DAY_TOOLS(t) });
+// Claude only: Codex has no TodoWrite, and the plan card draws nothing else
+const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
 // manual skill routing: this overrides the global "load stack-router first" instruction for the thread
 const MANUAL_SKILLS = 'Skill routing is manual in this conversation: do not load stack-router or any other skill on your own, even where CLAUDE.md or a hook says to. Use a skill only when the user invokes it by name (for example /impeccable) or explicitly asks for it.';
 // what every agent should know about where its user is
@@ -94,8 +100,6 @@ function memoryPrefs() {
 }
 const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
-// the thread's own notes, plus the long-job line while "Until it's done" is on (never at night: that has its own steps)
-const standing = (text, t, family) => lib.withNotes(lib.withNotes(text, t.notes, family), t.untilDone?.on && !t.night ? lib.UNTIL_DONE_NOTE : '', family);
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
 // our own log and pid, so `hub app logs` and `hub app stop` work without systemd (Windows, macOS, WSL)
@@ -107,7 +111,7 @@ fs.writeFileSync(path.join(STATE, 'agent.pid'), String(process.pid));
 const SYSTEMD = !!process.env.INVOCATION_ID;
 delete process.env.INVOCATION_ID;
 // the hub's own code as it was at start-up; self-update (end of file) and /api/version, which answers from the first request, compare against it
-const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
+const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'backup.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
 const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
 const bornStamp = codeStamp();
 
@@ -124,7 +128,11 @@ function getJSON(url, timeout = 2500, { method = 'GET', body } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(url, { method, timeout, headers: { 'content-type': 'application/json' } }, res => {
       let s = ''; res.setEncoding('utf8'); res.on('data', c => (s += c));
-      res.on('end', () => (res.statusCode < 300 ? resolve(s ? JSON.parse(s) : null) : reject(new Error(`${res.statusCode}`))));
+      res.on('end', () => { // a throw in here would take the whole hub down
+        if (res.statusCode >= 300) return reject(new Error(`${res.statusCode}`));
+        try { resolve(s ? JSON.parse(s) : null); } catch (e) { reject(e); }
+      });
+      res.on('close', () => reject(new Error('cut off'))); // it went away mid-reply: no 'end' ever comes (after an 'end' this does nothing)
     });
     req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
     req.end(body ? JSON.stringify(body) : undefined);
@@ -175,7 +183,7 @@ async function authorized(req) {
 // ---------- providers & accounts ----------
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
-let providerState = {}; // p -> { installed, loggedIn }
+let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known) }
 // ---------- the accounts on this machine: any number ----------
 // Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
@@ -214,7 +222,8 @@ function effectiveAccounts(now = Date.now()) {
     if (a.resetsAt && a.resetsAt < now) a.utilization = 0; // window rolled over since we last saw it
     if (a.weekly?.resetsAt && a.weekly.resetsAt < now) a.weekly = { ...a.weekly, utilization: 0 };
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
-    out[p] = { ...a, ...providerState[p] };
+    const ends = lib.signInEnds(providerState[p]?.loginExpiresAt, now, nightZone());
+    out[p] = { ...a, ...providerState[p], ...(ends ? { signIn: { ...ends, fix: lib.signInCommand(p, WIN) } } : {}) };
   }
   return out;
 }
@@ -224,14 +233,14 @@ async function checkProviders() {
   const claude = command('claude'), codex = command('codex');
   const state = {};
   await Promise.all(ACCTS.map(async a => {
-    let loggedIn = false;
+    let loggedIn = false, loginExpiresAt;
     if (a.family === 'claude' && claude) {
-      try { loggedIn = !!JSON.parse((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout).loggedIn; } catch {}
+      try { ({ loggedIn, loginExpiresAt } = lib.authStatus((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout)); } catch {}
     }
     if (a.family === 'codex' && codex) {
       try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {}
     }
-    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn };
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt };
   }));
   providerState = state;
 }
@@ -332,9 +341,9 @@ const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approv
 const quietOf = t => lib.quietFor(t.turns.at(-1), Date.now(), waitingOnOwner(t.turns.at(-1)));
 const summary = t => {
   const last = t.turns.at(-1);
-  const lastText = [...t.turns].reverse().flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(0)?.text ?? '';
+  const lastText = t.turns.flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(-1)?.text ?? '';
   // repo: clones of one remote on different machines group together in the app
-  return { id: t.id, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
+  return { id: t.id, clientId: t.clientId, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
@@ -354,11 +363,18 @@ function statusSnapshot() {
 }
 function publishStatus() {
   selfStale = true;
-  if (statusWatchers.size) {
-    const data = `data: ${JSON.stringify(statusSnapshot())}\n\n`;
-    for (const res of statusWatchers) res.write(data);
+  if (!statusWatchers.size) return;
+  const snap = statusSnapshot(), now = summaryKeys(snap.threads);
+  let full;
+  for (const res of statusWatchers) {
+    if (!res.sent) { res.write(full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
+    const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
+    res.sent = now;
+    res.write(`data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
   }
 }
+// what a ?delta=1 stream was last sent (res.sent): thread id -> its summary, minus the clock that always moves
+const summaryKeys = list => new Map(list.map(t => [t.id, JSON.stringify({ ...t, serverNow: 0 })]));
 function eventStream(req, res, clients, snapshot) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
   clients.add(res);
@@ -391,8 +407,9 @@ function projects() {
 const GIT_RO = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }; // status doesn't take the index lock or rewrite it
 async function syncOf(p) {
   const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
-  return out && { ...lib.gitSync(out.stdout), pushable: !!p.origin && lib.pushOnly().test(p.origin) };
+  return out && { ...lib.gitSync(out.stdout), pushable: canPush(p) };
 }
+const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
 function syncStates() {
   if (syncCache && Date.now() - syncCache.at < 60_000) return syncCache.data;
@@ -468,17 +485,42 @@ const projectsWithCi = () => projects().map(p => {
   const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
   return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
 });
-// "Push now": what the after-turn push does (hub push: commit, pull --rebase, push), for one indexed project
+// call before a push; the function it returns gives the reason that push failed (null: none was written)
+const FAILEDF = path.join(STATE, 'failed');
+function watchFailed(where) {
+  const size = f => fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0, read = f => { try { return fs.readFileSync(f); } catch { return Buffer.alloc(0); } };
+  const from = size(FAILEDF), seenFrom = size(`${FAILEDF}.seen`);
+  return () => lib.failedReason(where, read(FAILEDF), from, read(`${FAILEDF}.seen`).subarray(seenFrom));
+}
+// after a push: where the repo stands now goes on its cards, `card` (the turn that just ended) and every one still saying
+// "Not pushed" in any thread, saved and on every open screen
+async function settleCards(where, reason, card) {
+  const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
+  Object.assign(st, { pushError: st.push === 'unpushed' ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
+  for (const t of threads.values()) {
+    if ((t.project?.path ?? HUB_DIR) !== where) continue;
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => i === card || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
+    if (!hits.length) continue;
+    for (const [, i] of hits) Object.assign(i, st);
+    saveThread(t, true, false);
+    for (const [turn, i] of hits) emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(i), item: i });
+  }
+  return st;
+}
+// "Push now" and a card's "Try again": what the after-turn push does (hub push: commit, bring in new commits, push), for one indexed project
 async function pushNow(where) {
   const p = projects().find(x => x.path === where);
   if (!p) throw new HttpError(404, 'That project isn’t in this machine’s index.');
   const st = await syncOf(p);
   if (!st?.pushable) throw new HttpError(403, 'Only your own GitHub repos are pushed from here.');
-  const log = path.join(STATE, 'failed'), from = fs.statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+  const reason = watchFailed(p.path);
+  let error;
   pushing++;
-  try { await run(process.execPath, [HUB_CLI, 'push', p.path], { timeout: 300_000 }).catch(() => {}); } finally { pushing--; }
-  let added = ''; try { added = fs.readFileSync(log, 'utf8').slice(from); } catch {}
-  const error = added.split('\n').filter(l => l.includes(`${p.path}:`)).map(l => l.replace(/^\S+ \S+ /, '').replace(`${p.path}: `, '')).at(-1) ?? null;
+  try {
+    await run(process.execPath, [HUB_CLI, 'push', p.path], { timeout: 300_000 }).catch(() => {});
+    error = reason();
+    await settleCards(p.path, error);
+  } finally { pushing--; }
   const state = await syncOf(p);
   if (syncCache) syncCache.data = syncCache.data.then(all => ({ ...all, [p.path]: state }));
   return { state, error };
@@ -495,6 +537,9 @@ const newThread = (title, project, extra = {}) => {
 // ---------- running a turn ----------
 const running = new Map(); // threadId -> { child, stopped }
 let applying = false; // when ./bootstrap.sh started (same setup, end of file): no turn starts meanwhile
+let installing = false; // npm ci for new code (self-update, end of file)
+let merging = null; // the night 'Merge now' is merging (runMerge): no turn, night, pull, setup or restart starts meanwhile
+let pulling = false; // the self-update pull is running
 const SETUPF = path.join(STATE, 'setup.json'), BOOTLOG = path.join(STATE, 'bootstrap.log'); // up here: /api/info answers before the end of the file has run
 let pushing = 0; // hub push runs after a turn; a self-restart waits for it (systemd would kill it mid-rebase)
 
@@ -526,6 +571,8 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
       // 2.1.348+ -p restores a damaged .claude.json from its newest backup instead of exiting; older versions ignore it
       CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1',
+      // newer models get no to-do tool unless asked; the second one picks TodoWrite (what the plan card reads) over the Task* tools
+      CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_ENABLE_TASKS: '0',
     };
     args = [...c.pre, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', t.mode || PERMISSION_MODE, ...lib.nightDeny(t, NIGHT_DENY)];
     if (resumeId) args.push('--resume', resumeId);
@@ -534,7 +581,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     if (t.effort) args.push('--effort', t.effort);
     // permission prompts go to the phone and files can be attached to the chat (mcp.mjs); --mcp-config takes several values, so it goes last
     const hub = { command: process.execPath, args: [MCP], env: hubEnv(t, turn, 'approve,attach_file') };
-    args.push('--append-system-prompt', standing(t.routing === 'manual' ? `${hubNote(t, cwd)}\n\n${MANUAL_SKILLS}` : hubNote(t, cwd), t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
+    args.push('--append-system-prompt', lib.standing(`${hubNote(t, cwd)}\n\n${PLAN_NOTE}${t.routing === 'manual' ? `\n\n${MANUAL_SKILLS}` : ''}`, t, 'claude'), '--permission-prompt-tool', 'mcp__hub__approve', '--mcp-config', JSON.stringify({ mcpServers: { hub } }));
     env.MCP_TOOL_TIMEOUT = '3600000'; // a prompt may wait an hour for an answer
   } else {
     const c = command('codex');
@@ -544,7 +591,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const cfg = ['-c', `sandbox_mode="${lib.codexSandbox(t.mode || PERMISSION_MODE)}"`, '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=true'];
     if (t.effort) cfg.push('-c', `model_reasoning_effort="${t.effort}"`);
     if (t.codexModel) cfg.push('-c', `model=${JSON.stringify(t.codexModel)}`);
-    // the hub's attach_file tool, as a Codex MCP server (TOML values; JSON strings and arrays are valid TOML)
+    // the hub's own tools, as a Codex MCP server (TOML values; JSON strings and arrays are valid TOML)
     const tomlEnv = Object.entries(hubEnv(t, turn, 'attach_file')).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(',');
     cfg.push('-c', `mcp_servers.hub.command=${JSON.stringify(process.execPath)}`, '-c', `mcp_servers.hub.args=${JSON.stringify([MCP])}`, '-c', `mcp_servers.hub.env={${tomlEnv}}`,
       '-c', 'mcp_servers.hub.default_tools_approval_mode="approve"'); // with approval_policy=never Codex refuses MCP tools that aren't pre-approved
@@ -553,6 +600,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
     args = [...c.pre, ...(resumeId ? ['exec', 'resume', resumeId, ...img, '--json', '--skip-git-repo-check', ...cfg, '-'] : ['exec', ...img, '--json', '--skip-git-repo-check', ...cfg, '-'])];
   }
+  if (t.night) env = { ...env, ...nightTmpEnv(t.night) };
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
     const job = running.get(t.id); if (job) job.child = child;
@@ -565,9 +613,10 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       for (const ev of (isClaude ? lib.parseClaude : lib.parseCodex)(line)) {
         if (ev.kind === 'session') {
           sessionId = ev.id;
-          if (isClaude) t.sessions.claude = { id: ev.id, profile: p, seen: t.sessions.claude?.seen ?? 0 };
-          if (isClaude && Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
-          else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
+          if (isClaude) {
+            t.sessions.claude = { id: ev.id, profile: p, seen: t.sessions.claude?.seen ?? 0 };
+            if (Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
+          } else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
           saveThread(t);
         } else if (ev.kind === 'text') addItem(t, turn, { kind: 'text', text: ev.text });
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
@@ -654,9 +703,9 @@ async function runTurn(t, turn, force) {
     // (a resumed Claude session already holds its own partial work in the copied transcript)
     const carry = lib.contextFor(transcript, seen, intro) + (partial && (family === 'codex' || !resumeId)
       ? `[The previous assistant was cut off by a usage limit partway through this request. Its progress:]\n${partial}\n\n` : '');
-    await hubNoteReady;
+    await hubNoteReady; if (t.night) await tmpGone;
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
-    const hint = family !== 'codex' ? '' : standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
+    const hint = family !== 'codex' ? '' : lib.standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
       + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
@@ -704,11 +753,23 @@ function parseSettings(p) {
   return out;
 }
 
+// The app's own random id for a message or a new thread. A phone that lost the reply sends the same id again and gets the
+// first result, not a second copy. It lives on the queued item, then the turn; t.gone keeps the ids of removed and rewound ones.
+function clientIdOf(p) {
+  if (p.clientId == null) return null; // an older app
+  if (typeof p.clientId !== 'string' || !/^[\w-]{8,64}$/.test(p.clientId)) throw new HttpError(400, 'clientId must be 8 to 64 letters, digits, - or _.');
+  return p.clientId;
+}
+const alreadySent = (t, cid) => !!cid && (t.gone?.includes(cid) || [...(t.queue ?? []), ...t.turns].some(x => x.clientId === cid));
+const forget = (t, dropped) => { const ids = dropped.map(x => x.clientId).filter(Boolean); if (ids.length) t.gone = [...(t.gone ?? []), ...ids].slice(-100); };
+
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
 function enqueue(t, p, { front = false, images, files, check = false, auto = false } = {}) {
   if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
   t.queue ??= [];
+  const clientId = clientIdOf(p);
+  if (alreadySent(t, clientId)) return;
   if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
   const settings = parseSettings(p);
   if (!str(p.text)?.trim() && !p.images?.length && !images?.length && !files?.length) throw new HttpError(400, 'Message is empty.');
@@ -723,7 +784,7 @@ function enqueue(t, p, { front = false, images, files, check = false, auto = fal
   }
   if (!images) ({ images, files } = saveAttachments(t, p.images));
   files ??= [];
-  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}) };
+  const q = { id: crypto.randomUUID(), text, provider: p.provider || null, providerChoice: p.provider === undefined ? undefined : (p.provider || null), settings, images, files, at: Date.now(), ...(attach.length ? { attach } : {}), ...(clientId ? { clientId } : {}) };
   if (front) t.queue.unshift(q); else t.queue.push(q);
   // the owner stepping in once the loop has gone on by itself ends it (the message that starts the job keeps it on)
   if (!auto && t.untilDone?.on && t.untilDone.left < lib.UNTIL_DONE_TURNS) setUntilDone(t, false);
@@ -761,13 +822,15 @@ function saveAttachments(t, list) {
 }
 function queueChanged(t) { saveThread(t, true); emit(t.id, { type: 'queue', queue: t.queue }); }
 function drain(t) {
-  if (running.has(t.id) || !t.queue?.length || applying) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file); drained after
+  if (running.has(t.id) || !t.queue?.length || applying || merging) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file), merging: Merge now; drained after
   const q = t.queue.shift();
   Object.assign(t, q.settings);
   queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
-  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach);
+  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach, q.clientId);
 }
+
+const drainAll = () => { for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } }; // messages sent while nothing could start
 
 // the practice folder: plain copy of the template (CLAUDE.md doubles as Codex's AGENTS.md), then `hub project` like the Projects tab
 // (git, a private GitHub repo when gh is logged in, the index, a graph)
@@ -779,12 +842,12 @@ async function makePractice(t, turn) {
   addItem(t, turn, { kind: 'note', text: `Made your practice folder ~/leetcode: ${r.steps.join('; ')}` });
 }
 
-function startTurn(t, text, force, images = [], files = [], attach) {
+function startTurn(t, text, force, images = [], files = [], attach, clientId) {
   if (running.has(t.id)) throw new HttpError(409, 'This thread is still working. Stop it first, or wait.');
   if (!text?.trim()) throw new HttpError(400, 'Message is empty.');
   if (force && !accountIds().includes(force)) throw new HttpError(400, `Unknown account ${force}`);
   const now = Date.now();
-  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}) });
+  t.turns.push({ id: crypto.randomUUID(), role: 'user', text: text.trim(), at: now, ...(images?.length ? { images } : {}), ...(files?.length ? { files } : {}), ...(attach ? { attach } : {}), ...(clientId ? { clientId } : {}) });
   let practice = false, via = null; // via: the topic word Auto routed on. LeetCode in an Auto thread: ~/leetcode, made from hub/templates/leetcode the first time
   if (t.auto && !t.project) {
     const m = lib.looksLikeLeetCode(text) ? { name: 'leetcode', path: PRACTICE } : lib.matchProject(text, projects().map(withWords));
@@ -818,10 +881,10 @@ function startTurn(t, text, force, images = [], files = [], attach) {
       // commit + push the repo (own repos only), then say on the card whether it made it
       pushing++;
       const pushRepo = p => new Promise(r => { const c = spawn(process.execPath, [HUB_CLI, 'push', p], { detached: true, windowsHide: true, stdio: 'ignore' }); c.on('close', r); c.on('error', r); c.unref(); });
-      const pushed = pushRepo(where);
+      const reason = watchFailed(where), pushed = pushRepo(where);
+      const settled = pushed.then(() => settleCards(where, reason(), card)).catch(e => { log('push state failed', e.message); return null; });
       // a review thread merges night branches in other repos too: push those after, one at a time
-      pushed.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
-      if (card) pushed.then(() => pushState(where)).then(st => { Object.assign(card, st); patchItem(t, turn, card); }).catch(() => {});
+      settled.then(async () => { for (const p of t.alsoPush ?? []) await pushRepo(p); }).finally(() => pushing--);
       let last = turn.items.filter(i => i.kind === 'text' || i.kind === 'note').at(-1)?.text ?? '';
       const proj = (t.project?.name ?? 'hub').split('/').pop();
       let verb = { done: 'done', failed: 'failed', stopped: 'stopped' }[turn.status] ?? turn.status;
@@ -838,7 +901,7 @@ function startTurn(t, text, force, images = [], files = [], attach) {
         else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
       }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) notify({ title: `${proj} · ${verb}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(st => notify({ title: `${proj} · ${verb}${st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : ''}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` })); // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
       try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }
@@ -854,20 +917,26 @@ function autoName(t, turn) {
   const reply = turn.items.filter(i => i.kind === 'text').map(i => i.text).join('\n\n');
   const prompt = `Name this conversation in 2 to 5 plain words, sentence case, no quotes or full stop. First message: ${t.turns[0].text.slice(0, 600)}. First reply: ${reply.slice(0, 600)}.`;
   const before = t.title;
-  // no user settings (their SessionStart hook would pull every repo), no MCP, no tools, no saved session, in a folder with no CLAUDE.md
-  const child = spawn(c.cmd, [...c.pre, '-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'],
-    { cwd: os.tmpdir(), env: { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(turn.provider), HUB_ROUTING: 'manual' }, ...childOpts, stdio: ['pipe', 'pipe', 'ignore'] });
-  let out = '';
-  const timer = setTimeout(() => killTree(child), 20_000);
-  child.stdin.on('error', () => {}); child.stdin.end(prompt);
-  child.stdout.on('data', d => { out += d; });
-  child.on('error', () => clearTimeout(timer));
-  child.on('close', code => {
-    clearTimeout(timer);
+  askHaiku(c, turn.provider, prompt).then(({ code, out }) => {
     const title = code === 0 && lib.cleanTitle(out);
     if (!title || threads.get(t.id) !== t || t.renamed || t.title !== before) return; // renamed, edited or archived meanwhile
     t.title = title; writeTitle(t);
   });
+}
+// one tool-less Haiku call on a Claude account → { code, out, err } (code null: it never ran, or hit the time limit). No MCP,
+// no saved session, in a folder with no CLAUDE.md. No user settings unless asked for, and then without their hooks (SessionStart pulls every repo).
+function askHaiku(c, p, prompt, { ms = 20_000, userSettings = false } = {}) {
+  return new Promise(done => {
+    const child = spawn(c.cmd, [...c.pre, '-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--setting-sources', ...(userSettings ? ['user', '--settings', '{"disableAllHooks":true}'] : ['']), '--strict-mcp-config', '--no-session-persistence'],
+      { cwd: os.tmpdir(), env: { ...process.env, CLAUDE_CONFIG_DIR: prepareProfile(p), HUB_ROUTING: 'manual', CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP: '1' }, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '', err = '', late = false;
+    const timer = setTimeout(() => { late = true; killTree(child); }, ms);
+    child.stdin.on('error', () => {}); child.stdin.end(prompt);
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    child.on('error', e => { clearTimeout(timer); done({ code: null, out: '', err: e.message }); });
+    child.on('close', code => { clearTimeout(timer); done(late ? { code: null, out: '', err: `no answer within ${ms / 1000} seconds` } : { code, out, err }); });
+  }).catch(e => ({ code: null, out: '', err: e.message })); // the profile folder couldn't be set up
 }
 
 // ---------- git: what a turn changed, and whether it got pushed ----------
@@ -884,8 +953,9 @@ async function changesSince(cwd, base, before = new Set()) {
   });
   for (const f of await untracked(cwd)) {
     if (before.has(f)) continue;
-    const text = await fsp.readFile(path.join(cwd, f), 'utf8').catch(() => null);
-    files.push({ path: f, add: text == null || text.length > 2_000_000 ? null : text.split('\n').length - (text.endsWith('\n') ? 1 : 0), del: 0, new: true });
+    const full = path.join(cwd, f), st = await fsp.stat(full).catch(() => null);
+    const text = st?.isFile() && st.size <= 2_000_000 ? await fsp.readFile(full, 'utf8').catch(() => null) : null; // a new video or data file isn't read just to count its lines
+    files.push({ path: f, add: text == null ? null : text.split('\n').length - (text.endsWith('\n') ? 1 : 0), del: 0, new: true });
   }
   return { files: files.slice(0, 200), more: Math.max(0, files.length - 200), add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0) };
 }
@@ -922,6 +992,23 @@ async function attachFile(req, res) {
   addItem(t, turn, { kind: 'file', id, name, size: st.size, src, stored, caption: str(p.caption, 300)?.trim() || undefined,
     image: !!VIEW_MIME[path.extname(name).slice(1).toLowerCase()]?.startsWith('image/') }, { versions: lib.fileVersions(t, fs.existsSync) });
   return json(res, 200, { name, size: st.size });
+}
+// add_deadline: a daytime thread puts a dated item in Coming up, and a line with Undo in the chat
+async function addDeadline(req, res) {
+  if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
+  const p = await body(req);
+  const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn);
+  if (!t || turn?.status !== 'running') return json(res, 200, { error: 'that turn is no longer running' });
+  if (t.night) return json(res, 200, { error: 'a night step lists its deadlines under "For you:" instead' });
+  const x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
+  if (x.error) return json(res, 200, { error: x.error });
+  const mine = turn.items.filter(i => i.kind === 'deadline');
+  if (mine.length >= 5) return json(res, 200, { error: 'that is 5 in this turn already; tell the owner about the rest' });
+  const id = crypto.randomUUID(), r = lib.upcomingPut(upcoming(), { ...x, made: id, repo: t.project?.path, project: t.project?.name, thread: { id: t.id, title: t.title } });
+  writeJSON(UPCOMINGF, r.list);
+  const { item, added } = r, day = lib.dueDay(item.due, zoneToday());
+  if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
+  return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
 }
 async function askApproval(req, res) {
   if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
@@ -1074,11 +1161,16 @@ async function fanOut(what, mine) {
 // Settings and the task backlog: STATE/night.json. Each night: STATE/night/<key>/ (run.json, work/, shots/, report.*).
 const NIGHT = path.join(STATE, 'night');
 const NIGHTF = path.join(STATE, 'night.json');
-// tasks: one-off (done once, then gone from the list); recurring: run every night until removed or switched off
+// tasks: one-off (done once, then gone from the list); recurring: run every night, or on the evenings in days (0 is Sunday), until removed or switched off
 const night = { tasks: [], recurring: [], refused: [], ...readJSON(NIGHTF, {}) }; // refused: what the owner turned down (lib.refusedAdd)
-night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off
+night.settings = { enabled: false, sleep: '00:30', wake: '08:00', cap: 50, tz: null, tzAuto: true, skip: [], days: {}, ...night.settings }; // tz null: this machine's own zone; skip: built-in steps switched off; days: { <built-in kind>: evenings }, missing means every night
 const nightZone = () => night.settings.tz || lib.localZone();
 const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz, ...(name ? { timeZoneName: 'short' } : {}) });
+// the evening of the night at work, or else of the next one to start
+const eveningNow = (now = Date.now()) => tonight?.status === 'running' ? lib.eveningOf(tonight.startAt, tonight.tz)
+  : lib.eveningOf(Math.max(now, lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone()).startAt), nightZone());
+const recurDue = (x, evening) => x.on && lib.dueOn(x.days, evening);
+const builtinDue = (kind, evening) => !night.settings.skip.includes(kind) && lib.dueOn(night.settings.days[kind], evening);
 const saveNight = () => writeJSON(NIGHTF, night);
 // For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
 const DECLINEDF = path.join(NIGHT, 'declined.json');
@@ -1087,7 +1179,22 @@ const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
 // upcomingAdd(list, []) folds same-task pairs saved before similar wording merged
+const zoneToday = () => lib.dayKey(Date.now(), nightZone());
 const upcoming = () => lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), Date.now(), nightZone());
+// 'Loose ends': For-you items without a date, kept across nights until done (lib.looseAdd). A file that doesn't parse is moved
+// aside, never written over; the empty one in its place keeps fillLoose from bringing ticked items back.
+const LOOSEF = path.join(STATE, 'loose.json');
+function loose() {
+  let text; try { text = fs.readFileSync(LOOSEF, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  let list; try { list = JSON.parse(text); } catch {}
+  if (Array.isArray(list)) return lib.looseLive(list);
+  const aside = path.join(STATE, `loose.broken-${Date.now()}.json`);
+  fs.renameSync(LOOSEF, aside); writeJSON(LOOSEF, []);
+  log(`loose.json couldn't be read; kept as ${aside}`);
+  return [];
+}
+// for the night itself and the Night screen: trouble with this file is logged and never stops them
+const looseTry = (f, d) => { try { return f(); } catch (e) { log('loose ends', e.message); return d; } };
 // the new-thread form's shortcuts: { <project path>: [{ text }] }, private to this machine (lib.editShortcuts).
 // A file that doesn't parse is an error, not {}, so a save can't wipe everyone's shortcuts.
 const SHORTCUTSF = path.join(STATE, 'shortcuts.json');
@@ -1100,17 +1207,34 @@ const STARSF = path.join(STATE, 'stars.json');
 function starsFile() {
   try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
 }
-const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p));
+// what the owner uses, on the machine serving the app only (lib.usedAdd). A file that doesn't parse is an error, so a broken one can't switch counting back on
+const USEDF = path.join(STATE, 'used.json');
+function usedFile() {
+  try { return JSON.parse(fs.readFileSync(USEDF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'used.json isn’t valid JSON; fix or delete it.'); }
+}
+const counting = () => { try { return usedFile().on !== false; } catch { return false; } };
+const usedNote = () => { try { return lib.usedNote(usedFile(), zoneToday()); } catch (e) { log('used', e.message); return ''; } }; // never stops a night
+// a thread keeps its shortcuts after its folder leaves the index (the home folder did)
+const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p) || [...threads.values()].some(t => t.project?.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
 // Only the machine's real hub (default STATE) runs nights on schedule; a private copy (HUB_STATE=…, like the bug-hunt
 // step's) may hold a copy of the real night.json and run.json, so it neither starts a night nor drives one it didn't start.
 const MAIN_STATE = path.join(HOME, '.claude/hub'), MAIN_HUB = path.resolve(STATE) === path.resolve(MAIN_STATE);
+if (MAIN_HUB) { // tasks finished before trimming existed
+  const tasks = lib.trimTasks(night.tasks);
+  if (JSON.stringify(tasks) !== JSON.stringify(night.tasks)) { night.tasks = tasks; saveNight(); }
+}
 const ours = r => path.resolve(r.state ?? MAIN_STATE) === path.resolve(STATE);
 let nightSaid = false;
 const nightSay = why => { if (!nightSaid) log(`night shift: ${why}`); nightSaid = true; };
 let tonight = nightKeys().map(nightRun).find(r => r && (r.status === 'running' || !r.notified)) ?? null; // survives a restart
+// once, when there is no list yet: from the nights of the last 14 days
+looseTry(() => {
+  const keys = fs.existsSync(LOOSEF) ? [] : nightKeys();
+  if (keys.length) writeJSON(LOOSEF, lib.looseFill(keys.map(nightRun), declined()));
+});
 const MIN = 60_000;
 const nightRooms = (r, now = Date.now()) => Object.fromEntries(ready().map(p => [p, lib.nightRoom(effectiveAccounts()[p], now, r.wakeAt, r.cap / 100)]));
 const nightReady = () => tonight ? Object.entries(nightRooms(tonight)).filter(([, x]) => x.ok).map(([p]) => p) : ready();
@@ -1146,7 +1270,7 @@ Write .night/audit.md and attach it.` },
 3. Build its graph with graphify (use the graphify skill) on ${MEMORY}, so it lands in ${path.join(MEMORY, 'graphify-out', 'graph.json')}.
 ${(({ keep, skip }) => `4. Merge it with these project graphs, and only these: \`graphify merge-graphs ${path.join(MEMORY, 'graphify-out', 'graph.json')}${keep.map(g => ` ${JSON.stringify(g)}`).join('')} --out ${MEMORY_GRAPH}\`. Check that one query works on it.${skip.length ? `\nLeft out of the merge (don't add them back): ${skip.map(x => `${x.name} (${x.why})`).join('; ')}. Say so in one line each in .night/memory.md.` : ''}`)(lib.memoryGraphs(projects(), HOME, g => { try { return fs.statSync(g).size; } catch {} }))}
 Write .night/memory.md: what you added, changed and dropped in notes.md (no secrets), and how many projects went into the merged graph.` },
-  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}
+  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. docs/hub-internals.md is only for checking how a specific feature works: read just its section, never the whole file. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}${usedNote()}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
 function stepPrompt(r, step, dir, repo) {
@@ -1154,28 +1278,59 @@ function stepPrompt(r, step, dir, repo) {
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
   const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
-You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy). The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
-Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
-Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon.
+You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
+${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in /tmp: the hub deletes that folder when the night ends.\n' : ''}Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
+Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon. The first sentence must say, on its own and with no heading or label before it, what is different for the owner now: the report's first page and its closed rows show only that sentence.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
+When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming())].filter(Boolean).map(d => `\n\n${d}`).join('')}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming()), lib.openNote(upcoming()), lib.looseNote(looseTry(loose, []), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
 
+// Start this night's worktree from the newest earlier night that isn't in main yet, with main merged on top, so a skipped
+// review isn't invisible to the next night. Only that one: it already holds the ones before it. → run.json included[repo]:
+// { key, branch, sha, off? } (off: why Merge now must not take it), { …, why } when it couldn't be (no worktree is left then), or null
+async function includeNight(r, repo, dir) {
+  const earlier = nightKeys().filter(k => k !== r.key).map(nightRun).filter(x => x?.trees?.[repo] && ours(x) && x.startAt < r.startAt).sort((a, b) => b.startAt - a.startAt);
+  for (const x of earlier) {
+    const at = { key: x.key, branch: x.branch };
+    try {
+      at.sha = (await git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${x.branch}`])).trim();
+      if (!at.sha || await landed(repo, at.sha)) continue;
+      const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), m = await mergeTreeOf(repo, live, at.sha);
+      if (m.state !== 'clean') return { ...at, why: lib.mergeLine(m).text.replace('Clashes', 'it clashes') };
+      await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, at.sha], { timeout: 120_000 });
+      await run('git', ['-C', dir, ...await gitWho(dir), '-c', 'core.hooksPath=/dev/null', 'merge', '-q', '--no-ff', '-m', `Merge main into ${r.branch}, which starts from ${x.branch}`, live], { timeout: 120_000 });
+      const off = lib.stepsOff(x.steps.filter(s => (s.repo ?? HUB_DIR) === repo)) ?? x.included?.[repo]?.off;
+      return { ...at, ...(off ? { off } : {}) };
+    } catch (e) {
+      await dropTree(repo, dir);
+      log(`night shift ${r.key}: ${x.branch} not included in ${repo}: ${gitWhy(e)}`);
+      return { ...at, why: gitWhy(e) };
+    }
+  }
+  return null;
+}
 // a worktree of repo for this night, on its branch, with .night/ kept out of git
 async function treeFor(r, repo) {
   if (r.trees[repo] && fs.existsSync(r.trees[repo])) return r.trees[repo];
+  delete r.included?.[repo];
   const dir = path.join(NIGHT, r.key, 'work', `${path.basename(repo)}-${crypto.createHash('sha1').update(repo).digest('hex').slice(0, 6)}`);
+  if (fs.existsSync(dir)) await dropTree(repo, dir); // not in r.trees: a restart cut this off before any step ran in it
+  const old = MAIN_HUB ? await includeNight(r, repo, dir) : null; // a private copy's run.json may point at the real branches
   if (!fs.existsSync(dir)) await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, 'HEAD'], { timeout: 120_000 });
+  if (old) r.included = { ...r.included, [repo]: old };
   const exclude = path.resolve(repo, (await git(repo, ['rev-parse', '--git-common-dir'])).trim(), 'info', 'exclude');
   if (!fs.readFileSync(exclude, { encoding: 'utf8', flag: 'a+' }).split('\n').includes('.night/')) fs.appendFileSync(exclude, '\n.night/\n');
   fs.mkdirSync(path.join(dir, '.night'), { recursive: true });
   r.trees[repo] = dir; saveRun(r);
   return dir;
 }
+// a name to commit with where git has none
+const gitWho = async dir => (await git(dir, ['config', 'user.email']).catch(() => '')).trim() ? [] : ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`];
 // commit what a step left behind (the agent may have committed some itself), then what the step changed since base
 async function commitStep(dir, title, base) {
   const out = {};
@@ -1184,8 +1339,7 @@ async function commitStep(dir, title, base) {
     const secret = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(f => f && SECRET_FILE.test(`/${f}`));
     if (secret.length) { await git(dir, ['reset', '-q']); out.error = `Left uncommitted: ${secret.join(', ')} looks like a secret.`; }
     else {
-      const who = (await git(dir, ['config', 'user.email']).catch(() => '')).trim() ? [] : ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`];
-      await git(dir, [...who, 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
+      await git(dir, [...await gitWho(dir), 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
     }
   }
   const ch = base ? await changesSince(dir, base).catch(() => null) : null;
@@ -1212,33 +1366,54 @@ function importIdeas(r, dir) {
 }
 const taskStep = t => ({ id: crypto.randomUUID(), kind: 'task', taskId: t.id, title: t.title, prompt: t.prompt, why: t.why, source: t.source, repo: t.repo, account: t.account, status: 'queued' });
 const recurStep = x => ({ id: crypto.randomUUID(), kind: 'recurring', recurringId: x.id, title: x.title, prompt: x.prompt, repo: x.repo, account: x.account, source: 'recurring', status: 'queued' });
-const builtinSteps = kinds => kinds.filter(k => !night.settings.skip.includes(k)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
+const builtinSteps = (kinds, evening) => kinds.filter(k => builtinDue(k, evening)).map(kind => ({ id: crypto.randomUUID(), kind, title: STEPS[kind].title, status: 'queued' }));
 // keep tonight's queue in step with a recurring task that was added, changed, paused or removed while it runs
 function syncRecurring(x) {
   if (tonight?.status !== 'running') return;
   const queued = tonight.steps.find(s => s.recurringId === x.id && s.status === 'queued'), seen = tonight.steps.some(s => s.recurringId === x.id);
-  if (!x.on || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
+  if (!recurDue(x, eveningNow()) || !night.recurring.includes(x)) tonight.steps = tonight.steps.filter(s => s !== queued);
   else if (queued) Object.assign(queued, { title: x.title, prompt: x.prompt, repo: x.repo, account: x.account });
   else if (!seen) { const i = tonight.steps.findIndex(s => s.status === 'queued'); tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, recurStep(x)); }
   saveRun(tonight);
 }
 
 function startNight(key, wakeAt, now = Date.now(), manual = false) {
-  const queued = night.tasks.filter(t => t.status === 'queued');
+  const queued = night.tasks.filter(t => t.status === 'queued'), evening = lib.eveningOf(now, nightZone());
   const r = { key, state: STATE, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
-    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => x.on).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory']),
-      ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'])] };
+    steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => recurDue(x, evening)).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory'], evening),
+      ...queued.filter(t => t.source !== 'you').map(taskStep), ...builtinSteps(['ideas'], evening)] };
   saveRun(r); tonight = r; stayAwake(true);
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   if (MAIN_HUB) background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
+}
+// One temporary folder per night, for its agents' clones and scratch files: made when a turn needs it, deleted once the night is
+// over. Only the real hub has them: a private copy could share the machine's temp folder and the key with the real night.
+const tmpOk = dir => lib.nightTmpOk(dir, fs.lstatSync(dir, { throwIfNoEntry: false }), os.tmpdir(), process.getuid?.());
+let tmpGone = Promise.resolve(); // the delete that is running; a night turn waits for it, then makes the folder again
+function nightTmpEnv(key) {
+  const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
+  if (!dir) return {};
+  try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') { log('night temp folder', e.message); return {}; } }
+  if (!tmpOk(dir)) { log(`night temp folder: ${dir} is not this hub's own folder, so it isn't used`); return {}; }
+  return { TMPDIR: dir, ...(WIN && { TMP: dir, TEMP: dir }) };
+}
+async function dropNightTmp(key) {
+  const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
+  if (!dir || (tonight?.key === key && tonight.status === 'running') || (mergeJob && reported?.key === key) || [...running.keys()].some(id => threads.get(id)?.night === key)) return;
+  try {
+    if (!tmpOk(dir)) return;
+    await (tmpGone = fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(e => log('night temp folder', e.message)));
+  } catch (e) { log('night temp folder', e.message); }
 }
 // worktrees of earlier nights whose branch is merged are done with; nights older than KEEP_DAYS go entirely
 // (report, screenshots, worktree). An unmerged branch outlives its night: the commits stay in the repo.
 const KEEP_DAYS = 30;
 async function pruneNights(current) {
   if (!MAIN_HUB) return; // a copy's run.json points at the real worktrees and branches
+  for (const f of await fsp.readdir(os.tmpdir()).catch(() => [])) if (f.startsWith('hub-night-')) await dropNightTmp(f.slice('hub-night-'.length)); // a night a crash cut off, or one continued by hand
   for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
+    if (merging) return; // it still has notes to copy; the next round is in 6 hours
     const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
     for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
       if (!fs.existsSync(dir)) continue;
@@ -1262,20 +1437,44 @@ async function startStep(r, step, p) {
   step.threadId = t.id; saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
+const RETRY_MIN = 20; // how long a night pauses when Claude can't start
+// a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
+function requeue(r, step) {
+  if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
+  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'notes', 'files', 'commit']) delete step[k];
+  step.status = 'queued';
+  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (task) { task.status = 'queued'; delete task.night; saveNight(); }
+}
 async function finishStep(r, step) {
   const t = threads.get(step.threadId), turn = t?.turns.filter(x => x.role === 'assistant').at(-1);
   const items = turn?.items ?? [];
   // every account ran out mid-step: back in the queue, and the same thread carries on once one has room
-  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; return saveRun(r); }
+  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
+  // Claude couldn't start, the same way twice in a row (or again on the try after a pause): put it back and pause, or one
+  // broken file burns the whole list. r.stalled: the step before this one, when it never got going either.
+  const err = lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
+  if (same) {
+    for (const s of [step, !r.blocked && r.steps.find(x => x.id === r.stalled.id)]) if (s) requeue(r, s);
+    r.blocked = { error: err, since: r.blocked?.since ?? Date.now(), retryAt: Date.now() + RETRY_MIN * MIN }; r.stalled = null;
+    log(`night shift ${r.key} paused: Claude couldn't start: ${lib.plainError(err)}`);
+    return saveRun(r);
+  }
+  r.stalled = err ? { id: step.id, error: err } : null;
+  if (err || turn?.status === 'done' || lib.gotGoing(turn)) r.blocked = null; // it got going, or failed some other way
   const dir = r.trees[step.repo ?? HUB_DIR];
   step.status = turn?.status === 'done' ? 'done' : turn?.status === 'stopped' ? 'stopped' : 'failed';
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
   const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
-  const fy = lib.forYouFrom(said); // before the cut: the list sits at the very end
-  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items;
+  const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
+  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
+  if (step.status === 'done' && st.items.length) looseTry(() => writeJSON(LOOSEF, lib.looseSettle(loose(), st.items, step.title)));
+  // raised again after the owner ticked it: Coming up or Loose ends keeps the tick, so the report starts with it too
+  const ends = looseTry(loose, []);
+  fy.items.forEach((x, i) => { if (lib.upcomingTwin(x, upcoming())?.done || lib.looseTicked(lib.looseTwin(x, ends))) lib.tickItem(r, { id: `${step.id}:${i}`, lines: [] }, true); });
   step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
   step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
   if (dir) {
@@ -1284,17 +1483,22 @@ async function finishStep(r, step) {
     if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
   }
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
-  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; saveNight(); }
+  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
   saveRun(r);
 }
 async function nextStep(r, now) {
   const cutoff = r.wakeAt - 40 * MIN; // too close to wake-up to start something new
+  if (r.blocked) { // Claude can't start: nothing until retryAt, and the night ends when no try fits before the cutoff
+    if (Math.max(now, r.blocked.retryAt) > cutoff) return finishNight(r, 'Wake-up time.');
+    if (now < r.blocked.retryAt) return;
+    if (!ready().length) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // no account to try with (the login check needs Claude too)
+  }
   if (now > cutoff) return;
   const accts = effectiveAccounts(), room = nightRooms(r, now);
   let pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   const queued = () => r.steps.some(s => s.status === 'queued');
   // the list is done, or what's left waits for one account while another has room: another round of ideas, which queue their own work
-  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && !night.settings.skip.includes('ideas')) {
+  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && builtinDue('ideas', lib.eveningOf(r.startAt, r.tz))) {
     r.rounds++; r.steps.push({ id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' });
     pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   }
@@ -1303,19 +1507,276 @@ async function nextStep(r, now) {
   if (!pick.wait) return finishNight(r, Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
   if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
 }
+// ---- the merge, tried when a night ends so clashes show in the report. The live checkout is only read: nothing there is checked
+// out, merged, committed or stashed (git merge-tree writes loose objects only) ----
+const gitWhy = e => e.killed ? 'git took too long' : (String(e.stderr || e.message).trim().split('\n').find(l => /^(fatal|error):/.test(l)) ?? String(e.stderr || e.message).trim().split('\n')[0]).replace(/^(fatal|error): /, '');
+const mergeSeen = new Map(); // worktree + both commit ids → the check, so the polled Night screen redoes one only when a commit moved
+// the merge worked out beside the checkout → { state: 'clean' | 'conflict', … }; throws git's reason when it couldn't be tried
+async function mergeTreeOf(repo, live, branch) {
+  const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
+  const m = lib.parseMergeTree(x.code, x.stdout);
+  if (!m) throw new Error(x.why ?? 'git gave no result');
+  return m;
+}
+// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing
+const landedSeen = new Map(); // repo + both commit ids → answer, as the Night screen polls it
+async function landed(repo, sha) {
+  const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), key = `${repo}\n${live}\n${sha}`;
+  if (!landedSeen.has(key)) {
+    const v = await isMerged(repo, sha) || (await mergeTreeOf(repo, live, sha)).tree === (await git(repo, ['rev-parse', `${live}^{tree}`])).trim();
+    if (landedSeen.size > 200) landedSeen.clear();
+    landedSeen.set(key, v);
+  }
+  return landedSeen.get(key);
+}
+// a finished night whose every change is in main, by its own merge or inside a newer night's (its branch may be gone by now)
+async function nightLanded(r) {
+  if (r.status !== 'reported') return false;
+  const heads = {};
+  for (const s of r.steps) if (s.commit?.commits > 0) heads[s.repo ?? HUB_DIR] = s.commit.head;
+  const all = await Promise.all(Object.entries(heads).map(async ([repo, head]) => {
+    const sha = (await git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${r.branch}`])).trim() || head;
+    return !!sha && landed(repo, sha);
+  })).catch(() => [false]);
+  return all.length > 0 && all.every(Boolean);
+}
+// null: nothing to merge and nothing left behind. saved: the night's own check, still right while both ids are the same
+async function tryMerge(repo, dir, branch, saved) {
+  const c = { live: null, branch: null, state: 'unknown', files: [], uncommitted: [] };
+  try {
+    [c.live, c.branch] = (await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`])])).map(s => s.trim());
+    if (!c.branch) { if (!fs.existsSync(dir)) return null; throw new Error(`the branch ${branch} is gone`); } // merged and cleaned up, or lost
+    if (saved && saved.state !== 'unknown' && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
+    const key = `${dir}\n${c.live}\n${c.branch}`;
+    if (mergeSeen.has(key)) return mergeSeen.get(key);
+    if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
+    let out = null;
+    c.commits = await landed(repo, c.branch) ? 0 : Number(await git(repo, ['rev-list', '--count', `${c.live}..${c.branch}`]));
+    if (c.commits) out = Object.assign(c, await mergeTreeOf(repo, c.live, c.branch));
+    else if (c.uncommitted.length) out = Object.assign(c, { state: 'none' });
+    if (mergeSeen.size > 200) mergeSeen.clear();
+    mergeSeen.set(key, out);
+    return out;
+  } catch (e) { return Object.assign(c, { error: gitWhy(e) }); }
+}
+// the run with its merge check as things stand now, for the Night screen and the review thread (never saved: testMerge may still be writing)
+async function mergeNow(r) {
+  if (!r) return r;
+  const included = Object.fromEntries(await Promise.all(Object.entries(r.included ?? {}).map(async ([repo, x]) => [repo, { ...x, merged: !!x.sha && await landed(repo, x.sha).catch(() => false) }])));
+  r = { ...r, included, landed: await nightLanded(r) };
+  if (!r.mergeCheck) return r;
+  const now = await Promise.all(Object.entries(r.mergeCheck).map(async ([repo, saved]) => {
+    let c = await tryMerge(repo, r.trees[repo], r.branch, saved);
+    if (c && c !== saved && saved.tests) c = { ...c, tests: { ...saved.tests, old: c.live !== saved.live || c.branch !== saved.branch } };
+    return [repo, c];
+  }));
+  return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
+}
+const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => { const p = projects().find(x => x.path === repo); return { path: repo, name: p?.name ?? path.basename(repo), push: !!p && canPush(p), ...lib.mergeLine(c) }; });
+// the earlier night this one holds, or why it doesn't: one line per repo
+const includedLines = r => Object.entries(r?.included ?? {}).map(([repo, x]) => ({ path: repo, name: projects().find(p => p.path === repo)?.name ?? path.basename(repo), ...lib.includedLine(x) })).filter(x => x.text);
+// npm test on the merged result, in a throwaway worktree. Only the machine's real hub may: the tests start private hub copies
+// that finish nights of their own, so a copy that tested too would start the tests again forever.
+const MERGE_TEST = process.env.HUB_MERGE_TEST || 'npm ci --no-fund --no-audit && npm test'; // tests inject a harmless command and a short limit
+const MERGE_TEST_MS = Number(process.env.HUB_MERGE_TEST_MS) || lib.MERGE_TEST_MIN * MIN;
+let mergeJob = null; // the check that is running: { child }
+const mergeTree = key => path.join(NIGHT, key, 'merge-check');
+const dropMergeTree = dir => dropTree(HUB_DIR, dir);
+async function dropTree(repo, dir) {
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // retries: a stopped test may still be writing
+  await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {}); // the folder is gone; this takes git's note of it out
+}
+const canTest = r => MAIN_HUB && !mergeJob && r.mergeCheck?.[HUB_DIR]?.state === 'clean' && r.wakeAt - Date.now() >= 12 * MIN;
+function runMergeTest(cwd, job) {
+  return new Promise(done => {
+    // no HUB_* (HUB_DIR would point the tests at the live hub, HUB_NTFY_TOPIC would buzz the phone); TAP is the format parseTap reads
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('HUB_'))), NODE_OPTIONS: '--test-reporter=tap' };
+    const child = job.child = spawn(MERGE_TEST, { ...childOpts, cwd, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', late = false, code = null;
+    for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { out = (out + d).slice(-8_000_000); });
+    const timer = setTimeout(() => { late = true; killTree(child); }, MERGE_TEST_MS);
+    const end = () => {
+      clearTimeout(timer);
+      if (late) return done({ error: `they took over ${lib.MERGE_TEST_MIN} minutes` });
+      const t = lib.parseTap(out);
+      if (t && (code === 0) === !t.fail) return done(t);
+      done({ error: out.split('\n').find(l => /^npm (error|ERR!) (?!code|errno)/.test(l))?.replace(/^npm (error|ERR!) /, '').slice(0, 200) || `they stopped early (exit ${code})` });
+    };
+    child.on('error', e => { clearTimeout(timer); done({ error: e.message }); });
+    child.on('exit', c => { code = c; setTimeout(end, 2000); }); // something it left running may hold the pipe open, so 'close' might never come
+    child.on('close', end);
+  });
+}
+async function testMerge(r) {
+  const c = r.mergeCheck[HUB_DIR], dir = mergeTree(r.key), job = mergeJob = {};
+  try {
+    await dropMergeTree(dir);
+    const commit = (await git(HUB_DIR, ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`, 'commit-tree', c.tree, '-p', c.live, '-p', c.branch, '-m', 'night merge check'])).trim();
+    await run('git', ['-C', HUB_DIR, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--detach', dir, commit], { timeout: 120_000 });
+    c.tests = await runMergeTest(path.join(dir, 'hub'), job);
+  } catch (e) { c.tests = { error: gitWhy(e) }; }
+  finally { await dropMergeTree(dir).catch(e => log('merge check cleanup', e.message)); mergeJob = null; }
+  saveRun(r);
+  log(`night shift ${r.key} merge check: ${lib.mergeLine(c).text}`);
+  await writeReport(r).catch(e => log('night report', e));
+  saveRun(r);
+  await dropNightTmp(r.key);
+}
+if (MAIN_HUB) for (const k of nightKeys()) if (fs.existsSync(mergeTree(k))) dropMergeTree(mergeTree(k)).catch(e => log('merge check cleanup', e.message)); // a restart cut it off
+// the night's one For you list: merged by the rules, then once more by a cheap model on a Claude account with room (lib.tidyPrompt).
+// No account, an error or 30 seconds without an answer: the rules' list stands
+async function tidyForYou(r) {
+  const c = command('claude'), room = nightRooms(r), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), ask = lib.tidyPrompt(r.steps);
+  if (!ask || !p || !c || c.shell) return lib.forYouList(r.steps); // shortcut: a cmd.exe fallback drops askHaiku's empty "" values
+  let timer;
+  const a = await Promise.race([askHaiku(c, p, ask, { ms: 27_000 }), new Promise(ok => { timer = setTimeout(ok, 30_000, { code: null, err: 'no answer' }); })]);
+  clearTimeout(timer);
+  if (a.code !== 0) log(`night shift ${r.key}: For you list not tidied: ${lib.plainError(a.err || a.out)}`);
+  return lib.forYouList(r.steps, a.code === 0 ? a.out : null);
+}
+// Coming up's repeats in other words, joined by one question to the same cheap model (lib.repeatPrompt). The answer goes into the
+// list as it is then, so a tick meanwhile stays. No account, an error or no answer: nothing changes
+async function tidyUpcoming(room) {
+  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), asked = lib.repeatItems(upcoming());
+  if (!asked.length || !p || !c || c.shell) return; // shortcut: as in tidyForYou
+  const a = await askHaiku(c, p, lib.repeatPrompt(asked), { ms: 27_000 });
+  if (a.code !== 0) return log(`Coming up not tidied: ${lib.plainError(a.err || a.out)}`);
+  const list = upcoming(), out = lib.upcomingJoin(list, lib.repeatGroups(asked, a.out));
+  if (out === list) return;
+  writeJSON(UPCOMINGF, out); log(`Coming up: ${list.length - out.length} repeats joined`);
+}
+// once, for what was saved before this existed: upcoming.before-join.json is the copy made first, and the mark that it ran.
+// Only the real hub, as soon as a Claude account has room; if that one call fails, the next night's end does it
+const JOINEDF = path.join(STATE, 'upcoming.before-join.json');
+async function joinSaved(now = Date.now()) {
+  if (!MAIN_HUB || fs.existsSync(JOINEDF) || !fs.existsSync(UPCOMINGF)) return;
+  const room = nightRooms({ wakeAt: now, cap: night.settings.cap }, now);
+  if (!Object.keys(room).some(p => lib.familyOf(p) === 'claude' && room[p].ok)) return;
+  fs.copyFileSync(UPCOMINGF, JOINEDF, fs.constants.COPYFILE_EXCL);
+  await tidyUpcoming(room);
+}
+let reported = null; // the last night this hub finished: testMerge may still be saving it after tonight is cleared, so ticks go to the same object
+const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
+  reported = r;
+  if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
-  Object.assign(r, { status: 'reported', endedAt: Date.now(), why, waiting: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
+  Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
+  const tidy = tidyForYou(r).catch(e => (log('night for you', e), r.forYou)); // beside the merge checks, so the end waits for the slower one only
+  const coming = tidyUpcoming(room).catch(e => log('coming up', e.message));
+  r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
+  r.forYou = await tidy; await coming;
+  looseTry(() => writeJSON(LOOSEF, lib.looseAdd(loose(), r.forYou, { night: r.key, ticks: r.ticks })));
+  const test = canTest(r);
+  if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
   saveRun(r);
   log(`night shift ${r.key} done: ${why}`);
+  if (test) testMerge(r).catch(e => log('merge check', e)); // not awaited: the report is out, and is written again with the result
+  else await dropNightTmp(r.key);
 }
+// ---- 'Merge now' on the morning report: the merge without an agent, only when lib.mergeReady says so. Saved in run.json as
+// mergeRun { at, endedAt, repos: { path: { state, commits, live, branch, … } } } after every move, so a restart knows where it was.
+// Nothing here forces, resets, stashes or deletes to get past a problem: it stops and says why. ----
+const MOVED = 'Main changed since the test. Use Review and merge.';
+const setMerge = (r, x, v) => { Object.assign(x, v); saveRun(r); };
+const isMerged = (repo, sha) => git(repo, ['merge-base', '--is-ancestor', sha, 'HEAD']).then(() => true, () => false);
+const statusSum = async repo => crypto.createHash('sha1').update(await git(repo, ['status', '--porcelain', '-z'])).digest('hex');
+async function midMerge(repo) {
+  for (const f of ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) if (fs.existsSync(path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', f])).trim()))) return true;
+  return false;
+}
+async function liveReady(repo) {
+  if (await midMerge(repo)) throw new Error('An earlier merge or rebase is half finished in the live checkout.');
+  const [branch, origin] = (await Promise.all([['HEAD'], ['refs/remotes/origin/HEAD']].map(a => git(repo, ['symbolic-ref', '-q', '--short', ...a]).catch(() => '')))).map(s => s.trim());
+  if (!lib.onMain(branch, origin)) throw new Error(branch ? `The live checkout is on the branch ${branch}, not on main.` : 'The live checkout isn’t on a branch.');
+}
+// take our own unfinished merge back; true: the checkout is where it was before
+async function undoMerge(repo, x) {
+  if ((await git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).catch(() => '')).trim() === x.branch) await git(repo, ['merge', '--abort']).catch(e => log('merge now: abort', gitWhy(e)));
+  return await gitHead(repo) === x.before && !(await midMerge(repo)) && await statusSum(repo) === x.was;
+}
+async function mergeRepo(r, repo, x) {
+  await liveReady(repo);
+  if ((await git(repo, ['status', '--porcelain'])).trim()) { // the normal push saves it, with its owner allowlist and secret guard
+    const p = projects().find(y => y.path === repo);
+    if (!p || !canPush(p)) throw new Error('The live checkout has unsaved changes, and the hub only saves your own GitHub projects.');
+    setMerge(r, x, { state: 'saving' });
+    const { error } = await pushNow(repo), left = (await git(repo, ['status', '--porcelain'])).split('\n').filter(Boolean);
+    // files hub push holds back from the public repo may stay beside the merge; anything else left means the save didn't work
+    if (left.length && !(left.every(l => l.startsWith('??')) && /^left out of the public repo/.test(error))) throw new Error(`The unsaved changes in the live checkout couldn’t be saved. ${lib.pushWhy(error)}`.trim());
+  }
+  await locked(path.join(MAIN_STATE, 'sync.lock.d'), async () => {
+    await liveReady(repo);
+    if ((await git(repo, ['status', '--porcelain', '-uno'])).trim()) throw new Error('Files in the live checkout are changing right now. Try again in a minute.');
+    const head = await gitHead(repo);
+    if ((await git(repo, ['rev-parse', `refs/heads/${r.branch}`])).trim() !== x.branch) throw new Error('The night’s branch changed since the test. Use Review and merge.');
+    if (head !== x.live) {
+      const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean);
+      if (!lib.graphOnly(files) || (await mergeTreeOf(repo, head, x.branch)).state !== 'clean') throw new Error(MOVED);
+    }
+    setMerge(r, x, { state: 'merging', before: head, was: await statusSum(repo) });
+    try { await run('git', ['-C', repo, ...await gitWho(repo), 'merge', '-q', '--no-ff', '--no-autostash', '-m', `Merge branch '${r.branch}'`, x.branch], { timeout: 120_000 }); }
+    catch (e) {
+      if (!await undoMerge(repo, x) && !await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is not back as it was, so look at it first.`);
+      if (!await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is back as it was.`);
+    }
+    setMerge(r, x, { state: 'pushing' });
+  });
+}
+// the hub restarted partway: a merge that was made gets its push and tidying, one that wasn't is taken back and reported
+const settleCut = (r, repo, x) => locked(path.join(MAIN_STATE, 'sync.lock.d'), async () => {
+  if (await isMerged(repo, x.branch)) return setMerge(r, x, { state: 'pushing' });
+  if (x.state === 'merging' && !await undoMerge(repo, x)) throw new Error('The hub restarted during the merge and the live checkout is not back as it was, so look at it first.');
+  throw new Error('The hub restarted before it was merged. Nothing changed, so you can try again.');
+});
+async function pushMerged(repo) {
+  const p = projects().find(y => y.path === repo);
+  if (!p || !canPush(p)) return { pushed: null };
+  const { error } = await pushNow(repo).catch(e => ({ error: e.message }));
+  const ahead = await git(repo, ['rev-list', '--count', '@{u}..HEAD']).then(Number, () => null);
+  return ahead === 0 ? { pushed: true } : { pushed: false, why: ahead === null ? 'Its main branch isn’t linked to GitHub.' : lib.pushWhy(error) || 'The push didn’t finish.' };
+}
+// keep the night's small notes, then drop its worktree and branch. Without --force and with -d, so git refuses when something isn't saved or merged
+async function tidyMerged(r, repo) {
+  const dir = r.trees[repo], from = path.join(dir, '.night'), notes = path.join(NIGHT, r.key, 'notes');
+  if (fs.existsSync(dir)) {
+    for (const f of fs.existsSync(from) ? fs.readdirSync(from) : []) {
+      const st = fs.lstatSync(path.join(from, f));
+      if (!f.endsWith('.md') || !st.isFile() || st.size >= 1_000_000) continue;
+      fs.mkdirSync(notes, { recursive: true });
+      const text = fs.readFileSync(path.join(from, f)), to = path.join(notes, f);
+      fs.writeFileSync(fs.existsSync(to) && !fs.readFileSync(to).equals(text) ? path.join(notes, `${path.basename(dir)}-${f}`) : to, text); // two repos with a note of the same name
+    }
+    await run('git', ['-C', repo, 'worktree', 'remove', dir], { timeout: 120_000 });
+  }
+  if ((await git(repo, ['branch', '--list', r.branch])).trim()) await git(repo, ['branch', '-d', r.branch]);
+}
+async function runMerge(r, cut = false) {
+  reported = r; // ticks meanwhile go to this same object (runOf)
+  try {
+    for (const [repo, x] of Object.entries(r.mergeRun.repos)) {
+      if (x.state === 'done' || x.state === 'failed') continue;
+      try {
+        await (cut ? settleCut : mergeRepo)(r, repo, x);
+        setMerge(r, x, await pushMerged(repo));
+        const kept = await tidyMerged(r, repo).then(() => null, gitWhy);
+        setMerge(r, x, { state: 'done', ...(kept ? { kept } : {}) });
+      } catch (e) { setMerge(r, x, { state: 'failed', why: e.cmd ? gitWhy(e) : e.message }); }
+      log(`merge now ${r.key}: ${repo}: ${x.state}${x.why ? `, ${x.why}` : ''}`);
+    }
+  } finally {
+    r.mergeRun.endedAt = Date.now();
+    try { saveRun(r); } finally { merging = null; drainAll(); }
+  }
+}
+if (MAIN_HUB) merging = nightKeys().find(k => { const r = runOf(k); return r?.mergeRun && !r.mergeRun.endedAt && ours(r); }) ?? null; // carried on once the hub is up
 let nightBusy = false;
 async function nightTick(now = Date.now()) {
-  if (nightBusy) return;
+  if (nightBusy || merging) return;
   nightBusy = true;
   try {
     const r = tonight;
@@ -1336,8 +1797,25 @@ async function nightTick(now = Date.now()) {
     }
     if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
     else if (next.start) startNight(w.key, w.wakeAt, now);
+    else if (s.enabled && lib.bedtimeDue(now, w, night.bedtime?.key)) bedtimeTest(w).catch(e => log('bedtime test', e));
   } catch (e) { log('night', e); }
-  finally { nightBusy = false; stayAwake(tonight?.status === 'running' && ours(tonight)); } // also starts it again after a restart mid-night
+  finally { nightBusy = false; stayAwake(!!mergeJob || (tonight?.status === 'running' && ours(tonight))); } // also starts it again after a restart mid-night
+}
+// 45 minutes before a scheduled night, once: does Claude start at all? One tiny request per ready Claude account, while the
+// owner is still up to fix it. Saved (night.json) before the buzz, so a restart never sends it twice.
+let testing = false;
+async function bedtimeTest(w) {
+  const c = command('claude'), claudes = accountIds().filter(p => lib.familyOf(p) === 'claude'), up = claudes.filter(p => ready().includes(p));
+  if (testing || !MAIN_HUB || !claudes.length || c?.shell) return; // shortcut: a cmd.exe fallback drops askHaiku's empty "" values, so no test there
+  testing = true;
+  try {
+    // none ready: the login check needs Claude to start too, so ask them all and report the real error
+    const accounts = await Promise.all((up.length ? up : claudes).map(async p => ({ id: p, label: labelOf(p),
+      ...lib.startTest(c ? await askHaiku(c, p, 'Reply with the word ok.', { ms: 60_000, userSettings: true }) : { code: null, err: 'claude is not installed on this machine' }) })));
+    night.bedtime = { key: w.key, at: Date.now(), accounts }; saveNight();
+    if (accounts.some(a => a.ok)) return;
+    await notify({ title: 'Tonight’s night shift won’t start', body: `Claude couldn’t start on ${me.id}: ${accounts[0].error}.`, tag: `bedtime-${w.key}`, url: `/#/d/${me.id}/night` });
+  } finally { testing = false; }
 }
 // Coming up's reminders: one push at 9:00 (the night's zone) two days before and on the due day (lib.upcomingReminders).
 // Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
@@ -1348,6 +1826,16 @@ function remindUpcoming(now = Date.now()) {
   for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
   writeJSON(UPCOMINGF, list);
   for (const x of due) notify({ title: x.days ? 'Due in 2 days' : 'Due today', body: x.action, tag: `upcoming-${x.id}-${x.days}`, url: '/#/threads' }).catch(() => {});
+}
+// A Claude sign-in about to end: one push 3 days before and one on the last day, at 9:00 (lib.signInReminders), recorded
+// before sending and only by the real hub, as above. Each machine reminds about its own sign-ins.
+const SIGNINF = path.join(STATE, 'signin-reminders.json');
+function remindSignIn(now = Date.now()) {
+  if (!MAIN_HUB || !push.subs.length) return;
+  const sent = readJSON(SIGNINF, {}), due = lib.signInReminders(accountIds().map(id => ({ id, loginExpiresAt: providerState[id]?.loginExpiresAt })), sent, now, nightZone());
+  if (!due.length) return;
+  writeJSON(SIGNINF, { ...sent, ...Object.fromEntries(due.map(x => [x.key, now])) });
+  for (const x of due) notify({ title: `${labelOf(x.id)}: sign-in ${x.when}`, body: `On ${me.id}, run: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` }).catch(() => {});
 }
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
@@ -1365,11 +1853,11 @@ function stayAwake(on) {
 const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid, () => null), 5 * MIN);
 function nightBrief() {
   const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
-  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
-    step: step?.title ?? null, waiting: r?.waiting ?? null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
+  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
+    step: step?.title ?? null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
-// the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF
+// the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF, from a copy with smaller pictures
 async function writeReport(r) {
   const dir = path.join(NIGHT, r.key), shots = path.join(dir, 'shots');
   fs.mkdirSync(shots, { recursive: true });
@@ -1382,7 +1870,8 @@ async function writeReport(r) {
   const spentLine = sp => Object.entries(sp ?? {}).filter(([, x]) => x.five || x.week).map(([p, x]) => `${labelOf(p)}: ${x.five} pts of 5-hour, ${x.week} pts of weekly`).join(' · ');
   const img = (f, i) => { const name = `${i}-${f.name}`; fs.copyFileSync(f.stored, path.join(shots, name)); return `<figure><img src="shots/${esc(encodeURIComponent(name))}"><figcaption>${esc(f.caption ?? f.name)}</figcaption></figure>`; };
   let n = 0;
-  const steps = r.steps.filter(s => s.status !== 'skipped').map(s => `<section class="step ${s.status}">
+  const ran = r.steps.filter(s => s.status !== 'skipped');
+  const steps = ran.map((s, i) => `<section class="step ${s.status}" id="step-${i + 1}">
 <h2>${esc(s.title)} <span class="st">${esc(s.status)}</span></h2>
 <p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
@@ -1394,13 +1883,27 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
-  const forYou = r.steps.flatMap(s => (s.forYou ?? []).map(x => ({ ...x, from: s.title })));
+  const forYou = lib.forYouOf(r) ?? lib.forYouList(r.steps), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
+  const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
+  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
+  // the first page: a line per step, each linked to its section
+  const group = s => s.status !== 'done' ? 0 : s.kind === 'recurring' || s.source === 'you' ? 1 : (s.repo ?? HUB_DIR) === HUB_DIR && s.commit?.commits ? 2 : 3;
+  const briefLi = (s, i) => { const line = lib.stepLine(s.summary); return `<li><a href="#step-${i + 1}">${esc(line || s.title)}</a>${line ? ` <span class="meta">${esc(short(s.title))}</span>` : ''}</li>`; };
+  const groups = ['Didn’t finish', 'Your tasks and repeating tasks', 'Hub changes', 'Checks and notes'].map((name, g) => {
+    const li = ran.map((s, i) => group(s) === g ? briefLi(s, i) : '').join('');
+    return li && `<div${g ? '' : ' class="bad"'}><h3>${name}</h3><ul>${li}</ul></div>`;
+  }).join('\n');
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
 <p class="lead">${esc(me.id)}, ${esc(when(r.startAt))} to ${esc(when(r.endedAt))}. ${esc(r.why)} ${r.steps.filter(s => s.status === 'done').length} of ${r.steps.length} steps done. All code changes are on the branch <code>${esc(r.branch)}</code>, waiting for you to review and merge.</p>
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
-${forYou.length ? `<section class="step"><h2>For you</h2><ul>${forYou.map(x => `<li>${esc(x.action)} <span class="meta">(${esc(x.from)}${x.repo ? `, ${esc(x.repo)}` : ''})</span></li>`).join('')}</ul></section>` : ''}
+<section class="brief"><h2>In short</h2>
+${open.length ? `<h3>For you</h3><ul>${open.map(forYouLi).join('')}</ul>` : ''}
+${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
+${groups}
+</section>
+${sorted.length ? `<section class="step"><h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul></section>` : ''}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
@@ -1408,10 +1911,24 @@ ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${
   r.report = out;
   const ab = command('agent-browser');
   if (!ab) return;
-  const abRun = args => run(ab.cmd, [...ab.pre, '--session', `night-${r.key}`, ...args], { timeout: 90_000, shell: ab.shell });
-  try { await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', path.join(dir, 'report.pdf')]); r.pdf = path.join(dir, 'report.pdf'); }
-  catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
-  finally { await abRun(['close']).catch(() => {}); }
+  const abRun = (args, timeout = 90_000) => run(ab.cmd, [...ab.pre, '--session', `night-${r.key}`, ...args], { timeout, shell: ab.shell });
+  const pdf = path.join(dir, 'report.pdf'), small = path.join(dir, 'report.print.html'); // beside report.html, so its links still work
+  try {
+    try { // the pictures shrunk for the phone; anything wrong with that prints the page as it is
+      const until = Date.now() + 60_000, soon = args => abRun(args, Math.max(1, until - Date.now()));
+      writePrintCopy(small, html, dir);
+      await soon(['open', pathToFileURL(small).href]);
+      // asked again every 20 s: agent-browser gives up on an answer after 30
+      while (!/true/.test((await soon(['eval', 'Promise.race([shrunk, new Promise(r => setTimeout(r, 20000, 0))])'])).stdout));
+      await abRun(['pdf', pdf]);
+    } catch (e) {
+      log('night pdf: pictures not shrunk, printing them full size:', String(e.stderr || e.message).trim().split('\n')[0]);
+      await abRun(['close']).catch(() => {}); // a page still busy shrinking would hold up the next one
+      await abRun(['open', pathToFileURL(out).href]); await abRun(['pdf', pdf]);
+    }
+    r.pdf = pdf;
+  } catch (e) { log('night pdf', String(e.stderr || e.message).trim()); }
+  finally { await abRun(['close']).catch(() => {}); fs.rmSync(small, { force: true }); }
 }
 
 // any markdown file as a PDF (the file viewer's PDF button): kept under uploads/pdf by path + mtime, so a second tap is instant
@@ -1447,18 +1964,19 @@ async function nightCheck(now = Date.now()) {
   try { const f = fs.statfsSync(HOME); free = f.bavail * f.bsize; } catch {}
   const repo = await git(HUB_DIR, ['status', '--porcelain', '-b']).then(lib.repoCheck, e => ({ ok: 'warn', detail: `Couldn’t read it: ${String(e.stderr || e.message).trim().split('\n')[0]}` }));
   const ab = command('agent-browser');
-  const built = Object.keys(STEPS).filter(k => !s.skip.includes(k)).length;
+  const evening = eveningNow(now), built = Object.keys(STEPS).filter(k => builtinDue(k, evening)).length;
   return [
     { id: 'on', label: 'Night shift', ...(s.enabled
       ? { ok: others.length ? 'warn' : true, detail: `On: ${me.id} works tonight.${others.length ? ` It’s also on for ${others.join(', ')}, which would spend the same accounts on the same work.` : ''}` }
       : { ok: others.length ? 'warn' : false, detail: others.length ? `Off on ${me.id}; ${others.join(', ')} works at night.` : `Off on ${me.id}. Switch on Work while I sleep below.` }) },
     { id: 'times', label: 'Schedule', ok: true, detail: `${w.inside ? 'Now' : `From ${clock(w.startAt)}`} until ${clock(w.wakeAt)}, ${tz} time` },
-    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock),
+    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock, w.wakeAt),
+    ...(night.bedtime?.key === w.key ? [{ id: 'bedtime', label: 'Claude starts', ...lib.bedtimeCheck(night.bedtime, clock) }] : []),
     { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
     { id: 'awake', label: 'Stays awake', ...lib.awakeCheck(awakeHelper()?.label) },
     ...(WIN || isWsl() ? [{ id: 'lid', label: 'Closing the lid', ...lib.lidCheck(await lidCache.get()) }] : []),
-    { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => x.on).length} every night, ${built} built in` },
+    { id: 'queue', label: 'Queued', ok: true, detail: `${night.tasks.filter(t => t.status === 'queued').length} up next, ${night.recurring.filter(x => recurDue(x, evening)).length} repeating, ${built} built in` },
     { id: 'repo', label: 'Hub repo', ...repo },
   ];
 }
@@ -1469,6 +1987,12 @@ function accountOf(a) {
   if (!a) return {};
   if (!accountIds().includes(a)) throw new HttpError(400, `Unknown account ${a}`);
   return { account: a };
+}
+// evenings from the app → what's saved: all seven is the same as none, every night
+function daysOf(v) {
+  const days = lib.checkDays(v);
+  if (!days) throw new HttpError(400, 'Days are whole numbers from 0 (Sunday) to 6, at least one, none twice.');
+  return days.length === 7 ? undefined : days;
 }
 // a project name from the app → where its work runs ({} for this setup and the hub)
 function projectOf(name) {
@@ -1488,16 +2012,33 @@ async function previewable(r) {
   previewSeen.set(r.key, { at: Date.now(), v });
   return v;
 }
+// one line per night for the Last 30 days list; a finished night's ~200 KB file is read again only when it changes
+const nightRows = new Map(); // key → { at: mtime, row }
+function nightRow(k) {
+  const row = x => ({ key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 });
+  if (tonight?.key === k) return row(tonight);
+  const at = fs.statSync(path.join(NIGHT, k, 'run.json'), { throwIfNoEntry: false })?.mtimeMs;
+  if (nightRows.get(k)?.at !== at) nightRows.set(k, { at, row: row(nightRun(k)) });
+  return nightRows.get(k).row;
+}
+// what the Night tab lists under this night's own For you: everything not in it. One skipped under another wording is left out;
+// the app hides the ticked and skipped ones itself, so a slip can be undone on the spot
+function looseShown(r) {
+  return looseTry(() => {
+    const list = loose(), no = declined(), here = new Set((lib.forYouOf(r) ?? lib.forYouList(r.steps)).map(x => lib.looseTwin(x, list)));
+    return list.filter(x => !here.has(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
+  }, []);
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
-    const r = key && (tonight?.key === key ? tonight : nightRun(key));
-    const runs = keys.map(k => { const x = tonight?.key === k ? tonight : nightRun(k); return { key: k, status: x?.status, startAt: x?.startAt, done: x?.steps.filter(s => s.status === 'done').length ?? 0, steps: x?.steps.length ?? 0 }; });
-    const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring,
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind) })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r || null, preview: await previewable(r), declined: declined(), now: Date.now() };
+    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
+    const runs = keys.map(nightRow);
+    const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -1510,6 +2051,10 @@ async function nightApi(req, res, [b, c]) {
     if (p.tz !== undefined) { if (p.tz !== null && !(str(p.tz, 80) && lib.validZone(p.tz))) throw new HttpError(400, `Unknown time zone ${p.tz}`); s.tz = p.tz; }
     if (p.tzAuto !== undefined) s.tzAuto = !!p.tzAuto;
     if (p.skip !== undefined) { if (!Array.isArray(p.skip) || p.skip.some(k => !STEPS[k])) throw new HttpError(400, 'Unknown built-in step.'); s.skip = [...new Set(p.skip)]; }
+    if (p.days !== undefined) { // the whole map, like skip
+      if (!p.days || typeof p.days !== 'object' || Array.isArray(p.days) || Object.keys(p.days).some(k => !Object.hasOwn(STEPS, k))) throw new HttpError(400, 'Unknown built-in step.');
+      s.days = Object.fromEntries(Object.entries(p.days).map(([k, v]) => [k, daysOf(v)]));
+    }
     night.settings = s; saveNight(); nightTick();
     return json(res, 200, { settings: s, brief: nightBrief() });
   }
@@ -1519,7 +2064,32 @@ async function nightApi(req, res, [b, c]) {
     if (!Number.isInteger(days) || days < 0 || days > 365) throw new HttpError(400, 'Days is a whole number from 0 to 365.');
     const list = lib.decline(declined(), action, days);
     fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list);
+    looseTry(() => { const ends = loose(), x = lib.looseTwin({ action }, ends); if (x) { x.at = Date.now(); writeJSON(LOOSEF, ends); } }); // so it is still there when the two weeks are over
     return json(res, 200, { declined: list });
+  }
+  if (b === 'tick' && m === 'POST') { // a For-you item done (or not), for every device; takes its Coming up or Loose ends twin along
+    const p = await body(req), key = str(p.key, 40), id = str(p.id, 100);
+    if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
+    const r = key && KEY.test(key) ? runOf(key) : null, x = lib.forYouOf(r)?.find(y => y.lines.includes(id));
+    if (!x) throw new HttpError(404, 'No such item.');
+    lib.tickItem(r, x, p.done); saveRun(r);
+    const list = upcoming(), twin = lib.upcomingTwin(x, list);
+    if (twin && !twin.removed && twin.done !== p.done) { Object.assign(twin, { done: p.done, doneAt: p.done ? Date.now() : null }); writeJSON(UPCOMINGF, list); }
+    const ends = loose(), end = lib.looseTwin(x, ends);
+    if (end && !!end.done !== p.done) { lib.looseTick(end, p.done); writeJSON(LOOSEF, ends); }
+    return json(res, 200, { ticks: r.ticks });
+  }
+  if (b === 'loose' && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
+    const p = await body(req);
+    if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
+    const list = loose(), x = list.find(y => y.id === p.id);
+    if (!x) throw new HttpError(404, 'No such item.');
+    lib.looseTick(x, p.done); writeJSON(LOOSEF, list);
+    for (const k of nightKeys()) {
+      const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.looseTwin(y, list) === x);
+      if (twins.length) { for (const y of twins) lib.tickItem(r, y, p.done); saveRun(r); }
+    }
+    return json(res, 200, { done: x.done });
   }
   if (b === 'tasks' && !c && m === 'POST') {
     const p = await body(req), th = p.thread; // thread: 'Do it tonight' from a thread's / panel ({ id, title, project })
@@ -1560,7 +2130,7 @@ async function nightApi(req, res, [b, c]) {
   if (b === 'recurring' && !c && m === 'POST') {
     const p = await body(req), text = str(p.text, 4000)?.trim();
     if (!text) throw new HttpError(400, 'Say what to do every night.');
-    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account) };
+    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account), ...(p.days !== undefined && { days: daysOf(p.days) }) };
     night.recurring.push(x); saveNight(); syncRecurring(x);
     return json(res, 201, x);
   }
@@ -1569,7 +2139,8 @@ async function nightApi(req, res, [b, c]) {
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
     if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
     else {
-      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
+      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
+      x.days = days;
       if (acct) { delete x.account; Object.assign(x, acct); }
       if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
       if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
@@ -1591,6 +2162,7 @@ async function nightApi(req, res, [b, c]) {
   }
   if (b === 'start' && m === 'POST') { // now, until the next wake-up
     if (tonight?.status === 'running') throw new HttpError(409, 'The night shift is already working.');
+    if (merging) throw new HttpError(409, 'A night is being merged. Try again in a moment.');
     const now = Date.now(), d = lib.zoneParts(now, nightZone()), w = lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone());
     if (w.wakeAt - now < 45 * MIN) throw new HttpError(400, 'Too close to wake-up to start.');
     if (tonight) { tonight.notified = true; saveRun(tonight); }
@@ -1603,13 +2175,35 @@ async function nightApi(req, res, [b, c]) {
     tonight.stop = true; saveRun(tonight); nightTick();
     return json(res, 202, { brief: nightBrief() });
   }
+  if (b === 'merge' && m === 'POST') { // 'Merge now': no agent, only what lib.mergeReady allows; answers at once, the progress is in the run
+    const q = await body(req), key = str(q.key, 40), r = key && KEY.test(key) && runOf(key);
+    if (!r) throw new HttpError(404, 'No such night');
+    if (!MAIN_HUB || !ours(r)) throw new HttpError(403, 'This is a private copy of the hub, so it can’t merge.');
+    if (merging === key) return json(res, 202, { mergeRun: r.mergeRun ?? null }); // a second tap or a second device joins the one that runs
+    const busy = merging ? 'Another night is being merged.' : lib.mergeBusy({ turns: running.size, pushing: pushing || pulling, installing, setup: applying, testing: mergeJob, night: tonight?.status === 'running' });
+    if (busy) throw new HttpError(409, busy);
+    merging = key; reported = r; // before anything waits, so nothing else can start
+    let go = false;
+    try {
+      const at = await mergeNow(r), plan = lib.mergeReady(at, Array.isArray(q.drop) ? q.drop.slice(0, lib.DROP_MAX) : [], HUB_DIR);
+      if (!plan.ok) throw new HttpError(409, plan.why ? `Merge now is off: ${plan.why}.` : 'Nothing is left to merge.');
+      for (const dir of Object.values(r.trees)) if (fs.existsSync(dir) && (await git(dir, ['status', '--porcelain'])).trim()) throw new HttpError(409, 'Merge now is off: a file was never committed.'); // the check may be hours old
+      const before = Object.entries(r.mergeRun?.repos ?? {}).filter(([, x]) => x.state === 'done');
+      r.mergeRun = { at: Date.now(), endedAt: null, repos: Object.fromEntries([...before, ...plan.repos.map(({ repo, commits }) => [repo, { state: 'waiting', commits, live: at.mergeCheck[repo].live, branch: at.mergeCheck[repo].branch }])]) };
+      saveRun(r); go = true;
+    } finally { if (!go) { merging = null; drainAll(); } }
+    runMerge(r).catch(e => log('merge now', e));
+    return json(res, 202, { mergeRun: r.mergeRun });
+  }
   if (b === 'review' && m === 'POST') { // a daytime thread that walks the owner through the branch and merges it
     const q = await body(req), key = str(q.key, 40);
     const r = key && KEY.test(key) && nightRun(key);
     if (!r) throw new HttpError(404, 'No such night');
     const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
-    const text = lib.reviewPrompt(r, trees, q.drop, HUB_DIR);
+    const now = await mergeNow(r);
+    if (now.landed) throw new HttpError(409, 'That night is already merged.');
+    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn
@@ -1647,11 +2241,15 @@ function newsSince(since) {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const json = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(v)); };
-// for replies the app polls: unchanged → 304 and the browser reuses its copy (its stale clock is ignored by syncClock)
-function tagged(req, res, v) {
+const takesGzip = req => /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+// for replies the app polls: unchanged → 304 and the browser reuses its copy (its stale clock is ignored by syncClock);
+// changed → gzipped, as the thread list is well over 100 KB and moves on every poll while an agent works
+async function tagged(req, res, v) {
   const etag = lib.etagOf(v), headers = { 'content-type': 'application/json', 'cache-control': 'no-cache', etag };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
-  res.writeHead(200, headers); res.end(JSON.stringify(v));
+  headers.vary = 'accept-encoding';
+  const s = JSON.stringify(v), gz = s.length > 2000 && takesGzip(req) && await gzip(s);
+  res.writeHead(200, gz ? { ...headers, 'content-encoding': 'gzip' } : headers); res.end(gz || s);
 }
 async function bytes(req, max) {
   const chunks = []; let n = 0;
@@ -1716,7 +2314,11 @@ const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v 
 let doctorRun = null; // { at, p }: `hub doctor --json`, kept 5 minutes
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
-  if (a === 'events' && !b && m === 'GET') return eventStream(req, res, statusWatchers, statusSnapshot());
+  if (a === 'events' && !b && m === 'GET') { // ?delta=1: everything once, then only the threads that changed or went away
+    const snap = statusSnapshot();
+    if (new URL(req.url, 'http://x').searchParams.has('delta')) res.sent = summaryKeys(snap.threads);
+    return eventStream(req, res, statusWatchers, snap);
+  }
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
   if (a === 'projects' && m === 'GET') return json(res, 200, projectsWithCi());
@@ -1866,13 +2468,13 @@ async function local(req, res, parts) {
     const known = new Map(projects().map(x => [path.resolve(x.path), x]));
     const withFiles = q.get('files') === '1';
     const entries = ents.filter(e => (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false })?.isDirectory())) && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
-      .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: fs.existsSync(path.join(full, '.git')) }; })
+      .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: isRepo(full) }; })
       .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true }));
     const root = path.parse(dir).root, crumbs = [];
     for (let d = dir; ; d = path.dirname(d)) { crumbs.unshift({ name: d === root ? (WIN ? root.slice(0, 2) : '/') : path.basename(d), path: d }); if (d === root) break; }
     if (WIN) crumbs.unshift({ name: 'This PC', path: 'drives' });
     return json(res, 200, { path: dir, home: HOME, parent: dir === root ? (WIN ? 'drives' : null) : path.dirname(dir), crumbs, entries,
-      project: known.get(dir)?.name ?? null, git: fs.existsSync(path.join(dir, '.git')), files: ents.filter(e => e.isFile()).length,
+      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile()).length,
       fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile() && (hidden || !e.name.startsWith('.'))).map(async e => {
         const st = await fsp.stat(path.join(dir, e.name)).catch(() => null);
         return { name: e.name, path: path.join(dir, e.name), size: st?.size ?? null, mtime: st?.mtimeMs ?? null };
@@ -1915,20 +2517,68 @@ async function local(req, res, parts) {
     if (since && !lib.SHA.test(since)) throw new HttpError(400, 'since must be a commit sha.');
     return json(res, 200, await newsSince(since));
   }
-  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing }); // pending: self-update (end of file) is waiting to restart
+  if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing, counting: counting() }); // pending: self-update (end of file) is waiting to restart
+  if (a === 'used' && !b) { // 'What you use' in Settings; the counts come from app.js used()
+    let u = usedFile();
+    if (m === 'POST') {
+      const counts = lib.checkUsed(await body(req, 8000));
+      if (!counts) throw new HttpError(400, 'Not a count of known features.');
+      if (u.on !== false) writeJSON(USEDF, lib.usedAdd(usedFile(), counts, zoneToday()), 0o600); // read again: another device may have written meanwhile
+      return json(res, 200, { ok: true });
+    }
+    if (m === 'PUT') {
+      const { on } = await body(req);
+      if (typeof on !== 'boolean') throw new HttpError(400, 'on must be true or false.');
+      writeJSON(USEDF, u = { ...usedFile(), on }, 0o600);
+    } else if (m === 'DELETE') writeJSON(USEDF, u = { on: u.on !== false }, 0o600);
+    if (['GET', 'PUT', 'DELETE'].includes(m)) return json(res, 200, { on: u.on !== false, since: u.since ?? null, rows: lib.usedRows(u, zoneToday()) });
+  }
   if (a === 'update' && m === 'POST') { // pull the hub repo now; asked on this machine (hub push), pass the word to the other hubs
     pullWanted = true;
     if (!fromPeer(req)) for (const d of await peerHubs()) getJSON(`http://${d.ip}:${PORT}/api/update`, 4000, { method: 'POST' }).catch(() => {});
     return json(res, 202, { ok: true });
   }
   if (a === 'night') return nightApi(req, res, parts.slice(1));
-  if (a === 'upcoming' && !b && m === 'GET') return json(res, 200, upcoming());
-  if (a === 'upcoming' && b && m === 'POST') { // the tick: done on every device at once
+  // Coming up. ?v=2 also says this hub can add and edit; an older hub ignores it and sends the bare list, so the app hides the buttons
+  if (a === 'upcoming' && !b && m === 'GET') {
+    const list = upcoming().filter(x => !x.removed);
+    return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
+  }
+  if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
+    const p = await body(req), x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
+    if (x.error) throw new HttpError(400, x.error);
+    const r = lib.upcomingPut(upcoming(), x, true); writeJSON(UPCOMINGF, r.list);
+    return json(res, 200, { item: r.item, added: r.added });
+  }
+  if (a === 'upcoming' && b && (m === 'PATCH' || m === 'DELETE')) { // change the text or the date, or take it off (POST done: false brings it back)
+    const p = m === 'PATCH' ? await body(req) : null;
+    const list = upcoming(), x = list.find(y => y.id === b && !y.removed);
+    if (!x) throw new HttpError(404, 'That one is no longer in Coming up.');
+    if (p) {
+      const e = lib.checkDeadline({ action: p.action, due: p.due === x.due ? undefined : p.due }, zoneToday(), Math.max(200, x.action.length)); // an overdue one can still be reworded
+      if (e.error) throw new HttpError(400, e.error);
+      if (e.action !== undefined && list.some(y => y !== x && !y.removed && lib.upcomingId(y.action) === lib.upcomingId(e.action))) throw new HttpError(409, 'That’s already in Coming up.');
+      lib.upcomingEdit(x, e);
+    } else lib.upcomingRemove(x);
+    writeJSON(UPCOMINGF, list);
+    return json(res, 200, x);
+  }
+  if (a === 'upcoming' && b && c === 'split' && m === 'POST') { // the originals of a joined item back as their own
+    const list = upcoming(), x = list.find(y => y.id === b && y.also && !y.removed);
+    if (!x) throw new HttpError(404, 'That one is no longer joined.');
+    writeJSON(UPCOMINGF, lib.upcomingSplit(list, x));
+    return json(res, 200, { count: x.also.length });
+  }
+  if (a === 'upcoming' && b && !c && m === 'POST') { // the tick: done on every device at once
     const done = (await body(req)).done;
     if (typeof done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = upcoming(), x = list.find(y => y.id === b);
+    const list = upcoming(), x = lib.upcomingFind(list, b); // an old id too: a screen from before the join
     if (!x) throw new HttpError(404, 'No such item.');
-    Object.assign(x, { done, doneAt: done ? Date.now() : null }); writeJSON(UPCOMINGF, list);
+    Object.assign(x, { done, doneAt: done ? Date.now() : null, removed: undefined }); writeJSON(UPCOMINGF, list);
+    for (const k of nightKeys()) { // and its line in each night's report that raised it
+      const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.upcomingTwin(y, list) === x);
+      if (twins.length) { for (const y of twins) lib.tickItem(r, y, done); saveRun(r); }
+    }
     return json(res, 200, list);
   }
   // the Memory screen: notes.md by section, each line's source thread when it's still here; DELETE drops one line, nothing else
@@ -1992,11 +2642,17 @@ async function local(req, res, parts) {
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
-    const q = (new URL(req.url, 'http://x').searchParams.get('q') ?? '').trim().slice(0, 200);
-    return json(res, 200, q.length < 3 ? [] : lib.searchThreads(threads.values(), q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) })));
+    const p = new URL(req.url, 'http://x').searchParams, q = (p.get('q') ?? '').trim().slice(0, 200), all = [...threads.values()];
+    const find = list => q.length < 3 ? [] : lib.searchThreads(list, q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) }));
+    if (p.get('night') !== '0') return json(res, 200, find(all)); // also what an app from before ?night=0 expects
+    // night threads left out before the cap, or they'd crowd out the owner's own; night: the ids of those that match
+    const out = t => t.night && !waitingOnOwner(t.turns.at(-1));
+    return json(res, 200, { hits: find(all.filter(t => !out(t))), night: q.length < 3 ? [] : [...new Set(lib.searchThreads(all.filter(out), q, Infinity).map(x => x.id))] });
   }
   if (a === 'threads' && !b && m === 'POST') {
-    const p = await body(req, 60_000_000);
+    const p = await body(req, 60_000_000), clientId = clientIdOf(p);
+    const first = clientId && [...threads.values()].find(x => x.clientId === clientId); // nothing awaits from here on, so two copies at once can't both miss it
+    if (first) return json(res, 201, first);
     const text = lib.unwrapLinks(str(p.text)); // so the title shows the real link too
     let project = null;
     if (p.project) {
@@ -2004,7 +2660,7 @@ async function local(req, res, parts) {
       if (!project) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
     }
     const t = newThread(lib.titleOf(text) || (p.images?.length ? (p.images[0]?.name ?? 'Attachment') : 'New thread'),
-      project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text) }); // autoTitle: autoName may replace it
+      project ? { name: project.name, path: project.path } : null, { autoTitle: !!lib.titleOf(text), ...(clientId ? { clientId } : {}) }); // autoTitle: autoName may replace it
     if (p.untilDone === true) t.untilDone = { on: true, left: lib.UNTIL_DONE_TURNS }; // switched on in the new-thread form
     try { enqueue(t, p); } catch (e) { threads.delete(t.id); throw e; }
     return json(res, 201, t);
@@ -2035,9 +2691,20 @@ async function local(req, res, parts) {
   if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device
   if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
+    forget(t, (t.queue ?? []).filter(q => q.id === parts[3]));
     t.queue = (t.queue ?? []).filter(q => q.id !== parts[3]);
     queueChanged(t);
     return json(res, 200, { queue: t.queue });
+  }
+  if (t && c === 'deadlines' && parts[3] && m === 'DELETE') { // Undo on an 'Added to Coming up' line: only the item that very line created
+    const turn = t.turns.find(x => x.items?.some(i => i.kind === 'deadline' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
+    if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
+    let list = upcoming(), x = list.find(y => y.made === item.id || y.also?.some(w => w.made === item.id));
+    if (x?.also) { list = lib.upcomingSplit(list, x); x = list.find(y => y.made === item.id); } // shortcut: the other repeats come apart too; the owner took one of them back
+    if (x) { lib.upcomingRemove(x); writeJSON(UPCOMINGF, list); }
+    item.undone = true; saveThread(t, false, false);
+    emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
+    return json(res, 200, item);
   }
   if (t && c === 'approvals' && parts[3] && m === 'POST') {
     const a = approvals.get(parts[3]);
@@ -2058,6 +2725,7 @@ async function local(req, res, parts) {
     const text = p.text === undefined ? orig.text : str(p.text)?.trim();
     if (!text) throw new HttpError(400, 'Message is empty.');
     const removed = t.turns.splice(i); // kept on disk, not shown
+    forget(t, removed);
     fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
     if (i === 0 && !t.renamed) { t.title = lib.titleOf(text); t.autoTitle = true; }
@@ -2083,7 +2751,17 @@ async function local(req, res, parts) {
   if (t && c === 'fork' && m === 'POST') { // a new thread with this one's history; its first turn gets a recap
     const f = { ...structuredClone(t), id: crypto.randomUUID(), title: `${t.title} (fork)`.slice(0, 80), createdAt: Date.now(), updatedAt: Date.now(),
       status: 'idle', queue: [], sessions: { claude: null, codex: null }, forked: true };
-    delete f.rewound; delete f.untilDone; // a fork starts with the switch off
+    delete f.clientId; delete f.gone; delete f.rewound; delete f.untilDone; // a fork starts with the switch off
+    delete f.night; delete f.account; delete f.alsoPush; // and is always a daytime thread
+    if (t.night) {
+      delete f.providerChoice; // the night picked it, not the owner
+      // the worktree goes once the night is merged: work in the real repo; a night no longer on disk leaves the hub repo
+      const r = nightRun(t.night), repo = Object.entries(r?.trees ?? {}).find(([, d]) => d === t.project?.path)?.[0];
+      if (repo && fs.existsSync(repo)) f.project = { name: projects().find(x => x.path === repo)?.name ?? path.basename(repo), path: repo };
+      else if (!fs.existsSync(t.project?.path ?? '')) f.project = null;
+      f.wasNight = { at: f.createdAt, repo: f.project?.path ?? null, branch: r?.branch ?? null };
+      f.seenAt = f.createdAt; // night threads are never marked unread, so the copy starts read
+    }
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
@@ -2104,12 +2782,15 @@ async function local(req, res, parts) {
 }
 
 function proxy(req, res, peer, rest) {
-  const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000,
-    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id, ...(req.headers['if-none-match'] && { 'if-none-match': req.headers['if-none-match'] }) } }, pres => { // via: a browser's request, not this hub's own
+  const slow = lib.slowRoute(rest); // its own connection (agent: false), so 'connect' always comes and a machine that's off still fails in 10 s
+  const up = http.request({ host: peer.ip, port: PORT, method: req.method, path: `/api/${rest}`, timeout: 10_000, ...(slow && { agent: false }),
+    headers: { 'content-type': req.headers['content-type'] ?? 'application/json', accept: req.headers.accept ?? '*/*', 'x-hub-via': me.id, ...(req.headers['accept-encoding'] && { 'accept-encoding': req.headers['accept-encoding'] }), ...(req.headers['if-none-match'] && { 'if-none-match': req.headers['if-none-match'] }) } }, pres => { // via: a browser's request, not this hub's own
     up.setTimeout(0); // event streams stay open; the peer pings
-    res.writeHead(pres.statusCode, { 'content-type': pres.headers['content-type'] ?? 'application/json', 'cache-control': pres.headers.etag ? 'no-cache' : 'no-store', ...(pres.headers.etag && { etag: pres.headers.etag }) });
+    res.writeHead(pres.statusCode, lib.proxyHeaders(pres.headers));
     pres.pipe(res);
+    pres.on('close', () => { if (!pres.complete) res.destroy(); }); // the peer went away mid-reply: pipe() would leave the browser on a dead stream, never reconnecting
   });
+  if (slow) up.on('socket', s => s.once('connect', () => up.setTimeout(330_000)));
   up.on('timeout', () => up.destroy(new Error('timeout')));
   up.on('error', e => { if (!res.headersSent) json(res, 502, { error: `${peer.id} did not answer (${e.message})` }); else res.end(); });
   res.on('close', () => up.destroy());
@@ -2120,13 +2801,20 @@ async function serveStatic(req, res, pathname) {
   const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
   const f = path.resolve(PUBLIC, rel);
   if (!f.startsWith(PUBLIC + path.sep)) throw new HttpError(404, 'Not found');
-  return sendFile(res, f);
+  return sendFile(res, f, 'no-cache', req);
 }
-async function sendFile(res, f, cache = 'no-cache') {
+const gzipped = new Map(); // app file → { etag, data }, so each version is compressed once
+async function sendFile(res, f, cache, req) { // req: the app's own files, sent once per version (304 after that) and gzipped
   const data = f && await fsp.readFile(f).catch(() => null); // a folder fails too: no listings
   if (!data) throw new HttpError(404, 'Not found');
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff' });
-  res.end(data);
+  const headers = { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream', 'cache-control': cache, 'x-content-type-options': 'nosniff' };
+  if (!req) { res.writeHead(200, headers); return res.end(data); }
+  Object.assign(headers, { etag: `W/"${crypto.createHash('sha1').update(data).digest('base64url')}"`, vary: 'accept-encoding' });
+  if (req.headers['if-none-match'] === headers.etag) { res.writeHead(304, headers); return res.end(); }
+  if (!takesGzip(req) || /\.png$/.test(f)) { res.writeHead(200, headers); return res.end(data); }
+  if (gzipped.get(f)?.etag !== headers.etag) gzipped.set(f, { etag: headers.etag, data: await gzip(data) });
+  res.writeHead(200, { ...headers, 'content-encoding': 'gzip' });
+  res.end(gzipped.get(f).data);
 }
 // /preview/<key>/…: a night's front end (its hub worktree's hub/public), read-only, against this hub's live /api/
 async function servePreview(res, pathname) {
@@ -2142,6 +2830,7 @@ async function servePreview(res, pathname) {
 const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/api/approvals' && req.method === 'POST') return await askApproval(req, res); // our own turns, by token
+    if (req.url === '/api/deadline' && req.method === 'POST') return await addDeadline(req, res);
     if (req.url === '/api/attach' && req.method === 'POST') return await attachFile(req, res);
     if (!(await authorized(req))) return json(res, 403, { error: 'Only the tailnet owner can use this hub.' });
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -2159,7 +2848,7 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'all' && parts[1] === 'projects' && !parts[2] && req.method === 'GET') return json(res, 200, lib.mergeProjects(await fanOut('projects', projectsWithCi)));
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
-      return tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
+      return await tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
     }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));
@@ -2215,9 +2904,28 @@ setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin
 pollUsage(); setInterval(pollUsage, 60_000).unref();
 let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = true; try { await refreshCi(); } catch (e) { log('ci', e.message); } ciBusy = false; };
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
-setInterval(nightTick, 60_000).unref(); setInterval(remindUpcoming, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+setInterval(nightTick, 60_000).unref(); remindUpcoming(); setInterval(remindUpcoming, 60_000).unref();
+const joinTick = () => joinSaved().catch(e => log('coming up', e.message)); setTimeout(joinTick, 5_000).unref(); setInterval(joinTick, 60_000).unref();
+ remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
+if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
+// The daily backup (backup.mjs), in its own process so a slow Windows disk never stalls the app. A failed one is tried again
+// every hour and logged once a day, across restarts too (backup.json).
+const BACKUPF = path.join(STATE, 'backup.json');
+let backedUp = null, backupNext = 0;
+async function backupTick() {
+  const day = today();
+  if (!MAIN_HUB || backedUp === day || Date.now() < backupNext) return; // a private copy must never replace the real backups
+  backupNext = Date.now() + 60 * MIN;
+  try { await run(process.execPath, [HUB_CLI, 'backup', '--daily'], { timeout: 15 * MIN }); backedUp = day; } catch (e) {
+    const kept = readJSON(BACKUPF, {});
+    if (kept.failed === day) return;
+    log('daily backup failed; trying again every hour:', e.killed ? 'it took over 15 minutes' : String(e.stderr || e.message).trim().split('\n')[0]);
+    try { writeJSON(BACKUPF, { ...kept, failed: day }); } catch {} // a full disk: the line above may repeat
+  }
+}
+setTimeout(backupTick, Number(process.env.HUB_BACKUP_DELAY_MS) || 45_000).unref(); setInterval(backupTick, 60_000).unref(); // tests shorten the first wait
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 // turns the last restart cut off: one buzz each, so the phone hears about them (me.id is known by now, for the link)
 for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · interrupted`, body: 'The hub restarted mid-turn. Tap to continue.', tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
@@ -2225,6 +2933,7 @@ for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'h
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const [, job] of running) if (job.child) killTree(job.child);
+  if (mergeJob?.child) killTree(mergeJob.child);
   stayAwake(false);
   flush();
   process.exit(0);
@@ -2235,9 +2944,10 @@ for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
 // every 5 minutes, and at once when a hub that just pushed it says so (/api/update)
 let lastPull = Date.now();
 setInterval(async () => {
-  if (!MAIN_HUB || running.size || pushing || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
-  pullWanted = false; lastPull = Date.now();
+  if (!MAIN_HUB || running.size || pushing || merging || pulling || (!pullWanted && Date.now() - lastPull < 5 * 60_000)) return; // a private copy never pulls or sets up: its HUB_DIR may be a night worktree or the live repo
+  pullWanted = false; lastPull = Date.now(); pulling = true;
   try { await run('git', ['-C', HUB_DIR, 'pull', '--ff-only', '-q'], { timeout: 60_000 }); await readCode(); } catch (e) { log('self-update pull failed', String(e.stderr || e.message).trim().split('\n')[0]); } // offline, diverged or mid-commit: next time
+  finally { pulling = false; }
 }, 10_000).unref();
 setTimeout(syncSubs, 20_000).unref(); setInterval(syncSubs, 10 * 60_000).unref();
 
@@ -2263,10 +2973,10 @@ setInterval(() => {
 // for one check (10 s), so a pull that is still writing files isn't picked up half-way.
 let lastStamp = bornStamp;
 const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mtimeMs ?? 0, bornLock = lockStamp();
-let installing = false, failedLock = null, installedLock = bornLock, brokenStamp = null;
+let failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (installing || applying || now === bornStamp || !steady || running.size || pushing) return; // applying: a restart would cut ./bootstrap.sh off
+  if (installing || applying || now === bornStamp || !steady || running.size || pushing || mergeJob || merging) return; // applying, mergeJob, merging: a restart would cut ./bootstrap.sh, the merge check or Merge now off
   const lock = lockStamp();
   if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
     if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
@@ -2275,7 +2985,7 @@ setInterval(async () => {
     catch (e) { failedLock = lock; log('self-update npm ci failed; staying on the running code', String(e.stderr || e.message).trim().split('\n')[0]); return; }
     finally { installing = false; }
     installedLock = lock;
-    if (running.size || pushing) return; // a turn started during the install: restart on a later tick
+    if (running.size || pushing || merging) return; // a turn started during the install: restart on a later tick
   }
   // new code that doesn't even parse (a half-saved edit, a merge conflict) would take the hub down for good: keep running this one
   if (now === brokenStamp) return; // already said so; the next change on disk tries again
@@ -2283,7 +2993,7 @@ setInterval(async () => {
     try { await run(process.execPath, ['--check', f], { timeout: 30_000 }); }
     catch (e) { brokenStamp = now; log(`hub code changed on disk but ${path.basename(f)} doesn't parse; staying on the running code:`, String(e.stderr || e.message).split('\n').filter(l => /^\S+:\d+$|Error/.test(l)).join(' ')); return; }
   }
-  if (running.size || pushing) return; // a turn started during the check
+  if (running.size || pushing || merging) return; // a turn started during the check
   log('hub code changed on disk; restarting onto it');
   flush();
   // systemd restarts us on a non-zero exit (Restart=on-failure); anywhere else, start the new hub ourselves first
@@ -2307,7 +3017,7 @@ function setupBrief() {
 async function setupTick() {
   if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
   let current; try { current = await setupFingerprint(); } catch { return; } // not a git checkout, or mid-commit
-  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing), night: tonight?.status === 'running', win: WIN });
+  const due = lib.setupDue({ applied: readJSON(SETUPF, null)?.applied, current, busy: !!(running.size || pushing || installing || mergeJob || merging), night: tonight?.status === 'running', win: WIN });
   if (!due) return;
   if (due !== 'run') { writeJSON(SETUPF, { applied: current, at: Date.now(), ok: due === 'record', ...(due === 'manual' ? { manual: true } : {}) }); return publishStatus(); }
   applying = Date.now(); publishStatus();
@@ -2325,6 +3035,6 @@ async function setupTick() {
   writeJSON(SETUPF, { applied: current, at: Date.now(), ok, tail });
   log(`./bootstrap.sh ${ok ? 'done' : 'failed; see bootstrap.log'}`);
   applying = false; publishStatus();
-  for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } // messages sent meanwhile
+  drainAll();
 }
 setTimeout(setupTick, Number(process.env.HUB_SETUP_DELAY_MS) || 30_000).unref(); setInterval(setupTick, 60_000).unref(); // tests shorten the first wait

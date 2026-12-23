@@ -8,6 +8,12 @@ import { promisify } from 'node:util';
 export const WIN = process.platform === 'win32';
 export const HOME = os.homedir();
 
+// a git repo: .git is a file (worktrees, submodules) or a folder with a HEAD in it. An empty .git folder is not one
+export const isRepo = dir => {
+  const g = path.join(dir, '.git');
+  return !!fs.statSync(g, { throwIfNoEntry: false })?.isFile() || fs.existsSync(path.join(g, 'HEAD'));
+};
+
 // services and logon tasks start with a bare PATH; add the usual user tool dirs after whatever PATH says
 export function widenPath() {
   const dirs = [path.join(HOME, '.local', 'bin'), path.join(HOME, '.n', 'bin'), path.join(HOME, '.local', 'node', 'bin'), path.dirname(process.execPath)];
@@ -72,6 +78,20 @@ export function writeJSON(f, v, mode = 0o644) {
     try { if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; fs.writeFileSync(f, s, { mode }); } finally { fs.rmSync(t, { force: true }); }
   }
 }
+// one git job at a time on this machine (hub push, the app's Merge now): a directory, atomic everywhere. Left behind by a
+// process that died: taken over at once when its pid is gone, else after 10 minutes
+export async function locked(lock, f) {
+  const pid = path.join(lock, 'pid');
+  for (;;) {
+    try { fs.mkdirSync(lock); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let owner = null; try { owner = Number(fs.readFileSync(pid, 'utf8')); } catch {}
+      try { if ((owner && !alive(owner)) || Date.now() - fs.statSync(lock).mtimeMs > 600_000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } } catch {}
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
+  try { fs.writeFileSync(pid, String(process.pid)); return await f(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
 export const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 // run a node script in the background, outliving us (hooks return at once; the work carries on)
@@ -91,12 +111,14 @@ const wslIO = {
   isWsl: () => { if (process.env.WSL_DISTRO_NAME) return true; try { return /microsoft/i.test(fs.readFileSync('/proc/version', 'utf8')); } catch { return false; } },
   powershell: () => which('powershell.exe') ? 'powershell.exe' : POWERSHELL,
   // the Windows profile folder as a Linux path, e.g. /mnt/c/Users/Ann
-  winHome: async ps => {
-    const win = (await execFileP(ps, ['-NoProfile', '-Command', '$env:USERPROFILE'], { timeout: 5000 })).stdout.trim();
-    if (!win) throw new Error('no USERPROFILE');
-    return (await execFileP('wslpath', ['-u', win], { timeout: 5000 })).stdout.trim();
-  },
+  winHome: ps => winFolder('USERPROFILE', ps),
 };
+// a Windows folder from its environment variable, as a Linux path (WSL only)
+export async function winFolder(name, ps = wslIO.powershell(), timeout = 5000) {
+  const win = (await execFileP(ps, ['-NoProfile', '-Command', `$env:${name}`], { timeout })).stdout.trim();
+  if (!win) throw new Error(`no ${name}`);
+  return (await execFileP('wslpath', ['-u', win], { timeout })).stdout.trim();
+}
 let wslCache;
 export const wslNote = () => wslCache ??= wslNoteFrom(wslIO);
 export async function wslNoteFrom(io) {
