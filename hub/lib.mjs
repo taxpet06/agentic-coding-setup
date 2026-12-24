@@ -266,20 +266,23 @@ export function parseCodex(line) {
   // Codex 0.176+: subagent calls and generic tool attempts, as started/completed pairs sharing an id
   const step = it?.type === 'collab_tool_call' ? { name: 'Agent', detail: it.prompt || String(it.tool ?? '').replaceAll('_', ' ') }
     : it?.type === 'sub_agent_activity' ? { name: 'Agent', detail: String(it.kind ?? '') }
-    : it?.type === 'tool_call' ? { name: String(it.tool ?? 'tool'), detail: '' } : null;
+    : it?.type === 'tool_call' ? { name: String(it.tool ?? 'tool'), detail: '' }
+    : it?.type === 'mcp_tool_call' ? { name: `${it.server}.${it.tool}`, detail: '' } : null; // never its arguments: they can hold private text
   const tool = step && { kind: 'tool', id: it.id, name: step.name, detail: cut(step.detail, 200) };
   switch (o.type) {
     case 'thread.started': return [{ kind: 'session', id: o.thread_id }];
     case 'item.started': // a command shows as running until it completes
       if (tool) return [tool];
       return it?.type === 'command_execution' ? [{ kind: 'tool', id: it.id, name: 'Shell', detail: cut(it.command ?? '', 200), view: { cmd: cut(it.command ?? '', BODY) } }] : [];
+    case 'item.updated': // 0.180+: a long connector call says how far it is
+      return it?.type === 'mcp_tool_call' && it.progress ? [{ kind: 'toolProgress', id: it.id, detail: cut(String(it.progress), 200) }] : [];
     case 'item.completed':
       switch (it?.type) {
         case 'agent_message': return it.text ? [{ kind: 'text', text: it.text }] : [];
         case 'command_execution': return [{ kind: 'toolResult', id: it.id, output: tail(it.aggregated_output ?? '', OUT), failed: !!it.exit_code,
           tool: { kind: 'tool', id: it.id, name: 'Shell', detail: cut(it.command ?? '', 200), view: { cmd: cut(it.command ?? '', BODY) } } }];
         case 'file_change': return [{ kind: 'tool', name: 'Edit', detail: cut((it.changes ?? []).map(c => c.path).join(', '), 200) }];
-        case 'mcp_tool_call': return [{ kind: 'tool', name: `${it.server}.${it.tool}`, detail: '' }];
+        case 'mcp_tool_call': return [{ kind: 'toolResult', id: it.id, output: tail(it.error?.message ?? resultText(it.result?.content), OUT), failed: it.status === 'failed', tool }];
         case 'web_search': return [{ kind: 'tool', name: 'Search', detail: cut(it.query ?? '', 200) }];
         // only warnings: an unlabelled error item stays hidden as before, and never fails the turn
         case 'error': return it.severity === 'warning' ? [{ kind: 'text', text: `Warning: ${it.message ?? ''}` }] : [];

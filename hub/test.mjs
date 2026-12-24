@@ -317,6 +317,21 @@ test('parseCodex reads the items codex exec --json added in 0.164-0.178 (rust-v0
   assert.equal(parseCodex(`{"type":"item.started","item":${spawn.replace('Audit the tests', 'x'.repeat(500))}}`)[0].detail.length, 200);
 });
 
+test('parseCodex: a connector call runs, then finishes or fails (rust-v0.180.0 McpToolCallItem)', () => {
+  const ev = (type, more) => parseCodex(JSON.stringify({ type, item: { id: 'item_2', type: 'mcp_tool_call', server: 'notion', tool: 'search', arguments: { query: 'my salary' }, result: null, error: null, status: 'in_progress', ...more } }));
+  const tool = { kind: 'tool', id: 'item_2', name: 'notion.search', detail: '' }, content = [{ type: 'text', text: 'Page one' }, { type: 'text', text: 'Page two' }];
+  assert.deepEqual(ev('item.started'), [tool], 'the arguments stay out');
+  assert.deepEqual(ev('item.updated', { progress: 'Reading 3/5' }), [{ kind: 'toolProgress', id: 'item_2', detail: 'Reading 3/5' }]);
+  assert.equal(ev('item.updated', { progress: 'x'.repeat(500) })[0].detail.length, 200);
+  assert.deepEqual(ev('item.updated'), [], 'no progress, nothing to change');
+  // the same event closes a started row, or adds the row (tool) when the start was missed
+  assert.deepEqual(ev('item.completed', { status: 'completed', result: { content, structured_content: null } }), [{ kind: 'toolResult', id: 'item_2', output: 'Page one\nPage two', failed: false, tool }]);
+  assert.deepEqual(ev('item.completed', { status: 'failed', error: { message: 'Token expired' } }), [{ kind: 'toolResult', id: 'item_2', output: 'Token expired', failed: true, tool }]);
+  assert.deepEqual(ev('item.completed', { status: 'failed', result: { content: content.slice(0, 1) } })[0].output, 'Page one', 'a tool that reports its own error has it in the result');
+  assert.equal(ev('item.completed', { status: 'completed' })[0].output, '', 'finished without a result: closed, not still running');
+  assert.equal(ev('item.completed', { status: 'completed', result: { content: [{ type: 'text', text: 'x'.repeat(5000) }] } })[0].output.length, 3000);
+});
+
 test('parseCodex ignores event and item types it does not know', () => {
   assert.deepEqual(parseCodex('{"type":"thread.renamed","name":"x"}'), []);
   assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_1","type":"hologram","tool":"x"}}'), []);
@@ -3861,6 +3876,35 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
 
   const six = await n.turn(['Book the dentist', 'Renew the passport', 'Send the rent', 'Return the library books', 'Call the landlord', 'Buy train tickets'].map((action, i) => ({ action, due: day(i) })));
   assert.deepEqual(six.said.map(s => s.split(/[,:]/)[0]), ['Added', 'Added', 'Added', 'Added', 'Added', 'Not added']); assert.equal((await list()).length, 6);
+});
+
+test('a Codex connector call: progress on the running row, then its result; an attached file shows once; a connector’s error is not the sandbox', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}); fs.mkdirSync(path.join(n.home, '.codex'), { recursive: true });
+  const call = (type, id, server, tool, more) => JSON.stringify({ type, item: { id, type: 'mcp_tool_call', server, tool, arguments: { q: 'PRIVATE' }, result: null, error: null, status: 'in_progress', ...more } });
+  const text = x => ({ status: 'completed', result: { content: [{ type: 'text', text: x }] } });
+  fs.writeFileSync(path.join(n.T, 'codex.mjs'), `import fs from 'node:fs'; import { spawnSync } from 'node:child_process';
+const args = process.argv.slice(2); if (args[0] !== 'exec') process.exit(0);
+const cfg = k => args.find(a => a.startsWith('mcp_servers.hub.' + k + '='))?.slice(('mcp_servers.hub.' + k + '=').length), val = k => JSON.parse(cfg('env').match(new RegExp(k + '=("[^"]*")'))[1]);
+console.log('{"type":"thread.started","thread_id":"c1"}');
+console.log(${JSON.stringify([call('item.started', 'item_0', 'notion', 'read_page'), call('item.updated', 'item_0', 'notion', 'read_page', { progress: 'Reading 3/5' })].join('\n'))});
+while (!fs.existsSync(${JSON.stringify(path.join(n.T, 'go'))})) await new Promise(r => setTimeout(r, 30));
+console.log(${JSON.stringify([call('item.completed', 'item_0', 'notion', 'read_page', text('Page one')), call('item.started', 'item_1', 'disk', 'save'),
+    call('item.completed', 'item_1', 'disk', 'save', { status: 'failed', error: { message: 'Read-only file system' } }), call('item.started', 'item_2', 'hub', 'attach_file')].join('\n'))});
+await fetch(val('HUB_URL') + '/api/attach', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': val('HUB_TOKEN') }, body: JSON.stringify({ thread: val('HUB_THREAD'), turn: val('HUB_TURN'), path: ${JSON.stringify(path.join(n.T, 'codex.mjs'))} }) });
+console.log(${JSON.stringify([call('item.completed', 'item_2', 'hub', 'attach_file', text('Attached')), '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"ok"}}', '{"type":"turn.completed","usage":{}}'].join('\n'))});
+`);
+  fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(n.T, 'codex.mjs')}" "$@"\n`, { mode: 0o755 });
+  await n.start();
+  const { id } = await n.call('threads', 'POST', { text: 'Read my page', providerChoice: 'codex', provider: 'codex' });
+  const when = async ok => { for (let i = 0; ; i++) { const items = (await n.call(`threads/${id}`)).turns.at(-1); if (ok(items)) return items.items; assert.ok(i < 200, `stuck: ${JSON.stringify(items)}`); await settled(50); } };
+  const live = (await when(x => x.items.some(i => i.detail === 'Reading 3/5'))).filter(i => i.kind === 'tool');
+  assert.deepEqual(live, [{ kind: 'tool', id: 'item_0', name: 'notion.read_page', detail: 'Reading 3/5' }], 'one row, still running');
+  fs.writeFileSync(path.join(n.T, 'go'), '');
+  const items = await when(x => x.status === 'done');
+  assert.deepEqual(items.filter(i => i.kind === 'tool').map(i => [i.name, i.detail, i.output, !!i.failed]),
+    [['notion.read_page', '', 'Page one', false], ['disk.save', '', 'Read-only file system', true], ['hub.attach_file', '', 'Attached', false]], 'one row a call, the progress gone');
+  assert.equal(items.filter(i => i.kind === 'file').length, 1);
+  assert.ok(!items.some(i => i.sandbox) && !JSON.stringify(items).includes('PRIVATE'), 'no sandbox note, no arguments');
 });
 
 test('a night step has no add_deadline, and asking the hub directly is refused', { timeout: 60_000 }, async t => {

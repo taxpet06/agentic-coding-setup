@@ -609,6 +609,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Tool calls
 
 - The agent's latest to-do list shows as a plan card at the top of the turn.
+- A Codex connector call (`mcp_tool_call`) is one row from start to end: running, then its text or its error (`lib.mjs` `parseCodex`). It works like a shell command: `item.started` adds the row, `item.completed` closes it or adds it if the start was missed.
+  - Codex 0.180+ sends progress (`item.updated`). The latest message shows on the running row and goes away when the call ends (`toolProgress` in `server.mjs`).
+  - The call's arguments are never shown or saved in the thread, because they can hold private text.
+  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card or deadline line is what shows.
+  - A connector's error doesn't count as Codex's sandbox refusing the work. Only failed shell commands and the agent's own words do.
 
 ## Change summary
 

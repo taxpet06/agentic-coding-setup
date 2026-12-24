@@ -454,6 +454,8 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 
 Tap a step to see its command and output, its diff, or the error.
 
+In Codex threads, a connector call (Notion, a calendar and so on) shows while it runs, says how far it is when the connector reports it, and turns red if it fails.
+
 ### Change summary
 
 - Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.

@@ -1819,14 +1819,14 @@ function diffView(edits) {
   return h('div', { class: 'diff', role: 'figure', 'aria-label': 'Changes' }, shown.map(r => h('div', { class: r.k }, h('span', { class: 'sg', 'aria-hidden': 'true' }, { add: '+', del: '−' }[r.k] ?? ''), r.l || ' ')),
     rows.length > shown.length ? h('div', { class: 'more' }, `${rows.length - shown.length} more lines`) : null);
 }
-function stepDetail(it) {
+function stepDetail(it) { // a dotted name is a Codex connector (notion.read_page): its detail is progress text, not a path
   if (it.view?.edits) {
     const rows = it.view.edits.flatMap(x => diffLines(x.old, x.new));
     const add = rows.filter(r => r.k === 'add').length, del = rows.filter(r => r.k === 'del').length;
     return [base(it.view.path), ' ', add ? h('span', { class: 'plus num' }, `+${add}`) : null, del ? h('span', { class: 'minus num' }, ` −${del}`) : null];
   }
   if (it.view?.desc) return it.view.desc;
-  return /read|write|edit/i.test(it.name) ? base(it.detail) || it.detail : it.detail;
+  return !it.name.includes('.') && /read|write|edit/i.test(it.name) ? base(it.detail) || it.detail : it.detail;
 }
 function toolBody(it) {
   const v = it.view ?? {}, parts = [];

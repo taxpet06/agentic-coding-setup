@@ -644,10 +644,14 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
           saveThread(t);
         } else if (ev.kind === 'text') { if (job) job.live = ''; addItem(t, turn, { kind: 'text', text: ev.text }); }
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
+        else if (ev.kind === 'toolProgress') {
+          const x = turn.items.findLast(x => x.kind === 'tool' && x.id === ev.id);
+          if (x) { x.detail = ev.detail; patchItem(t, turn, x); }
+        }
         else if (ev.kind === 'toolResult') {
-          const i = turn.items.findIndex(x => x.kind === 'tool' && x.id === ev.id);
+          const i = turn.items.findLastIndex(x => x.kind === 'tool' && x.id === ev.id); // last: Codex counts its ids from 0 again when a second account takes over the turn
           if (i < 0) { if (ev.tool) addItem(t, turn, { ...ev.tool, output: ev.output, failed: ev.failed || undefined }); }
-          else { Object.assign(turn.items[i], { output: ev.output, failed: ev.failed || undefined }); patchItem(t, turn, turn.items[i]); }
+          else { Object.assign(turn.items[i], { output: ev.output, failed: ev.failed || undefined }, ev.tool && { detail: ev.tool.detail }); patchItem(t, turn, turn.items[i]); }
         }
         else if (ev.kind === 'delta') { if (job) job.live += ev.text; emit(t.id, { type: 'delta', turnId: turn.id, text: ev.text }); }
         else if (ev.kind === 'usage') { noteUsage(p, ev); if (ev.status === 'rejected') limited = true; }
@@ -755,8 +759,8 @@ async function runTurn(t, turn, force) {
     // Codex's sandbox refused the work: say so in one line, with a one-tap retry in Bypass (never at night: nobody to approve it)
     if (family === 'codex' && (t.mode || PERMISSION_MODE) !== 'bypassPermissions') {
       const said = turn.items.findLast(i => i.kind === 'text')?.text ?? '';
-      // only failed commands: a passing one that grumbles about a read-only cache (graphify's self-update) didn't stop anything
-      const hit = lib.sandboxBlock([...turn.items.filter(i => i.kind === 'tool' && i.failed).map(i => i.output ?? ''), said].join('\n'), said);
+      // only failed commands: a passing one that grumbles about a read-only cache (graphify's self-update) didn't stop anything, and a connector's own error isn't the sandbox
+      const hit = lib.sandboxBlock([...turn.items.filter(i => i.kind === 'tool' && i.name === 'Shell' && i.failed).map(i => i.output ?? ''), said].join('\n'), said);
       if (hit) addItem(t, turn, { kind: 'note', sandbox: true, retry: !t.night || undefined, text: `Codex’s sandbox stopped this: ${hit.replace(/[.:]$/, '')}.` });
     }
     return;
