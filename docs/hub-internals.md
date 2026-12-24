@@ -617,6 +617,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A repo that isn't in the index, or isn't the owner's to push, shows only the reason.
 - **After every turn**: `hub push <repo>` with the same allow-list and secret guard as the hooks, then a push notification to every phone subscribed on any hub ("<project> · done", first line of the answer).
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
+- **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
+- It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
+- It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
 
 ## New projects
 

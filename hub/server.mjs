@@ -316,7 +316,7 @@ async function pollUsage() {
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // ---------- threads ----------
-const threads = new Map(), interrupted = [];
+const threads = new Map(), interrupted = [], unsettled = new Map(); // unsettled: folder -> change cards whose push the last hub never saw end
 for (const f of fs.readdirSync(THREADS)) {
   if (!f.endsWith('.json')) continue;
   const t = readJSON(path.join(THREADS, f), null);
@@ -330,6 +330,8 @@ for (const f of fs.readdirSync(THREADS)) {
     if (!t.night && t.turns.at(-1)?.status === 'interrupted') interrupted.push(t); // night threads stay quiet
   }
   threads.set(t.id, t);
+  const cards = t.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'changes' && i.push === 'pending'), where = t.project?.path ?? HUB_DIR;
+  if (cards.length) unsettled.set(where, [...unsettled.get(where) ?? [], ...cards]);
 }
 // a permission card or question whose agent is gone (a restart, a fork) can't be answered: without this the thread says "Needs you" for ever
 function expireAsks(t) {
@@ -505,14 +507,14 @@ function watchFailed(where) {
   const from = size(FAILEDF), seenFrom = size(`${FAILEDF}.seen`);
   return () => lib.failedReason(where, read(FAILEDF), from, read(`${FAILEDF}.seen`).subarray(seenFrom));
 }
-// after a push: where the repo stands now goes on its cards, `card` (the turn that just ended) and every one still saying
+// after a push: where the repo stands now goes on its cards, `cards` (the turn that just ended) and every one still saying
 // "Not pushed" in any thread, saved and on every open screen
-async function settleCards(where, reason, card) {
+async function settleCards(where, reason, ...cards) {
   const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
   Object.assign(st, { pushError: st.push === 'unpushed' ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
   for (const t of threads.values()) {
     if ((t.project?.path ?? HUB_DIR) !== where) continue;
-    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => i === card || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
     if (!hits.length) continue;
     for (const [, i] of hits) Object.assign(i, st);
     saveThread(t, true, false);
@@ -2949,6 +2951,13 @@ setTimeout(backupTick, Number(process.env.HUB_BACKUP_DELAY_MS) || 45_000).unref(
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 // turns the last restart cut off: one buzz each, so the phone hears about them (me.id is known by now, for the link)
 for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · interrupted`, body: 'The hub restarted mid-turn. Tap to continue.', tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
+// change cards a crash left at "pending": one repo at a time, behind the lock, since the push itself may have outlived the last hub
+(async () => {
+  for (const [where, cards] of unsettled) {
+    const reason = watchFailed(where);
+    await locked(path.join(MAIN_STATE, 'sync.lock.d'), () => settleCards(where, reason(), ...cards)).catch(e => log('push state failed', e.message));
+  }
+})();
 // only threads with a save still pending; archived ones are no longer in threads, so they stay archived
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {

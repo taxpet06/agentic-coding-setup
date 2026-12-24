@@ -457,6 +457,7 @@ Tap a step to see its command and output, its diff, or the error.
 
 - Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
+- If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
 
 ## Projects and files
 

@@ -3406,6 +3406,47 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
 });
 
+test('a hub killed during a push settles the change cards it left at "pending" when it starts again', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main: true, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) }), app = path.join(n.T, 'app'), remote = path.join(n.T, 'app.git'), go = path.join(n.T, 'go');
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, app); git('-C', app, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  git('-C', app, 'commit', '-q', '--allow-empty', '-m', 'base'); git('-C', app, 'push', '-q', '-u', 'origin', 'main');
+  fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), `#!/bin/sh\ntouch '${n.T}/asked-remote'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 }); // the push hangs until `go` is there
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `app\t${app}\t${remote}\t-\nnotes\t${n.repo}\t-\t-\n`);
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'echo more >> new.txt\n');
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const card = th => th.turns.at(-1).items?.find(i => i.kind === 'changes'), get = id => n.call(`threads/${id}`), onDisk = id => n.json(path.join(n.state, 'threads', `${id}.json`));
+  const turn = async project => { const { id } = await n.call('threads', 'POST', { text: 'do it', project }); await until('pending card', () => card(onDisk(id))?.push === 'pending'); return id; };
+  const result = id => until('push result', async () => { const c = card(await get(id)); return c.push !== 'pending' && c; });
+  const pushing = () => until('the push reaching the remote', () => fs.existsSync(path.join(n.T, 'asked-remote')));
+  n.mode('ok'); await n.start();
+
+  // a power cut: the push dies with the hub. The local-only repo's card was waiting behind it
+  const cut = await turn('app'); await pushing();
+  const local = await turn('notes'), at = onDisk(cut).updatedAt;
+  const push = Number(fs.readFileSync(path.join(n.state, 'sync.lock.d', 'pid'), 'utf8'));
+  await n.kill(); process.kill(-push, 'SIGKILL');
+  assert.deepEqual([cut, local].map(id => card(onDisk(id)).push), ['pending', 'pending'], 'what the crash leaves on disk');
+  await n.start();
+  const c = await result(cut);
+  assert.deepEqual([c.push, c.pushTo], ['unpushed', { name: 'app', path: app }], 'Not pushed, with Try again');
+  assert.equal((await result(local)).push, 'local');
+  assert.deepEqual([card(onDisk(cut)).push, card(onDisk(local)).push, onDisk(cut).updatedAt], ['unpushed', 'local', at], 'saved, and the thread doesn’t move up the list');
+  fs.writeFileSync(go, '');
+  assert.equal((await n.call('sync/push', 'POST', { path: app })).error, null);
+  assert.equal(card(await get(cut)).push, 'pushed');
+
+  // only the hub died: its push is still on the way, so the card waits for it instead of saying "Not pushed"
+  fs.rmSync(go); fs.rmSync(path.join(n.T, 'asked-remote'));
+  const alone = await turn('app'); await pushing();
+  await n.kill(); await n.start(); await settled(1000);
+  assert.equal(card(await get(alone)).push, 'pending', 'still being pushed');
+  fs.writeFileSync(go, '');
+  const done = await result(alone);
+  assert.deepEqual([done.push, done.head], ['pushed', git('-C', remote, 'rev-parse', '--short', 'main')]);
+});
+
 // ---------- what counts as a project ----------
 test('sameDir, leftoverGraphs and removeCommand', () => {
   assert.ok(sameDir('/home/ann', '/home/ann/', path.posix)); assert.ok(!sameDir('/home/ann', '/home/ann/x', path.posix)); assert.ok(!sameDir('/home/ann', '/home/Ann', path.posix));
