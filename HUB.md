@@ -433,6 +433,7 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 - **Fork** makes a new thread with the history so far. **Ask about this thread** opens a new one about it.
 - **Do it tonight** adds what you typed to **Up next**, or carries on with the thread if the box is empty.
 - **Skills: Manual** makes a thread use a skill only when you pick it from this menu.
+- Claude sees the `gsd-*` and reel skills by name only, so there is room for the other skills' descriptions; they all still run. To give one its description back, delete its line under `skillOverrides` in `~/.claude/settings.json`, then run `./capture.sh` to save the change to this repo.
 
 ### Report a problem with this screen
 
