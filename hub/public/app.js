@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -653,6 +653,7 @@ function nightScreen(id, params) {
   let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
   const open = new Set(); // steps opened, kept across repaints
   let picking = null, daysSaved = Promise.resolve(), daysSaving = 0; // picking: the row whose nights are open (a task's id or a built-in's kind); daysSaved: the last save, so quick taps arrive in order; daysSaving: how many are on their way
+  let answered = Promise.resolve(), answering = 0; // the same for Yes and No on a question
   let asking = null; // the night whose Merge now question is open
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
@@ -841,7 +842,7 @@ function nightScreen(id, params) {
     const looseTicks = new Set(loose.filter(x => x.done).flatMap(x => x.lines));
     const isTicked = x => x.lines.some(k => ticked.has(k) || looseTicks.has(k)), mark = (x, on) => { if (x.src) { x.src.done = on; looseTicks[on ? 'add' : 'delete'](x.lines[0]); return recount(); } x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
     const tick = async (x, box) => {
-      const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x)); };
+      const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x) || !!yesOf(x)); };
       if (x.src) acted.add(x.id);
       show(on);
       if (x.src) {
@@ -855,7 +856,8 @@ function nightScreen(id, params) {
       catch (err) { toast(err.message); show(!on); }
       ticks++;
     };
-    const isDeclined = x => (data.declined ?? []).some(d => d.action.trim().toLowerCase() === x.action.trim().toLowerCase());
+    const declinedOf = x => (data.declined ?? []).find(d => sameLine(d, x)), isDeclined = x => !!declinedOf(x);
+    const yesOf = x => x.settledBy ? null : (data.yes ?? []).find(d => sameLine(d, x));
     const doIt = x => { used('do-it'); saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
@@ -863,11 +865,31 @@ function nightScreen(id, params) {
       if (x.src) acted.add(x.id);
       try {
         data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
-        for (const [y, el] of [...rows]) if (y.action.trim().toLowerCase() === x.action.trim().toLowerCase()) { el.replaceWith(row(y)); if (y === x) rows.get(y).querySelector('.acts-row .btn')?.focus(); }
-        recount();
+        redraw(x);
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
     const rows = new Map(); // item → its row on screen
+    // an answered line's rows again; after a tap on its buttons, focus goes to the first button there now
+    const redraw = (x, focus = true) => {
+      for (const [y, el] of [...rows]) if (y === x || sameLine(y, x)) { el.replaceWith(row(y)); if (y === x && focus) rows.get(y).querySelector('.acts-row .btn')?.focus({ preventScroll: true }); }
+      recount();
+    };
+    // Yes puts a question on the night list, No keeps the nights from asking again, null takes either back (POST /api/night/answer).
+    // It shows at once; when the hub refuses, the line goes back to how it was
+    const answer = (x, to) => {
+      const was = { declined: (data.declined ?? []).filter(d => sameLine(d, x)), yes: data.yes.filter(d => sameLine(d, x)) }, n = x.asked = (x.asked ?? 0) + 1;
+      const show = (v, focus) => { for (const k of ['declined', 'yes']) data[k] = [...v[k], ...(data[k] ?? []).filter(d => !sameLine(d, x))]; redraw(x, focus); };
+      const line = { action: x.action, also: x.also, repo: x.repo };
+      if (to) used('yes-no');
+      if (x.src) acted.add(x.id);
+      show({ declined: to === 'no' ? [{ ...line, no: true }] : [], yes: to === 'yes' ? [{ ...line, status: 'queued' }] : [] });
+      answering++; ticks++; // ticks: a poll that left before this must not paint the old answer back
+      answered = answered.then(async () => { // in the order they were tapped
+        try { await api(`${dev(id)}night/answer`, { method: 'POST', body: { ...(!x.src && { key: r.key }), id: x.src ? x.id : x.lines[0], answer: to } }); }
+        catch (err) { toast(err.message); if (n === x.asked) show(was, rows.get(x).contains(document.activeElement)); } // a later tap on this line decides instead
+        ticks++; shown = ''; if (!--answering) load(); // Up next too, and what a repaint in between may have drawn
+      });
+    };
     // a Loose ends row the night joined from several: '3 joined' in its meta line opens their wordings, and Split
     const joinedBtn = x => h('button', { type: 'button', 'aria-expanded': String(open.has(`joined:${x.id}`)), 'aria-label': `${x.joined.length} joined: ${x.action}`, onclick: () => {
       const k = `joined:${x.id}`; open.has(k) ? open.delete(k) : open.add(k);
@@ -878,12 +900,17 @@ function nightScreen(id, params) {
       try { const { count } = await api(`${dev(id)}night/loose/split`, { method: 'POST', body: { id: x.id } }); toast(`Split into ${count}`); ticks++; await load(true); } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, 'Split');
     const row = x => {
-      const no = !x.settledBy && isDeclined(x), spread = !!x.joined && open.has(`joined:${x.id}`);
+      const skip = x.settledBy ? null : declinedOf(x), yes = yesOf(x), no = !!skip || !!yes, asks = !x.settledBy && !!data.yes && yesNo(x.action), spread = !!x.joined && open.has(`joined:${x.id}`);
       const el = h('div', { class: `row top${no || isTicked(x) ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: isTicked(x), 'data-line': x.lines[0], 'aria-label': `Done: ${x.action}`, onchange: e => tick(x, e.target) })),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta${x.joined ? ' up-meta' : ''}` }, no ? 'Skipped for 2 weeks' : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0], x.joined ? joinedBtn(x) : null),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta${x.joined || (asks && !no) ? ' up-meta' : ''}` }, yes ? { queued: 'Yes: on the night list', running: 'Yes: the night is working on it', done: 'Yes: the night has worked on it' }[yes.status]
+          : skip ? (skip.no ? 'No: the nights won’t ask again' : 'Skipped for 2 weeks') : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0], x.joined ? joinedBtn(x) : null,
+            asks && !no ? h('button', { type: 'button', 'aria-label': `Ask about it: ${x.action}`, onclick: () => doIt(x) }, 'Ask about it', icon('chev', 'xs chev')) : null),
           spread ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.joined.length} that ask for the same thing:`), h('ul', {}, x.joined.map(w => h('li', {}, w.action)))) : null,
-          h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
+          h('div', { class: `acts-row${asks || skip?.no || yes ? ' yn' : ''}` }, yes ? (yes.status === 'done' ? null : h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn0`, 'aria-label': `Undo yes: ${x.action}`, onclick: () => answer(x, null) }, 'Undo'))
+            : skip?.no ? h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn0`, 'aria-label': `Undo no: ${x.action}`, onclick: () => answer(x, null) }, 'Undo')
+            : no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
+            : asks ? [['Yes', () => answer(x, 'yes')], ['No', () => answer(x, 'no')], ['Not now', e => setDeclined(e, x, 14)]].map(([label, onclick], i) => h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn${i}`, 'aria-label': `${label}: ${x.action}`, onclick }, label))
             : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')], spread ? splitBtn(x) : null)));
       rows.set(x, el); return el;
     };
@@ -891,7 +918,7 @@ function nightScreen(id, params) {
     const fold = (k, name, list) => { const d = h('details', { class: 'nstep', open: open.has(k), ontoggle: () => (d.open ? open.add(k) : open.delete(k)) },
       h('summary', { class: 'row' }, h('div', { class: 'body' }, name), icon('chev', 'chev')), list.map(row)); return d; };
     const ends = loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' });
-    function recount() { const n = ends.filter(x => !x.settledBy && !isTicked(x) && !isDeclined(x)).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
+    function recount() { const n = ends.filter(x => !x.settledBy && !isTicked(x) && !isDeclined(x) && !yesOf(x)).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
     recount();
     const groups = [todo.length ? todo.map(row) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted) : null, ends.length ? fold('loose', endsName, ends) : null].filter(Boolean);
     return groups.length ? [h('h2', { class: 'section' }, 'For you'), ...groups.map((g, i) => h('div', { class: `group foryou${i ? ' gap' : ''}` }, g))] : [];
@@ -980,19 +1007,20 @@ function nightScreen(id, params) {
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
       ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
-  // a For you tick box keeps focus after a tap, and must still take a tick made on another device
-  const heldTick = () => document.activeElement?.closest?.('.foryou input')?.dataset.line;
+  // a For you tick box or Yes / No button keeps focus after a tap, and must still take what another device did
+  const heldTick = () => document.activeElement?.closest?.('.foryou [data-line]')?.dataset.line;
   function repaint() {
     const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
     paint();
-    if (held || day) content.querySelector(held ? `.foryou input[data-line="${CSS.escape(held)}"]` : `[data-nights="${CSS.escape(day)}"]`)?.focus({ preventScroll: true });
+    const at = k => content.querySelector(`.foryou [data-line="${CSS.escape(k)}"]`);
+    if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
   }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {
     const at = ticks;
     try {
       const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
-      if (at !== ticks || daysSaving) return; // asked before a tick or a choice of nights was saved
+      if (at !== ticks || daysSaving || answering) return; // asked before a tick, an answer or a choice of nights was saved
       [data, projects, serving] = got;
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)

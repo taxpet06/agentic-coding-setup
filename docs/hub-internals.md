@@ -251,6 +251,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
 - A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
 
+**Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
+
+- `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
+- An answer holds for every wording of the line in the reports and Loose ends (`lineOf`, found the way a tick finds them), never for another project (`sameLine`).
+- A yes is only its task: `task.yes` in `night.json` is the line it answers (`yesses`). So a second tap finds the waiting task, and taking the task off Up next opens the line again, as a failed one does. It needs the night shift on here, and a project that is on this machine's list.
+- While the task waits, the line stays in `looseNote`, so other steps don't raise it. When the step finishes, the hub counts the question as settled by it, unless that step raised it again.
+- A no is kept in `night/declined.json` next to the Not now lines, with `no: true` and no `until`. Up to 100 of each are kept. The night prompt has its own paragraph for the newest 30 (`noNote`).
+- Coming up is separate: a dated question answered with No keeps its reminders until it is ticked, as with Not now.
+
 ## One list, no repeats
 
 - Settled lines are never dropped. They name the step that dealt with them.

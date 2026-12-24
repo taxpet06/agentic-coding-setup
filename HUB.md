@@ -200,6 +200,11 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
 - The tick box marks one done on every device.
+- A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
+  - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
+  - **No** means the nights won't ask again. **Not now** still brings it back after two weeks.
+  - Both have **Undo**. A Yes can't be undone once the night has started on it.
+  - Yes needs the night shift to be on for that machine. If it isn't, the hub says so and nothing changes.
 
 ### One list, no repeats
 
@@ -213,7 +218,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Loose ends
 
-- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**.
+- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
 - When a night ends, lines that ask for the same task are joined into one row that says `3 joined`. Tap it to see every wording. **Split** separates them for good.
 - **Check every project** also looks at up to 15 open lines a night, in turn. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.

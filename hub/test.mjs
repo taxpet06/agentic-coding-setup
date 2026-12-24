@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -4470,4 +4470,92 @@ await told('go3'); await say({ type: 'result', is_error: false, result: 'ok' });
   const again = await open(); again.s.resume(); // what the app does next
   await till('the whole reply after reconnecting', () => again.all.includes('Part one.') && again.all.includes('Part two.'));
   fs.writeFileSync(f('go3'), ''); await till('done', async () => (await n.call('threads')).find(x => x.id === 'long').status === 'idle');
+});
+
+test('No on a question: kept without an end, per project, in its own paragraph, and an old declined.json still loads', () => {
+  const day = DAY_MS, now = Date.now(), old = [{ action: 'Upgrade graphify', until: now + day, at: 5 }, { action: 'Gone', until: now - 1, at: 6 }];
+  assert.deepEqual(declinedLive(old, now), [old[0]], 'an old file reads as before');
+  let l = sayNo(old, { action: 'Delete the old skills?', also: ['Decide whether to delete the skills'], repo: '/r/a' }, now);
+  assert.deepEqual(l[0], { action: 'Delete the old skills?', also: ['Decide whether to delete the skills'], repo: '/r/a', no: true, at: now });
+  assert.equal(declinedLive(l, now + 400 * day).length, 1, 'a year later only the no is left');
+  assert.equal(noNote(l), 'The owner said no to these; never raise them again or do them:\n- Delete the old skills? [repo: /r/a]');
+  assert.doesNotMatch(declinedNote(l, 'UTC', now), /skills/); assert.equal(noNote(old), '');
+  const line = over => ({ id: 'x', action: 'decide whether to delete the skills.', also: [], repo: null, ...over });
+  assert.deepEqual([line(), line({ repo: '/r/a' }), line({ repo: '/r/b' })].map(x => looseDeclined(x, l)), [true, true, false], 'its other wording too, never another project');
+  assert.equal(looseNote([line()], l), '', 'said once, not on both lists');
+  assert.deepEqual(unanswer(l, { action: 'decide whether to delete the skills' }, now), [old[0]]);
+  assert.equal(sayNo(l, { action: 'delete the old skills?', repo: '/r/a' }, now).filter(x => x.no).length, 1, 'one entry per line');
+  // 40 noes under 150 newer Not nows: none is lost, 30 are told, and they don't take the Not now paragraph's 8 places
+  l = []; for (let i = 0; i < 40; i++) l = sayNo(l, { action: `no ${i}` }, now + i); for (let i = 0; i < 150; i++) l = decline(l, `later ${i}`, 14, now + 100 + i);
+  assert.deepEqual([l.filter(x => x.no).length, l.filter(x => !x.no).length], [40, DECLINED_MAX]);
+  const said = noNote(l).split('\n'); assert.deepEqual([said.length, said[1], said.at(-1)], [31, '- no 39', '- no 10']); assert.equal(declinedNote(l, 'UTC', now).split('\n').length, 9);
+});
+
+// a finished night whose report asks about the skills, and Loose ends with the same question in other words and one more
+const ASKED = 'Decide whether to delete three old skills', ASKED2 = 'Decide whether to delete the three old skills nobody uses', FENCE = 'Decide if you want the garden fence painted';
+async function askHub(t, opts = {}) {
+  const fs = await import('node:fs'), n = await nightHub(t, opts), a = path.join(n.T, 'garden'), at = Date.now() - 3_600_000, key = '2020-01-01'; fs.mkdirSync(a);
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `garden\t${a}\t-\t-\n`);
+  fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true });
+  const item = (i, action, repo) => ({ id: `s:${i}`, action, repo, due: null, from: ['Check every project'], settledBy: null, lines: [`s:${i}`] });
+  fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou: [item(0, ASKED, a), item(1, 'Decide whether to move the lost project', '/gone/lost')] }));
+  const end = (id, action, repo) => ({ id, action, also: [], repo, first: key, last: key, nights: 1, at, done: false, doneAt: null, settledBy: null });
+  fs.writeFileSync(path.join(n.state, 'loose.json'), JSON.stringify([end('l1', ASKED2, a), end('l2', FENCE, null)]));
+  return { ...n, a, key, loosef: path.join(n.state, 'loose.json'), tasks: () => n.json(n.file).tasks, say: (body, answer) => n.call('night/answer', 'POST', { ...body, answer }) };
+}
+
+test('Yes on a question adds one task in its project, on every list it is on; Undo takes it off; too late once it runs', { timeout: 60_000 }, async t => {
+  const n = await askHub(t, { settings: { enabled: true, tz: noonZone() } }); await n.start();
+  const q = { key: n.key, id: 's:0' };
+  const two = await Promise.all([n.say(q, 'yes'), n.say({ id: 'l1' }, 'yes'), n.say(q, 'yes')]); // two devices, one from each list
+  assert.deepEqual(two, Array(3).fill({ answer: 'yes' }));
+  const [task, ...more] = n.tasks();
+  assert.deepEqual([more.length, task.title, task.repo, task.project, task.source, task.status], [0, `Yes: ${ASKED}`, n.a, 'garden', 'you', 'queued']);
+  assert.equal(task.prompt, `${ASKED}\n\nRaised by the step "Check every project" in the night of Jan 1 (2020-01-01).\n\nThe owner said yes to this. The usual night rules hold: stay on the night branch, no pushing, no paying, no installs on the machine.`);
+  let v = await n.call('night'); assert.deepEqual(v.yes, [{ action: ASKED, also: [ASKED2], repo: n.a, status: 'queued' }]);
+  assert.deepEqual(await n.say({ id: 'l1' }, null), { answer: null }, 'Undo from the other list'); assert.deepEqual([n.tasks(), (await n.call('night')).yes], [[], []]);
+  assert.deepEqual(await n.say(q, null), { answer: null }, 'nothing left to undo is fine');
+
+  // no project in the line: the hub's own list. Deleted from Up next: the line opens again
+  await n.say({ id: 'l2' }, 'yes'); assert.deepEqual([n.tasks()[0].repo, n.tasks()[0].project], [undefined, undefined]);
+  assert.match(n.tasks()[0].prompt, /\n\nRaised in the night of Jan 1 \(2020-01-01\)\.\n/);
+  await n.call(`night/tasks/${n.tasks()[0].id}`, 'DELETE'); assert.deepEqual((await n.call('night')).yes, []);
+  // refused, and nothing changes
+  assert.match((await n.say({ key: n.key, id: 's:1' }, 'yes')).error, /^Nothing was added: lost isn’t on the project list/);
+  for (const [body, a] of [[{ id: 'nope' }, 'yes'], [{ key: '../x', id: 's:0' }, 'yes'], [{ key: n.key }, 'no'], [{ id: 'l2' }, 'maybe']]) assert.ok((await n.say(body, a)).error);
+  assert.deepEqual(n.tasks(), []);
+  // a no takes a waiting yes back; a yes takes a no back; once it runs, both are too late
+  await n.say(q, 'yes'); await n.say(q, 'no'); assert.deepEqual([n.tasks().length, (await n.call('night')).declined.map(x => x.action)], [0, [ASKED]]);
+  await n.say(q, 'yes'); assert.deepEqual([n.tasks().length, (await n.call('night')).declined], [1, []]);
+  await n.stop(); n.edit(n.file, x => { x.tasks[0].status = 'running'; }); await n.start();
+  for (const a of [null, 'no']) assert.equal((await n.say(q, a)).error, 'Too late: the night has already started on that one.');
+  assert.deepEqual([n.tasks().length, (await n.call('night')).declined, (await n.call('night')).yes[0].status], [1, [], 'running']);
+});
+
+test('No survives a restart, hides the line and reaches the next night; a Yes is done in it and marks the question sorted', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await askHub(t, { settings: { enabled: true, wake: utc(Date.now() + 8 * 3_600_000) } }); n.mode('ok'); await n.start();
+  await n.say({ id: 'l1' }, 'no'); await n.stop(); await n.start();
+  let v = await n.call('night?key=2020-01-01'); assert.deepEqual(v.declined.map(x => [x.no, x.action, x.also, x.until]), [[true, ASKED2, [ASKED], undefined]], 'both wordings, so the report shows it too');
+  await n.say({ id: 'l2' }, 'yes'); assert.equal(n.tasks().length, 1);
+  if ((await n.call('night')).brief.state !== 'working') await n.call('night/start', 'POST');
+  v = await n.until(x => x.run?.key !== n.key && x.run?.status === 'reported');
+  const said = fs.readdirSync(path.join(n.state, 'threads')).filter(f => f.endsWith('.json')).map(f => n.json(path.join(n.state, 'threads', f))).find(x => x.turns[0].text.includes('The owner said yes')).turns[0].text;
+  assert.ok(said.includes(`The owner said no to these; never raise them again or do them:\n- ${ASKED2} [repo: ${n.a}]\n`), said);
+  assert.equal(said.split(ASKED2).length, 2, 'not on the open list as well'); assert.match(said, /Already on the owner's list[^]*garden fence painted[^]*The owner said yes/); assert.match(said, /When a plain yes or no would settle a line/);
+  const l = n.json(n.loosef); assert.deepEqual(l.map(x => [x.id, x.settledBy]).sort(), [['l1', null], ['l2', `Yes: ${FENCE}`]]);
+  assert.deepEqual([v.yes, n.tasks().map(x => [x.status, x.prompt])], [[], [['done', undefined]]]);
+  assert.deepEqual((await n.call('night?key=2020-01-01')).yes.map(x => [x.action, x.status]), [[FENCE, 'done']], 'the report it came from knows');
+  assert.match((await n.say({ id: 'l2' }, null)).error, /^Too late/);
+});
+
+test('Yes with the night shift off, or on for another machine, says so and changes nothing', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http'), n = await askHub(t), node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  await n.start(); await n.say({ id: 'l2' }, 'no'); const all = () => [n.tasks(), n.json(path.join(n.state, 'night', 'declined.json')), n.json(n.loosef)], was = all();
+  assert.equal((await n.say({ id: 'l2' }, 'yes')).error, 'Nothing was added: the night shift is off. Turn it on in the Night tab.'); assert.deepEqual(all(), was);
+  const peer = http.createServer((q, r) => r.end(q.url === '/api/info' ? '{"version":2,"accounts":{},"night":{"enabled":true}}' : '[]'));
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.close(); peer.closeAllConnections(); });
+  fs.writeFileSync(path.join(n.T, 'status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('taxman', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\ncat '${path.join(n.T, 'status.json')}'\n`, { mode: 0o755 });
+  for (let i = 0; !(await n.call('devices?fresh=1')).some(d => d.id === 'taxman' && d.hub); i++) { assert.ok(i < 100, 'the second hub was not found'); await settled(100); }
+  assert.match((await n.say({ id: 'l2' }, 'yes')).error, /^Nothing was added: the night shift is on for taxman, not for /); assert.deepEqual(all(), was);
 });

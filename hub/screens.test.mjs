@@ -280,6 +280,52 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);
 });
 
+test('Yes and No on a question: shown at once with focus kept, taken back by Undo, rolled back when refused, seen by a second browser', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-yesno-')), base = `http://127.0.0.1:${port}/`, [a, b] = ['a', 'b'].map(x => `hub-yesno-${process.pid}-${x}`), at = Date.now() - 1e6, key = '2026-12-21';
+  fs.mkdirSync(path.join(state, 'night', key), { recursive: true }); fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ recurring: [], tasks: [], settings: { enabled: true, tz: 'UTC', tzAuto: false } }));
+  const item = (i, action) => ({ id: `s:${i}`, action, repo: null, due: null, from: ['One'], settledBy: null, lines: [`s:${i}`] });
+  fs.writeFileSync(path.join(state, 'night', key, 'run.json'), JSON.stringify({ key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou: [item(0, 'Paint the fence?'), item(1, 'Call the plumber')] }));
+  const end = (id, action) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: key, nights: 3, at, done: false, doneAt: null, settledBy: null });
+  fs.writeFileSync(path.join(state, 'loose.json'), JSON.stringify([end('l1', 'Decide whether to sell the old bike')]));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { for (const s of [a, b]) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id;
+  const ab = (s, ...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = (s, body) => ab(s, 'eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').innerText.includes(w)), btn = l => document.querySelector('.foryou [aria-label="' + l + '"]');
+    const look = w => [row(w).querySelector('.meta').innerText.replace(/\\s+/g, ' ').trim(), [...row(w).querySelectorAll('.acts-row button')].map(x => x.innerText).join(' '), row(w).classList.contains('dim')], focus = () => document.activeElement?.getAttribute('aria-label');
+    await until(() => row('fence')); ${body} })()`).result;
+  const url = `${base}#/d/${encodeURIComponent(self)}/night`, tasks = () => JSON.parse(fs.readFileSync(path.join(state, 'night.json'), 'utf8')).tasks.map(x => x.title);
+  const waitFor = async ok => { for (let i = 0; !ok(); i++) { assert.ok(i < 60, 'the hub never saved it'); await new Promise(r => setTimeout(r, 50)); } };
+  ab(a, 'set', 'viewport', '390', '844'); ab(a, 'open', url); ab(b, 'open', url);
+  assert.deepEqual(page(a, `return [look('fence'), look('plumber'), [...row('fence').querySelectorAll('.acts-row button')].every(x => x.offsetHeight >= 44 && x.offsetWidth >= 44), row('fence').querySelector('.up-meta button').offsetHeight >= 44, document.documentElement.scrollWidth <= innerWidth];`),
+    [['One Ask about it', 'Yes No Not now', false], ['One', 'Do it Not now', false], true, true, true], 'a line that asks nothing stays as it was');
+  // Yes: on screen before the hub has answered, and focus is on Undo
+  const open = ['Paint the fence?', 'One Ask about it', 'Yes No Not now'];
+  assert.deepEqual(page(a, `const b = btn('Yes: Paint the fence?'); b.focus(); b.click(); return [look('fence'), focus()];`), [['Yes: on the night list', 'Undo', true], 'Undo yes: Paint the fence?']);
+  await waitFor(() => tasks().length); assert.deepEqual(tasks(), ['Yes: Paint the fence?']);
+  // the second browser gets it by itself, also with focus on one of the buttons that go away
+  assert.deepEqual(page(b, `btn('No: Paint the fence?')?.focus(); await until(() => btn('Undo yes: Paint the fence?')); return [look('fence')[0], focus()?.replace(/^.*: /, '')];`), ['Yes: on the night list', 'Paint the fence?']);
+  assert.deepEqual(page(a, `btn('Undo yes: Paint the fence?').click(); return [look('fence'), focus()];`), [[open[1], open[2], false], 'Yes: Paint the fence?']);
+  await waitFor(() => !tasks().length);
+  // No on Loose ends: the count drops at once, Undo is there, and after a reload the line is gone
+  assert.deepEqual(page(a, `const s = [...document.querySelectorAll('.foryou details summary')].at(-1), was = s.innerText; s.click(); await until(() => btn('No: Decide whether to sell the old bike').offsetHeight); btn('No: Decide whether to sell the old bike').click();
+    return [was, s.innerText, look('bike'), focus()];`), ['Loose ends (1)', 'Loose ends (all sorted)', ['No: the nights won’t ask again', 'Undo', true], 'Undo no: Decide whether to sell the old bike']);
+  await waitFor(() => fs.existsSync(path.join(state, 'night', 'declined.json'))); ab(a, 'reload');
+  assert.equal(page(a, `return !!row('bike');`), false);
+  // refused: back to how it was, with the hub's reason
+  await fetch(`${base}api/night/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', connection: 'close' }, body: '{"enabled":false}' });
+  assert.deepEqual(page(a, `btn('Yes: Paint the fence?').click(); const at = look('fence')[0]; await until(() => btn('Yes: Paint the fence?')); return [at, look('fence'), focus(), /night shift is off/.test(document.body.innerText)];`),
+    ['Yes: on the night list', [open[1], open[2], false], 'Yes: Paint the fence?', true]);
+  assert.deepEqual(tasks(), []);
+});
+
 test('Pick rows in an open file: marks stay with the file, and go to the right project or thread as typed text', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pick-')), session = `hub-pick-${process.pid}`, base = `http://127.0.0.1:${port}/`;

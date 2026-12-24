@@ -1050,6 +1050,8 @@ async function addDeadline(req, res) {
   if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
   return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
 }
+// the other machine the night shift is on for
+const nightElsewhere = async () => (await devices()).find(d => !d.self && d.hub && d.info?.night?.enabled)?.id;
 // night_tasks and add_night_task: a daytime thread reads the night list, or adds to it with a line and Undo in the chat
 async function nightTool(req, res, add) {
   if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
@@ -1057,7 +1059,7 @@ async function nightTool(req, res, add) {
   const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn), no = error => json(res, 200, { error });
   if (!t || turn?.status !== 'running') return no('that turn is no longer running');
   if (t.night) return no('a night step can’t use the night list, only a daytime thread can');
-  const on = night.settings.enabled, other = on ? null : (await devices()).find(d => !d.self && d.hub && d.info?.night?.enabled)?.id;
+  const on = night.settings.enabled, other = on ? null : await nightElsewhere();
   if (!add) return json(res, 200, { machine: me.id, nightShift: on ? 'on' : 'off', ...(other && { onFor: other }),
     upNext: night.tasks.filter(x => x.status === 'queued' || x.status === 'running').map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: x.status === 'running' ? 'Once, running now' : 'Once', ...(x.prompt !== x.title && { task: x.prompt }) })), // task: whole, so one that gets replaced keeps its words
     repeating: night.recurring.map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: lib.nightsText(x.days), paused: !x.on })) });
@@ -1246,9 +1248,13 @@ const eveningNow = (now = Date.now()) => tonight?.status === 'running' ? lib.eve
 const recurDue = (x, evening) => x.on && lib.dueOn(x.days, evening);
 const builtinDue = (kind, evening) => !night.settings.skip.includes(kind) && lib.dueOn(night.settings.days[kind], evening);
 const saveNight = () => writeJSON(NIGHTF, night);
-// For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
+// For-you items the owner tapped 'Not now' or 'No' on: only the live ones (lib.declinedLive)
 const DECLINEDF = path.join(NIGHT, 'declined.json');
 const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
+const saveDeclined = list => { fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list); };
+// a 'Yes' is only its task: task.yes is the line it answers ({ action, also, repo }). It counts until the task fails or leaves the
+// list, so taking it off Up next opens the line again. A done one counts for the reports from before it was asked for (startAt)
+const yesses = (startAt = Infinity) => night.tasks.filter(t => t.yes && (t.status === 'queued' || t.status === 'running' || (t.status === 'done' && t.at > startAt))).map(t => ({ ...t.yes, status: t.status }));
 // 'Coming up': For-you items with a due date, kept across nights until done (lib.upcomingAdd). Only this hub holds them;
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
@@ -1358,8 +1364,9 @@ Finish with a short summary in plain words for the morning report: what you did,
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
+When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.noNote(declined()), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
@@ -1503,8 +1510,9 @@ async function startStep(r, step, p) {
   const repo = step.repo ?? HUB_DIR;
   let dir;
   try { dir = await treeFor(r, repo); } catch (e) { Object.assign(step, { status: 'failed', summary: `Couldn’t make a worktree of ${repo}: ${String(e.stderr || e.message).trim()}` }); return saveRun(r); }
-  const old = step.threadId && threads.get(step.threadId);
-  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base: step.base ?? await gitHead(dir) });
+  const old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
+  if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
+  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
@@ -1545,6 +1553,8 @@ async function finishStep(r, step) {
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
   const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
+  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
   step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
   if (step.status === 'done' && (st.items.length || step.checks?.length)) looseTry(() => {
@@ -1562,7 +1572,6 @@ async function finishStep(r, step) {
     importIdeas(r, dir);
     if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
   }
-  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
   saveRun(r);
 }
@@ -1733,9 +1742,9 @@ async function askRepeats(room, what, asked, prompt, ms = 27_000) {
 // the very first join stays in loose.before-join.json
 const LOOSE_BEFORE = path.join(STATE, 'loose.before-join.json');
 async function tidyLoose(room) {
-  const groups = await askRepeats(room, 'Loose ends', lib.looseRepeats(loose().filter(notSignIn), declined()), lib.looseRepeatPrompt, 60_000);
+  const groups = await askRepeats(room, 'Loose ends', lib.looseRepeats(loose().filter(notSignIn), [...declined(), ...yesses()]), lib.looseRepeatPrompt, 60_000);
   if (!groups.length) return;
-  const list = loose(), out = lib.looseJoin(list, groups, { declined: declined(), runs: nightKeys().map(runOf) });
+  const list = loose(), out = lib.looseJoin(list, groups, { declined: [...declined(), ...yesses()], runs: nightKeys().map(runOf) });
   if (out === list) return;
   if (!fs.existsSync(LOOSE_BEFORE)) fs.copyFileSync(LOOSEF, LOOSE_BEFORE);
   writeJSON(LOOSEF, out); log(`Loose ends: ${list.length - out.length} repeats joined`);
@@ -2103,7 +2112,7 @@ function whereIs(project) {
   const x = project && (projects().find(y => y.path === project.path) ?? projects().find(y => y.name === project.name));
   return x ? { repo: x.path, project: x.name } : {};
 }
-// The one way onto and off the night lists, for the Night tab, Do it tonight and the agents' add_night_task
+// The one way onto and off the night lists, for the Night tab, Do it tonight and the agents' add_night_task, and Yes on a question
 const TASK_MAX = 4000, taskTitle = text => text.replace(/\s+/g, ' ').slice(0, 120);
 function taskText(v, missing = 'Say what to do.') {
   const text = typeof v === 'string' ? v.trim() : '';
@@ -2111,8 +2120,8 @@ function taskText(v, missing = 'Say what to do.') {
   if (text.length > TASK_MAX) throw new HttpError(400, `That task has ${text.length} characters; the limit is ${TASK_MAX}.`);
   return text;
 }
-function addTask({ text, title = taskTitle(text), where, account }) {
-  const task = { id: crypto.randomUUID(), title, prompt: text, source: 'you', status: 'queued', at: Date.now(), ...where, ...accountOf(account) };
+function addTask({ text, title = taskTitle(text), where, account, yes }) {
+  const task = { id: crypto.randomUUID(), title, prompt: text, source: 'you', status: 'queued', at: Date.now(), ...where, ...accountOf(account), ...(yes && { yes }) };
   putTask(task);
   return task;
 }
@@ -2162,6 +2171,17 @@ function looseShown(r) {
     return list.filter(x => !here.has(x) && notSignIn(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
   }, []);
 }
+// a report's line ({ key, id }) or a Loose ends one ({ id }) as an answer keeps it: every wording it has in either place, found the
+// way ticking finds them; by: the newest night that raised it; end: its Loose ends id
+function lineOf(key, id) {
+  const linesOf = k => { const r = runOf(k); return lib.forYouOf(r) ?? lib.forYouList(r?.steps); }, ends = loose();
+  const x = !key ? lib.upcomingFind(ends, id) : KEY.test(key) ? linesOf(key).find(y => y.lines.includes(id)) : null;
+  if (!x) throw new HttpError(404, 'No such item.');
+  const end = key ? lib.looseTwin(x, ends) : x;
+  const twins = end ? nightKeys().flatMap(k => linesOf(k).filter(y => lib.looseTwin(y, ends) === end).map(y => ({ action: y.action, from: y.from, night: k }))) : [];
+  const also = [...new Set([...(end ? [end.action, ...(end.also ?? [])] : []), ...twins.map(y => y.action)])].filter(a => a !== x.action), repo = x.repo ?? end?.repo;
+  return { line: { action: x.action, ...(also.length && { also }), ...(repo && { repo }) }, by: key ? { from: x.from, night: key } : twins[0] ?? { night: x.last }, end: end?.id };
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
@@ -2171,7 +2191,7 @@ async function nightApi(req, res, [b, c]) {
     const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r)?.filter(notSignIn);
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -2196,9 +2216,26 @@ async function nightApi(req, res, [b, c]) {
     if (!action) throw new HttpError(400, 'Say which item.');
     if (!Number.isInteger(days) || days < 0 || days > 365) throw new HttpError(400, 'Days is a whole number from 0 to 365.');
     const list = lib.decline(declined(), action, days);
-    fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list);
+    saveDeclined(list);
     looseTry(() => { const ends = loose(), x = lib.looseTwin({ action }, ends); if (x) { x.at = Date.now(); writeJSON(LOOSEF, ends); } }); // so it is still there when the two weeks are over
     return json(res, 200, { declined: list });
+  }
+  if (b === 'answer' && m === 'POST') { // yes or no to a question of a report ({ key, id }) or of Loose ends ({ id }); null takes it back
+    const p = await body(req), to = p.answer;
+    if (to !== 'yes' && to !== 'no' && to !== null) throw new HttpError(400, 'Answer yes, no or null.');
+    const { line, by, end } = lineOf(str(p.key, 40), str(p.id, 100)), had = night.tasks.findLast(t => t.yes && t.status !== 'failed' && lib.sameLine(t.yes, line));
+    const waiting = had?.status === 'queued', busy = had?.status === 'running', list = declined(), rest = lib.unanswer(list, line);
+    if (to !== 'yes' && (busy || (to === null && had?.status === 'done' && rest.length === list.length))) throw new HttpError(409, 'Too late: the night has already started on that one.');
+    if (to === 'yes' && !waiting && !busy) {
+      if (!night.settings.enabled) { const other = await nightElsewhere(); throw new HttpError(409, other ? `Nothing was added: the night shift is on for ${other}, not for ${me.id}, where this list is.` : 'Nothing was added: the night shift is off. Turn it on in the Night tab.'); }
+      const where = line.repo ? whereIs({ path: line.repo }) : {};
+      if (line.repo && !where.repo && line.repo !== HUB_DIR) throw new HttpError(409, `Nothing was added: ${path.basename(line.repo)} isn’t on the project list of ${me.id}.`);
+      addTask({ text: taskText(lib.yesPrompt(line, by)), title: taskTitle(`Yes: ${line.action}`), where, yes: line });
+    }
+    if (to !== 'yes' && waiting) dropTask(had);
+    if (to === 'no' || rest.length !== list.length) saveDeclined(to === 'no' ? lib.sayNo(rest, line) : rest);
+    if (end) { const ends = loose(), x = lib.upcomingFind(ends, end); if (x) { x.at = Date.now(); writeJSON(LOOSEF, ends); } } // so it isn't dropped for its age before the night gets to it
+    return json(res, 200, { answer: to });
   }
   if (b === 'tick' && m === 'POST') { // a For-you item done (or not), for every device; takes its Coming up or Loose ends twin along
     const p = await body(req), key = str(p.key, 40), id = str(p.id, 100);

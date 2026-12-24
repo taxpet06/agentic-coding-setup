@@ -492,7 +492,9 @@ body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .out-list { margin: 0 0 16px; }
 .out-list .out-line { margin-top: 2px; }
 .out-list .out-acts { margin-top: 8px; }
-body:not(.wide) .out-acts .btn { min-height: 44px; }
+body:not(.wide) :is(.out-acts, .acts-row.yn) .btn { min-height: 44px; }
+.acts-row.yn .btn { min-width: 52px; }
+.foryou .up-meta + .acts-row.yn { margin-top: 0; } /* 'Ask about it' above already leaves a tap's height */
 
 /* ---------- states ---------- */
 .empty { padding: 28px 16px; text-align: center; color: var(--text-2); }

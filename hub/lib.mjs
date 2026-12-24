@@ -132,8 +132,8 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine } from './public/status.js';
-import { looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
+export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine } from './public/status.js';
+import { sameLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -646,21 +646,31 @@ export function forYouFrom(summary) {
   const items = lines.slice(at + 1, end).map(l => l.replace(/^\s*[-*]\s+/, '').trim()).filter(Boolean).slice(0, 5).map(taggedLine).filter(x => x.action);
   return { text: [...lines.slice(0, at), ...lines.slice(end)].join('\n').trim(), items };
 }
-// For-you items the owner tapped 'Not now' on (STATE/night/declined.json): [{action, until, at}], live ones only, newest first.
-// Same action (any case) is one entry; days 0 takes it out. Kept to DECLINED_MAX so the file can't grow without end.
+// For-you items the owner tapped 'Not now' or 'No' on (STATE/night/declined.json), live ones only, newest first: [{action, until, at}],
+// and a no has { no: true, also, repo } instead of an end. Same action (sameLine) is one entry; days 0 takes it out, a no too.
+// Kept to DECLINED_MAX of each, so the file can't grow without end and skipped ones never push out a no.
 export const DECLINED_MAX = 100;
-const sameAction = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 export function declinedLive(list, now = Date.now()) {
-  return (Array.isArray(list) ? list : []).filter(x => x && typeof x.action === 'string' && x.action.trim() && Number(x.until) > now)
-    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, DECLINED_MAX);
+  const left = { no: DECLINED_MAX, later: DECLINED_MAX };
+  return (Array.isArray(list) ? list : []).filter(x => x && typeof x.action === 'string' && x.action.trim() && (x.no === true || Number(x.until) > now))
+    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).filter(x => left[x.no ? 'no' : 'later']-- > 0);
 }
 export function decline(list, action, days, now = Date.now()) {
-  const rest = declinedLive(list, now).filter(x => !sameAction(x.action, action));
-  return days > 0 ? [{ action: action.trim(), until: now + days * 86_400_000, at: now }, ...rest].slice(0, DECLINED_MAX) : rest;
+  const rest = declinedLive(list, now).filter(x => !sameLine(x, { action }));
+  return days > 0 ? declinedLive([{ action: action.trim(), until: now + days * 86_400_000, at: now }, ...rest], now) : rest;
 }
+export const unanswer = (list, line, now = Date.now()) => declinedLive(list, now).filter(x => !sameLine(x, line));
+export const sayNo = (list, line, now = Date.now()) => declinedLive([{ ...line, no: true, at: now }, ...unanswer(list, line, now)], now);
+// the night prompt's paragraph about the noes ('' when none): the newest 30
+export function noNote(list) {
+  const no = declinedLive(list).filter(x => x.no).slice(0, 30);
+  return no.length ? `The owner said no to these; never raise them again or do them:\n${no.map(x => `- ${cut(x.action.replace(/\s+/g, ' '), 200)}${x.repo ? ` [repo: ${x.repo}]` : ''}`).join('\n')}` : '';
+}
+// the night task a yes makes. by: who raised the line, { from: [step titles], night }
+export const yesPrompt = (line, by) => `${line.action}\n\n${by.from?.length ? `Raised by the step ${by.from.map(s => `"${s}"`).join(' and ')} in` : 'Raised in'} the night of ${nightDay(by.night)} (${by.night}).\n\nThe owner said yes to this. The usual night rules hold: stay on the night branch, no pushing, no paying, no installs on the machine.`;
 // the night prompt's paragraph about them ('' when there are none): header plus up to 8 lines, newest first
 export function declinedNote(list, tz = 'UTC', now = Date.now()) {
-  const live = declinedLive(list, now).slice(0, 8);
+  const live = declinedLive(list, now).filter(x => !x.no).slice(0, 8);
   if (!live.length) return '';
   const day = ms => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
   return `The owner said not now to these; don't raise them again in For you or your report until the date given:\n${live.map(x => `- ${x.action.replace(/\s+/g, ' ').slice(0, 200)} (until ${day(x.until)})`).join('\n')}`;
@@ -713,7 +723,7 @@ export function settledFrom(summary) {
 // the known repo. Done if either was ticked. Gone 7 days after its due date, or 7 days after it was done.
 const DAY = 86_400_000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
-export const upcomingId = action => createHash('sha1').update(String(action).toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim()).digest('hex').slice(0, 10);
+export const upcomingId = action => createHash('sha1').update(plainLine(action)).digest('hex').slice(0, 10);
 // the same task worded differently: Jaccard >= 0.5 over lowercased 4+ letter words, or a terse version whose (3+) words
 // nearly all sit inside a detailed one ('Do the Snowflake coding test' vs '... HackerRank coding test ...; the links are in your emails')
 // filler that says nothing about which task it is ('your', 'from', 'with'...) doesn't count
@@ -870,8 +880,8 @@ export function looseSettle(list, lines, title) {
   }
   return list;
 }
-// said Not now to one of its wordings
-export const looseDeclined = (x, declined) => declined.some(d => keysOf(x).includes(upcomingId(d.action)));
+// said Not now or No to one of its wordings
+export const looseDeclined = (x, declined) => declined.some(d => sameLine(d, x));
 const looseOpen = (list, declined) => list.filter(x => !x.done && !x.settledBy && !looseDeclined(x, declined));
 // the first list, from the nights already saved (oldest first). Their lines have no [tonight only] yet, so the wording decides, this once
 export function looseFill(runs, declined, now = Date.now()) {
@@ -882,7 +892,7 @@ export function looseFill(runs, declined, now = Date.now()) {
   }
   return looseOpen(looseLive(list, now), declined);
 }
-// the night prompt's paragraph about them ('' when none): the newest 25, without what declinedNote already says
+// the night prompt's paragraph about them ('' when none): the newest 25, without what declinedNote and noNote already say
 export function looseNote(list, declined = []) {
   const open = looseOpen(list, declined).slice(0, 25);
   return open.length ? `Already on the owner's list from earlier nights. Don't list one of these again in For you, in any wording, unless something about it changed; if it did, copy its text and add what changed. If your work settles one, so nothing is left for the owner but merging the branch, end the summary with a line \`Settled: <exact text>\`, one per item:\n${open.map(x => `- ${cut(x.action.replace(/\s+/g, ' '), 200)}${x.repo ? ` [repo: ${x.repo}]` : ''}`).join('\n')}` : '';
@@ -1095,9 +1105,9 @@ export function tonightTask({ text, thread }) {
   return { title: titleOf(task.split('\n')[0]), prompt: `${task}\n\nFrom thread ${thread.id} (record: ~/.claude/hub/threads/${thread.id}.json); read it first.`,
     project: thread.project?.name ?? null, path: thread.project?.path ?? null };
 }
-// finished tasks kept only for what still reads them (builtTitles, importIdeas): the full text stays in that night's run.json.
+// finished tasks kept only for what still reads them (builtTitles, importIdeas; yes: the question it answers): the full text stays in that night's run.json.
 // Queued, running and failed ones keep everything.
-const DONE_KEYS = ['id', 'title', 'source', 'status', 'at', 'night', 'project'];
+const DONE_KEYS = ['id', 'title', 'source', 'status', 'at', 'night', 'project', 'yes'];
 export function trimTasks(tasks) {
   return tasks.map(t => t.status === 'done' ? Object.fromEntries(DONE_KEYS.filter(k => t[k] !== undefined).map(k => [k, t[k]])) : t);
 }

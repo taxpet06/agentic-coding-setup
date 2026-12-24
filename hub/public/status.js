@@ -282,6 +282,26 @@ export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light:
   'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'],
   vitrail: ['Vitrail', 'A stained-glass window throwing its colours across a pale wall'],
   'vitrail-dark': ['Vitrail dark', 'The same window after dark, lit from behind'] };
+// one line of the night lists, whatever its case, spacing or end punctuation. An answer ({ action, also, repo }) and a line are
+// the same when they share a wording and don't name two different repos
+export const plainLine = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim();
+const wordings = x => [x.action, ...(x.also ?? [])].map(plainLine);
+export function sameLine(a, b) {
+  if (a.repo && b.repo && a.repo !== b.repo) return false;
+  const have = wordings(a);
+  return wordings(b).some(w => have.includes(w));
+}
+// does a plain yes or no settle this For you line? Only then does it get Yes and No buttons, so a doubt means no
+const ASKS = /^(?:decide whether to|decide if you want|say if i should|say whether i should)\s/i;
+const FACT = /\b(?:which|what|when|who|whose|whom|where|why|how)\b|\b(?:did|do|have|had|are|were|can|could|will) you\b|^(?:did|does|do|has|have|had|is|are|was|were)\b/i;
+export function yesNo(action) {
+  const text = String(action ?? '').replace(/`[^`]*`|https?:\/\/\S*[^\s?.,;:)]/g, 'x').trim();
+  if (/\bor\b/i.test(text) || (text.match(/\bwhether\b/gi) ?? []).length > 1 || /[?].*[?]/s.test(text)) return false; // a choice, or two questions
+  if (ASKS.test(text)) return !/\band (?:which|what|when|who|where|how|if)\b/i.test(text);
+  if (!text.endsWith('?')) return false;
+  const asked = text.split(/[.!:;]\s+/).at(-1).replace(/^(?:do you want|is it (?:ok|okay|fine|all right))\b/i, ''); // the question itself, without what leads up to it
+  return !FACT.test(asked);
+}
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
   machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen',
@@ -289,7 +309,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,
