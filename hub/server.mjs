@@ -382,23 +382,32 @@ function publishStatus() {
   const snap = statusSnapshot(), now = summaryKeys(snap.threads);
   let full;
   for (const res of statusWatchers) {
-    if (!res.sent) { res.write(full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
+    if (!res.sent) { send(res, full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
     const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
     res.sent = now;
-    res.write(`data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
+    send(res, `data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
   }
 }
 // what a ?delta=1 stream was last sent (res.sent): thread id -> its summary, minus the clock that always moves
 const summaryKeys = list => new Map(list.map(t => [t.id, JSON.stringify({ ...t, serverNow: 0 })]));
+// A sleeping phone keeps its connection but stops reading, and everything sent to it waits in this process. Past the limit the
+// stream is cut (destroy: end() would wait for the backlog); the app reconnects and starts from a fresh snapshot. The biggest
+// event comes on top, or a long thread on a slow line would be cut while its first snapshot is still on the way, every time.
+const STREAM_MAX = 4_000_000;
+function send(res, data) {
+  if (res.writableLength > STREAM_MAX + (res.biggest ?? 0)) return res.destroy();
+  res.biggest = Math.max(res.biggest ?? 0, data.length);
+  res.write(data);
+}
 function eventStream(req, res, clients, snapshot) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
   clients.add(res);
-  res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
-  const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+  send(res, `data: ${JSON.stringify(snapshot)}\n\n`);
+  const ping = setInterval(() => send(res, ': ping\n\n'), 20_000);
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
 function emit(id, ev) {
-  for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify(ev)}\n\n`);
   if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
 function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }

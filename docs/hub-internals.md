@@ -525,6 +525,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
 - Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
+- An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
+- Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.
 
 ## No connection

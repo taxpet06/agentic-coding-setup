@@ -3995,3 +3995,51 @@ test('a message and a night that start before the hub has looked at its sign-ins
     const v = await b.until(x => x.run?.status === 'reported'); assert.deepEqual(v.run.steps.map(s => s.status), ['done']);
   })()]);
 });
+
+test('a screen that stops reading is cut off instead of filling the hub’s memory; one that is only slow gets everything', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), net = await import('node:net'), n = await nightHub(t, {}), f = x => path.join(n.T, x), at = Date.now();
+  // fake claude: 3 MB of reply, then (once told) 24 MB more: past the limit plus the snapshot plus what the system's own buffers hold
+  fs.writeFileSync(f('fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => new Promise(r => process.stdout.write(JSON.stringify(o) + '\\n', r)), told = async x => { while (!fs.existsSync('${n.T}/' + x)) await new Promise(r => setTimeout(r, 20)); };
+if (args[0] === 'auth') { await say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { await say('ok'); process.exit(); }
+const write = async mb => { for (let i = 0; i < mb * 50; i++) await say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'x'.repeat(20_000) } } }); };
+const text = text => say({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+await say({ type: 'system', subtype: 'init', session_id: 's1' });
+await told('go1'); await write(3); await text('Part one.');
+await told('go2'); await write(24); await text('Part two.');
+await told('go3'); await say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  // a thread whose snapshot alone (8 MB) is past the limit
+  fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true });
+  fs.writeFileSync(path.join(n.state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'long', auto: true, project: null, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, queue: [],
+    turns: [{ id: 'u', role: 'user', text: 'Hi', at }, { id: 'a', role: 'assistant', provider: null, status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'tool', id: 'x', name: 'Bash', detail: 'ls', output: 'y'.repeat(8_000_000) }] }] }));
+  await n.start();
+  const till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 300, `never: ${what}`); await settled(50); } };
+  const preview = async () => (await n.call('threads')).find(x => x.id === 'long').preview;
+  const open = async () => { // a page on the thread, as a raw connection that stops reading after its first bytes
+    const s = net.connect(new URL(n.base()).port, '127.0.0.1'), c = { s, all: '', closed: false };
+    t.after(() => s.destroy());
+    s.on('error', () => {}).on('close', () => { c.closed = true; });
+    s.write(`GET /api/threads/long/events HTTP/1.1\r\nHost: ${new URL(n.base()).host}\r\n\r\n`);
+    await new Promise(ok => s.once('data', d => { s.pause(); c.all += d.toString('latin1'); ok(); }));
+    s.on('data', d => { c.all += d.toString('latin1'); }); s.pause();
+    return c;
+  };
+  await n.call('threads/long/messages', 'POST', { text: 'Go' });
+  await till('running', async () => (await n.call('threads')).find(x => x.id === 'long').status === 'running');
+  const slow = await open(), asleep = await open();
+  fs.writeFileSync(f('go1'), ''); await till('part one', async () => await preview() === 'Part one.');
+  slow.s.resume();
+  await till('the slow page has it all', () => slow.closed || slow.all.includes('Part one.'));
+  assert.deepEqual([slow.closed, slow.all.length > 11_000_000], [false, true], 'behind by the whole snapshot and 3 MB, and still connected');
+  slow.s.destroy();
+  fs.writeFileSync(f('go2'), ''); await till('part two', async () => await preview() === 'Part two.');
+  asleep.s.resume();
+  await till('the sleeping page is cut off', () => asleep.closed);
+  assert.ok(!asleep.all.includes('Part two.'), 'the rest was dropped, not kept for it');
+  const again = await open(); again.s.resume(); // what the app does next
+  await till('the whole reply after reconnecting', () => again.all.includes('Part one.') && again.all.includes('Part two.'));
+  fs.writeFileSync(f('go3'), ''); await till('done', async () => (await n.call('threads')).find(x => x.id === 'long').status === 'idle');
+});
