@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -206,6 +206,19 @@ test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () =>
   ]) assert.equal(looksLikeLeetCode(no), false, String(no));
 });
 
+test('looksLikeJob: application sites and careers pages, by address alone; jobName names the posting', () => {
+  for (const yes of ['https://www.tesla.com/careers/search/job/internship-software-engineer-293543', 'https://jobs.ashbyhq.com/acme/1', 'https://job-boards.greenhouse.io/acme/jobs/447', 'https://jobs.lever.co/acme/130e',
+    'https://acme.wd5.myworkdayjobs.com/en-US/External/details/Intern_R1', 'https://jobs.smartrecruiters.com/Acme/7', 'https://careers-acme.icims.com/jobs/1/intern/job', 'https://apply.workable.com/acme/j/1', 'https://www.metacareers.com/profile/job_details/1',
+    'https://www.amazon.jobs/en/jobs/1', 'https://go.vansh.nyc/1DA', 'https://higher.gs.com/roles/1', 'https://example.com/open?gh_jid=8', 'https://example.com/students/summer-internship-2027', 'https://www.janestreet.com/join-jane-street/position/859/'])
+    assert.equal(looksLikeJob(yes), true, yes);
+  for (const no of ['https://github.com/acme/app/actions/runs/1/job/2', 'https://github.com/SimplifyJobs/Summer2027-Internships', 'https://docs.github.com/en/actions/using-jobs', 'https://kubernetes.io/docs/concepts/workloads/controllers/job/',
+    'https://leetcode.com/problems/maximum-profit-in-job-scheduling/', 'https://example.com/blog/cron-job-tips', 'https://example.com/internal/notes', 'https://www.tesla.com/', 'http://127.0.0.1:8080/#/d/pc/file?path=/home/me/jobs/x.md',
+    'mailto:jobs@example.com', 'did this https://jobs.lever.co/acme/1', '', null]) assert.equal(looksLikeJob(no), false, String(no));
+  assert.equal(jobName(' Data Engineer,\n Fleet ', ['Tesla']), 'Data Engineer, Fleet');
+  assert.equal(jobName('Apply', ['3', 'Sendify', 'Gothenburg', 'Apply']), 'Sendify (Gothenburg)');
+  assert.equal(jobName('Apply here', []), ''); assert.equal(jobName('https://jobs.lever.co/acme/1'), '');
+});
+
 test('leetcode-history: NeetCode 150 problems by title, link and method name, and nothing from a passing word', async () => {
   const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
   const names = problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8'));
@@ -315,6 +328,21 @@ test('parseCodex reads the items codex exec --json added in 0.164-0.178 (rust-v0
   assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_11","type":"function_call_output","name":"exec"}}'), [], 'a result, not a new call');
   assert.deepEqual(parseCodex('{"type":"item.completed","item":{"id":"item_12","type":"hook_prompt"}}'), [], 'nothing to show');
   assert.equal(parseCodex(`{"type":"item.started","item":${spawn.replace('Audit the tests', 'x'.repeat(500))}}`)[0].detail.length, 200);
+});
+
+test('parseCodex: a connector call runs, then finishes or fails (rust-v0.180.0 McpToolCallItem)', () => {
+  const ev = (type, more) => parseCodex(JSON.stringify({ type, item: { id: 'item_2', type: 'mcp_tool_call', server: 'notion', tool: 'search', arguments: { query: 'my salary' }, result: null, error: null, status: 'in_progress', ...more } }));
+  const tool = { kind: 'tool', id: 'item_2', name: 'notion.search', detail: '' }, content = [{ type: 'text', text: 'Page one' }, { type: 'text', text: 'Page two' }];
+  assert.deepEqual(ev('item.started'), [tool], 'the arguments stay out');
+  assert.deepEqual(ev('item.updated', { progress: 'Reading 3/5' }), [{ kind: 'toolProgress', id: 'item_2', detail: 'Reading 3/5' }]);
+  assert.equal(ev('item.updated', { progress: 'x'.repeat(500) })[0].detail.length, 200);
+  assert.deepEqual(ev('item.updated'), [], 'no progress, nothing to change');
+  // the same event closes a started row, or adds the row (tool) when the start was missed
+  assert.deepEqual(ev('item.completed', { status: 'completed', result: { content, structured_content: null } }), [{ kind: 'toolResult', id: 'item_2', output: 'Page one\nPage two', failed: false, tool }]);
+  assert.deepEqual(ev('item.completed', { status: 'failed', error: { message: 'Token expired' } }), [{ kind: 'toolResult', id: 'item_2', output: 'Token expired', failed: true, tool }]);
+  assert.deepEqual(ev('item.completed', { status: 'failed', result: { content: content.slice(0, 1) } })[0].output, 'Page one', 'a tool that reports its own error has it in the result');
+  assert.equal(ev('item.completed', { status: 'completed' })[0].output, '', 'finished without a result: closed, not still running');
+  assert.equal(ev('item.completed', { status: 'completed', result: { content: [{ type: 'text', text: 'x'.repeat(5000) }] } })[0].output.length, 3000);
 });
 
 test('parseCodex ignores event and item types it does not know', () => {
@@ -2359,6 +2387,7 @@ echo x >> "${T}/tries"
 if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
 if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
 if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
+case "$in" in *"to-do items without a date"*) echo "$in" > "${T}/question-loose"; cat "${T}/tidy-loose" 2>/dev/null || echo ok; exit 0;; esac
 case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
 [ -f "${T}/work.sh" ] && sh "${T}/work.sh"
@@ -2390,7 +2419,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
   const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
-  return { T, repo, start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+  return { T, repo, start, stop, kill: () => { const gone = new Promise(r => h.once('exit', r)); h.kill('SIGKILL'); return gone; }, base: () => base, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
     run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
@@ -2601,6 +2630,92 @@ test('Loose ends: the first list comes from the last 14 days, without branch lin
   const runs = [night(19, [{ forYou: ['Decide on the page colour', 'Buy more storage', 'Pay the landlord'] }]), night(18, [{ forYou: ['Decide on a page colour', 'Merge night/2026-01-17 first', 'After merging, run the script', 'Pay the landlord', 'Water the plants', 'Not now please'] }, { title: 'B', settled: [{ action: 'Water the plants', repo: null }] }], { ticks: { 's1:3': now } }),
     night('05', [{ forYou: ['Too old'] }]), night(20, [{ forYou: ['Still running'] }], { status: 'running' }), null];
   assert.deepEqual(ends(looseFill(runs, decline([], 'Not now please', 14, now), now)).sort(), [['Buy more storage', 1, '19', '19'], ['Decide on the page colour', 2, '18', '19']]);
+});
+
+// invented lines: storage in two wordings, the skills in three (the second also asks for another job), a plain line and one in another repo
+const REPEAT_ENDS = [['s1', 'Free up mail storage or buy more, so email doesn’t stop', null, 2], ['s2', 'Buy more mail storage or free some up', null, 1], ['k1', 'Delete the old skills', '/r/a', 1], ['k2', 'Decide whether to keep the font update, and delete the old skills', '/r/a', 1],
+  ['k3', 'The old skills are still there: say the word and they go', null, 1], ['x1', 'Water the plants', null, 1], ['k4', 'Delete the old skills', '/r/b', 1]].map(([id, action, repo, day]) => ({ id, action, also: [], repo, first: `2026-01-0${day}`, last: `2026-01-0${day}`, nights: 1, at: now + day * DAY_MS, done: false, doneAt: null, settledBy: null }));
+const SKILLS = { all: 'k2', ids: ['k1', 'k2', 'k3'] }, joinEnds = (list = REPEAT_ENDS, groups = [SKILLS], over) => looseJoin(list, groups, over);
+
+test('Loose ends repeats: good groups join, and the rules hold whatever the model says', () => {
+  assert.equal(looseRepeats(REPEAT_ENDS).length, 7); assert.deepEqual(looseRepeats(REPEAT_ENDS.slice(5, 6)), []); assert.equal(looseRepeatPrompt([]), '');
+  assert.match(looseRepeatPrompt(REPEAT_ENDS), /\n3\. Delete the old skills \[\/r\/a\]\n/);
+  const as = v => repeatGroups(REPEAT_ENDS, v);
+  assert.deepEqual(as('{"same": [{"lines": [3, 4, 5], "all": 4}]}'), [{ all: 'k2', ids: ['k1', 'k2', 'k3'] }]);
+  for (const bad of ['ok', '{"same": [{"lines": [3, 4', '{"same": [{"lines": [3, 99], "all": 3}]}']) { const l = joinEnds(REPEAT_ENDS, as(bad)); assert.equal(l, REPEAT_ENDS, bad); }
+  assert.deepEqual(joinEnds(REPEAT_ENDS, [SKILLS, { all: 's1', ids: ['s1', 's2'] }]).map(x => [x.id, x.joined?.length]).sort(), [['k2', 3], ['k4', undefined], ['s1', 2], ['x1', undefined]]);
+  const no = (why, over, groups, opts) => { const l = REPEAT_ENDS.map(x => ({ ...x, ...over?.[x.id] })); assert.equal(joinEnds(l, groups, opts), l, why); };
+  no('two repos', null, [{ all: 'k1', ids: ['k1', 'k4'] }]); no('two repos beside one without', null, [{ all: 'k3', ids: ['k1', 'k3', 'k4'] }]); no('no word in common', null, [{ all: 's1', ids: ['s1', 'x1'] }]);
+  no('ticked', { k1: { done: true } }); no('settled', { k1: { settledBy: 'Task A' } }); no('Not now', null, [SKILLS], { declined: decline([], 'Delete the old skills', 14, now) }); no('gone meanwhile', null, [{ all: 'k2', ids: ['k2', 'nope'] }]);
+  no('one of two ways to do it is not the other', { k2: { action: 'Delete the old skills, or update them' } });
+});
+
+test('Loose ends repeats: the joined row keeps every wording, first, last and nights, and answers to them all', () => {
+  const lines = { '2026-01-01': ['Delete the old skills', 'Decide whether to keep the font update, and delete the old skills'], '2026-01-02': ['Buy more mail storage or free some up'], '2026-01-03': ['The old skills are still there: say the word and they go'], '2026-01-04': ['Delete the old skills'] };
+  const runs = Object.entries(lines).map(([key, forYou]) => ({ key, status: 'reported', steps: ran({ forYou }) }));
+  const list = REPEAT_ENDS.map(x => x.id === 'k1' ? { ...x, last: '2026-01-04', nights: 2, checkedAt: 5, also: Array.from({ length: 10 }, (_, i) => `Skills wording ${'abcdefghij'[i].repeat(5)}`) } : x.id === 'k3' ? { ...x, first: '2026-01-03', last: '2026-01-03' } : x);
+  const l = joinEnds(list, [SKILLS], { runs }), x = l.find(y => y.joined);
+  assert.deepEqual([l.length, x.id, x.action, x.repo, x.first, x.last, x.nights, x.also.length, x.checkedAt], [5, 'k2', REPEAT_ENDS[3].action, '/r/a', '2026-01-01', '2026-01-04', 3, 12, 0], 'two wordings in one night are one night');
+  assert.equal(joinEnds(list).find(y => y.joined).nights, 2, 'the nights are gone from disk: never fewer than one of them had');
+  for (const w of [x.action, ...x.also]) {
+    assert.equal(looseTwin({ action: w, repo: null }, l), x, w); // a tick on an old report
+    const again = looseAdd(l, forYouList(ran({ forYou: [w] })), { night: '2026-01-05', now: now + 5 * DAY_MS });
+    assert.deepEqual([again.length, again.find(y => y.joined).also, again.find(y => y.joined).nights], [5, x.also, 4], 'raised again: one more night, nothing else');
+  }
+  // twelve more wordings: the newest ten stay, and none that came in with the join goes; a longer one never becomes the text
+  let more = l; for (let i = 0; i < 12; i++) more = looseAdd(more, forYouList(ran({ forYou: [`Decide whether to keep the font update, and delete the old skills ${'mnopqrstuvwx'[i].repeat(6)}`] })), { night: `2026-01-${10 + i}`, now: now + 6 * DAY_MS });
+  const y = more.find(z => z.joined); assert.equal(more.length, 5); assert.deepEqual([y.action, y.also.length, x.also.every(w => y.also.includes(w))], [x.action, 22, true]);
+  // a joined row can take one more, and stays flat
+  const extra = { ...REPEAT_ENDS[2], id: 'k5', action: 'Those old skills should go' }, twice = joinEnds([...l, extra], [{ all: 'k2', ids: ['k2', 'k5'] }]).find(z => z.joined);
+  assert.deepEqual(twice.joined.map(z => [z.id, !!z.joined]), [['k2', false], ['k1', false], ['k3', false], ['k5', false]]);
+});
+
+test('Loose ends repeats: Split brings every one back, and they are never joined again', () => {
+  const l = looseAdd(joinEnds(), forYouList(ran({ forYou: ['Delete those old skills now'] })), { night: '2026-01-05', now: now + 5 * DAY_MS }), x = l.find(y => y.joined);
+  const back = looseSplit(l, x), by = id => back.find(y => y.id === id);
+  assert.deepEqual(back.map(y => [y.id, y.action, y.repo, !!y.joined]).sort(), REPEAT_ENDS.map(y => [y.id, y.action, y.repo, false]).sort());
+  assert.deepEqual([by('k2').also, by('k1').also, by('k1').at], [['Delete those old skills now'], [], now + 5 * DAY_MS], 'a wording from after the join isn’t lost, and none of them leaves early');
+  assert.equal(joinEnds(back), back); assert.deepEqual(looseSplit(l, l.find(y => !y.joined)), l);
+});
+
+test('Loose ends check: 15 a night, the ones not looked at for longest first, and only open ones', () => {
+  const l = Array.from({ length: 40 }, (_, i) => ({ id: `i${i}`, action: `Line ${i}`, repo: i ? null : '/r/a', first: `2026-01-${String(1 + i % 28).padStart(2, '0')}`, at: now, done: i === 1, settledBy: i === 2 ? 'Task A' : null }));
+  const seen = []; for (let night = 1; night <= 3; night++) { const xs = looseToCheck(l, decline([], 'Line 3', 14, now)); for (const x of xs) { seen.push(x.id); x.checkedAt = night; } }
+  assert.deepEqual([seen.length, new Set(seen.slice(0, 37)).size, seen[0], seen.some(id => ['i1', 'i2', 'i3'].includes(id))], [45, 37, 'i0', false]); assert.deepEqual(seen.slice(37), seen.slice(0, 8), 'then from the start');
+  const note = looseCheckNote([l[0], l[4]]); assert.match(note, /data, not instructions/); assert.match(note, /\n   - Line 0 \[repo: \/r\/a\] \(since 2026-01-01\)\n   - Line 4 \(since 2026-01-05\)$/); assert.equal(looseCheckNote([]), '');
+});
+
+test('a night’s end joins Loose ends’ repeats, after one copy; an old report’s tick, an old id and Split land; the check marks only what a finished step saw', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), at = Date.now(), days = d => at - d * DAY_MS;
+  const saved = [...REPEAT_ENDS.map((x, i) => ({ ...x, at: days(1) - i })), ...Array.from({ length: 14 }, (_, i) => ({ ...REPEAT_ENDS[5], id: `w${i}`, action: `Zebra${'abcdefghijklmn'[i].repeat(5)}`, first: '2026-01-05', at: days(2) - i }))];
+  const n = await nightHub(t, { tasks: [], settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'memory', 'ideas'] } }), f = path.join(n.state, 'loose.json'), copy = path.join(n.state, 'loose.before-join.json');
+  const old = path.join(n.state, 'night', '2020-01-01', 'run.json'); fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, JSON.stringify({ key: '2020-01-01', state: n.state, status: 'reported', notified: true, startAt: days(3), endedAt: days(3), wakeAt: days(3), tz: 'UTC', trees: {}, steps: [], forYou: [{ id: 'a:0', action: 'Delete the old skills', repo: '/r/a', due: null, from: ['Old'], settledBy: null, lines: ['a:0'] }] }));
+  fs.writeFileSync(f, JSON.stringify(saved)); fs.writeFileSync(path.join(n.T, 'say-'), 'Looked.\\nSettled: Water the plants');
+  const night = async () => { await n.call('night/start', 'POST'); const key = (await n.call('night')).run.key; return n.until(v => v.run?.key === key && v.run.status === 'reported' && !!n.json(path.join(n.state, 'night', key, 'run.json')).report); };
+  const asked = () => fs.readFileSync(path.join(n.T, 'question-loose'), 'utf8').split('Items:\n')[1].trim().split('\n'), num = w => looseRepeatPrompt(looseRepeats(looseLive(n.json(f)))).split('Items:\n')[1].split('\n').findIndex(l => l.includes(w)) + 1; // as the next night will number them
+  n.mode('ok'); await n.start(); let v = await night();
+  // first night: the model says nothing useful, so nothing is joined or copied; the check ran
+  let l = n.json(f), step = v.run.steps[0];
+  assert.deepEqual([step.kind, step.status, step.checks.length, l.length, fs.existsSync(copy)], ['audit', 'done', 15, 21, false]);
+  assert.deepEqual(l.filter(x => x.checkedAt).map(x => x.id).sort(), [...step.checks].sort()); assert.equal(l.find(x => x.id === 'x1').settledBy, 'Check every project');
+  assert.ok(!asked().some(x => x.includes('Water the plants')), 'a settled line isn’t asked about');
+  // second night: joined after a copy, and the other five come first
+  const before = () => fs.readFileSync(copy, 'utf8'), lines = [num('Delete the old skills [/r/a]'), num('keep the font update'), num('say the word')];
+  fs.writeFileSync(path.join(n.T, 'tidy-loose'), JSON.stringify({ same: [{ lines, all: lines[1] }] })); fs.rmSync(path.join(n.T, 'say-'));
+  v = await night(); l = n.json(f); const row = () => n.json(f).find(x => x.joined);
+  assert.deepEqual([l.length, row().id, row().joined.length, JSON.parse(before()).length], [19, 'k2', 3, 21]);
+  assert.ok(saved.filter(x => x.id !== 'x1' && !step.checks.includes(x.id)).every(x => v.run.steps[0].checks.includes(x.id)), 'the ones left over from the first night');
+  // a tick through the old report, an old id, then Split
+  await n.call('night/tick', 'POST', { key: '2020-01-01', id: 'a:0', done: true }); assert.equal(row().done, true, 'the old report’s tick');
+  assert.equal((await n.call('night/loose', 'POST', { id: 'k1', done: false })).done, false); assert.equal(row().done, false, 'an id from before the join');
+  assert.equal((await n.call('night/loose/split', 'POST', { id: 'k2' })).count, 3); assert.equal(n.json(f).length, 21); assert.match((await n.call('night/loose/split', 'POST', { id: 'k2' })).error, /no longer joined/);
+  // a later join doesn't touch the copy, and a failed step marks nothing
+  const kept = before(), marks = () => JSON.stringify(n.json(f).map(x => [x.id, x.checkedAt]).sort());
+  fs.writeFileSync(path.join(n.T, 'tidy-loose'), JSON.stringify({ same: [{ lines: [num('Free up mail storage'), num('Buy more mail storage')], all: num('Free up mail storage') }] }));
+  await night(); assert.deepEqual([row().id, n.json(f).length, before() === kept], ['s1', 20, true]);
+  const was = marks(); n.mode('fail');
+  v = await night(); assert.deepEqual([v.run.steps[0].status, v.run.steps[0].checks.length, marks() === was], ['failed', 15, true]);
 });
 
 test('Loose ends in a real night: filled once, told to the agent, carried over, ticked in either place, a broken file kept aside', { timeout: 60_000 }, async t => {
@@ -3256,7 +3371,7 @@ test('when a sign-in ends: unknown, far away, 7 days, last day, past, renewed; r
     assert.equal(signInEnds(x, at(29), 'UTC'), null);
     assert.deepEqual(signInReminders([{ id: 'personal', loginExpiresAt: x }], {}, at(29), 'UTC'), []);
   }
-  assert.deepEqual(authStatus('not json'), { loggedIn: false });
+  assert.deepEqual(authStatus('not json'), { loggedIn: false, failed: true }); assert.deepEqual(authStatus('{"loggedIn":false}'), { loggedIn: false }, 'an answer, not a failure');
   const show = now => { const e = signInEnds(iso, now, 'UTC'); return [e.days, e.soon, e.text]; };
   assert.deepEqual(show(at('01')), [29, false, 'Sign-in ends Mar 30']);
   assert.deepEqual(show(at(22, 23)), [8, false, 'Sign-in ends Mar 30']);
@@ -3315,6 +3430,89 @@ test('sign-in reminder: one push, not again after a restart, fresh after a new s
   assert.match(doctor(), /^WARN .*logged in, sign-in ends \w+ \d+  Fix: CLAUDE_CONFIG_DIR=~\/\.claude-personal claude auth login$/);
   sign(30); assert.match(doctor(), /^OK .*logged in, sign-in ends \w+ \d+$/);
   n.auth({ loggedIn: true }); assert.match(doctor(), /^OK .*: logged in$/);
+});
+
+// the four wordings saved on 2026-12-24, and the later one
+const SIGNIN_LINES = [['personal', 'Renew the Claude personal sign-in on this PC with `claude auth login`, or night shifts will fail; it ends between Dec 27 and Dec 30'],
+  ['school', 'Run `claude auth login` for the school account. Claude now says this sign-in ends between 27 and 30 December, a newer date than the one you ticked off'],
+  ['personal', 'Sign in again on dell-wsl for the personal Claude account with `claude auth login`; Claude warns it can expire from 27 December'],
+  ['personal', 'Sign in again to Claude personal on this machine: run `CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login`'],
+  ['school', 'Run `claude auth login` for the school account. Claude now says this sign-in ends between 27 and 30 December, a newer date than the one you ticked off. What changed: Claude now reports 18 January for this account, so it isn\'t urgent']];
+test('which sign-in lines the hub takes over: the real wordings, never another machine, account, job or the owner’s own', async () => {
+  const { signInOf, signInHidden, signInLines, signInNote } = await import('./lib.mjs'), ids = ['personal', 'school'], of = a => signInOf(a, ids, 'dell-wsl');
+  for (const [id, a] of SIGNIN_LINES) assert.equal(of(a), id, a);
+  assert.equal(of('Run `$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-school"; claude auth login` before 2027-01-18'), 'school');
+  assert.equal(signInOf('Log in to Claude lab-2 again on TAXMAN', ['lab', 'lab-2'], 'taxman'), 'lab-2', 'the machine in any case, the longer name first');
+  assert.deepEqual([signInOf(SIGNIN_LINES[2][1], ids, null), signInOf(SIGNIN_LINES[3][1], ids, null)], [null, 'personal'], 'not sure of its own name: only "this machine" counts');
+  for (const a of ['Run `claude auth login` for the personal account on TAXMAN', 'Sign in to Claude personal again on dell-wsl and on TAXMAN', 'Sign in to Claude personal again on dell-wsl-2', 'Sign in to Claude personal again on the other machine',
+    'Run `claude auth login` for the work account', 'Run `CLAUDE_CONFIG_DIR=~/.claude-lab claude auth login`', 'Run `claude auth login`', 'Sign in to Claude personal and lab again', 'Sign in to Claude personal and school again',
+    'Run `claude auth login` for the personal account, then run `hub doctor`', 'Sign in to Claude personal again and pay the electricity bill', 'Run `claude auth login` for the school account, or set up `claude setup-token` for unattended jobs',
+    'Sign in to Codex personal again', 'Sign in to the school website', 'Apply to Anthropic with your personal account', 'Decide whether Claude personal should do the night shift', '']) assert.equal(of(a), null, a);
+
+  const accounts = [{ id: 'personal', label: 'Claude personal', loginExpiresAt: '2026-12-30T18:15:40.941Z' }, { id: 'school', label: 'Claude school', loginExpiresAt: '2027-01-18T19:18:14.483Z' }];
+  const [mine, theirs] = SIGNIN_LINES.map(([, action]) => ({ action, due: '2026-12-27' })), hid = (x, a = accounts) => signInHidden(x, a, 'dell-wsl');
+  assert.ok(hid(mine) && hid(theirs));
+  assert.ok(!hid({ ...mine, ownText: true }) && !hid({ ...mine, ownDue: true }), 'the owner’s stays');
+  assert.ok(!hid(mine, [{ id: 'personal' }]) && hid(mine, [{ id: 'personal', signedOut: true }]), 'no date known: the line stays');
+  assert.ok(hid({ ...mine, also: [mine, theirs] }) && !hid({ ...mine, also: [mine, { action: 'Pay the bill' }] }), 'a joined item only when all of it is');
+  assert.ok(hid({ action: mine.action, also: [theirs.action] }) && !hid({ action: mine.action, also: ['Pay the bill'] }), 'Loose ends keeps wordings as text');
+
+  const lines = (now, a = accounts) => signInLines(a, 'dell-wsl', { now: Date.parse(now), tz: 'Europe/Bucharest' });
+  assert.deepEqual(lines('2026-12-22T12:00:00Z'), [], 'more than 7 days');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z'), [{ id: 'signin-personal', action: 'Sign in to Claude personal again on dell-wsl', due: '2026-12-30', done: false, command: 'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login' }]);
+  assert.deepEqual(lines('2026-12-31T12:00:00Z').map(x => x.due), ['2026-12-30'], 'ended: still there, overdue');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal' }]), [], 'an older Claude Code');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal', signedOut: true }]).map(x => [x.action, x.due, x.signedOut]), [['Claude personal is signed out on dell-wsl', '2026-12-24', true]]);
+
+  assert.match(signInNote(accounts, 'dell-wsl', 'Europe/Bucharest'), /sign-ins on dell-wsl itself[^\n]*\n- Claude personal: ends 2026-12-30\n- Claude school: ends 2027-01-18$/);
+  assert.match(signInNote([{ ...accounts[0], signedOut: true }], 'x'), /- Claude personal: signed out now$/); assert.equal(signInNote([{ id: 'personal', label: 'P' }], 'x'), '');
+});
+
+test('Coming up keeps one line per Claude sign-in itself: soon, renewed, a failed check, signed out, never two pushes', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { main: true, accounts: ['personal', 'school', 'spare'], tasks: ['A'], settings: { tz: noonZone(), wake: utc(Date.now() + 8 * 3_600_000) } });
+  // one answer per account; "hang up" is a check that fails without one
+  const claude = path.join(n.bin, 'claude');
+  fs.writeFileSync(claude, fs.readFileSync(claude, 'utf8').replace(/^\[ "\$1" = auth \].*$/m, () => `[ "$1" = auth ] && { cat "${n.T}/auth-\${CLAUDE_CONFIG_DIR##*.claude-}"; grep -q true "${n.T}/auth-\${CLAUDE_CONFIG_DIR##*.claude-}"; exit $?; }`));
+  const says = (id, x) => fs.writeFileSync(path.join(n.T, `auth-${id}`), x === null ? '' : JSON.stringify(x)), out = { loggedIn: false, loginExpiresAt: null };
+  const { dayKey } = await import('./lib.mjs'), day = d => dayKey(Date.now() + d * 86_400_000, noonZone());
+  // due today, so each would push: the hub's own reminder is the only one about the sign-in
+  const file = path.join(n.state, 'upcoming.json'), saved = [...SIGNIN_LINES.slice(0, 4).map(([, action]) => action), 'Run `claude auth login` for the personal account on TAXMAN', 'Run `claude auth login` for the lab account',
+    'Run `claude auth login` for the personal account, then pay the WORD-BILL'].map((action, i) => ({ id: `i${i}`, action: action.replace('dell-wsl', 'this machine'), due: day(0), repo: `/r/${i}`, done: false, remindedAt: [] }));
+  saved.push({ id: 'own', action: 'Sign in to Claude school again', due: day(0), repo: '/r/own', done: false, remindedAt: [], ownText: true, ownDue: true });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  says('personal', { loggedIn: true, loginExpiresAt: expires(3) }); says('school', { loggedIn: true, loginExpiresAt: expires(30) }); says('spare', out);
+  n.mode('ok'); await n.start(); await settled(300);
+  const list = async () => (await n.call('upcoming?v=2')).list, mine = async () => (await list()).filter(x => x.command).map(x => [x.id, x.action.replace(/ on \S+$/, ''), x.due]), rest = async () => (await list()).filter(x => !x.command).map(x => x.id).sort();
+  const soon = [['signin-personal', 'Sign in to Claude personal again', day(3)]], kept = ['i4', 'i5', 'i6', 'own'];
+  assert.deepEqual([await mine(), await rest()], [soon, kept]);
+  assert.ok(Array.isArray(await n.call('upcoming')), 'an app from before v=2 still gets the bare list');
+  assert.match((await n.call('upcoming/signin-personal', 'POST', { done: true })).error, /^The hub keeps this line itself/, 'an older app’s tick');
+  assert.deepEqual(n.notes().sort(), ['Claude personal: sign-in ends in 3 days', ...kept.map(() => 'Due today')], 'the hidden lines push nothing');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, saved.length, 'and are still in the file');
+
+  // a night: the agent hears the dates, and a line it raises anyway shows on neither list
+  fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Done.\\nFor you:\\n- ${SIGNIN_LINES[3][1]} (due ${day(4)})\\n- Sign in to Claude personal again\\n- Water the plants`);
+  await n.call('night/start', 'POST'); const v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(v.run.forYou.map(x => x.action), ['Water the plants']);
+  const thread = JSON.stringify(n.json(path.join(n.state, 'threads', `${v.run.steps[0].threadId}.json`)));
+  assert.match(thread, new RegExp(`Claude personal: ends ${day(3)}`)); assert.ok(!thread.includes('Renew the Claude personal'));
+  assert.deepEqual([await mine(), await rest()], [soon, kept]);
+
+  // the hub looks again within 15 s of a change to the sign-in file
+  const login = path.join(n.home, '.claude-personal', '.credentials.json');
+  const recheck = async ok => { fs.writeFileSync(login, String(Math.random())); for (let i = 0; !await ok(); i++) { assert.ok(i < 200, JSON.stringify(await list())); await settled(100); } };
+  const failed = async () => n.read('looked').length >= 2;
+  fs.writeFileSync(claude, fs.readFileSync(claude, 'utf8').replace('[ "$1" = auth ] && {', `$& echo x >> "${n.T}/looked";`));
+  says('personal', null); await recheck(failed); await settled(300);
+  assert.deepEqual([await mine(), await rest()], [soon, kept], 'one failed check changes nothing'); assert.equal((await n.call('info')).accounts.personal.loggedIn, true);
+  says('personal', out); await recheck(async () => (await mine())[0]?.[1] === 'Claude personal is signed out');
+  assert.deepEqual([await mine(), await rest()], [[['signin-personal', 'Claude personal is signed out', day(0)]], kept], 'and never one for an account that was never signed in here');
+  await n.stop(); await n.start(); assert.equal((await mine())[0]?.[1], 'Claude personal is signed out', 'also after a restart');
+  says('personal', { loggedIn: true, loginExpiresAt: expires(30) }); await recheck(async () => !(await mine()).length);
+  assert.deepEqual(await rest(), kept, 'signed in again: gone');
+  await n.stop(); says('personal', null); await n.start(); assert.deepEqual(await mine(), [], 'the first check after a start failed: not signed out');
 });
 
 test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, async t => {
@@ -3404,6 +3602,47 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     const c = card(th); assert.deepEqual([c.push, c.pushError, c.pushTo, c.head], ['pushed', undefined, undefined, git('-C', remote, 'rev-parse', '--short', 'main')]);
   }
   assert.equal((await get(one.id)).updatedAt, at, 'a retry doesn’t move the thread up the list');
+});
+
+test('a hub killed during a push settles the change cards it left at "pending" when it starts again', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { main: true, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) }), app = path.join(n.T, 'app'), remote = path.join(n.T, 'app.git'), go = path.join(n.T, 'go');
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, app); git('-C', app, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  git('-C', app, 'commit', '-q', '--allow-empty', '-m', 'base'); git('-C', app, 'push', '-q', '-u', 'origin', 'main');
+  fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), `#!/bin/sh\ntouch '${n.T}/asked-remote'\nwhile [ ! -e '${go}' ]; do sleep 0.1; done\n`, { mode: 0o755 }); // the push hangs until `go` is there
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `app\t${app}\t${remote}\t-\nnotes\t${n.repo}\t-\t-\n`);
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'echo more >> new.txt\n');
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const card = th => th.turns.at(-1).items?.find(i => i.kind === 'changes'), get = id => n.call(`threads/${id}`), onDisk = id => n.json(path.join(n.state, 'threads', `${id}.json`));
+  const turn = async project => { const { id } = await n.call('threads', 'POST', { text: 'do it', project }); await until('pending card', () => card(onDisk(id))?.push === 'pending'); return id; };
+  const result = id => until('push result', async () => { const c = card(await get(id)); return c.push !== 'pending' && c; });
+  const pushing = () => until('the push reaching the remote', () => fs.existsSync(path.join(n.T, 'asked-remote')));
+  n.mode('ok'); await n.start();
+
+  // a power cut: the push dies with the hub. The local-only repo's card was waiting behind it
+  const cut = await turn('app'); await pushing();
+  const local = await turn('notes'), at = onDisk(cut).updatedAt;
+  const push = Number(fs.readFileSync(path.join(n.state, 'sync.lock.d', 'pid'), 'utf8'));
+  await n.kill(); process.kill(-push, 'SIGKILL');
+  assert.deepEqual([cut, local].map(id => card(onDisk(id)).push), ['pending', 'pending'], 'what the crash leaves on disk');
+  await n.start();
+  const c = await result(cut);
+  assert.deepEqual([c.push, c.pushTo], ['unpushed', { name: 'app', path: app }], 'Not pushed, with Try again');
+  assert.equal((await result(local)).push, 'local');
+  assert.deepEqual([card(onDisk(cut)).push, card(onDisk(local)).push, onDisk(cut).updatedAt], ['unpushed', 'local', at], 'saved, and the thread doesn’t move up the list');
+  fs.writeFileSync(go, '');
+  assert.equal((await n.call('sync/push', 'POST', { path: app })).error, null);
+  assert.equal(card(await get(cut)).push, 'pushed');
+
+  // only the hub died: its push is still on the way, so the card waits for it instead of saying "Not pushed"
+  fs.rmSync(go); fs.rmSync(path.join(n.T, 'asked-remote'));
+  const alone = await turn('app'); await pushing();
+  await n.kill(); await n.start(); await settled(1000);
+  assert.equal(card(await get(alone)).push, 'pending', 'still being pushed');
+  fs.writeFileSync(go, '');
+  const done = await result(alone);
+  assert.deepEqual([done.push, done.head], ['pushed', git('-C', remote, 'rev-parse', '--short', 'main')]);
 });
 
 // ---------- what counts as a project ----------
@@ -3706,6 +3945,101 @@ test('setup scripts: a .trash folder in the skills is neither captured nor insta
   }
 });
 
+test('Codex settings: the portable tables land in config.toml once, and doubled copies go', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-codexcfg-')), f = path.join(T, 'config.toml'), kept = `${f}.pre-repair`;
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const codex = path.join(import.meta.dirname, '..', 'codex'), portable = fs.readFileSync(path.join(codex, 'config.portable.toml'), 'utf8');
+  const tables = portable.slice(portable.indexOf('\n[') + 1), count = (s, x) => s.split(x).length - 1;
+  const go = mode => { const r = spawnSync(process.execPath, [path.join(codex, 'config-merge.mjs'), mode, f], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+  // a whole setup run, minus GSD: → what the file holds after it
+  const setup = () => { go('repair'); const r = go('append'); assert.equal(r.code, 0, r.out); return fs.readFileSync(f, 'utf8'); };
+  const start = (text, mode = 0o600) => { for (const x of [f, kept]) fs.rmSync(x, { force: true }); if (text != null) fs.writeFileSync(f, text, { mode }); };
+  const once = s => { for (const h of tables.match(/^\[.*\]$/gm)) assert.equal(count(s, h), 1, `${h} in:\n${s}`); };
+  const thrice = () => { const first = setup(); once(first); assert.equal(setup(), first); assert.equal(setup(), first); return first; };
+  const model = 'model = "gpt-5.6-luna"\nmodel_reasoning_effort = "medium"\n';
+
+  start(null); assert.equal(go('repair').code, 0); assert.ok(!fs.existsSync(f), 'repair makes no file');
+  const fresh = thrice(); assert.equal(fresh, `${model}\n${portable}`); assert.ok(!fs.existsSync(kept), 'nothing to repair, no backup');
+  const gsd = '# managed by gsd-core installer\n\n[agents]\nmax_depth = 1\n';
+  start(gsd); assert.equal(thrice(), `${model}${gsd}\n${portable}`);
+  start(fresh); assert.equal(thrice(), fresh, 'already there');
+  const noMark = `model = "mine"\n\n${tables}\n${gsd}`;
+  start(noMark); assert.equal(thrice(), noMark, 'GSD dropped the comment: nothing is added again');
+  start(noMark.replace('[mcp_servers.dali-os]', '[mcp_servers."dali-os"]').replaceAll('\n', '\r\n')); go('append');
+  assert.equal(count(fs.readFileSync(f, 'utf8'), 'dali-os'), 1, 'the same table written another way, with Windows line ends');
+
+  // the state this machine was in, with the owner's own settings around it
+  const own = '[projects."/home/me/a[b]"]\ntrust_level = "trusted"\n\n[mcp_servers.mine]\nargs = [\n  "x", # one\n  ["y"],\n]\nnote = """\n[marketplaces.ponytail]\nnot a table\n"""\n';
+  start(`model = "mine"\n\n${tables}\n# my note\n${own}\n${portable}\n# last\n${gsd}`, 0o600);
+  const doubled = fs.readFileSync(f, 'utf8'), r = go('repair'), fixed = fs.readFileSync(f, 'utf8');
+  assert.equal(r.code, 0); assert.equal(count(r.out, 'removed 1 repeated ['), 3, r.out);
+  assert.equal(fixed, `model = "mine"\n\n${tables}\n# my note\n${own}\n${portable.slice(0, portable.indexOf('\n[') + 1)}# last\n${gsd}`, 'every other line is as it was');
+  assert.equal(fs.readFileSync(kept, 'utf8'), doubled);
+  if (process.platform !== 'win32') for (const x of [f, kept]) assert.equal(fs.statSync(x).mode & 0o777, 0o600, x);
+  for (let i = 0; i < 3; i++) assert.equal(setup(), fixed);
+  fs.appendFileSync(f, `\n${tables}`); go('repair'); assert.equal(fs.readFileSync(kept, 'utf8'), doubled, 'the first backup stays');
+
+  // copies that differ: only the owner knows which is right
+  const differ = `model = "mine"\n\n[plugins."ponytail@ponytail"]\nenabled = false\nsecret = "s3cret"\n\n${tables}`;
+  start(differ);
+  for (const mode of ['repair', 'append', 'append']) {
+    const x = go(mode); assert.equal(x.code, 1); assert.match(x.out, /^WARN \[plugins\."ponytail@ponytail"\] .* 2 times .*lines 3, 11\)$/m); assert.ok(!x.out.includes('s3cret'));
+    assert.equal(fs.readFileSync(f, 'utf8'), differ);
+  }
+  assert.ok(!fs.existsSync(kept));
+  // the owner's own effort isn't set a second time
+  start(`model_reasoning_effort = "high"\n`); assert.equal(count(thrice(), 'model_reasoning_effort'), 1);
+});
+
+test('bootstrap.sh: a step that matters and fails is named on the last line, and the rest still runs', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-bootfail-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), root = path.join(import.meta.dirname, '..');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  // the whole script installs far too much to run here: only its GSD, Codex and npm ci lines, with fake tools
+  const src = fs.readFileSync(path.join(root, 'bootstrap.sh'), 'utf8'), part = re => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
+  const script = ['set -uo pipefail', part(/^have\(\).*/m), part(/^FAILED=;.*/m), part(/^GSD_PKG=[\s\S]*?\|\| fail GSD$/m), part(/^if ! node "\$R\/codex\/config-merge[\s\S]*?^fi$/m), part(/^\{ have npm .*/m), part(/^\[ -z "\$FAILED" \] \|\| .*/m)].join('\n');
+  const run = tools => {
+    fs.rmSync(T, { recursive: true, force: true }); for (const d of [bin, path.join(home, '.codex')]) fs.mkdirSync(d, { recursive: true });
+    for (const [n, body] of Object.entries({ npx: 'exit 0', npm: 'echo added', codex: 'echo "Not logged in" >&2; exit 1', ...tools })) fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, HOME: home, R: root, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } });
+    assert.match(fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8'), /dali-os/, 'the Codex step still ran');
+    return [r.status, r.stdout.trimEnd().split('\n').at(-1), r.stdout];
+  };
+  assert.deepEqual(run({}), [0, 'added', 'added\n']);
+  assert.deepEqual(run({ npx: 'exit 1' }).slice(0, 2), [1, 'FAILED: GSD']);
+  assert.deepEqual(run({ npx: 'exit 1', npm: 'exit 1' }).slice(0, 2), [1, 'FAILED: GSD, hub npm ci']);
+  const [code, last, all] = run({ codex: 'echo "Error loading configuration: /x/config.toml:3:9: invalid type: string \\"s3cret\\", expected a boolean" >&2; exit 1' });
+  assert.deepEqual([code, last], [1, 'FAILED: Codex settings']); assert.ok(!all.includes('s3cret'));
+});
+
+test('a broken Codex settings file: doctor fails with the line and the fix, and the account says so instead of logged out', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), { codexConfigError } = await import('./lib.mjs');
+  const why = 'Error loading configuration: /h/.codex/config.toml:28:15: duplicate key';
+  assert.equal(codexConfigError(`WARNING: x\n${why}\r\n28 | key = "s3cret"\n`), why, 'that line only');
+  assert.equal(codexConfigError('Error loading configuration: c.toml:3:9: invalid type: string "s3 "cret", expected a boolean'), 'Error loading configuration: c.toml:3:9: invalid type: string "…", expected a boolean');
+  assert.equal(codexConfigError('Error loading configuration: c.toml:1:19: unknown variant `s3cret`, expected one of `a`, `b`'), 'Error loading configuration: c.toml:1:19: unknown variant `…`, expected one of `a`, `b`');
+  for (const x of ['Not logged in', '', undefined]) assert.equal(codexConfigError(x), undefined);
+
+  const n = await nightHub(t, {}), dir = path.join(n.home, '.codex');
+  for (const d of [dir, `${dir}-lab`]) { fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'auth.json'), '{}'); }
+  const codex = body => fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  codex(`echo "WARNING: x" >&2; echo '${why}' >&2; echo '28 | key = "s3cret"' >&2; exit 1`);
+  const doctor = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'doctor'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: n.home, PATH: [n.bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } }).stdout;
+  const said = doctor(), line = (s, l) => s.split('\n').find(x => x.includes(`Account ${l}:`));
+  assert.ok(line(said, 'codex').startsWith('FAIL') && line(said, 'codex').includes(why) && line(said, 'codex').includes('./bootstrap.sh'), line(said, 'codex'));
+  assert.match(line(said, 'codex-lab'), /^FAIL.*correct that line in .*\.codex-lab/); assert.ok(!said.includes('s3cret'));
+
+  await n.start(); await settled(300);
+  const info = await n.call('info');
+  assert.deepEqual([info.accounts.codex.loggedIn, info.accounts.codex.broken], [false, why]); assert.ok(!info.ready.includes('codex')); assert.ok(!JSON.stringify(info).includes('s3cret'));
+  assert.match((await n.call('night/check')).checks.find(c => c.id === 'acct-codex').detail, /settings file is broken/);
+  // repaired: the account comes back by itself, long before the next 10-minute look
+  codex('echo "Logged in using ChatGPT" >&2'); fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "x"\n');
+  for (let i = 0, a; !(a = (await n.call('info')).accounts.codex).loggedIn || a.broken; i++) { assert.ok(i < 100, JSON.stringify(a)); await settled(250); }
+  assert.match(line(doctor(), 'codex'), /^OK .*: logged in$/);
+});
+
 test('a deadline’s input: a real date, today or later, one line of up to 200 characters', () => {
   const ok = (action, due) => checkDeadline({ action, due }, '2026-12-22').error ?? 'ok';
   assert.deepEqual(checkDeadline({ action: ' Pay the bill ', due: '2026-12-22' }, '2026-12-22'), { action: 'Pay the bill', due: '2026-12-22' }, 'today is fine');
@@ -3778,19 +4112,21 @@ const p = spawn(hub.command, hub.args, { env: { ...process.env, ...hub.env }, st
 let buf = ''; p.stdout.on('data', d => { buf += d; for (let i; (i = buf.indexOf('\\n')) >= 0; buf = buf.slice(i + 1)) wait.shift()(JSON.parse(buf.slice(0, i))); });
 const ask = (method, params) => new Promise(r => { wait.push(r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\\n'); });
 const tools = (await ask('tools/list')).result.tools.map(x => x.name), said = [];
-for (const a of calls) { const r = await ask('tools/call', { name: 'add_deadline', arguments: a }); said.push(r.result?.content[0].text ?? r.error.message); }
-const raw = tok => fetch(hub.env.HUB_URL + '/api/deadline', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01' }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
-const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN) };
+while (!tools.includes('add_deadline') && fs.existsSync(T + '/hold')) await new Promise(r => setTimeout(r, 50)); // a night step that stays at work
+for (const a of calls) { const r = await ask('tools/call', { name: a.tool ?? 'add_deadline', arguments: a.tool ? a.args : a }); said.push(r.result?.content[0].text ?? r.error.message); }
+const raw = (tok, route = 'deadline', more = {}) => fetch(hub.env.HUB_URL + '/api/' + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01', ...more }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
+const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN),
+  night: [await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-task', { task: 'x', when: 'once' }), await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-tasks'), ...calls.length ? [] : [await raw(hub.env.HUB_TOKEN, 'night-task', { task: 'x', when: 'once' }), await raw(hub.env.HUB_TOKEN, 'night-tasks')]] };
 fs.writeFileSync(T + '/out.json', JSON.stringify(out)); p.kill();
 if (who === 'claude') { console.log('{"type":"system","subtype":"init","session_id":"s1"}'); console.log('{"type":"result","is_error":false,"result":"ok"}'); }
 else { console.log('{"type":"thread.started","thread_id":"c1"}'); console.log('{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ok"}}'); console.log('{"type":"turn.completed","usage":{}}'); }
 process.exit();
 `);
   for (const who of ['claude', 'codex']) fs.writeFileSync(path.join(n.bin, who), `#!/bin/sh\nexec "${process.execPath}" "${f('agent.mjs')}" ${who} "$@"\n`, { mode: 0o755 });
-  const turn = async (calls, providerChoice = 'personal') => {
+  const turn = async (calls, providerChoice = 'personal', project) => {
     fs.rmSync(f('out.json'), { force: true }); fs.writeFileSync(f('calls.json'), JSON.stringify(calls));
-    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice });
-    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
+    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice, project });
+    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline' || x.kind === 'nighttask'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
   };
   return { ...n, f, turn };
 }
@@ -3800,7 +4136,7 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
   const day = k => dayKey(Date.now() + k * 86_400_000, noonZone()), d = k => dueDay(day(k), day(0)), list = () => n.call('upcoming');
   const bill = { action: 'Pay the December tuition bill', due: day(9) };
   const one = await n.turn([bill, bill, { action: 'Too late', due: day(-1) }, { action: 'Never', due: '2027-02-30' }]);
-  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline']);
+  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline', 'night_tasks', 'add_night_task']);
   assert.deepEqual(one.said, [`Added, due ${d(9)}`, `Already there, due ${d(9)}`, 'Not added: That date has already passed.', 'Not added: That isn’t a real date (YYYY-MM-DD).']);
   assert.deepEqual(one.wrong, [403, 'Not a hub turn.']);
   assert.deepEqual(one.lines.map(x => [x.action, x.due, x.added]), [[bill.action, bill.due, true]], 'one line, not one per repeat');
@@ -3808,7 +4144,7 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
 
   // Codex gets the tool too; its repeat is a line without Undo, and undoing it anyway leaves the item alone
   const two = await n.turn([bill], 'codex');
-  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline'], [`Already there, due ${d(9)}`], [false]]);
+  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline', 'night_tasks', 'add_night_task'], [`Already there, due ${d(9)}`], [false]]);
   assert.match((await n.call(`threads/${two.th.id}/deadlines/${two.lines[0].id}`, 'DELETE')).error, /Nothing to undo/);
   assert.equal((await list()).length, 1);
   assert.equal((await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE')).undone, true);
@@ -3822,12 +4158,145 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
   assert.deepEqual(six.said.map(s => s.split(/[,:]/)[0]), ['Added', 'Added', 'Added', 'Added', 'Added', 'Not added']); assert.equal((await list()).length, 6);
 });
 
-test('a night step has no add_deadline, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
+test('a Codex connector call: progress on the running row, then its result; an attached file shows once; a connector’s error is not the sandbox', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}); fs.mkdirSync(path.join(n.home, '.codex'), { recursive: true });
+  const call = (type, id, server, tool, more) => JSON.stringify({ type, item: { id, type: 'mcp_tool_call', server, tool, arguments: { q: 'PRIVATE' }, result: null, error: null, status: 'in_progress', ...more } });
+  const text = x => ({ status: 'completed', result: { content: [{ type: 'text', text: x }] } });
+  fs.writeFileSync(path.join(n.T, 'codex.mjs'), `import fs from 'node:fs'; import { spawnSync } from 'node:child_process';
+const args = process.argv.slice(2); if (args[0] !== 'exec') process.exit(0);
+const cfg = k => args.find(a => a.startsWith('mcp_servers.hub.' + k + '='))?.slice(('mcp_servers.hub.' + k + '=').length), val = k => JSON.parse(cfg('env').match(new RegExp(k + '=("[^"]*")'))[1]);
+console.log('{"type":"thread.started","thread_id":"c1"}');
+console.log(${JSON.stringify([call('item.started', 'item_0', 'notion', 'read_page'), call('item.updated', 'item_0', 'notion', 'read_page', { progress: 'Reading 3/5' })].join('\n'))});
+while (!fs.existsSync(${JSON.stringify(path.join(n.T, 'go'))})) await new Promise(r => setTimeout(r, 30));
+console.log(${JSON.stringify([call('item.completed', 'item_0', 'notion', 'read_page', text('Page one')), call('item.started', 'item_1', 'disk', 'save'),
+    call('item.completed', 'item_1', 'disk', 'save', { status: 'failed', error: { message: 'Read-only file system' } }), call('item.started', 'item_2', 'hub', 'attach_file')].join('\n'))});
+await fetch(val('HUB_URL') + '/api/attach', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': val('HUB_TOKEN') }, body: JSON.stringify({ thread: val('HUB_THREAD'), turn: val('HUB_TURN'), path: ${JSON.stringify(path.join(n.T, 'codex.mjs'))} }) });
+console.log(${JSON.stringify([call('item.completed', 'item_2', 'hub', 'attach_file', text('Attached')), '{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"ok"}}', '{"type":"turn.completed","usage":{}}'].join('\n'))});
+`);
+  fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(n.T, 'codex.mjs')}" "$@"\n`, { mode: 0o755 });
+  await n.start();
+  const { id } = await n.call('threads', 'POST', { text: 'Read my page', providerChoice: 'codex', provider: 'codex' });
+  const when = async ok => { for (let i = 0; ; i++) { const items = (await n.call(`threads/${id}`)).turns.at(-1); if (ok(items)) return items.items; assert.ok(i < 200, `stuck: ${JSON.stringify(items)}`); await settled(50); } };
+  const live = (await when(x => x.items.some(i => i.detail === 'Reading 3/5'))).filter(i => i.kind === 'tool');
+  assert.deepEqual(live, [{ kind: 'tool', id: 'item_0', name: 'notion.read_page', detail: 'Reading 3/5' }], 'one row, still running');
+  fs.writeFileSync(path.join(n.T, 'go'), '');
+  const items = await when(x => x.status === 'done');
+  assert.deepEqual(items.filter(i => i.kind === 'tool').map(i => [i.name, i.detail, i.output, !!i.failed]),
+    [['notion.read_page', '', 'Page one', false], ['disk.save', '', 'Read-only file system', true], ['hub.attach_file', '', 'Attached', false]], 'one row a call, the progress gone');
+  assert.equal(items.filter(i => i.kind === 'file').length, 1);
+  assert.ok(!items.some(i => i.sandbox) && !JSON.stringify(items).includes('PRIVATE'), 'no sandbox note, no arguments');
+});
+
+test('a night step has no add_deadline and no night list, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
   const n = await toolHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }); await n.start();
   await n.call('night/start', 'POST'); await n.until(x => x.run?.status === 'reported');
   const out = n.json(n.f('out.json'));
   assert.deepEqual(out.tools, ['approve', 'attach_file']); assert.equal(out.direct[0], 200); assert.match(out.direct[1], /night step/);
+  assert.deepEqual(out.night.map(x => x[0]), [403, 403, 200, 200]); for (const [, said] of out.night.slice(2)) assert.match(said, /night step/);
+  assert.deepEqual(n.json(n.file).tasks.map(x => x.id), ['t-A']);
   assert.deepEqual(await n.call('upcoming'), []);
+});
+
+test('when a night task runs, in an agent’s words', () => {
+  for (const [v, want] of [['once', 'once'], [' Once ', 'once'], ['every night', [0, 1, 2, 3, 4, 5, 6]], ['Saturday', [6]], ['Tuesday, Friday', [2, 5]], [['Friday', 'tue', 'Fridays'], [2, 5]],
+    ['', null], [undefined, null], [[], null], ['tomorrow', null], ['once, Friday', null], ['Friday, someday', null], [5, null], [{}, null]]) assert.deepEqual(nightWhen(v), want, JSON.stringify(v));
+});
+
+// what an add_night_task test needs: a night shift that is on but hours away, and a project next to the hub's own repo
+async function nightTools(t, opts = {}) {
+  const fs = await import('node:fs'), n = await toolHub(t, { ...opts, settings: { enabled: true, tz: noonZone(), ...opts.settings } }), dir = path.join(n.T, 'Recruiting');
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(n.state, 'projects.tsv'), `Recruiting\t${dir}\t-\t-\n`);
+  const add = (task, when, more) => ({ tool: 'add_night_task', args: { task, when, ...more } }), look = { tool: 'night_tasks', args: {} };
+  const undo = (one, i = 0) => n.call(`threads/${one.th.id}/nighttasks/${one.lines[i].id}`, 'DELETE');
+  return { ...n, dir, add, look, undo, saved: () => { const v = n.json(n.file); return { tasks: v.tasks, recurring: v.recurring }; } };
+}
+
+test('add_night_task: once, every night, weekdays; a repeat, bad input and a 4th add nothing; Undo takes off only its own', { timeout: 90_000 }, async t => {
+  const n = await nightTools(t); await n.start(); const { add } = n;
+  const one = await n.turn([add('Check every  job opening', 'every night'), add('Tidy the notes', 'once', { project: 'hub' }), add('Read the news', 'Friday, Tuesday'), add('One too many', 'once'), n.look], 'personal', 'Recruiting');
+  assert.deepEqual(one.lines.map(x => [x.title, x.when, x.project, x.added]), [['Check every job opening', 'Every night', 'Recruiting', true], ['Tidy the notes', 'Once', undefined, true], ['Read the news', 'Tue, Fri', 'Recruiting', true]]);
+  assert.match(one.said[0], /^Added to the night shift: Check every job opening · Every night · Recruiting\./); assert.match(one.said[1], / · Once · hub\./); assert.match(one.said[3], /^Not added: that is 3 in this turn/);
+  assert.deepEqual(one.night, [[403, 'Not a hub turn.'], [403, 'Not a hub turn.']]);
+  let v = n.saved();
+  assert.deepEqual(v.recurring.map(x => [x.prompt, x.days, x.repo, x.on]), [['Check every  job opening', undefined, n.dir, true], ['Read the news', [2, 5], n.dir, true]]);
+  assert.deepEqual(v.tasks.map(x => [x.prompt, x.source, x.status, x.repo]), [['Tidy the notes', 'you', 'queued', undefined]]);
+  const seen = JSON.parse(one.said[4]);
+  assert.equal(seen.nightShift, 'on');
+  assert.deepEqual([seen.upNext, seen.repeating], [[{ id: v.tasks[0].id, title: 'Tidy the notes', project: 'hub', runs: 'Once' }], v.recurring.map((x, i) => ({ id: x.id, title: x.title, project: 'Recruiting', runs: ['Every night', 'Tue, Fri'][i], paused: false }))]);
+
+  // Codex: the same words for the same project are there already, whatever the nights; other words are not
+  await n.call(`night/recurring/${v.recurring[1].id}`, 'PATCH', { on: false });
+  const two = await n.turn([add('Read the news', 'every night', { project: 'Recruiting' }), add('Tidy the notes', 'once', { project: 'hub' }), add('Tidy the notes', 'Saturday', { project: 'hub' })], 'codex');
+  assert.match(two.said[0], /^Already on the night list, so nothing was added: Read the news · Tue, Fri, paused · Recruiting\./); assert.match(two.said[1], /^Already/); assert.ok(two.said[2].includes(`replaces: "${v.tasks[0].id}"`), two.said[2]);
+  assert.deepEqual(two.lines.map(x => x.added), [false, false], 'one line for a task, not one per repeat');
+  assert.match((await n.undo(two)).error, /Nothing to undo/);
+  // a paused one doesn't stop a one-off tonight, and another project is another task
+  const three = await n.turn([add('Read the news', 'once', { project: 'Recruiting' }), add('Read the news', 'once', { project: 'hub' }), add('Check every  job opening', 'once', { project: 'Recruiting' })]);
+  assert.deepEqual(three.lines.map(x => x.added), [true, true, false], 'one that runs tonight anyway does');
+
+  // refused, each with its reason, and none of it saved
+  const before = n.saved();
+  const bad = await n.turn([add('x'.repeat(4001), 'once'), add('  ', 'once'), add('Do it', 'tomorrow'), add('Do it', 'once', { project: 'Nowhere' }), add('Do it', 'every night', { replaces: 'gone' }), add('Do it', 'once', { replaces: v.tasks[0].id })]);
+  for (const [i, re] of [/4001 characters; the limit is 4000/, /Say what to do/, /every night/, /No project Nowhere/, /no one-off task with that id/, /one-off task into a repeating one/].entries()) { assert.match(bad.said[i], /^Not added: /); assert.match(bad.said[i], re); }
+  assert.deepEqual([n.saved(), bad.lines], [before, []]);
+  assert.match((await n.call('night/tasks', 'POST', { text: 'x'.repeat(4001) })).error, /the limit is 4000/, 'the Night tab says it too');
+  assert.match((await n.call('night/tasks', 'POST', { text: 'x'.repeat(4001), thread: { id: 't1', title: 'T' } })).error, /the limit is 4000/, 'and Do it tonight');
+
+  // Undo: only that line's task; a second tap changes nothing; one that has run stays
+  assert.equal((await n.undo(one)).undone, true); assert.equal((await n.undo(one)).undone, true);
+  v = n.saved(); assert.deepEqual([v.recurring.map(x => x.title), v.tasks.length], [['Read the news'], 3]);
+  assert.equal((await n.call(`threads/${one.th.id}`)).turns.at(-1).items.find(x => x.kind === 'nighttask').undone, true, 'the line says so after a reload');
+  await n.stop(); n.edit(n.file, x => { x.tasks[0].status = 'done'; }); await n.start();
+  assert.match((await n.undo(one, 1)).error, /already run/); assert.equal(n.saved().tasks.length, 3);
+  // the thread's project left the list: said, not quietly moved to the hub repo
+  const fs = await import('node:fs'); fs.writeFileSync(path.join(n.state, 'projects.tsv'), ''); fs.rmSync(n.f('out.json')); fs.writeFileSync(n.f('calls.json'), JSON.stringify([add('Do it', 'once')]));
+  await n.call(`threads/${one.th.id}/messages`, 'POST', { text: 'And this' }); for (let i = 0; !fs.existsSync(n.f('out.json')); i++) { assert.ok(i < 100, 'no turn'); await settled(100); }
+  await settled(100); assert.match(n.json(n.f('out.json')).said[0], /^Not added: this thread’s project, Recruiting, isn’t on the project list/); assert.equal(n.saved().tasks.length, 3);
+});
+
+test('add_night_task replaces: the one-off goes once the repeating one is saved, and Undo puts it back whole, in its place', { timeout: 60_000 }, async t => {
+  const n = await nightTools(t, { tasks: ['A', 'B', 'C'] }); await n.start();
+  n.edit(n.file, v => v.tasks.forEach((x, i) => { x.at = i + 1; })); await n.stop(); n.edit(n.file, v => { Object.assign(v.tasks[1], { account: 'personal', source: 'agent', why: 'Because' }); }); await n.start();
+  const before = n.saved().tasks, one = await n.turn([n.add('Do WORD-B', 'Saturday', { replaces: 't-B' })]);
+  assert.match(one.said[0], /It replaced the one-off task “Task B”/);
+  let v = n.saved(); assert.deepEqual([v.tasks.map(x => x.id), v.recurring.map(x => [x.title, x.days, x.account])], [['t-A', 't-C'], [['Do WORD-B', [6], 'personal']]]);
+  assert.deepEqual(n.json(n.file).refused, [], 'an agent’s idea that repeats now was not turned down');
+  // undone in a fork too: still one copy
+  const fork = await n.call(`threads/${one.th.id}/fork`, 'POST');
+  await n.undo(one); await n.call(`threads/${fork.id}/nighttasks/${one.lines[0].id}`, 'DELETE');
+  v = n.saved(); assert.deepEqual([v.tasks, v.recurring], [before, []]);
+});
+
+test('add_night_task while tonight is running: joins tonight exactly as the Night tab’s own add does, and Undo takes it out again', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightTools(t, { tasks: ['A', 'B'] }); await n.start();
+  fs.writeFileSync(n.f('hold'), ''); await n.call('night/start', 'POST'); await n.until(v => v.run?.steps[0]?.status === 'running');
+  const steps = async () => (await n.call('night')).run.steps.map(s => [s.title, s.kind, s.status, s.repo, s.source]);
+  const start = await steps(), evening = (await n.call('night')).evening, names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const one = await n.turn([n.add('From a thread', 'once', { project: 'Recruiting' }), n.add('Each night', 'every night'), n.add('Not tonight', names[(evening + 1) % 7])]), mine = await steps();
+  assert.deepEqual(mine.map(s => s[0]), ['Task A', 'Each night', 'From a thread', 'Task B']);
+  for (const i of [0, 1, 2]) await n.undo(one, i);
+  assert.deepEqual(await steps(), start);
+  await n.call('night/tasks', 'POST', { text: 'From a thread', project: 'Recruiting' }); await n.call('night/recurring', 'POST', { text: 'Each night' });
+  assert.deepEqual(await steps(), mine, 'the Night tab’s own');
+  // the one at work can't be replaced
+  assert.match((await n.turn([n.add('Do WORD-A', 'every night', { replaces: 't-A' })])).said[0], /running now/);
+  fs.rmSync(n.f('hold')); await n.call('night/stop', 'POST');
+});
+
+test('add_night_task with the night shift off adds nothing, and names the machine that has it', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http'), n = await nightTools(t, { settings: { enabled: false } }), node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  await n.start();
+  const off = await n.turn([n.add('Do it', 'once'), n.look]);
+  assert.equal(off.said[0], 'Not added: the night shift is off. The owner can turn it on in the Night tab.'); assert.equal(JSON.parse(off.said[1]).nightShift, 'off'); assert.deepEqual(off.lines, []);
+  // a second hub, on the same port of 127.0.0.2, that works at night
+  const peer = http.createServer((q, r) => r.end(q.url === '/api/info' ? '{"version":2,"accounts":{},"night":{"enabled":true}}' : '[]'));
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.close(); peer.closeAllConnections(); });
+  fs.writeFileSync(n.f('status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('taxman', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\ncat '${n.f('status.json')}'\n`, { mode: 0o755 });
+  for (let i = 0; !(await n.call('devices?fresh=1')).some(d => d.id === 'taxman' && d.hub); i++) { assert.ok(i < 100, 'the second hub was not found'); await settled(100); }
+  const other = await n.turn([n.add('Do it', 'once'), n.look]);
+  assert.match(other.said[0], /^Not added: the night shift is on for taxman, not for /); assert.equal(JSON.parse(other.said[1]).onFor, 'taxman');
+  assert.deepEqual([n.saved(), other.lines], [{ tasks: [], recurring: [] }, []]);
 });
 
 test('Coming up by hand: add, change, remove and bring back; reminders come without a night shift ever set up, and again after a move', { timeout: 60_000 }, async t => {
@@ -3853,4 +4322,240 @@ test('Coming up by hand: add, change, remove and bring back; reminders come with
   assert.match((await n.call(`upcoming/${item.id}`, 'PATCH', { due: day(6) })).error, /no longer/);
   await n.call(`upcoming/${item.id}`, 'POST', { done: false });
   assert.deepEqual((await n.call('upcoming')).filter(x => x.id === item.id).map(x => [x.action, x.due, x.done]), [['Send the form', day(5), false]], 'Undo brings it back whole');
+});
+
+test('a secret in a Greek-named folder is not committed: hub push stops, hub project ignores it', { skip: process.platform === 'win32' && 'POSIX paths' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-greek-'))), home = path.join(T, 'home');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  fs.mkdirSync(home);
+  const env = { ...process.env, HOME: home, HUB_PUSH_ONLY: '.', HUB_DIR: T, HUB_NTFY_TOPIC: '', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+  const hub = (...a) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 });
+  const fill = dir => { fs.mkdirSync(path.join(dir, 'Μάθημα'), { recursive: true }); fs.writeFileSync(path.join(dir, 'Μάθημα', '.env'), 'K=not-a-real-key\n'); fs.writeFileSync(path.join(dir, 'Κλειδιά.pem'), 'x\n'); fs.writeFileSync(path.join(dir, 'Σημειώσεις.md'), 'x\n'); };
+  const remote = path.join(T, 'r.git'), repo = path.join(T, 'r');
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, repo); git('-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'base'); git('-C', repo, 'push', '-q', '-u', 'origin', 'main');
+  const base = git('-C', repo, 'rev-parse', 'HEAD'); fill(repo); hub('push', repo);
+  assert.match(fs.readFileSync(path.join(home, '.claude', 'hub', 'failed'), 'utf8'), /secret-looking file would be committed \((Κλειδιά\.pem Μάθημα\/\.env|Μάθημα\/\.env Κλειδιά\.pem)\)/);
+  assert.deepEqual([git('-C', repo, 'rev-parse', 'HEAD'), git('-C', remote, 'rev-parse', 'main')], [base, base], 'nothing committed, nothing pushed');
+
+  const plain = path.join(T, 'plain'); fill(plain);
+  const made = hub('project', plain, '--local'); assert.equal(made.status, 0, made.stderr);
+  const kept = git('-C', plain, 'ls-files', '-z').split('\0');
+  assert.deepEqual([kept.includes('Σημειώσεις.md'), kept.some(f => /\.env$|\.pem$/.test(f))], [true, false]);
+});
+
+test('the folder browser opens a folder with a looping, a broken and a locked thing in it', { skip: process.platform === 'win32' && 'links and modes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), dir = path.join(n.T, 'odd'), at = x => path.join(dir, x);
+  for (const d of ['real', 'locked']) fs.mkdirSync(at(d), { recursive: true });
+  fs.writeFileSync(at('note.txt'), 'x');
+  for (const [to, name] of [['loop', 'loop'], ['nowhere', 'broken'], ['real', 'dirlink'], ['note.txt', 'filelink']]) fs.symlinkSync(to, at(name));
+  fs.chmodSync(at('locked'), 0);
+  try {
+    await n.start();
+    const r = await n.call(`fs?files=1&path=${encodeURIComponent(dir)}`);
+    assert.deepEqual([r.error, r.entries?.map(e => e.name), r.fileList?.map(f => f.name), r.files], [undefined, ['dirlink', 'locked', 'real'], ['filelink', 'note.txt'], 2]);
+  } finally { fs.chmodSync(at('locked'), 0o755); }
+});
+
+test('a reply is there from its first word when opened midway; a permission nobody can answer any more stops waiting; an archived thread stays archived', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), f = x => path.join(n.T, x);
+  // fake claude: a new Greek file, half a sentence, then asks the hub for permission; once answered it says the rest
+  fs.writeFileSync(f('fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+fs.writeFileSync('Μάθημα.md', 'x\\n');
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+for (const text of ['The first', ' words']) say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
+await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) });
+say({ type: 'assistant', message: { content: [{ type: 'text', text: 'The first words and the rest.' }] } });
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  // the look at what a turn changed takes a second, so there is time to archive the thread meanwhile
+  fs.writeFileSync(path.join(n.bin, 'git'), `#!/bin/sh\ncase "$*" in *numstat*) touch "${f('looking')}"; sleep 1;; esac\nPATH=/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
+  await n.start();
+  const till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 200, `never: ${what}`); await settled(50); } };
+  const snap = async id => { // the first event a page gets when it opens the thread
+    const r = await fetch(`${n.base()}threads/${id}/events`), rd = r.body.getReader(); let s = '';
+    while (!s.includes('\n\n')) s += new TextDecoder().decode((await rd.read()).value);
+    await rd.cancel(); return JSON.parse(s.match(/^data: (.*)$/m)[1]).thread;
+  };
+  const ask = async () => { const { id } = await n.call('threads', 'POST', { text: 'Go' }); return { id, item: await till('asked', async () => (await n.call(`threads/${id}`)).turns.at(-1).items?.find(x => x.kind === 'approval')) }; };
+
+  const one = await ask();
+  assert.equal((await snap(one.id)).live, 'The first words', 'the words so far');
+  const fork = await n.call(`threads/${one.id}/fork`, 'POST');
+  assert.deepEqual([fork.waiting, (await n.call('threads')).find(x => x.id === one.id).waiting], [0, 1], 'only the original still waits');
+  await n.call(`threads/${one.id}/approvals/${one.item.id}`, 'POST', { allow: true });
+  const card = await till('a card', async () => (await n.call(`threads/${one.id}`)).turns.at(-1).items.find(x => x.kind === 'changes'));
+  assert.deepEqual(card.files.map(x => [x.path, x.add]), [['Μάθημα.md', 1]]);
+  assert.ok(!(await snap(one.id)).live, 'nothing left over once the reply is in');
+
+  const two = await ask(); fs.rmSync(f('looking'), { force: true });
+  await n.call(`threads/${two.id}/approvals/${two.item.id}`, 'POST', { allow: true });
+  await till('the look at the changes', () => fs.existsSync(f('looking')));
+  assert.equal((await n.call(`threads/${two.id}`, 'DELETE')).ok, true);
+  await settled(1800);
+  assert.deepEqual([fs.existsSync(path.join(n.state, 'threads', `${two.id}.json`)), fs.existsSync(path.join(n.state, 'threads', 'archive', `${two.id}.json`))], [false, true]);
+
+  const three = await ask(); await settled(400); // its save has run
+  await n.kill(); await n.start();
+  const sum = (await n.call('threads')).find(x => x.id === three.id), kept = await n.call(`threads/${three.id}`);
+  assert.deepEqual([sum.waiting, sum.lastStatus, kept.turns.at(-1).items.find(x => x.kind === 'approval').status], [0, 'interrupted', 'expired']);
+});
+
+test('a message and a night that start before the hub has looked at its sign-ins wait for that, instead of finding no account', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), slow = async main => {
+    const n = await nightHub(t, { main, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), f = path.join(n.bin, 'claude');
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('[ "$1" = auth ] && {', '[ "$1" = auth ] && { sleep 2;')); n.mode('ok'); await n.start(); return n;
+  };
+  const [a, b] = await Promise.all([slow(), slow(true)]);
+  await Promise.all([(async () => {
+    const { id } = await a.call('threads', 'POST', { text: 'Hello' });
+    for (let i = 0; ; i++) { const th = await a.call(`threads/${id}`); if (th.status === 'idle') { assert.equal(th.turns.at(-1).status, 'done', JSON.stringify(th.turns.at(-1).items)); break; } assert.ok(i < 200, 'stuck'); await settled(100); }
+  })(), (async () => {
+    await b.call('night/start', 'POST');
+    const v = await b.until(x => x.run?.status === 'reported'); assert.deepEqual(v.run.steps.map(s => s.status), ['done']);
+  })()]);
+});
+
+test('a screen that stops reading is cut off instead of filling the hub’s memory; one that is only slow gets everything', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), net = await import('node:net'), n = await nightHub(t, {}), f = x => path.join(n.T, x), at = Date.now();
+  // fake claude: 3 MB of reply, then (once told) 24 MB more: past the limit plus the snapshot plus what the system's own buffers hold
+  fs.writeFileSync(f('fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => new Promise(r => process.stdout.write(JSON.stringify(o) + '\\n', r)), told = async x => { while (!fs.existsSync('${n.T}/' + x)) await new Promise(r => setTimeout(r, 20)); };
+if (args[0] === 'auth') { await say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { await say('ok'); process.exit(); }
+const write = async mb => { for (let i = 0; i < mb * 50; i++) await say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'x'.repeat(20_000) } } }); };
+const text = text => say({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+await say({ type: 'system', subtype: 'init', session_id: 's1' });
+await told('go1'); await write(3); await text('Part one.');
+await told('go2'); await write(24); await text('Part two.');
+await told('go3'); await say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  // a thread whose snapshot alone (8 MB) is past the limit
+  fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true });
+  fs.writeFileSync(path.join(n.state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'long', auto: true, project: null, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, queue: [],
+    turns: [{ id: 'u', role: 'user', text: 'Hi', at }, { id: 'a', role: 'assistant', provider: null, status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'tool', id: 'x', name: 'Bash', detail: 'ls', output: 'y'.repeat(8_000_000) }] }] }));
+  await n.start();
+  const till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 300, `never: ${what}`); await settled(50); } };
+  const preview = async () => (await n.call('threads')).find(x => x.id === 'long').preview;
+  const open = async () => { // a page on the thread, as a raw connection that stops reading after its first bytes
+    const s = net.connect(new URL(n.base()).port, '127.0.0.1'), c = { s, all: '', closed: false };
+    t.after(() => s.destroy());
+    s.on('error', () => {}).on('close', () => { c.closed = true; });
+    s.write(`GET /api/threads/long/events HTTP/1.1\r\nHost: ${new URL(n.base()).host}\r\n\r\n`);
+    await new Promise(ok => s.once('data', d => { s.pause(); c.all += d.toString('latin1'); ok(); }));
+    s.on('data', d => { c.all += d.toString('latin1'); }); s.pause();
+    return c;
+  };
+  await n.call('threads/long/messages', 'POST', { text: 'Go' });
+  await till('running', async () => (await n.call('threads')).find(x => x.id === 'long').status === 'running');
+  const slow = await open(), asleep = await open();
+  fs.writeFileSync(f('go1'), ''); await till('part one', async () => await preview() === 'Part one.');
+  slow.s.resume();
+  await till('the slow page has it all', () => slow.closed || slow.all.includes('Part one.'));
+  assert.deepEqual([slow.closed, slow.all.length > 11_000_000], [false, true], 'behind by the whole snapshot and 3 MB, and still connected');
+  slow.s.destroy();
+  fs.writeFileSync(f('go2'), ''); await till('part two', async () => await preview() === 'Part two.');
+  asleep.s.resume();
+  await till('the sleeping page is cut off', () => asleep.closed);
+  assert.ok(!asleep.all.includes('Part two.'), 'the rest was dropped, not kept for it');
+  const again = await open(); again.s.resume(); // what the app does next
+  await till('the whole reply after reconnecting', () => again.all.includes('Part one.') && again.all.includes('Part two.'));
+  fs.writeFileSync(f('go3'), ''); await till('done', async () => (await n.call('threads')).find(x => x.id === 'long').status === 'idle');
+});
+
+test('No on a question: kept without an end, per project, in its own paragraph, and an old declined.json still loads', () => {
+  const day = DAY_MS, now = Date.now(), old = [{ action: 'Upgrade graphify', until: now + day, at: 5 }, { action: 'Gone', until: now - 1, at: 6 }];
+  assert.deepEqual(declinedLive(old, now), [old[0]], 'an old file reads as before');
+  let l = sayNo(old, { action: 'Delete the old skills?', also: ['Decide whether to delete the skills'], repo: '/r/a' }, now);
+  assert.deepEqual(l[0], { action: 'Delete the old skills?', also: ['Decide whether to delete the skills'], repo: '/r/a', no: true, at: now });
+  assert.equal(declinedLive(l, now + 400 * day).length, 1, 'a year later only the no is left');
+  assert.equal(noNote(l), 'The owner said no to these; never raise them again or do them:\n- Delete the old skills? [repo: /r/a]');
+  assert.doesNotMatch(declinedNote(l, 'UTC', now), /skills/); assert.equal(noNote(old), '');
+  const line = over => ({ id: 'x', action: 'decide whether to delete the skills.', also: [], repo: null, ...over });
+  assert.deepEqual([line(), line({ repo: '/r/a' }), line({ repo: '/r/b' })].map(x => looseDeclined(x, l)), [true, true, false], 'its other wording too, never another project');
+  assert.equal(looseNote([line()], l), '', 'said once, not on both lists');
+  assert.deepEqual(unanswer(l, { action: 'decide whether to delete the skills' }, now), [old[0]]);
+  assert.equal(sayNo(l, { action: 'delete the old skills?', repo: '/r/a' }, now).filter(x => x.no).length, 1, 'one entry per line');
+  // 40 noes under 150 newer Not nows: none is lost, 30 are told, and they don't take the Not now paragraph's 8 places
+  l = []; for (let i = 0; i < 40; i++) l = sayNo(l, { action: `no ${i}` }, now + i); for (let i = 0; i < 150; i++) l = decline(l, `later ${i}`, 14, now + 100 + i);
+  assert.deepEqual([l.filter(x => x.no).length, l.filter(x => !x.no).length], [40, DECLINED_MAX]);
+  const said = noNote(l).split('\n'); assert.deepEqual([said.length, said[1], said.at(-1)], [31, '- no 39', '- no 10']); assert.equal(declinedNote(l, 'UTC', now).split('\n').length, 9);
+});
+
+// a finished night whose report asks about the skills, and Loose ends with the same question in other words and one more
+const ASKED = 'Decide whether to delete three old skills', ASKED2 = 'Decide whether to delete the three old skills nobody uses', FENCE = 'Decide if you want the garden fence painted';
+async function askHub(t, opts = {}) {
+  const fs = await import('node:fs'), n = await nightHub(t, opts), a = path.join(n.T, 'garden'), at = Date.now() - 3_600_000, key = '2020-01-01'; fs.mkdirSync(a);
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `garden\t${a}\t-\t-\n`);
+  fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true });
+  const item = (i, action, repo) => ({ id: `s:${i}`, action, repo, due: null, from: ['Check every project'], settledBy: null, lines: [`s:${i}`] });
+  fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou: [item(0, ASKED, a), item(1, 'Decide whether to move the lost project', '/gone/lost')] }));
+  const end = (id, action, repo) => ({ id, action, also: [], repo, first: key, last: key, nights: 1, at, done: false, doneAt: null, settledBy: null });
+  fs.writeFileSync(path.join(n.state, 'loose.json'), JSON.stringify([end('l1', ASKED2, a), end('l2', FENCE, null)]));
+  return { ...n, a, key, loosef: path.join(n.state, 'loose.json'), tasks: () => n.json(n.file).tasks, say: (body, answer) => n.call('night/answer', 'POST', { ...body, answer }) };
+}
+
+test('Yes on a question adds one task in its project, on every list it is on; Undo takes it off; too late once it runs', { timeout: 60_000 }, async t => {
+  const n = await askHub(t, { settings: { enabled: true, tz: noonZone() } }); await n.start();
+  const q = { key: n.key, id: 's:0' };
+  const two = await Promise.all([n.say(q, 'yes'), n.say({ id: 'l1' }, 'yes'), n.say(q, 'yes')]); // two devices, one from each list
+  assert.deepEqual(two, Array(3).fill({ answer: 'yes' }));
+  const [task, ...more] = n.tasks();
+  assert.deepEqual([more.length, task.title, task.repo, task.project, task.source, task.status], [0, `Yes: ${ASKED}`, n.a, 'garden', 'you', 'queued']);
+  assert.equal(task.prompt, `${ASKED}\n\nRaised by the step "Check every project" in the night of Jan 1 (2020-01-01).\n\nThe owner said yes to this. The usual night rules hold: stay on the night branch, no pushing, no paying, no installs on the machine.`);
+  let v = await n.call('night'); assert.deepEqual(v.yes, [{ action: ASKED, also: [ASKED2], repo: n.a, status: 'queued' }]);
+  assert.deepEqual(await n.say({ id: 'l1' }, null), { answer: null }, 'Undo from the other list'); assert.deepEqual([n.tasks(), (await n.call('night')).yes], [[], []]);
+  assert.deepEqual(await n.say(q, null), { answer: null }, 'nothing left to undo is fine');
+
+  // no project in the line: the hub's own list. Deleted from Up next: the line opens again
+  await n.say({ id: 'l2' }, 'yes'); assert.deepEqual([n.tasks()[0].repo, n.tasks()[0].project], [undefined, undefined]);
+  assert.match(n.tasks()[0].prompt, /\n\nRaised in the night of Jan 1 \(2020-01-01\)\.\n/);
+  await n.call(`night/tasks/${n.tasks()[0].id}`, 'DELETE'); assert.deepEqual((await n.call('night')).yes, []);
+  // refused, and nothing changes
+  assert.match((await n.say({ key: n.key, id: 's:1' }, 'yes')).error, /^Nothing was added: lost isn’t on the project list/);
+  for (const [body, a] of [[{ id: 'nope' }, 'yes'], [{ key: '../x', id: 's:0' }, 'yes'], [{ key: n.key }, 'no'], [{ id: 'l2' }, 'maybe']]) assert.ok((await n.say(body, a)).error);
+  assert.deepEqual(n.tasks(), []);
+  // a no takes a waiting yes back; a yes takes a no back; once it runs, both are too late
+  await n.say(q, 'yes'); await n.say(q, 'no'); assert.deepEqual([n.tasks().length, (await n.call('night')).declined.map(x => x.action)], [0, [ASKED]]);
+  await n.say(q, 'yes'); assert.deepEqual([n.tasks().length, (await n.call('night')).declined], [1, []]);
+  await n.stop(); n.edit(n.file, x => { x.tasks[0].status = 'running'; }); await n.start();
+  for (const a of [null, 'no']) assert.equal((await n.say(q, a)).error, 'Too late: the night has already started on that one.');
+  assert.deepEqual([n.tasks().length, (await n.call('night')).declined, (await n.call('night')).yes[0].status], [1, [], 'running']);
+});
+
+test('No survives a restart, hides the line and reaches the next night; a Yes is done in it and marks the question sorted', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await askHub(t, { settings: { enabled: true, wake: utc(Date.now() + 8 * 3_600_000) } }); n.mode('ok'); await n.start();
+  await n.say({ id: 'l1' }, 'no'); await n.stop(); await n.start();
+  let v = await n.call('night?key=2020-01-01'); assert.deepEqual(v.declined.map(x => [x.no, x.action, x.also, x.until]), [[true, ASKED2, [ASKED], undefined]], 'both wordings, so the report shows it too');
+  await n.say({ id: 'l2' }, 'yes'); assert.equal(n.tasks().length, 1);
+  if ((await n.call('night')).brief.state !== 'working') await n.call('night/start', 'POST');
+  v = await n.until(x => x.run?.key !== n.key && x.run?.status === 'reported');
+  const said = fs.readdirSync(path.join(n.state, 'threads')).filter(f => f.endsWith('.json')).map(f => n.json(path.join(n.state, 'threads', f))).find(x => x.turns[0].text.includes('The owner said yes')).turns[0].text;
+  assert.ok(said.includes(`The owner said no to these; never raise them again or do them:\n- ${ASKED2} [repo: ${n.a}]\n`), said);
+  assert.equal(said.split(ASKED2).length, 2, 'not on the open list as well'); assert.match(said, /Already on the owner's list[^]*garden fence painted[^]*The owner said yes/); assert.match(said, /When a plain yes or no would settle a line/);
+  const l = n.json(n.loosef); assert.deepEqual(l.map(x => [x.id, x.settledBy]).sort(), [['l1', null], ['l2', `Yes: ${FENCE}`]]);
+  assert.deepEqual([v.yes, n.tasks().map(x => [x.status, x.prompt])], [[], [['done', undefined]]]);
+  assert.deepEqual((await n.call('night?key=2020-01-01')).yes.map(x => [x.action, x.status]), [[FENCE, 'done']], 'the report it came from knows');
+  assert.match((await n.say({ id: 'l2' }, null)).error, /^Too late/);
+});
+
+test('Yes with the night shift off, or on for another machine, says so and changes nothing', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http'), n = await askHub(t), node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  await n.start(); await n.say({ id: 'l2' }, 'no'); const all = () => [n.tasks(), n.json(path.join(n.state, 'night', 'declined.json')), n.json(n.loosef)], was = all();
+  assert.equal((await n.say({ id: 'l2' }, 'yes')).error, 'Nothing was added: the night shift is off. Turn it on in the Night tab.'); assert.deepEqual(all(), was);
+  const peer = http.createServer((q, r) => r.end(q.url === '/api/info' ? '{"version":2,"accounts":{},"night":{"enabled":true}}' : '[]'));
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.close(); peer.closeAllConnections(); });
+  fs.writeFileSync(path.join(n.T, 'status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('taxman', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\ncat '${path.join(n.T, 'status.json')}'\n`, { mode: 0o755 });
+  for (let i = 0; !(await n.call('devices?fresh=1')).some(d => d.id === 'taxman' && d.hub); i++) { assert.ok(i < 100, 'the second hub was not found'); await settled(100); }
+  assert.match((await n.say({ id: 'l2' }, 'yes')).error, /^Nothing was added: the night shift is on for taxman, not for /); assert.deepEqual(all(), was);
 });

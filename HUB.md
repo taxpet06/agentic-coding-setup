@@ -78,7 +78,7 @@ They work on Linux, macOS and Windows.
 In **Settings**. Each device, and each address you open the hub at, keeps its own choice.
 
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
-- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle and Banknote each have a light and a dark version. Aero and Orrery come in one.
+- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote and Vitrail each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
@@ -110,7 +110,7 @@ Each night it works through this list, one step at a time:
 2. Update dependencies and skills: the copies in this repo only. Nothing is installed on the machine.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
-5. Check every project: sync problems, dependency audits, tests in throwaway copies, and where you left off.
+5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.
 6. Remember what it learned, in private notes that never go in a repo.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
 
@@ -120,6 +120,8 @@ Each night it works through this list, one step at a time:
 
 - **Up next** has one list per project. Tap a task to change it or move it to another project.
 - **Do it tonight** in a thread's **/** panel adds a task without leaving the thread.
+- Or ask any daytime Claude or Codex thread, such as "check every job opening each night". The thread shows `Added to the night shift: <task> · Every night · Recruiting`. Tap the text to open the Night tab. **Undo** takes the task off again.
+- You can also ask it to make a waiting one-off task repeat. The one-off goes away, and **Undo** brings it back.
 - **Repeating** tasks run until you remove them, each with a switch to pause it.
 - Steps 2 to 7 are under **Repeating → Built in**. Turn one off to skip it until you turn it back on.
 
@@ -198,6 +200,11 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
 - The tick box marks one done on every device.
+- A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
+  - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
+  - **No** means the nights won't ask again. **Not now** still brings it back after two weeks.
+  - Both have **Undo**. A Yes can't be undone once the night has started on it.
+  - Yes needs the night shift to be on for that machine. If it isn't, the hub says so and nothing changes.
 
 ### One list, no repeats
 
@@ -207,11 +214,14 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 
 ### Loose ends
 
-- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**.
+- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
+- When a night ends, lines that ask for the same task are joined into one row that says `3 joined`. Tap it to see every wording. **Split** separates them for good.
+- **Check every project** also looks at up to 15 open lines a night, in turn. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
 
 ### Repeats in other words
 
@@ -278,6 +288,7 @@ A search box and, when more than one machine is on, machine chips: **All machine
 ### Threads tab
 
 - **By project** (the default) shows the last 24 hours, plus anything working or waiting on you. **History** is every thread, newest first.
+- A project folder opens by itself while a thread in it works or needs you, and closes when that ends. Tap a folder to open or close it yourself, and it stays that way on this device.
 - Search matches titles, projects and machine names. From 3 characters it also searches what was said, and opening a match jumps to that message.
 - The night shift's own threads are hidden until you turn on the **Night** chip. One that needs you always shows.
 
@@ -314,7 +325,7 @@ When a project's GitHub Actions keep failing, its row says so in red, with **Fix
 
 ### Same setup
 
-- When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went.
+- When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went, and names a step that failed.
 - Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`.
 
 ### Same repos
@@ -345,6 +356,12 @@ Turning notifications on through one hub covers all of them, even when that one 
 - **Accounts** shows when each Claude sign-in runs out on that machine, and the desktop sidebar shows the earliest one.
 - From 7 days before, it turns yellow and gives the command to copy: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`.
 - You get one notification 3 days before and one on the last day.
+- **Coming up** shows it too, one line per account. If the account is already signed out, the line says so and stays until you sign in.
+- Agents' own notes about the same sign-in are hidden. A note you wrote, or one about another machine or another job as well, stays.
+
+### When Codex can't start
+
+**Accounts** says so when the Codex settings file on that machine is broken, and gives the command to copy: `./bootstrap.sh` takes out settings that are in there twice. `hub doctor` shows the exact line.
 
 ## Threads
 
@@ -373,7 +390,7 @@ Chosen per thread in the composer and kept until you change them. The model appl
 
 ### Approvals
 
-When Claude needs permission, the thread shows an Allow/Deny card and the phone gets a "needs you" notification. The agent waits up to an hour. No answer counts as a deny.
+When Claude needs permission, the thread shows an Allow/Deny card and the phone gets a "needs you" notification. The agent waits up to an hour. No answer counts as a deny. If the hub restarts while a card waits, it turns to **No answer**; press **Continue** and Claude picks up from there.
 
 ### Questions
 
@@ -431,7 +448,9 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 - **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight.
 - **Fork** makes a new thread with the history so far. **Ask about this thread** opens a new one about it.
 - **Do it tonight** adds what you typed to **Up next**, or carries on with the thread if the box is empty.
+- You can also ask in your own words, "do this every Saturday night". If the night shift is off, or on for another machine, the agent says so and adds nothing.
 - **Skills: Manual** makes a thread use a skill only when you pick it from this menu.
+- Claude sees the `gsd-*` and reel skills by name only, so there is room for the other skills' descriptions; they all still run. To give one its description back, delete its line under `skillOverrides` in `~/.claude/settings.json`, then run `./capture.sh` to save the change to this repo.
 
 ### Report a problem with this screen
 
@@ -448,14 +467,24 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
 - Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
 
+### Did you apply?
+
+- Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
+- Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
+- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?**
+- Links inside an open file don't ask; use Pick rows there.
+
 ### Tool calls
 
 Tap a step to see its command and output, its diff, or the error.
+
+In Codex threads, a connector call (Notion, a calendar and so on) shows while it runs, says how far it is when the connector reports it, and turns red if it fails.
 
 ### Change summary
 
 - Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
+- If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
 
 ## Projects and files
 

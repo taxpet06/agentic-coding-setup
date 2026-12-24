@@ -5,6 +5,8 @@ set -uo pipefail
 R="$(cd "$(dirname "$0")" && pwd)"
 step() { printf '\n==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# a step the setup can't do without: the rest still runs, the last line names it, and the exit code is 1 (the hub shows 'Setup update failed')
+FAILED=; fail() { echo "  FAILED: $1"; FAILED="${FAILED:+$FAILED, }$1"; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN= ;; esac
 if [ -n "$WIN" ]; then   # Windows checkout, before anything else (clone with: git clone -c core.symlinks=false -c core.longpaths=true <url>)
   git -C "$R" config core.longpaths true; git -C "$R" config core.symlinks false
@@ -107,11 +109,13 @@ claude plugin update ponytail@ponytail 2>&1 | tail -1
 
 step "GSD (skills, agents, hooks for Claude + Codex)"
 GSD_PKG=@opengsd/gsd-core@1.25.0   # pinned (was get-shit-done-cc@latest, archived) so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
-have npx && npx -y --package="$GSD_PKG" -- gsd-core --claude --codex --global
+# first take out settings that older runs of this script added twice: GSD stops on a doubled file
+node "$R/codex/config-merge.mjs" repair ~/.codex/config.toml
+{ have npx && npx -y --package="$GSD_PKG" -- gsd-core --claude --codex --global; } || fail GSD
 
 step "MCP servers (user scope; claude-personal/school copy these on launch)"
 claude mcp get dali-os >/dev/null 2>&1 || claude mcp add --scope user --transport http dali-os https://os.dali.dartmouth.edu/mcp
-AIRTABLE_MCP=airtable-mcp-server@1.14.0   # pinned so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
+AIRTABLE_MCP=airtable-mcp-server@2.0.0   # pinned so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
 have npx && { grep -qF "$AIRTABLE_MCP" <<<"$(claude mcp get airtable 2>/dev/null)" || { claude mcp remove --scope user airtable >/dev/null 2>&1; claude mcp add --scope user airtable -- npx -y "$AIRTABLE_MCP"; }; }   # needs AIRTABLE_API_KEY exported in ~/.bashrc
 echo "see mcp.md for the OAuth logins and the linkedin MCP"
 
@@ -119,19 +123,21 @@ step "codex"
 mkdir -p ~/.codex/rules ~/.codex/skills
 cp -a "$R/codex/AGENTS.md" "$R/codex/hooks.json" ~/.codex/
 cp -a "$R/codex/rules/." ~/.codex/rules/; cp -a "$R/codex/skills/." ~/.codex/skills/
-# GSD generates config.toml; append only the portable settings once (full desktop config: codex/config.toml)
-grep -q 'agentic-coding-setup' ~/.codex/config.toml 2>/dev/null || { echo; cat "$R/codex/config.portable.toml"; } >> ~/.codex/config.toml
-grep -q '^model = ' ~/.codex/config.toml || sed -i '1i model = "gpt-5.6-luna"\nmodel_reasoning_effort = "medium"' ~/.codex/config.toml   # top-level keys must precede tables
+# GSD generates config.toml; add only the portable settings that aren't in it yet (full desktop config: codex/config.toml)
+if ! node "$R/codex/config-merge.mjs" append ~/.codex/config.toml; then fail "Codex settings"
+elif have codex && grep -q '^Error loading configuration' <<<"$(codex login status 2>&1)"; then   # not its text: it can quote a value from the file
+  echo "  Codex can't read ~/.codex/config.toml; hub doctor shows the line"; fail "Codex settings"
+fi
 sed -i 's#/home/petros/#'"$HOME"'/#g' ~/.codex/hooks.json
 
 step "project hub (see HUB.md): index repos, let hub sessions work anywhere under \$HOME"
 rm -f ~/.local/bin/hub; launcher hub hub/cli.mjs
-have npm && (cd "$R/hub" && npm ci --omit=dev --no-fund --no-audit 2>&1 | tail -1)   # Hub app agent deps (web-push)
+{ have npm && (cd "$R/hub" && npm ci --omit=dev --no-fund --no-audit 2>&1 | tail -1); } || fail "hub npm ci"   # Hub app agent deps (web-push)
 # restart a running agent on the pulled code
 # (not when the hub runs this itself, HUB_BOOTSTRAP=1: that would kill this script; the hub restarts onto new code on its own)
 [ -z "${HUB_BOOTSTRAP:-}" ] && { systemctl --user is-active -q hub-agent 2>/dev/null || [ -f ~/.claude/hub/agent.pid ]; } && ~/.local/bin/hub app >/dev/null
-# run by hand: the hub takes this setup as applied (it re-reads a missing setup.json as "applied now"), clearing a failed or Windows line
-[ -z "${HUB_BOOTSTRAP:-}" ] && rm -f ~/.claude/hub/setup.json
+# run by hand and nothing failed: the hub takes this setup as applied (it re-reads a missing setup.json as "applied now"), clearing a failed or Windows line
+[ -z "${HUB_BOOTSTRAP:-}$FAILED" ] && rm -f ~/.claude/hub/setup.json
 [ -z "$WIN" ] && ! have tmux && echo "  optional: tmux makes 'hub serve' attachable (sudo apt install tmux)"
 # gitignored, machine-specific: phone sessions started in this repo may touch any repo in \$HOME
 H=$HOME; [ -n "$WIN" ] && H=$(cygpath -m "$HOME")
@@ -156,3 +162,4 @@ for c in "gh auth status" "claude auth status" "codex login status"; do $c >/dev
 tailscale status >/dev/null 2>&1 || { [ -n "$WIN" ] && echo "  sign in to Tailscale (tray icon)" || echo "  run: tailscale_up   (joins the tailnet with SSH enabled)"; }
 echo "  claude-personal / claude-school: log in once each (/login)"
 echo "  claude.ai connectors (Gmail, Drive, Notion, Higgsfield...) follow your claude.ai account automatically"
+[ -z "$FAILED" ] || { printf '\nFAILED: %s\n' "$FAILED"; exit 1; }

@@ -10,6 +10,7 @@ Paths without a folder are in `hub/`; `status.js`, `app.js` and `sw.js` are in `
 ## Overview
 
 - On desktop (1000px and wider) the open screen sits beside the sidebar.
+- The sidebar repaints on every thread change. Its header (Menu, Hub, New thread) and its rows are kept between repaints, so keyboard focus stays; only the account meters are drawn again. `app.js` `paintSide`, `keptList`.
 ```
 iPhone (Home Screen PWA, https://<machine-a>.<tailnet>.ts.net)
   │  tailscale serve (HTTPS, stamps your tailnet login)
@@ -66,6 +67,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Orrery: hairline orbits around a warm sun, on midnight ink.
   - Kintsugi and Kintsugi dark: white or cobalt porcelain mended with gold, the logo cracked and repaired too.
   - Banknote and Banknote dark: a slowly turning engraved rosette on mint paper, and the same note glowing under a UV lamp.
+  - Vitrail and Vitrail dark: a stained-glass window. By day its coloured light drifts slowly across a pale wall; after dark the window itself is in view and a lamp behind it brightens and dims. Text that sits straight on the background gets a soft edge of the page colour, so it reads over any pane. Each section bubble takes its glass colour from its place in the menu.
   - The full list is `THEMES` in `status.js`.
 - Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
@@ -104,6 +106,18 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
+
+### Night tasks from a thread
+
+- Daytime Claude and Codex threads have two tools (`mcp.mjs`): `night_tasks` reads this machine's lists, `add_night_task { task, when, project?, replaces? }` adds to them. Night steps don't get them and are refused.
+- `when` is `once`, `every night` or weekday names, separated by commas or as a list (`lib.mjs` `nightWhen`). `project` defaults to the thread's own, and one that isn't on this machine's list is refused rather than moved; `hub` is the hub repo.
+- `night_tasks` answers with id, title, project, when it runs, paused or not, and whether the night shift is on. An Up next task whose title is cut also has its whole text, so an agent that replaces it can keep its words.
+- `POST /api/night-tasks` and `POST /api/night-task` (`server.mjs` `nightTool`) take the same per-start token as `attach_file`, only from a running turn, at most 3 lines per turn.
+- One set of rules for the Night tab, **Do it tonight** and the tool: `taskText` (4000 characters), `addTask`, `putTask`, `dropTask`, `addRecurring`, `dropRecurring`. So a task added while tonight is running joins tonight the same way.
+- Already there means the same words for the same project: waiting in Up next, repeating (on any nights, paused or not), or for a `once` task, repeating tonight. Nothing is added, and the line says so without **Undo**.
+- `replaces` is the id of a waiting one-off task. It is dropped only after the repeating one is saved, and keeps its account. The whole old task is kept on the chat line.
+- **Undo** is `DELETE /api/threads/<id>/nighttasks/<line id>`: only the task that line added, and a replaced one goes back to its old place. A task that is running or has run is refused.
+- With the night shift off here nothing is added; the answer names the machine that has it, found in the same machine list as **Do it tonight**.
 
 ## Which nights
 
@@ -237,6 +251,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
 - A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
 
+**Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
+
+- `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
+- An answer holds for every wording of the line in the reports and Loose ends (`lineOf`, found the way a tick finds them), never for another project (`sameLine`).
+- A yes is only its task: `task.yes` in `night.json` is the line it answers (`yesses`). So a second tap finds the waiting task, and taking the task off Up next opens the line again, as a failed one does. It needs the night shift on here, and a project that is on this machine's list.
+- While the task waits, the line stays in `looseNote`, so other steps don't raise it. When the step finishes, the hub counts the question as settled by it, unless that step raised it again.
+- A no is kept in `night/declined.json` next to the Not now lines, with `no: true` and no `until`. Up to 100 of each are kept. The night prompt has its own paragraph for the newest 30 (`noNote`).
+- Coming up is separate: a dated question answered with No keeps its reminders until it is ticked, as with Not now.
+
 ## One list, no repeats
 
 - Settled lines are never dropped. They name the step that dealt with them.
@@ -262,6 +285,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
 - Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
+- The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
 
 ## Loose ends
 
@@ -269,6 +293,21 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Stored in `~/.claude/hub/loose.json`. Night agents are told not to raise open ones again.
 - A line ending in `[tonight only]` stays in its own report.
 - `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
+
+**Joining repeats** (`tidyLoose`, after the night's own lines are in)
+
+- Goes the way of [Repeats in other words](#repeats-in-other-words): `repeatItems`, `repeatGroups` and `upcomingJoin` serve both lists. Only the question (`looseRepeatPrompt`, stricter because no shared date narrows it down) and how the joined row is built (`looseJoin`) are its own. One Haiku call, up to 60 seconds, since it reads the whole open list (12 to 35 seconds when tried).
+- Rules the hub enforces: only open lines, never ticked, settled, Not now or split ones, never two different repos, and every two must share a word. A line that offers a choice ("do A, or B") never takes in one that doesn't: Haiku got that one wrong in 2 of 17 tries on the real list, even with the wording as it is now.
+- The row keeps the text and id of the line that covers every job. `also` has all other wordings, `joined` the originals (for the row's `3 joined` and Split), `first` the earliest and `last` the latest night. `nights` counts the saved nights that raised any of the wordings, each once.
+- Ticks from old reports, old ids and later nights find the row by any wording. `LOOSE_WORDINGS` (10) never drops one that a join brought in, and a longer wording never replaces a joined row's text.
+- Before the very first join the list is copied to `loose.before-join.json`.
+- `POST /api/night/loose/split` with `{ id }` brings the originals back (`looseSplit`, on `upcomingSplit`).
+
+**Checking old ones** (`looseToCheck`, `looseCheckNote`)
+
+- The `audit` step's prompt gets up to 15 open lines: never checked first, then the longest ago. Their ids are kept on the step (`checks`).
+- The agent only reads, and settles a line with the usual `Settled: <exact text>` when it saw the evidence. Each line and its evidence goes in `.night/audit.md`.
+- `checkedAt` is saved on the lines only when the step finished, so a failed one looks at the same lines again.
 
 ## Repeats in other words
 
@@ -281,7 +320,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A new date on the item's own text moves it. A new date on one of the other wordings can only make it earlier, since that may be just one of its jobs.
 - No account, a bad answer or no answer in 27 seconds: nothing changes.
 - The first time the machine's real hub starts with this, it does the same once for what is already saved, after copying the list to `upcoming.before-join.json`.
-- `lib.mjs` `repeatPrompt`, `repeatGroups`, `upcomingJoin`, `upcomingSplit`; `server.mjs` `tidyUpcoming`, `joinSaved`.
+- `lib.mjs` `repeatPrompt`, `repeatGroups`, `upcomingJoin`, `upcomingSplit`; `server.mjs` `tidyUpcoming`, `askRepeats`, `joinSaved`.
 
 ## Deadlines from a thread or from you
 
@@ -316,6 +355,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The **Night** chip is remembered per device and shows how many night threads are working. It covers these lists, the desktop sidebar and search.
 - A night thread that needs you, or that you have open, always shows. A search ends with how many it left out.
 - The machine chip choice is remembered too.
+- A project folder opens by itself while a thread in it works, needs you or is the open one (sidebar), and closes when that ends. `app.js` `folder`.
+  - Only a tap, Enter or Space on the folder's line is remembered, per device, as `hub.fold.<repo>`: `1` open, `0` closed. That choice then wins over opening and closing by itself.
+  - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.
+  - It never closes around a rename box or the row the keyboard is on; the next redraw after that closes it.
+  - Until 2026-12-24 an automatic opening was saved as `1` too. Those values were kept, so such a folder stays open until it is tapped closed.
 
 ## Thread names
 
@@ -374,7 +418,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It waits until no turn, push, `npm ci` or night shift is running. There is no terminal, so its sudo step skips itself. 15-minute limit.
 - Full output: `~/.claude/hub/bootstrap.log`. `~/.claude/hub/setup.json` remembers which setup was last tried and how it went, so a failed run isn't retried until the setup changes again.
 - The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
-- Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now".
+- Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now". Not when a step below failed.
+- Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
+- `codex/config-merge.mjs` puts the tables of `codex/config.portable.toml` into `~/.codex/config.toml`, going by their headers. The marker comment it used to look for is dropped when GSD rewrites the file, so every later run added the tables again, and Codex and GSD refuse a doubled file.
+- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
 
 ## Same repos
 
@@ -408,6 +455,21 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `hub doctor` warns too. **Ready for tonight?** warns when a sign-in ends before the wake-up time or within 3 days.
 - Notifications go out at 9:00 in the night's time zone, or the morning before if it ends earlier than 9:00. Each is noted in `~/.claude/hub/signin-reminders.json`, so none repeats.
 - `lib.mjs` `signInEnds`, `signInReminders`.
+
+**The line in Coming up** (`signInLines`)
+
+- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
+- No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
+- Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
+- A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
+
+**Agents' lines about the same thing** (`signInOf`, `signInHidden`)
+
+- Hidden in Coming up, For you, Loose ends, the printed report and the deadline reminders. Always when reading: `upcoming.json` and `loose.json` keep them.
+- A line counts only when it names one account of this machine and every other word is on a short list (`SIGNIN_WORDS`), after taking out the command, this machine's name and the dates. Any other word (TAXMAN, another account, a second job) keeps it. A new harmless wording may stay visible too: add its word to the list.
+- This machine's name counts only when Tailscale gave it: a WSL has the same hostname as the Windows beside it. "This machine" and "this PC" always count.
+- Never hidden: what the owner typed or edited, and an account whose date the hub doesn't know.
+- Night agents get the current dates in their prompt (`signInNote`), so they shouldn't list one at all.
 
 ## Routing
 
@@ -449,6 +511,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Stopping the turn counts as a deny too. Codex has no prompts to relay.
 - Always in Ask me, and for commands in Accept edits.
 - `hub/mcp.mjs` is Claude's `--permission-prompt-tool` and the hub's stdio MCP server. It posts the request to the hub with a per-start token.
+- A card whose agent is gone (hub restart, fork) turns to **No answer** when the thread is loaded or copied, so the thread no longer says Needs you. Questions too (`server.mjs` `expireAsks`).
 
 ## Questions
 
@@ -513,9 +576,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Slow network
 
 - A screen with no data after 4 seconds says **Waiting for `<machine>`…**.
+- The hub answers before it has looked at its sign-ins (a second or more). Turns and night steps wait for that first look (`server.mjs` `accountsKnown`).
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
+- Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
+- An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
+- Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.
 
 ## No connection
@@ -594,19 +661,38 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
 
+## Did you apply?
+
+- `looksLikeJob(url)` in `status.js` decides by host and path only. Measured on 2026-12-24: 980 of the 1,219 links in the owner's job tracker (nearly all the rest are company home pages) and none of the 67 links in other projects' replies. GitHub, documentation sites, LeetCode and NeetCode never count, since their "jobs" are CI runs, cron and problem names.
+- The bar is drawn in the link's click handler, not when the app comes back: an iPhone Home Screen app opens links in a sheet and may never report being hidden. The handler never calls `preventDefault`. A middle click counts too.
+- `jobName` names the job by the link's text. For a bare "Apply" in a table it takes the row's other cells, and for a pasted address the bar shows the site and the line has just the link.
+- Opened links are in localStorage `hub.jobs` (`{ t: thread, url, name, at }`), 20 a thread, dropped after 24 hours or once answered. Nothing is sent by itself.
+- The bar is hidden while a message is being edited or rows are picked, and hides the quick follow-ups while it shows, so the box stays on a small phone's screen.
+- The pasted-link buttons show only while the box holds one job link and nothing else.
+- Counted as `job-link` when an answer or a pasted-link button is used.
+
 ## Tool calls
 
 - The agent's latest to-do list shows as a plan card at the top of the turn.
+- A Codex connector call (`mcp_tool_call`) is one row from start to end: running, then its text or its error (`lib.mjs` `parseCodex`). It works like a shell command: `item.started` adds the row, `item.completed` closes it or adds it if the start was missed.
+  - Codex 0.180+ sends progress (`item.updated`). The latest message shows on the running row and goes away when the call ends (`toolProgress` in `server.mjs`).
+  - The call's arguments are never shown or saved in the thread, because they can hold private text.
+  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line or night task line is what shows.
+  - A connector's error doesn't count as Codex's sandbox refusing the work. Only failed shell commands and the agent's own words do.
 
 ## Change summary
 
 - `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- Git runs with `core.quotepath=false`, so Greek file names read as they are. The secret guards read names with `-z`: git otherwise escapes and quotes such a name, and the pattern misses it.
 - The reason comes from `~/.claude/hub/failed`, saved on the card as `pushError`.
 - **Try again** is `POST /api/sync/push`. Once it works, every card of that repo turns to Pushed, on every open screen.
 - **Fix with an agent** opens a new thread in that project with the ask typed in, not sent.
 - A repo that isn't in the index, or isn't the owner's to push, shows only the reason.
 - **After every turn**: `hub push <repo>` with the same allow-list and secret guard as the hooks, then a push notification to every phone subscribed on any hub ("<project> · done", first line of the answer).
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
+- **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
+- It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
+- It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
 
 ## New projects
 
@@ -628,6 +714,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - On desktop, Files is under the machine in the sidebar. It has a filter, and hidden files on request.
 - Code and text have line numbers and a wrap toggle (first 1 MB). Markdown shows rendered or as source, CSV as a table, images tap to actual size.
 - Secret-looking: `.env*`, keys, `.ssh/`, credentials.
+- A link counts as what it points at. A broken, looping or locked one is left out; the folder still opens.
 - Files from disk never run in the app: raw bytes go out with a no-scripts sandbox and `nosniff`, and anything that isn't an image or PDF downloads.
 - Share is the iPhone share sheet. Ask the agent opens a new thread in the file's project with its path typed. On the phone everything but Download and Ask the agent sits behind More.
 - Editing will add a Save to the same viewer.
@@ -681,6 +768,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/d/<machine>/doctor` (`hub doctor --json`, read-only, kept 5 minutes, `?fresh=1` reruns it), fetched once when the Machines screen opens. A hub on older code shows no line.
 - **Fix with an agent** opens the new-thread form on that machine, in this repo, with "Run hub doctor on this machine and fix each problem…" typed but not sent.
 - **Agent tools** WARNs when claude, codex, graphify or agent-browser is behind its newest release (npm / PyPI), with the update commands as the fix. Looked up at most every 12 hours and kept in `~/.claude/hub/tool-versions.json`; offline, it skips the lookup.
+- **Accounts** also runs `codex login status` for each Codex account: `Error loading configuration` is a FAIL with that line, even when `auth.json` is there. `lib.mjs` `codexConfigError` keeps only that line and blanks a value it quotes.
+- The hub's own account check uses the same function: the account is `loggedIn: false` with `broken: <the line>`, so the Accounts screen and **Ready for tonight?** say the settings file is broken. A change to `config.toml` is noticed within 15 seconds.
 
 ## Leftover code maps
 

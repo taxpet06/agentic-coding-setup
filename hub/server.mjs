@@ -41,12 +41,12 @@ const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
-const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach and /api/deadline
+const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach, /api/deadline and /api/night-task(s)
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
-const DAY_TOOLS = t => t.night ? '' : ',add_deadline'; // a night step lists its deadlines under 'For you'
+const DAY_TOOLS = t => t.night ? '' : ',add_deadline,night_tasks,add_night_task'; // a night step lists its deadlines under 'For you' and leaves ideas in .night/ideas.json
 const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools + DAY_TOOLS(t) });
 // Claude only: Codex has no TodoWrite, and the plan card draws nothing else
 const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
@@ -183,7 +183,7 @@ async function authorized(req) {
 // ---------- providers & accounts ----------
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
-let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known) }
+let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known), signedOut? (Claude: was signed in here, and says it no longer is), broken? (Codex: why it can't read its settings file) }
 // ---------- the accounts on this machine: any number ----------
 // Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
@@ -227,23 +227,35 @@ function effectiveAccounts(now = Date.now()) {
   }
   return out;
 }
+// settled once the sign-ins were looked at for the first time. The app is up before that, and a phone resends what waited the moment it is:
+// starting a turn or a night step sooner finds "no account" and gives up
+let accountsSeen; const accountsKnown = new Promise(ok => { accountsSeen = ok; });
 const ready = () => accountIds().filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
+// the Claude accounts seen signed in on this machine, { <id>: true }: one that never was isn't "signed out", also after a restart
+const SIGNEDINF = path.join(STATE, 'signed-in.json');
 async function checkProviders() {
   discoverAccounts();
   const claude = command('claude'), codex = command('codex');
-  const state = {};
+  const state = {}, seenIn = readJSON(SIGNEDINF, {}), before = Object.keys(seenIn).length;
   await Promise.all(ACCTS.map(async a => {
-    let loggedIn = false, loginExpiresAt;
+    let loggedIn = false, loginExpiresAt, signedOut, broken;
     if (a.family === 'claude' && claude) {
-      try { ({ loggedIn, loginExpiresAt } = lib.authStatus((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout)); } catch {}
+      const r = await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 }).catch(e => e); // signed out exits 1 and still answers
+      const said = lib.authStatus(r.stdout);
+      if (said.failed) ({ loggedIn, loginExpiresAt, signedOut } = providerState[a.id] ?? { loggedIn }); // no answer: what it said last time stands
+      else { ({ loggedIn, loginExpiresAt } = said); if (loggedIn) seenIn[a.id] = true; else signedOut = seenIn[a.id]; }
     }
     if (a.family === 'codex' && codex) {
-      try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {}
+      try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch (e) { broken = lib.codexConfigError(e.stderr); }
     }
-    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt };
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt, signedOut, broken };
   }));
-  providerState = state;
+  if (Object.keys(seenIn).length > before) writeJSON(SIGNEDINF, seenIn);
+  providerState = state; accountsSeen();
 }
+const signIns = () => ACCTS.filter(a => a.family === 'claude').map(({ id, label }) => ({ id, label, loginExpiresAt: providerState[id]?.loginExpiresAt, signedOut: providerState[id]?.signedOut }));
+// for lists agents wrote: the hub has its own line for these. Only the tailnet name counts: a WSL shares its hostname with the Windows beside it
+const notSignIn = x => !lib.signInHidden(x, signIns(), me.ts ? me.id : null);
 // Codex's own model list (visible ones, in its order), for the model picker when a Codex account is chosen
 function codexModels() {
   try {
@@ -313,11 +325,13 @@ async function pollUsage() {
 const clock = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
 // ---------- threads ----------
-const threads = new Map(), interrupted = [];
+const threads = new Map(), interrupted = [], unsettled = new Map(); // unsettled: folder -> change cards whose push the last hub never saw end
 for (const f of fs.readdirSync(THREADS)) {
   if (!f.endsWith('.json')) continue;
   const t = readJSON(path.join(THREADS, f), null);
   if (!t) continue;
+  const dead = expireAsks(t);
+  if (dead && t.status !== 'running') writeJSON(path.join(THREADS, f), t);
   if (t.status === 'running') { // the agent died mid-turn; say so instead of pretending
     t.status = 'idle';
     for (const turn of t.turns) if (turn.status === 'running') { turn.status = 'interrupted'; turn.endedAt = Date.now(); }
@@ -325,6 +339,14 @@ for (const f of fs.readdirSync(THREADS)) {
     if (!t.night && t.turns.at(-1)?.status === 'interrupted') interrupted.push(t); // night threads stay quiet
   }
   threads.set(t.id, t);
+  const cards = t.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'changes' && i.push === 'pending'), where = t.project?.path ?? HUB_DIR;
+  if (cards.length) unsettled.set(where, [...unsettled.get(where) ?? [], ...cards]);
+}
+// a permission card or question whose agent is gone (a restart, a fork) can't be answered: without this the thread says "Needs you" for ever
+function expireAsks(t) {
+  const dead = t.turns.flatMap(x => x.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
+  for (const i of dead) i.status = 'expired';
+  return dead.length > 0;
 }
 const saveTimers = new Map(), recentFilesCache = {};
 function saveThread(t, now = false, touch = true) { // touch: false for bookkeeping (read state) that mustn't reorder the lists
@@ -332,6 +354,7 @@ function saveThread(t, now = false, touch = true) { // touch: false for bookkeep
   clearTimeout(saveTimers.get(t.id));
   const w = () => {
     saveTimers.delete(t.id);
+    if (threads.get(t.id) !== t) return; // archived meanwhile (a turn's last save comes after its git calls): writing would bring it back
     try { writeJSON(path.join(THREADS, `${t.id}.json`), t); }
     catch (e) { log('thread save failed; trying again in 5 s', t.id, e.message); if (!saveTimers.has(t.id)) saveTimers.set(t.id, setTimeout(w, 5000)); } // a throw here, on a timer, would take the whole hub down
   };
@@ -347,7 +370,8 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), serverNow: Date.now() });
+// live: the reply being written right now, which is no item yet
+const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -367,23 +391,32 @@ function publishStatus() {
   const snap = statusSnapshot(), now = summaryKeys(snap.threads);
   let full;
   for (const res of statusWatchers) {
-    if (!res.sent) { res.write(full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
+    if (!res.sent) { send(res, full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
     const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
     res.sent = now;
-    res.write(`data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
+    send(res, `data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
   }
 }
 // what a ?delta=1 stream was last sent (res.sent): thread id -> its summary, minus the clock that always moves
 const summaryKeys = list => new Map(list.map(t => [t.id, JSON.stringify({ ...t, serverNow: 0 })]));
+// A sleeping phone keeps its connection but stops reading, and everything sent to it waits in this process. Past the limit the
+// stream is cut (destroy: end() would wait for the backlog); the app reconnects and starts from a fresh snapshot. The biggest
+// event comes on top, or a long thread on a slow line would be cut while its first snapshot is still on the way, every time.
+const STREAM_MAX = 4_000_000;
+function send(res, data) {
+  if (res.writableLength > STREAM_MAX + (res.biggest ?? 0)) return res.destroy();
+  res.biggest = Math.max(res.biggest ?? 0, data.length);
+  res.write(data);
+}
 function eventStream(req, res, clients, snapshot) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
   clients.add(res);
-  res.write(`data: ${JSON.stringify(snapshot)}\n\n`);
-  const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+  send(res, `data: ${JSON.stringify(snapshot)}\n\n`);
+  const ping = setInterval(() => send(res, ': ping\n\n'), 20_000);
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
 function emit(id, ev) {
-  for (const res of watchers.get(id) ?? []) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify(ev)}\n\n`);
   if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
 function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
@@ -492,14 +525,14 @@ function watchFailed(where) {
   const from = size(FAILEDF), seenFrom = size(`${FAILEDF}.seen`);
   return () => lib.failedReason(where, read(FAILEDF), from, read(`${FAILEDF}.seen`).subarray(seenFrom));
 }
-// after a push: where the repo stands now goes on its cards, `card` (the turn that just ended) and every one still saying
+// after a push: where the repo stands now goes on its cards, `cards` (the turn that just ended) and every one still saying
 // "Not pushed" in any thread, saved and on every open screen
-async function settleCards(where, reason, card) {
+async function settleCards(where, reason, ...cards) {
   const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
   Object.assign(st, { pushError: st.push === 'unpushed' ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
   for (const t of threads.values()) {
     if ((t.project?.path ?? HUB_DIR) !== where) continue;
-    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => i === card || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
     if (!hits.length) continue;
     for (const [, i] of hits) Object.assign(i, st);
     saveThread(t, true, false);
@@ -603,7 +636,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
   if (t.night) env = { ...env, ...nightTmpEnv(t.night) };
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
-    const job = running.get(t.id); if (job) job.child = child;
+    const job = running.get(t.id); if (job) Object.assign(job, { child, live: '' });
     child.stdin.on('error', () => {}); child.stdin.end(prompt);
     let final = null, limited = false, errText = '', stderr = '', sessionId = null;
     const timer = setTimeout(() => { errText = `Stopped after ${TURN_TIMEOUT / 60_000} minutes`; killTree(child); }, TURN_TIMEOUT);
@@ -618,14 +651,18 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
             if (Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
           } else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
           saveThread(t);
-        } else if (ev.kind === 'text') addItem(t, turn, { kind: 'text', text: ev.text });
+        } else if (ev.kind === 'text') { if (job) job.live = ''; addItem(t, turn, { kind: 'text', text: ev.text }); }
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
-        else if (ev.kind === 'toolResult') {
-          const i = turn.items.findIndex(x => x.kind === 'tool' && x.id === ev.id);
-          if (i < 0) { if (ev.tool) addItem(t, turn, { ...ev.tool, output: ev.output, failed: ev.failed || undefined }); }
-          else { Object.assign(turn.items[i], { output: ev.output, failed: ev.failed || undefined }); patchItem(t, turn, turn.items[i]); }
+        else if (ev.kind === 'toolProgress') {
+          const x = turn.items.findLast(x => x.kind === 'tool' && x.id === ev.id);
+          if (x) { x.detail = ev.detail; patchItem(t, turn, x); }
         }
-        else if (ev.kind === 'delta') emit(t.id, { type: 'delta', turnId: turn.id, text: ev.text });
+        else if (ev.kind === 'toolResult') {
+          const i = turn.items.findLastIndex(x => x.kind === 'tool' && x.id === ev.id); // last: Codex counts its ids from 0 again when a second account takes over the turn
+          if (i < 0) { if (ev.tool) addItem(t, turn, { ...ev.tool, output: ev.output, failed: ev.failed || undefined }); }
+          else { Object.assign(turn.items[i], { output: ev.output, failed: ev.failed || undefined }, ev.tool && { detail: ev.tool.detail }); patchItem(t, turn, turn.items[i]); }
+        }
+        else if (ev.kind === 'delta') { if (job) job.live += ev.text; emit(t.id, { type: 'delta', turnId: turn.id, text: ev.text }); }
         else if (ev.kind === 'usage') { noteUsage(p, ev); if (ev.status === 'rejected') limited = true; }
         else if (ev.kind === 'result') final = ev;
         else if (ev.kind === 'error') { errText = ev.text; if (ev.limited) limited = true; }
@@ -673,6 +710,7 @@ async function runTurn(t, turn, force) {
   const intro = t.rewound ? lib.REWOUND : t.forked ? lib.FORKED : undefined;
   const tried = [];
   let prevLimited = false;
+  await accountsKnown;
   for (;;) {
     const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: (t.night ? nightReady() : ready()).filter(q => !t.account || q === t.account), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
     if (!p) {
@@ -730,8 +768,8 @@ async function runTurn(t, turn, force) {
     // Codex's sandbox refused the work: say so in one line, with a one-tap retry in Bypass (never at night: nobody to approve it)
     if (family === 'codex' && (t.mode || PERMISSION_MODE) !== 'bypassPermissions') {
       const said = turn.items.findLast(i => i.kind === 'text')?.text ?? '';
-      // only failed commands: a passing one that grumbles about a read-only cache (graphify's self-update) didn't stop anything
-      const hit = lib.sandboxBlock([...turn.items.filter(i => i.kind === 'tool' && i.failed).map(i => i.output ?? ''), said].join('\n'), said);
+      // only failed commands: a passing one that grumbles about a read-only cache (graphify's self-update) didn't stop anything, and a connector's own error isn't the sandbox
+      const hit = lib.sandboxBlock([...turn.items.filter(i => i.kind === 'tool' && i.name === 'Shell' && i.failed).map(i => i.output ?? ''), said].join('\n'), said);
       if (hit) addItem(t, turn, { kind: 'note', sandbox: true, retry: !t.night || undefined, text: `Codex’s sandbox stopped this: ${hit.replace(/[.:]$/, '')}.` });
     }
     return;
@@ -940,7 +978,8 @@ function askHaiku(c, p, prompt, { ms = 20_000, userSettings = false } = {}) {
 }
 
 // ---------- git: what a turn changed, and whether it got pushed ----------
-const git = async (cwd, args) => (await run('git', ['-C', cwd, ...args], { timeout: 15_000, maxBuffer: 16_000_000 })).stdout;
+// quotepath off: Greek file names come as they are, not as "\316\222…"
+const git = async (cwd, args) => (await run('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], { timeout: 15_000, maxBuffer: 16_000_000 })).stdout;
 const gitHead = cwd => git(cwd, ['rev-parse', 'HEAD']).then(s => s.trim(), () => null);
 const untracked = cwd => git(cwd, ['ls-files', '--others', '--exclude-standard']).then(s => s.split('\n').filter(Boolean), () => []);
 const baseUntracked = new Map(); // turnId -> untracked files that were already there when it started
@@ -1008,7 +1047,44 @@ async function addDeadline(req, res) {
   writeJSON(UPCOMINGF, r.list);
   const { item, added } = r, day = lib.dueDay(item.due, zoneToday());
   if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
+  if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
   return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
+}
+// the other machine the night shift is on for
+const nightElsewhere = async () => (await devices()).find(d => !d.self && d.hub && d.info?.night?.enabled)?.id;
+// night_tasks and add_night_task: a daytime thread reads the night list, or adds to it with a line and Undo in the chat
+async function nightTool(req, res, add) {
+  if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
+  const p = await body(req);
+  const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn), no = error => json(res, 200, { error });
+  if (!t || turn?.status !== 'running') return no('that turn is no longer running');
+  if (t.night) return no('a night step can’t use the night list, only a daytime thread can');
+  const on = night.settings.enabled, other = on ? null : await nightElsewhere();
+  if (!add) return json(res, 200, { machine: me.id, nightShift: on ? 'on' : 'off', ...(other && { onFor: other }),
+    upNext: night.tasks.filter(x => x.status === 'queued' || x.status === 'running').map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: x.status === 'running' ? 'Once, running now' : 'Once', ...(x.prompt !== x.title && { task: x.prompt }) })), // task: whole, so one that gets replaced keeps its words
+    repeating: night.recurring.map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: lib.nightsText(x.days), paused: !x.on })) });
+  if (!on) return no(other ? `the night shift is on for ${other}, not for ${me.id} where this thread runs. The owner can add it on ${other}’s Night tab, or with Do it tonight in this thread’s / menu.`
+    : 'the night shift is off. The owner can turn it on in the Night tab.');
+  const mine = turn.items.filter(i => i.kind === 'nighttask');
+  if (mine.length >= 3) return no('that is 3 in this turn already; tell the owner about the rest');
+  const when = lib.nightWhen(p.when), once = when === 'once';
+  if (!when) return no('say when: "once", "every night", or weekdays such as "Tuesday, Friday"');
+  const text = taskText(p.task), where = p.project ? projectOf(p.project === 'hub' ? '' : p.project) : whereIs(t.project);
+  if (!p.project && t.project && !where.repo && t.project.path !== HUB_DIR) return no(`this thread’s project, ${t.project.name}, isn’t on the project list here. Run hub scan, or name another one with project ("hub" for the hub repo).`);
+  const old = p.replaces ? night.tasks.find(x => x.id === p.replaces) : null;
+  if (p.replaces && once) return no('replaces turns a one-off task into a repeating one, so "when" must be "every night" or weekdays');
+  if (old?.status === 'running') return no('the task it would replace is running now; try again when it has finished');
+  if (p.replaces && old?.status !== 'queued') return no('no one-off task with that id is waiting; night_tasks lists them');
+  // there already: the same words for the same project, on a schedule that would do the work twice
+  const same = x => x !== old && x.prompt === text && (x.repo ?? HUB_DIR) === (where.repo ?? HUB_DIR);
+  const there = night.tasks.find(x => (x.status === 'queued' || (once && x.status === 'running')) && same(x)) ?? night.recurring.find(x => same(x) && (!once || recurDue(x, eveningNow())));
+  const x = there ?? (once ? addTask({ text, where }) : addRecurring({ text, where, days: when, account: old?.account }));
+  if (old && !there) dropTask(old); // only now that the new one is saved
+  const repeats = night.recurring.includes(x), title = lib.titleOf(x.prompt), nights = repeats ? `${lib.nightsText(x.days)}${x.on ? '' : ', paused'}` : 'Once';
+  if (!there || !mine.some(i => i.task === x.id)) addItem(t, turn, { kind: 'nighttask', id: crypto.randomUUID(), task: x.id, title, when: nights, project: x.project, added: !there, ...(old && !there && { replaced: old }) });
+  const line = `${title} · ${nights} · ${x.project ?? 'hub'}`;
+  if (!there) return json(res, 200, { said: `Added to the night shift: ${line}${old ? `. It replaced the one-off task “${lib.titleOf(old.title)}”` : ''}. The owner sees it in the chat, with Undo.` });
+  return json(res, 200, { said: `Already on the night list, so nothing was added: ${line}. ${repeats ? 'The owner can change its nights or its switch on the Night tab.' : once ? '' : `To make it repeat, call this again with replaces: "${x.id}".`}`.trim() });
 }
 async function askApproval(req, res) {
   if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
@@ -1172,9 +1248,13 @@ const eveningNow = (now = Date.now()) => tonight?.status === 'running' ? lib.eve
 const recurDue = (x, evening) => x.on && lib.dueOn(x.days, evening);
 const builtinDue = (kind, evening) => !night.settings.skip.includes(kind) && lib.dueOn(night.settings.days[kind], evening);
 const saveNight = () => writeJSON(NIGHTF, night);
-// For-you items the owner tapped 'Not now' on: [{action, until, at}], only the live ones (lib.declinedLive)
+// For-you items the owner tapped 'Not now' or 'No' on: only the live ones (lib.declinedLive)
 const DECLINEDF = path.join(NIGHT, 'declined.json');
 const declined = () => lib.declinedLive(readJSON(DECLINEDF, []));
+const saveDeclined = list => { fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list); };
+// a 'Yes' is only its task: task.yes is the line it answers ({ action, also, repo }). It counts until the task fails or leaves the
+// list, so taking it off Up next opens the line again. A done one counts for the reports from before it was asked for (startAt)
+const yesses = (startAt = Infinity) => night.tasks.filter(t => t.yes && (t.status === 'queued' || t.status === 'running' || (t.status === 'done' && t.at > startAt))).map(t => ({ ...t.yes, status: t.status }));
 // 'Coming up': For-you items with a due date, kept across nights until done (lib.upcomingAdd). Only this hub holds them;
 // the app asks every hub and shows them together.
 const UPCOMINGF = path.join(STATE, 'upcoming.json');
@@ -1257,12 +1337,12 @@ Attach the screenshots that show a bug or a fix (before and after). Put what you
   research: { title: 'Look for new tools', desc: 'New Claude Code and Codex features, skills, plugins and repos, each with a verdict; installs nothing', prompt: (prev, seen) => `Find new things that could improve this setup: Claude Code and Codex releases and features, agent skills, plugins, MCP servers and GitHub repos from about the last two weeks. Read README.md, mcp.md and the skill folders first, so you know what is already installed.${seen.length ? ` Earlier nights covered these (skip what they reviewed): ${seen.join(', ')}.` : ''}
 Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
 Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
-  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, and where you left off', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
+  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, where you left off, and old loose ends that may be done', prompt: (prev, seen, step) => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
 1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed. Also list the projects whose recent GitHub Actions runs on the default branch keep failing (\`gh run list --branch <default branch> --limit 10\` in each GitHub repo), with the workflow name and since when.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 Skip test suites inside copied third-party skills (agents-skills/, codex/skills/, and any folder named in bootstrap.sh's skill sources); only run the project's own suites (for this repo: hub's \`npm test\`).
-4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
+4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).${lib.looseCheckNote((step.checks ?? []).map(id => lib.upcomingFind(looseTry(loose, []), id)).filter(Boolean))}
 Write .night/audit.md and attach it.` },
   memory: { title: 'Remember what you learned', desc: 'Notes on your preferences and decisions from the day’s threads, merged into one graph with every project', prompt: () => `Keep the owner's long-term memory, so every agent (Claude or Codex) knows what they like and what they decided without asking again. It lives in ${MEMORY}, outside any repo: never copy it into a repo, this worktree included.
 1. Read the threads in ${THREADS}/*.json changed since ${path.join(MEMORY, 'notes.md')} was last written (all of them if it doesn't exist yet). Skip night shift threads. What the owner wrote matters most; agents' replies are only context.
@@ -1276,7 +1356,7 @@ Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.
 function stepPrompt(r, step, dir, repo) {
   const prev = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'shots')).find(d => fs.existsSync(d));
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
-  const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
+  const body = STEPS[step.kind]?.prompt(prev, seen, step) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 ${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in /tmp: the hub deletes that folder when the night ends.\n' : ''}Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
@@ -1284,8 +1364,9 @@ Finish with a short summary in plain words for the morning report: what you did,
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
+When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming()), lib.openNote(upcoming()), lib.looseNote(looseTry(loose, []), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.noNote(declined()), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
@@ -1336,7 +1417,7 @@ async function commitStep(dir, title, base) {
   const out = {};
   if ((await git(dir, ['status', '--porcelain'])).trim()) {
     await git(dir, ['add', '-A']);
-    const secret = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(f => f && SECRET_FILE.test(`/${f}`));
+    const secret = (await git(dir, ['diff', '--cached', '--name-only', '-z'])).split('\0').filter(f => f && SECRET_FILE.test(`/${f}`));
     if (secret.length) { await git(dir, ['reset', '-q']); out.error = `Left uncommitted: ${secret.join(', ')} looks like a secret.`; }
     else {
       await git(dir, [...await gitWho(dir), 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
@@ -1429,19 +1510,22 @@ async function startStep(r, step, p) {
   const repo = step.repo ?? HUB_DIR;
   let dir;
   try { dir = await treeFor(r, repo); } catch (e) { Object.assign(step, { status: 'failed', summary: `Couldn’t make a worktree of ${repo}: ${String(e.stderr || e.message).trim()}` }); return saveRun(r); }
-  const old = step.threadId && threads.get(step.threadId);
-  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base: step.base ?? await gitHead(dir) });
+  const old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
+  if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
+  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
-  step.threadId = t.id; saveRun(r);
+  step.threadId = t.id;
+  if (step.kind === 'audit') step.checks = looseTry(() => lib.looseToCheck(loose().filter(notSignIn), declined()).map(x => x.id), []); // the old lines it looks at; finishStep marks them
+  saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
 const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'notes', 'files', 'commit']) delete step[k];
+  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1469,9 +1553,15 @@ async function finishStep(r, step) {
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
   const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
+  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
   step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
-  if (step.status === 'done' && st.items.length) looseTry(() => writeJSON(LOOSEF, lib.looseSettle(loose(), st.items, step.title)));
+  if (step.status === 'done' && (st.items.length || step.checks?.length)) looseTry(() => {
+    const ends = lib.looseSettle(loose(), st.items, step.title);
+    for (const id of step.checks ?? []) { const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
+    writeJSON(LOOSEF, ends);
+  });
   // raised again after the owner ticked it: Coming up or Loose ends keeps the tick, so the report starts with it too
   const ends = looseTry(loose, []);
   fy.items.forEach((x, i) => { if (lib.upcomingTwin(x, upcoming())?.done || lib.looseTicked(lib.looseTwin(x, ends))) lib.tickItem(r, { id: `${step.id}:${i}`, lines: [] }, true); });
@@ -1482,7 +1572,6 @@ async function finishStep(r, step) {
     importIdeas(r, dir);
     if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
   }
-  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
   saveRun(r);
 }
@@ -1637,13 +1726,28 @@ async function tidyForYou(r) {
 // Coming up's repeats in other words, joined by one question to the same cheap model (lib.repeatPrompt). The answer goes into the
 // list as it is then, so a tick meanwhile stays. No account, an error or no answer: nothing changes
 async function tidyUpcoming(room) {
-  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), asked = lib.repeatItems(upcoming());
-  if (!asked.length || !p || !c || c.shell) return; // shortcut: as in tidyForYou
-  const a = await askHaiku(c, p, lib.repeatPrompt(asked), { ms: 27_000 });
-  if (a.code !== 0) return log(`Coming up not tidied: ${lib.plainError(a.err || a.out)}`);
-  const list = upcoming(), out = lib.upcomingJoin(list, lib.repeatGroups(asked, a.out));
+  const groups = await askRepeats(room, 'Coming up', lib.repeatItems(upcoming()), lib.repeatPrompt);
+  const list = upcoming(), out = lib.upcomingJoin(list, groups);
   if (out === list) return;
   writeJSON(UPCOMINGF, out); log(`Coming up: ${list.length - out.length} repeats joined`);
+}
+async function askRepeats(room, what, asked, prompt, ms = 27_000) {
+  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok);
+  if (!asked.length || !p || !c || c.shell) return []; // shortcut: as in tidyForYou
+  const a = await askHaiku(c, p, prompt(asked), { ms });
+  if (a.code === 0) return lib.repeatGroups(asked, a.out);
+  log(`${what} not tidied: ${lib.plainError(a.err || a.out)}`); return [];
+}
+// the same for Loose ends, once tonight's own lines are in. It has more lines to read, so more time. The list as it was before
+// the very first join stays in loose.before-join.json
+const LOOSE_BEFORE = path.join(STATE, 'loose.before-join.json');
+async function tidyLoose(room) {
+  const groups = await askRepeats(room, 'Loose ends', lib.looseRepeats(loose().filter(notSignIn), [...declined(), ...yesses()]), lib.looseRepeatPrompt, 60_000);
+  if (!groups.length) return;
+  const list = loose(), out = lib.looseJoin(list, groups, { declined: [...declined(), ...yesses()], runs: nightKeys().map(runOf) });
+  if (out === list) return;
+  if (!fs.existsSync(LOOSE_BEFORE)) fs.copyFileSync(LOOSEF, LOOSE_BEFORE);
+  writeJSON(LOOSEF, out); log(`Loose ends: ${list.length - out.length} repeats joined`);
 }
 // once, for what was saved before this existed: upcoming.before-join.json is the copy made first, and the mark that it ran.
 // Only the real hub, as soon as a Claude account has room; if that one call fails, the next night's end does it
@@ -1670,6 +1774,7 @@ async function finishNight(r, why) {
   r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
   r.forYou = await tidy; await coming;
   looseTry(() => writeJSON(LOOSEF, lib.looseAdd(loose(), r.forYou, { night: r.key, ticks: r.ticks })));
+  await tidyLoose(room).catch(e => log('loose ends', e.message));
   const test = canTest(r);
   if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
@@ -1779,6 +1884,7 @@ async function nightTick(now = Date.now()) {
   if (nightBusy || merging) return;
   nightBusy = true;
   try {
+    await accountsKnown;
     const r = tonight;
     if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
@@ -1821,7 +1927,7 @@ async function bedtimeTest(w) {
 // Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
 function remindUpcoming(now = Date.now()) {
   if (!MAIN_HUB || !push.subs.length || !fs.existsSync(UPCOMINGF)) return;
-  const list = lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), now, nightZone()), due = lib.upcomingReminders(list, now, nightZone());
+  const list = lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), now, nightZone()), due = lib.upcomingReminders(list.filter(notSignIn), now, nightZone()); // sign-ins: remindSignIn
   if (!due.length) return;
   for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
   writeJSON(UPCOMINGF, list);
@@ -1883,7 +1989,7 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
-  const forYou = lib.forYouOf(r) ?? lib.forYouList(r.steps), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
+  const forYou = (lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(notSignIn), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
   const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
   const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
   // the first page: a line per step, each linked to its section
@@ -2001,6 +2107,42 @@ function projectOf(name) {
   if (!proj) throw new HttpError(404, `No project ${name} on ${me.id}`);
   return { repo: proj.path, project: proj.name };
 }
+// a thread's project on this machine: same path, else same name (a clone elsewhere); {} when it isn't here
+function whereIs(project) {
+  const x = project && (projects().find(y => y.path === project.path) ?? projects().find(y => y.name === project.name));
+  return x ? { repo: x.path, project: x.name } : {};
+}
+// The one way onto and off the night lists, for the Night tab, Do it tonight and the agents' add_night_task, and Yes on a question
+const TASK_MAX = 4000, taskTitle = text => text.replace(/\s+/g, ' ').slice(0, 120);
+function taskText(v, missing = 'Say what to do.') {
+  const text = typeof v === 'string' ? v.trim() : '';
+  if (!text) throw new HttpError(400, missing);
+  if (text.length > TASK_MAX) throw new HttpError(400, `That task has ${text.length} characters; the limit is ${TASK_MAX}.`);
+  return text;
+}
+function addTask({ text, title = taskTitle(text), where, account, yes }) {
+  const task = { id: crypto.randomUUID(), title, prompt: text, source: 'you', status: 'queued', at: Date.now(), ...where, ...accountOf(account), ...(yes && { yes }) };
+  putTask(task);
+  return task;
+}
+function putTask(task) { // oldest first, so one that Undo puts back gets its old place again
+  const at = night.tasks.findIndex(t => t.at > task.at);
+  night.tasks.splice(at < 0 ? night.tasks.length : at, 0, task); saveNight();
+  if (tonight?.status === 'running') { // tonight's shift picks it up next
+    const i = tonight.steps.findIndex(s => s.status === 'queued');
+    tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
+  }
+}
+function dropTask(task) {
+  night.tasks = night.tasks.filter(t => t !== task); saveNight();
+  if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === task.id && s.status === 'queued')); saveRun(tonight); }
+}
+function addRecurring({ text, where, account, days }) {
+  const x = { id: crypto.randomUUID(), title: taskTitle(text), prompt: text, on: true, at: Date.now(), ...where, ...accountOf(account), ...(days !== undefined && { days: daysOf(days) }) };
+  night.recurring.push(x); saveNight(); syncRecurring(x);
+  return x;
+}
+function dropRecurring(x) { night.recurring = night.recurring.filter(r => r !== x); saveNight(); syncRecurring(x); }
 // the night's hub worktree changed the app's front end: its report gets Try it (/preview/<key>/). Cached a minute, as the Night screen polls every 5 s
 const previewSeen = new Map();
 async function previewable(r) {
@@ -2026,8 +2168,19 @@ function nightRow(k) {
 function looseShown(r) {
   return looseTry(() => {
     const list = loose(), no = declined(), here = new Set((lib.forYouOf(r) ?? lib.forYouList(r.steps)).map(x => lib.looseTwin(x, list)));
-    return list.filter(x => !here.has(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
+    return list.filter(x => !here.has(x) && notSignIn(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
   }, []);
+}
+// a report's line ({ key, id }) or a Loose ends one ({ id }) as an answer keeps it: every wording it has in either place, found the
+// way ticking finds them; by: the newest night that raised it; end: its Loose ends id
+function lineOf(key, id) {
+  const linesOf = k => { const r = runOf(k); return lib.forYouOf(r) ?? lib.forYouList(r?.steps); }, ends = loose();
+  const x = !key ? lib.upcomingFind(ends, id) : KEY.test(key) ? linesOf(key).find(y => y.lines.includes(id)) : null;
+  if (!x) throw new HttpError(404, 'No such item.');
+  const end = key ? lib.looseTwin(x, ends) : x;
+  const twins = end ? nightKeys().flatMap(k => linesOf(k).filter(y => lib.looseTwin(y, ends) === end).map(y => ({ action: y.action, from: y.from, night: k }))) : [];
+  const also = [...new Set([...(end ? [end.action, ...(end.also ?? [])] : []), ...twins.map(y => y.action)])].filter(a => a !== x.action), repo = x.repo ?? end?.repo;
+  return { line: { action: x.action, ...(also.length && { also }), ...(repo && { repo }) }, by: key ? { from: x.from, night: key } : twins[0] ?? { night: x.last }, end: end?.id };
 }
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
@@ -2035,10 +2188,10 @@ async function nightApi(req, res, [b, c]) {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
-    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
+    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r)?.filter(notSignIn);
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -2063,9 +2216,26 @@ async function nightApi(req, res, [b, c]) {
     if (!action) throw new HttpError(400, 'Say which item.');
     if (!Number.isInteger(days) || days < 0 || days > 365) throw new HttpError(400, 'Days is a whole number from 0 to 365.');
     const list = lib.decline(declined(), action, days);
-    fs.mkdirSync(NIGHT, { recursive: true }); writeJSON(DECLINEDF, list);
+    saveDeclined(list);
     looseTry(() => { const ends = loose(), x = lib.looseTwin({ action }, ends); if (x) { x.at = Date.now(); writeJSON(LOOSEF, ends); } }); // so it is still there when the two weeks are over
     return json(res, 200, { declined: list });
+  }
+  if (b === 'answer' && m === 'POST') { // yes or no to a question of a report ({ key, id }) or of Loose ends ({ id }); null takes it back
+    const p = await body(req), to = p.answer;
+    if (to !== 'yes' && to !== 'no' && to !== null) throw new HttpError(400, 'Answer yes, no or null.');
+    const { line, by, end } = lineOf(str(p.key, 40), str(p.id, 100)), had = night.tasks.findLast(t => t.yes && t.status !== 'failed' && lib.sameLine(t.yes, line));
+    const waiting = had?.status === 'queued', busy = had?.status === 'running', list = declined(), rest = lib.unanswer(list, line);
+    if (to !== 'yes' && (busy || (to === null && had?.status === 'done' && rest.length === list.length))) throw new HttpError(409, 'Too late: the night has already started on that one.');
+    if (to === 'yes' && !waiting && !busy) {
+      if (!night.settings.enabled) { const other = await nightElsewhere(); throw new HttpError(409, other ? `Nothing was added: the night shift is on for ${other}, not for ${me.id}, where this list is.` : 'Nothing was added: the night shift is off. Turn it on in the Night tab.'); }
+      const where = line.repo ? whereIs({ path: line.repo }) : {};
+      if (line.repo && !where.repo && line.repo !== HUB_DIR) throw new HttpError(409, `Nothing was added: ${path.basename(line.repo)} isn’t on the project list of ${me.id}.`);
+      addTask({ text: taskText(lib.yesPrompt(line, by)), title: taskTitle(`Yes: ${line.action}`), where, yes: line });
+    }
+    if (to !== 'yes' && waiting) dropTask(had);
+    if (to === 'no' || rest.length !== list.length) saveDeclined(to === 'no' ? lib.sayNo(rest, line) : rest);
+    if (end) { const ends = loose(), x = lib.upcomingFind(ends, end); if (x) { x.at = Date.now(); writeJSON(LOOSEF, ends); } } // so it isn't dropped for its age before the night gets to it
+    return json(res, 200, { answer: to });
   }
   if (b === 'tick' && m === 'POST') { // a For-you item done (or not), for every device; takes its Coming up or Loose ends twin along
     const p = await body(req), key = str(p.key, 40), id = str(p.id, 100);
@@ -2079,10 +2249,16 @@ async function nightApi(req, res, [b, c]) {
     if (end && !!end.done !== p.done) { lib.looseTick(end, p.done); writeJSON(LOOSEF, ends); }
     return json(res, 200, { ticks: r.ticks });
   }
-  if (b === 'loose' && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
+  if (b === 'loose' && c === 'split' && m === 'POST') { // the originals of a joined row back as their own
+    const p = await body(req), list = loose(), x = list.find(y => y.id === p.id && y.joined);
+    if (!x) throw new HttpError(404, 'That one is no longer joined.');
+    writeJSON(LOOSEF, lib.looseSplit(list, x));
+    return json(res, 200, { count: x.joined.length });
+  }
+  if (b === 'loose' && !c && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
     const p = await body(req);
     if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = loose(), x = list.find(y => y.id === p.id);
+    const list = loose(), x = lib.upcomingFind(list, p.id); // an old id too: a screen from before the join
     if (!x) throw new HttpError(404, 'No such item.');
     lib.looseTick(x, p.done); writeJSON(LOOSEF, list);
     for (const k of nightKeys()) {
@@ -2095,19 +2271,11 @@ async function nightApi(req, res, [b, c]) {
     const p = await body(req), th = p.thread; // thread: 'Do it tonight' from a thread's / panel ({ id, title, project })
     if (th && !(typeof th.id === 'string' && /^[\w-]{1,80}$/.test(th.id))) throw new HttpError(400, 'Which thread?');
     if (th && !night.settings.enabled) throw new HttpError(409, 'Night shift is off; turn it on in the Night tab'); // the app's machine list may be a few seconds old
-    const from = th && lib.tonightTask({ text: str(p.text, 4000) ?? '', thread: { id: th.id, title: str(th.title, 1000) ?? '', project: th.project && { name: str(th.project.name, 1000), path: str(th.project.path, 4000) } } });
-    const text = from?.prompt ?? str(p.text, 4000)?.trim();
-    if (!text) throw new HttpError(400, 'Say what to do.');
-    // a thread's project: same path, else same name (a clone elsewhere); not on this machine → the hub repo, and the reply says so
-    const proj = from ? projects().find(x => x.path === from.path) ?? projects().find(x => x.name === from.project) : p.project ? projects().find(x => x.name === p.project) : null;
-    if (!from && p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
-    const task = { id: crypto.randomUUID(), title: from?.title ?? text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}), ...accountOf(p.account) };
-    night.tasks.push(task); saveNight();
-    if (tonight?.status === 'running') { // tonight's shift picks it up next
-      const i = tonight.steps.findIndex(s => s.status === 'queued');
-      tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
-    }
-    return json(res, 201, from?.project && !proj ? { ...task, missing: from.project } : task);
+    const from = th && lib.tonightTask({ text: str(p.text)?.trim() ? taskText(p.text) : '', thread: { id: th.id, title: str(th.title, 1000) ?? '', project: th.project && { name: str(th.project.name, 1000), path: str(th.project.path, 4000) } } });
+    // a thread's project that isn't on this machine: the hub repo, and the reply says so
+    const where = from ? whereIs({ path: from.path, name: from.project }) : projectOf(p.project);
+    const task = addTask({ text: from?.prompt ?? taskText(p.text), title: from?.title, where, account: p.account });
+    return json(res, 201, from?.project && !where.repo ? { ...task, missing: from.project } : task);
   }
   if (b === 'tasks' && c && m === 'PATCH') {
     const task = night.tasks.find(t => t.id === c);
@@ -2115,7 +2283,7 @@ async function nightApi(req, res, [b, c]) {
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
     const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
     if (acct) { delete task.account; Object.assign(task, acct); }
-    if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do.'); task.prompt = text; if (p.title === undefined && task.source === 'you') task.title = text.replace(/\s+/g, ' ').slice(0, 120); }
+    if (p.text !== undefined) { task.prompt = taskText(p.text); if (p.title === undefined && task.source === 'you') task.title = taskTitle(task.prompt); }
     if (p.title !== undefined) { const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!title) throw new HttpError(400, 'A task needs a name.'); task.title = title; }
     if (p.project !== undefined) {
       const proj = p.project ? projects().find(x => x.name === p.project) : null;
@@ -2128,36 +2296,29 @@ async function nightApi(req, res, [b, c]) {
     return json(res, 200, task);
   }
   if (b === 'recurring' && !c && m === 'POST') {
-    const p = await body(req), text = str(p.text, 4000)?.trim();
-    if (!text) throw new HttpError(400, 'Say what to do every night.');
-    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account), ...(p.days !== undefined && { days: daysOf(p.days) }) };
-    night.recurring.push(x); saveNight(); syncRecurring(x);
-    return json(res, 201, x);
+    const p = await body(req);
+    return json(res, 201, addRecurring({ text: taskText(p.text, 'Say what to do every night.'), where: projectOf(p.project), account: p.account, days: p.days }));
   }
   if (b === 'recurring' && c && (m === 'PATCH' || m === 'DELETE')) {
     const x = night.recurring.find(r => r.id === c);
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
-    if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
-    else {
-      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
-      x.days = days;
-      if (acct) { delete x.account; Object.assign(x, acct); }
-      if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
-      if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
-      if (p.on !== undefined) x.on = !!p.on;
-    }
+    if (m === 'DELETE') { dropRecurring(x); return json(res, 200, { ok: true }); }
+    const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
+    x.days = days;
+    if (acct) { delete x.account; Object.assign(x, acct); }
+    if (p.text !== undefined) { const text = taskText(p.text, 'Say what to do every night.'); Object.assign(x, { title: taskTitle(text), prompt: text }); }
+    if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
+    if (p.on !== undefined) x.on = !!p.on;
     saveNight(); syncRecurring(x);
-    return json(res, 200, m === 'DELETE' ? { ok: true } : x);
+    return json(res, 200, x);
   }
   if (b === 'tasks' && c && m === 'DELETE') {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
-    night.tasks = night.tasks.filter(t => t !== task);
     // an agent's idea deleted by hand is turned down (the owner's own tasks are just a change of mind, e.g. Do it tonight's undo)
     if (task.source === 'agent') night.refused = lib.refusedAdd(night.refused, [{ title: task.title, night: task.from ?? null, date: lib.dayKey(Date.now(), nightZone()) }]);
-    saveNight();
-    if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === c && s.status === 'queued')); saveRun(tonight); }
+    dropTask(task);
     return json(res, 200, { ok: true });
   }
   if (b === 'start' && m === 'POST') { // now, until the next wake-up
@@ -2465,17 +2626,20 @@ async function local(req, res, parts) {
     }
     const dir = path.resolve(want);
     let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { throw new HttpError(e.code === 'EACCES' || e.code === 'EPERM' ? 403 : 404, `Can't open ${dir}: ${e.code}`); }
+    // a link counts as what it points at; one that is broken or locked is left out, it doesn't stop the folder from opening
+    const linked = e => { try { return fs.statSync(path.join(dir, e.name)); } catch { return null; } };
+    ents = ents.map(e => { const k = e.isSymbolicLink() ? linked(e) : e; return { name: e.name, isDir: !!k?.isDirectory(), isFile: !!k?.isFile() }; });
     const known = new Map(projects().map(x => [path.resolve(x.path), x]));
     const withFiles = q.get('files') === '1';
-    const entries = ents.filter(e => (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false })?.isDirectory())) && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
+    const entries = ents.filter(e => e.isDir && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
       .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: isRepo(full) }; })
       .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true }));
     const root = path.parse(dir).root, crumbs = [];
     for (let d = dir; ; d = path.dirname(d)) { crumbs.unshift({ name: d === root ? (WIN ? root.slice(0, 2) : '/') : path.basename(d), path: d }); if (d === root) break; }
     if (WIN) crumbs.unshift({ name: 'This PC', path: 'drives' });
     return json(res, 200, { path: dir, home: HOME, parent: dir === root ? (WIN ? 'drives' : null) : path.dirname(dir), crumbs, entries,
-      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile()).length,
-      fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile() && (hidden || !e.name.startsWith('.'))).map(async e => {
+      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile).length,
+      fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile && (hidden || !e.name.startsWith('.'))).map(async e => {
         const st = await fsp.stat(path.join(dir, e.name)).catch(() => null);
         return { name: e.name, path: path.join(dir, e.name), size: st?.size ?? null, mtime: st?.mtimeMs ?? null };
       }))).sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true })) : undefined });
@@ -2541,7 +2705,8 @@ async function local(req, res, parts) {
   if (a === 'night') return nightApi(req, res, parts.slice(1));
   // Coming up. ?v=2 also says this hub can add and edit; an older hub ignores it and sends the bare list, so the app hides the buttons
   if (a === 'upcoming' && !b && m === 'GET') {
-    const list = upcoming().filter(x => !x.removed);
+    await accountsKnown; // before that, the lines it stands in for would show for a minute
+    const list = [...upcoming().filter(x => !x.removed && notSignIn(x)), ...lib.signInLines(signIns(), me.id, { tz: nightZone(), win: WIN })];
     return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
   }
   if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
@@ -2550,6 +2715,7 @@ async function local(req, res, parts) {
     const r = lib.upcomingPut(upcoming(), x, true); writeJSON(UPCOMINGF, r.list);
     return json(res, 200, { item: r.item, added: r.added });
   }
+  if (a === 'upcoming' && b?.startsWith('signin-')) throw new HttpError(409, 'The hub keeps this line itself. It goes once you sign in again.'); // an app from before these lines still has a tick on them
   if (a === 'upcoming' && b && (m === 'PATCH' || m === 'DELETE')) { // change the text or the date, or take it off (POST done: false brings it back)
     const p = m === 'PATCH' ? await body(req) : null;
     const list = upcoming(), x = list.find(y => y.id === b && !y.removed);
@@ -2706,6 +2872,20 @@ async function local(req, res, parts) {
     emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
     return json(res, 200, item);
   }
+  if (t && c === 'nighttasks' && parts[3] && m === 'DELETE') { // Undo on an 'Added to the night shift' line: only the task that very line added, and the one it replaced comes back
+    const turn = t.turns.find(x => x.items?.some(i => i.kind === 'nighttask' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
+    if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
+    if (item.undone) return json(res, 200, item); // a second device
+    const task = night.tasks.find(x => x.id === item.task), rec = night.recurring.find(x => x.id === item.task);
+    if (task?.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
+    if (task && task.status !== 'queued') throw new HttpError(409, 'That one has already run.');
+    if (task) dropTask(task);
+    if (rec) dropRecurring(rec);
+    if (item.replaced && !night.tasks.some(x => x.id === item.replaced.id)) putTask({ ...item.replaced }); // already back: undone in a fork of this thread
+    item.undone = true; saveThread(t, false, false);
+    emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
+    return json(res, 200, item);
+  }
   if (t && c === 'approvals' && parts[3] && m === 'POST') {
     const a = approvals.get(parts[3]);
     if (!a || a.t !== t) throw new HttpError(404, 'That request already has an answer.');
@@ -2763,6 +2943,7 @@ async function local(req, res, parts) {
       f.seenAt = f.createdAt; // night threads are never marked unread, so the copy starts read
     }
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
+    expireAsks(f);
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
     publishStatus();
@@ -2831,6 +3012,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/api/approvals' && req.method === 'POST') return await askApproval(req, res); // our own turns, by token
     if (req.url === '/api/deadline' && req.method === 'POST') return await addDeadline(req, res);
+    if ((req.url === '/api/night-tasks' || req.url === '/api/night-task') && req.method === 'POST') return await nightTool(req, res, req.url === '/api/night-task');
     if (req.url === '/api/attach' && req.method === 'POST') return await attachFile(req, res);
     if (!(await authorized(req))) return json(res, 403, { error: 'Only the tailnet owner can use this hub.' });
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -2896,9 +3078,9 @@ setInterval(async () => { await loadSelf(); for (const ip of me.ips.filter(i => 
 for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip);
 await checkProviders();
 setInterval(checkProviders, 10 * 60_000).unref();
-// a login (or logout) shows up within seconds, not at the next 10-minute check: watch the accounts' login files
+// a login (or logout), or a repaired Codex settings file, shows up within seconds, not at the next 10-minute check: watch those files
 const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(claude|codex)(-[\w.-]+)?$/.test(n))
-  .map(n => `${n}:${['.credentials.json', 'auth.json'].map(f => fs.statSync(path.join(HOME, n, f), { throwIfNoEntry: false })?.mtimeMs ?? 0)}`).join('|'); } catch { return ''; } };
+  .map(n => `${n}:${['.credentials.json', 'auth.json', 'config.toml'].map(f => fs.statSync(path.join(HOME, n, f), { throwIfNoEntry: false })?.mtimeMs ?? 0)}`).join('|'); } catch { return ''; } };
 let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
@@ -2929,6 +3111,13 @@ setTimeout(backupTick, Number(process.env.HUB_BACKUP_DELAY_MS) || 45_000).unref(
 log(`device ${me.id}; accounts ready: ${ready().join(', ') || 'none'}`);
 // turns the last restart cut off: one buzz each, so the phone hears about them (me.id is known by now, for the link)
 for (const t of interrupted.splice(0)) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · interrupted`, body: 'The hub restarted mid-turn. Tap to continue.', tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
+// change cards a crash left at "pending": one repo at a time, behind the lock, since the push itself may have outlived the last hub
+(async () => {
+  for (const [where, cards] of unsettled) {
+    const reason = watchFailed(where);
+    await locked(path.join(MAIN_STATE, 'sync.lock.d'), () => settleCards(where, reason(), ...cards)).catch(e => log('push state failed', e.message));
+  }
+})();
 // only threads with a save still pending; archived ones are no longer in threads, so they stay archived
 const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)) { clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); writeJSON(path.join(THREADS, `${t.id}.json`), t); } };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {

@@ -21,7 +21,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -34,6 +34,7 @@ const SELF = path.join(import.meta.dirname, 'cli.mjs');
 const PORT = Number(process.env.HUB_PORT || 7787);
 process.env.GIT_TERMINAL_PROMPT = '0'; // a missing credential fails fast instead of hanging a background job
 // never auto-commit these; the repo is skipped and reported instead
+// matched against names from git with -z: without it git writes a Greek name as "\316\234…", quotes included, and a secret in there gets past
 const SECRETS = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519).*|credentials\.json|\.credentials\.json|auth\.json|.*\.sqlite)$/;
 // new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK and MEDIA_OK (strayInPublicRepo), tested in test.mjs
 
@@ -126,7 +127,7 @@ async function pushOne(r) {
         await fail(`${r}: left out of the public repo: ${held.slice(0, 3).join(' ')} (move them, or add the folder to the allow-list)`);
       }
     }
-    const secret = git(r, ['diff', '--cached', '--name-only']).out.split('\n').filter(f => SECRETS.test(f));
+    const secret = git(r, ['diff', '--cached', '--name-only', '-z']).out.split('\0').filter(f => SECRETS.test(f));
     if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
     if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
@@ -282,7 +283,7 @@ async function project(dir, { local = false } = {}) {
   if (!git(p, ['rev-parse', '-q', '--verify', 'HEAD']).ok) { // no commits yet
     if (!fs.readdirSync(p).some(n => n !== '.git')) { fs.writeFileSync(path.join(p, 'README.md'), `# ${path.basename(p)}\n`); steps.push('Added a README'); }
     git(p, ['add', '-A']);
-    const secret = git(p, ['diff', '--cached', '--name-only']).out.split('\n').filter(f => f && SECRETS.test(f));
+    const secret = git(p, ['diff', '--cached', '--name-only', '-z']).out.split('\0').filter(f => f && SECRETS.test(f));
     if (secret.length) {
       git(p, ['reset', '-q']);
       fs.appendFileSync(path.join(p, '.gitignore'), `${fs.existsSync(path.join(p, '.gitignore')) ? '\n' : ''}# kept out of git by hub project\n${secret.map(f => `/${f}`).join('\n')}\n`);
@@ -423,10 +424,12 @@ const DOCTOR = [
   ['Accounts', () => {
     const homes = fs.readdirSync(HOME, { withFileTypes: true }).filter(e => e.isDirectory() && /^\.(claude-[\w.-]+|codex(-[\w.-]+)?)$/.test(e.name)).map(e => e.name).sort();
     if (!homes.length) return res(false, 'no ~/.claude-<name> or ~/.codex account folders', `${bootstrap}, then run claude-personal and /login`);
-    // existence only: the credential files are never opened
+    // existence only: the credential files are never opened. Codex is asked too: with a broken settings file it can't start, signed in or not
     const logged = homes.map(d => [d, fs.existsSync(path.join(HOME, d, d.startsWith('.codex') ? 'auth.json' : '.credentials.json'))]);
-    const any = logged.some(([, x]) => x), claude = command('claude');
+    const any = logged.some(([, x]) => x), claude = command('claude'), codex = command('codex');
     return logged.map(([d, x]) => {
+      const broken = codex && d.startsWith('.codex') && codexConfigError(run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: path.join(HOME, d) }, shell: codex.shell, timeout: 20_000 }).err);
+      if (broken) return { label: `Account ${d.slice(1)}`, ...res(false, broken, d === '.codex' ? bootstrap : `correct that line in ${path.join(HOME, d, 'config.toml')}`) };
       const id = x && claude && d.startsWith('.claude-') ? d.slice('.claude-'.length) : null;
       const ends = id && signInEnds(authStatus(run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(HOME, d) }, shell: claude.shell, timeout: 20_000 }).out).loginExpiresAt);
       if (ends) return { label: `Account ${d.slice(1)}`, ...res(ends.soon ? 'warn' : true, `logged in, ${ends.text.replace(/^S/, 's')}`, signInCommand(id, WIN)) };

@@ -201,3 +201,27 @@ test('Merge now is on only when everything about the night is safe, and says why
   assert.deepEqual([onMain('main', ''), onMain('master', ''), onMain('dev', ''), onMain('', ''), onMain('dev', 'origin/dev'), onMain('main', 'origin/dev')], [true, true, false, false, true, false]);
   assert.deepEqual([graphOnly(['graphify-out/a']), graphOnly(['graphify-out/a', 'x']), graphOnly(['x/graphify-out/a'])], [true, false, false]);
 });
+
+test('yesNo: Yes and No only where a plain yes or no settles the line', async () => {
+  const { yesNo } = await import('./public/status.js');
+  for (const s of [ // as real nights worded them
+    'Decide whether to delete three old Expo skills that Expo itself has dropped: expo-skill-eval, expo-skill-feedback and expo-tailwind-setup',
+    'Decide whether to have an agent install the three security updates and fix the failing browser tests',
+    'Decide if you want the `papaparse` and `next` updates and the failing browser tests fixed',
+    'Decide if you want the hub\'s push step fixed so this doesn\'t happen again after a night merge',
+    'Decide whether to delete `claude/skills/.trash`, 4.7 MB of what look like leftover skills that get copied to every machine',
+    'Say if I should take the 8 repeated rows off the to-apply list; they are at the end of the attached closed-jobs list',
+    'say whether I should remove `a or b`',
+    'Delete the three old skills (yes removes them from this repo)?', 'Three tests are flaky. Should I fix them?', 'Do you want the graph rebuilt every night?', 'Is it OK to drop the old copy?', 'Can I delete the old folder https://example.com/?a=1 points at?',
+  ]) assert.equal(yesNo(s), true, s);
+  for (const s of [
+    'Say whether the 7 forms marked v1 were really sent with v2',
+    'Say which company the four questions were for', 'Tell me which company the four questions were for, so I can fill it in.',
+    'Decide whether Opus 5.6 should run at high effort, like you had before, or stay at medium, which uses less of your limit. I suggest high, to match your earlier choice.',
+    'Decide whether to keep the 80 MB taste-skill update, and whether to delete the three Expo skills Expo removed',
+    'Decide whether to merge the project by hand once or turn off the automatic sync',
+    'Decide whether to buy more storage and how much', 'Decide on the two open internship applications', 'Decide if Codex in a terminal should keep asking you before risky steps; if yes, add a line to its settings',
+    'Ask the professor whether Flex groups are 4 or 1–2 before the training goes out', 'Free up storage, so your email doesn\'t stop', 'Run `hub doctor`; does it say `ok?`',
+    'Which company was it?', 'For that job, which answers did you give?', 'Did you send them with v2?', 'Was the last login you?', 'Can you check the invoice?', 'Red or blue?', 'Delete A? And B?', 'Read "What now?"', '', null,
+  ]) assert.equal(yesNo(s), false, String(s));
+});
