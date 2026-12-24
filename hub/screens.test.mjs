@@ -563,6 +563,16 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   ab('open', base); ab('set', 'viewport', '1280', '800'); ab('eval', `location.hash = '#/threads'; 1`);
   assert.deepEqual(page(`await ready(); await wait(300); return [open('site'), open('photos')];`), [[false, false], [false, false]]);
 
+  await t.test('the sidebar’s Menu, Hub and New thread stay in place, focus included, when a thread changes', () => {
+    // the account meters above the list are drawn again on every change: a new one means the sidebar has repainted
+    assert.deepEqual(page(`const top = s => document.querySelector('.side-top ' + s), out = [];
+      for (const s of ['.logo-btn', '.brand a', '.navbtn']) {
+        const el = top(s), board = top('.board'); el.focus();
+        await fetch('/api/threads/s1/seen', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        out.push([await until(() => top('.board') !== board), document.activeElement === el, top(s) === el]);
+      }
+      document.activeElement.blur(); return out;`), Array(3).fill([true, true, true]));
+  });
   await t.test('opened by a working thread, closed when it ends, nothing saved', async () => {
     await work('s1');
     assert.deepEqual(page(`await until(() => open('site').every(Boolean)); await wait(200); return [open('site'), open('photos'), saved('site')];`), [[true, true], [false, false], null]);

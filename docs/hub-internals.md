@@ -10,6 +10,7 @@ Paths without a folder are in `hub/`; `status.js`, `app.js` and `sw.js` are in `
 ## Overview
 
 - On desktop (1000px and wider) the open screen sits beside the sidebar.
+- The sidebar repaints on every thread change. Its header (Menu, Hub, New thread) and its rows are kept between repaints, so keyboard focus stays; only the account meters are drawn again. `app.js` `paintSide`, `keptList`.
 ```
 iPhone (Home Screen PWA, https://<machine-a>.<tailnet>.ts.net)
   │  tailscale serve (HTTPS, stamps your tailnet login)

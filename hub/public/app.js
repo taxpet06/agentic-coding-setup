@@ -2986,7 +2986,7 @@ const sideQ = h('input', { type: 'search', class: 'side-q', placeholder: 'Search
 // Keep the search node mounted permanently; repaints only replace the areas around it.
 side.replaceChildren(sideTop, sideQ, sideList);
 countSearch(sideQ, 'search');
-const drawSide = keptList(sideList);
+const drawTop = keptList(sideTop), drawSide = keptList(sideList);
 // mid-rename (sidebar or Threads tab): lists don't repaint under the field, or it vanishes mid-word (and iOS never saves it)
 const renaming = () => !!document.activeElement?.matches?.('.ren-field');
 async function paintSide(fetch = true, force = false) { // force: also mid-rename (the Night chip); that row is left alone
@@ -3019,12 +3019,12 @@ async function paintSide(fetch = true, force = false) { // force: also mid-renam
             h('span', { class: 'm num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, onMachine(t.device), inFolder ? null : short(t.project?.name), acctTag(t.provider), t.status === 'running' || t.waiting ? null : ago(t.updatedAt)])))),
         renameButton(t, t.device, title));
     };
-    sideTop.replaceChildren(
-      h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
-        home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null),
-      board ? meters(board) : '', // '' and not null: replaceChildren would print the word
+    drawTop(keep => [
+      keep('head', [home], () => h('div', { class: 'side-head' }, h('div', { class: 'brand' }, logoButton(), h('a', { href: '#/' }, 'Hub')),
+        home ? h('a', { class: 'navbtn', href: `#/d/${encodeURIComponent(home)}?new`, 'aria-label': 'New thread', title: 'New thread' }, icon('plus')) : null)),
+      board && meters(board),
       board?.providers.some(p => board.accounts[p.id]?.signIn) ? h('div', { class: 'signins' }, board.providers.map(p => [p, board.accounts[p.id]?.signIn]).filter(([, s]) => s)
-        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : '');
+        .map(([p, s]) => h('div', { class: `num${s.soon ? ' warn' : ''}` }, `${acctShort(p.id)}: ${s.text.replace(/^S/, 's')} on ${s.on}`))) : null].filter(Boolean));
     // searching: every match across machines and dates, newest first (the 24-hour By project view would hide older ones)
     const q = sideQ.value.trim().toLowerCase();
     const match = q ? sideAll.filter(t => `${t.title}\n${t.project?.name ?? ''}\n${t.device}`.toLowerCase().includes(q)) : null;
