@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -2095,14 +2095,57 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     used('pick-rows');
     const box = turnsEl.querySelector(`[data-id="${CSS.escape(picking)}"]`);
     const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
-    input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
-    if (!editing) saved.set(dkey, input.value);
+    addLine(line);
     unpick(box, picked);
-    grow(); paintPick();
+    paintPick();
     if (verb === 'Ask') { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
   }
+  function addLine(line) { // under what's already typed, unsent
+    input.value = input.value.trim() ? `${input.value.trimEnd()}\n${line}` : line;
+    if (!editing) saved.set(dkey, input.value);
+    grow();
+  }
+  // job links opened from a reply wait here for "did you apply?", newest first. Kept on this device only ('hub.jobs': { t: thread, url, name, at }),
+  // 20 a thread, for a day. Read again on every paint, so a second tab's answers count
+  const jobsKept = () => { try { return JSON.parse(store.get('hub.jobs', '[]')).filter(j => Date.now() - j.at < OUT_DAY); } catch { return []; } };
+  const myJobs = () => jobsKept().filter(j => j.t === dkey);
+  const keepJobs = mine => { store.set('hub.jobs', JSON.stringify([...jobsKept().filter(j => j.t !== dkey), ...mine.slice(-20)])); paintSend(); };
+  const jobNameEl = h('span', { class: 'jn' }), jobMore = h('span', { class: 'num' });
+  const jobX = h('button', { class: 'qb', type: 'button', onclick: e => answerJob(null, e) }, icon('x', 'sm'));
+  const jobBar = h('div', { class: 'jobbar', role: 'group', 'aria-label': 'Job link you opened', hidden: true },
+    h('div', { class: 'jl', role: 'status' }, jobNameEl, h('span', {}, ': did you apply?'), jobMore),
+    h('div', { class: 'jb' }, ['I applied', 'Later', 'Skip'].map(v => h('button', { class: 'chip', type: 'button', onclick: e => answerJob(v, e) }, v)), jobX));
+  function answerJob(verb, e) {
+    const mine = myJobs(), j = mine.pop();
+    if (verb) used('job-link');
+    if (j && verb) { const what = `${j.name} ${j.url}`.trim(); addLine(verb === 'I applied' ? `I applied to ${what}` : pickedLine(verb, [what])); }
+    keepJobs(mine);
+    if (jobBar.hidden && !e.detail) input.focus(); // answered from the keyboard: the button it was on is gone
+  }
+  // drawn at the tap, not on coming back: an iPhone Home Screen app opens links in a sheet and may never be hidden. The link itself opens as always
+  const onLink = e => {
+    const a = e.button < 2 && e.target.closest('.prose a[target="_blank"]');
+    if (!a || !looksLikeJob(a.href)) return;
+    const cells = [...a.closest('tr')?.cells ?? []].map(c => c.textContent);
+    keepJobs([...myJobs().filter(j => j.url !== a.href), { t: dkey, url: a.href, name: jobName(a.textContent, cells), at: Date.now() }]);
+  };
+  turnsEl.addEventListener('click', onLink); turnsEl.addEventListener('auxclick', onLink); // auxclick: a middle click opens it too
+  function paintJobs() {
+    const mine = editing || !pickBar.hidden ? [] : myJobs(), j = mine.at(-1);
+    jobBar.hidden = !j;
+    if (j) {
+      const name = j.name || new URL(j.url).hostname, more = mine.length > 1 ? `${mine.length - 1} more` : '';
+      if (jobNameEl.title !== name) { jobNameEl.title = name; jobNameEl.textContent = name.length > 60 ? `${name.slice(0, 59).trimEnd()}…` : name; jobX.setAttribute('aria-label', `Don’t ask about ${name}`); }
+      if (jobMore.textContent !== more) jobMore.textContent = more;
+    }
+    const only = input.value.trim();
+    linkEl.hidden = !!editing || /\s/.test(only) || !looksLikeJob(only);
+  }
+  // the box holds one job link and nothing else: the two things usually said about it, added after the link, unsent
+  const linkEl = h('div', { class: 'next-steps job-words', role: 'group', 'aria-label': 'About this job link', hidden: true }, ['I applied to this', 'Did I apply to this?'].map(v =>
+    h('button', { class: 'chip', type: 'button', onclick: () => { used('job-link'); input.value = `${input.value.trim()} ${v}`; saved.set(dkey, input.value); grow(); paintSend(); input.focus(); } }, v)));
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -2169,12 +2212,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     stop.hidden = !running || !!editing; if (!running) stop.disabled = false;
     send.hidden = running && !has && !editing;
     send.disabled = busy || !has;
-    paintLc();
+    paintLc(); paintJobs();
     send.setAttribute('aria-busy', String(busy));
     send.setAttribute('aria-label', editing ? 'Send edited message' : running ? 'Queue message' : 'Send');
     input.placeholder = editing ? 'Edit your message' : running ? 'Queue a follow-up…' : 'Follow up…';
     if (picking && (t?.status !== 'idle' || t.turns.at(-1)?.id !== picking)) return endPick(); // a new turn started: the old reply's rows are done
-    nextEl.hidden = busy || !!editing || !pickBar.hidden || !showNextSteps(t, has);
+    nextEl.hidden = busy || !!editing || !pickBar.hidden || !jobBar.hidden || !showNextSteps(t, has);
     doubts = nextEl.hidden ? [] : unchecked(t.turns.at(-1).items?.findLast(i => i.kind === 'text')?.text);
     doubtEl.textContent = doubts.join(' · '); doubtEl.hidden = finishBtn.hidden = !doubts.length;
   }

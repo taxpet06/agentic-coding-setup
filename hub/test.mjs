@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
-import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
+import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
 import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
@@ -204,6 +204,19 @@ test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () =>
     'Fix the bug at hub/server.mjs:720. It still routes to the hub repo.',
     '', null,
   ]) assert.equal(looksLikeLeetCode(no), false, String(no));
+});
+
+test('looksLikeJob: application sites and careers pages, by address alone; jobName names the posting', () => {
+  for (const yes of ['https://www.tesla.com/careers/search/job/internship-software-engineer-293543', 'https://jobs.ashbyhq.com/acme/1', 'https://job-boards.greenhouse.io/acme/jobs/447', 'https://jobs.lever.co/acme/130e',
+    'https://acme.wd5.myworkdayjobs.com/en-US/External/details/Intern_R1', 'https://jobs.smartrecruiters.com/Acme/7', 'https://careers-acme.icims.com/jobs/1/intern/job', 'https://apply.workable.com/acme/j/1', 'https://www.metacareers.com/profile/job_details/1',
+    'https://www.amazon.jobs/en/jobs/1', 'https://go.vansh.nyc/1DA', 'https://higher.gs.com/roles/1', 'https://example.com/open?gh_jid=8', 'https://example.com/students/summer-internship-2027', 'https://www.janestreet.com/join-jane-street/position/859/'])
+    assert.equal(looksLikeJob(yes), true, yes);
+  for (const no of ['https://github.com/acme/app/actions/runs/1/job/2', 'https://github.com/SimplifyJobs/Summer2027-Internships', 'https://docs.github.com/en/actions/using-jobs', 'https://kubernetes.io/docs/concepts/workloads/controllers/job/',
+    'https://leetcode.com/problems/maximum-profit-in-job-scheduling/', 'https://example.com/blog/cron-job-tips', 'https://example.com/internal/notes', 'https://www.tesla.com/', 'http://127.0.0.1:8080/#/d/pc/file?path=/home/me/jobs/x.md',
+    'mailto:jobs@example.com', 'did this https://jobs.lever.co/acme/1', '', null]) assert.equal(looksLikeJob(no), false, String(no));
+  assert.equal(jobName(' Data Engineer,\n Fleet ', ['Tesla']), 'Data Engineer, Fleet');
+  assert.equal(jobName('Apply', ['3', 'Sendify', 'Gothenburg', 'Apply']), 'Sendify (Gothenburg)');
+  assert.equal(jobName('Apply here', []), ''); assert.equal(jobName('https://jobs.lever.co/acme/1'), '');
 });
 
 test('leetcode-history: NeetCode 150 problems by title, link and method name, and nothing from a passing word', async () => {

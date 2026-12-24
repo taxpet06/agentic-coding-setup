@@ -683,3 +683,68 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
+
+test('a job link opened from a reply asks “did you apply?”, and a pasted one offers the two usual lines, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-joblink-')), session = `hub-joblink-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), A = 'https://jobs.lever.co/acme/1', B = 'https://careers.example.com/2';
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // a reply that takes about 8 seconds to write, the job link on its first line
+  const say = text => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '%s\\n' '${say(`[Acme](${A})\n\n${'A line of the reply.\n\n'.repeat(60)}`)}'
+for i in $(seq 40); do printf '%s\\n' '${say('One more line.\n\n')}'; sleep 0.2; done
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const text = `[Acme Intern](${A}), Leeds\n\n| Company | City | Link |\n|---|---|---|\n| Globex | York | [Apply](${B}) |\n\n[Notes](https://example.com/notes) and \`${A}\`\n\n\`\`\`\n${A}\n\`\`\``;
+  const sizes = [['phone', 320, 568], ['desktop', 1280, 800]];
+  for (const [k] of sizes) fs.writeFileSync(path.join(state, 'threads', `${k}.json`), JSON.stringify({ id: k, title: `Jobs ${k}`, status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'What is open?' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'text', text }] }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // tap() taps a link and says whether the app left it alone; the page's last listener then keeps the test off the network
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    if (!window.taps) { window.taps = []; addEventListener('click', e => { if (e.target.closest?.('.prose a')) { taps.push(!e.defaultPrevented); e.preventDefault(); } }); }
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]'), bar = () => document.querySelector('.jobbar'), words = () => document.querySelector('.job-words'), link = s => [...document.querySelectorAll('.turn .prose a')].find(a => a.textContent === s);
+    const tap = s => { link(s).click(); return taps.at(-1); }, press = s => [...document.querySelectorAll('.jobbar button, .job-words button')].find(b => (b.textContent || b.getAttribute('aria-label')) === s && b.offsetParent).click();
+    const said = () => bar().hidden ? '' : bar().querySelector('.jl').textContent, type = s => { box().value = s; box().dispatchEvent(new Event('input')); }; ${body} })()`).result;
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  for (const [k, w, h] of sizes) await t.test(k, () => {
+    ab('set', 'viewport', String(w), String(h)); ab('open', `${base}?${k}#/d/${self}/t/${k}`); // a full load: with only the # new, the last thread is still there for a moment
+    // a normal link: nothing. A job link opens as before, and the bar is there at once with everything on the screen and big enough to tap
+    assert.deepEqual(page(`await until(() => link('Notes')); const out = [tap('Notes'), said()]; type('Two questions'); out.push(tap('Acme Intern'), said());
+      const r = [...bar().querySelectorAll('button'), document.querySelector('.send')].map(b => b.getBoundingClientRect());
+      return [...out, r.every(x => x.left >= 0 && x.right <= innerWidth && x.bottom <= innerHeight), innerWidth >= 1000 || r.slice(0, 4).every(x => x.width >= 44 && x.height >= 44), document.documentElement.scrollWidth <= innerWidth];`),
+    [true, '', true, 'Acme Intern: did you apply?', true, true, true], k);
+    // two opened: the newest first, named after its row; a reload keeps both, and what was typed
+    assert.equal(page(`tap('Apply'); tap('Acme Intern'); tap('Apply'); return said();`), 'Globex (York): did you apply?1 more');
+    ab('reload');
+    assert.deepEqual(page(`await until(() => said()); const out = [said()]; document.querySelector('.msg-user-wrap .act:last-child').click(); out.push(said()); document.querySelector('[aria-label="Cancel editing"]').click(); out.push(said());
+      press('I applied'); out.push(said()); press('Later'); return [...out, said(), box().value, localStorage.getItem('hub.jobs')];`),
+    ['Globex (York): did you apply?1 more', '', 'Globex (York): did you apply?1 more', 'Acme Intern: did you apply?', '', `Two questions\nI applied to Globex (York) ${B}\nLater: Acme Intern ${A}`, '[]'], k);
+    // the close button adds nothing, and a day-old link is dropped
+    assert.deepEqual(page(`type(''); tap('Acme Intern'); press('Don’t ask about Acme Intern'); const out = [said(), box().value]; tap('Acme Intern');
+      localStorage.setItem('hub.jobs', JSON.stringify(JSON.parse(localStorage.getItem('hub.jobs')).map(j => ({ ...j, at: j.at - 25 * 3600_000 })))); type(''); return [...out, said()];`), ['', '', ''], k);
+    // a pasted link alone: two chips, gone with anything else typed; they only type
+    assert.deepEqual(page(`const out = [words().hidden]; type('${A}'); out.push(words().hidden); type('${A} is this open?'); out.push(words().hidden); type('https://example.com/notes'); out.push(words().hidden);
+      type('${A}'); press('Did I apply to this?'); out.push(words().hidden, box().value); type(''); return [...out, document.querySelectorAll('.msg-user').length];`), [true, false, true, true, true, `${A} Did I apply to this?`, 1], k);
+  });
+  await t.test('while a reply is being written, the bar doesn’t move a reader who scrolled up', () => {
+    ab('set', 'viewport', '320', '568');
+    assert.deepEqual(page(`const { id } = await fetch('/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"start"}' }).then(r => r.json());
+      location.hash = '#/d/${self}/t/' + id; await until(() => document.querySelector('.prose.live') && link('Acme')); await wait(300);
+      for (let y = scrollY; y > 0; y -= 200) { scrollTo(0, y - 200); await wait(20); } await wait(200); // in steps, like a finger
+      const y = scrollY, len = () => document.querySelector('.prose.live')?.textContent.length, was = len(); tap('Acme'); await wait(900);
+      return [said(), scrollY === y, len() > was, document.documentElement.scrollHeight > 2 * innerHeight, document.querySelector('.stop').getBoundingClientRect().bottom <= innerHeight];`), ['Acme: did you apply?', true, true, true, true]);
+  });
+});

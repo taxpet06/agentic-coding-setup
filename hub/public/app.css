@@ -839,6 +839,15 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .composer .note.doubt { margin: 0; padding: 0 4px; font-size: 13px; }
 .pickbar { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .pickbar > .num { flex: none; padding: 0 6px 0 4px; color: var(--text-2); font-size: 13.5px; }
+/* "did you apply?" for a job link just opened: one line, or on a phone the question over its buttons */
+.jobbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.jobbar .jl { flex: 1 1 240px; min-width: 0; padding: 0 4px; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.jobbar .jn { font-weight: 600; }
+.jobbar .num { padding-left: 8px; color: var(--text-2); white-space: nowrap; }
+.jobbar .jb { flex: 0 1 auto; display: flex; gap: 6px; }
+.jobbar .qb { margin-left: auto; }
+body:not(.wide) :is(.jobbar, .job-words) button { min-width: 44px; min-height: 44px; }
+body:not(.wide) .jobbar .jb { flex: 1 0 100%; }
 /* picking rows of a reply: whole rows are the tap targets; a picked one gets a quiet wash and a thin bar in the theme's accent */
 .turn.picking > .acts { opacity: 1; }
 .act[aria-pressed="true"] { background: var(--press); color: var(--text); }

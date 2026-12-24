@@ -460,6 +460,13 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
 - Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
 
+### Did you apply?
+
+- Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
+- Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
+- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?**
+- Links inside an open file don't ask; use Pick rows there.
+
 ### Tool calls
 
 Tap a step to see its command and output, its diff, or the error.

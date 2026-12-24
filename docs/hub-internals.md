@@ -637,6 +637,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
 
+## Did you apply?
+
+- `looksLikeJob(url)` in `status.js` decides by host and path only. Measured on 2026-12-24: 980 of the 1,219 links in the owner's job tracker (nearly all the rest are company home pages) and none of the 67 links in other projects' replies. GitHub, documentation sites, LeetCode and NeetCode never count, since their "jobs" are CI runs, cron and problem names.
+- The bar is drawn in the link's click handler, not when the app comes back: an iPhone Home Screen app opens links in a sheet and may never report being hidden. The handler never calls `preventDefault`. A middle click counts too.
+- `jobName` names the job by the link's text. For a bare "Apply" in a table it takes the row's other cells, and for a pasted address the bar shows the site and the line has just the link.
+- Opened links are in localStorage `hub.jobs` (`{ t: thread, url, name, at }`), 20 a thread, dropped after 24 hours or once answered. Nothing is sent by itself.
+- The bar is hidden while a message is being edited or rows are picked, and hides the quick follow-ups while it shows, so the box stays on a small phone's screen.
+- The pasted-link buttons show only while the box holds one job link and nothing else.
+- Counted as `job-link` when an answer or a pasted-link button is used.
+
 ## Tool calls
 
 - The agent's latest to-do list shows as a plan card at the top of the turn.
