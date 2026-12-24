@@ -373,7 +373,7 @@ Chosen per thread in the composer and kept until you change them. The model appl
 
 ### Approvals
 
-When Claude needs permission, the thread shows an Allow/Deny card and the phone gets a "needs you" notification. The agent waits up to an hour. No answer counts as a deny.
+When Claude needs permission, the thread shows an Allow/Deny card and the phone gets a "needs you" notification. The agent waits up to an hour. No answer counts as a deny. If the hub restarts while a card waits, it turns to **No answer**; press **Continue** and Claude picks up from there.
 
 ### Questions
 

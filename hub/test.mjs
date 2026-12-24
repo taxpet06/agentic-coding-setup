@@ -2390,7 +2390,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
   const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
-  return { T, repo, start, stop, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+  return { T, repo, start, stop, kill: () => { const gone = new Promise(r => h.once('exit', r)); h.kill('SIGKILL'); return gone; }, base: () => base, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
     run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
@@ -3853,4 +3853,104 @@ test('Coming up by hand: add, change, remove and bring back; reminders come with
   assert.match((await n.call(`upcoming/${item.id}`, 'PATCH', { due: day(6) })).error, /no longer/);
   await n.call(`upcoming/${item.id}`, 'POST', { done: false });
   assert.deepEqual((await n.call('upcoming')).filter(x => x.id === item.id).map(x => [x.action, x.due, x.done]), [['Send the form', day(5), false]], 'Undo brings it back whole');
+});
+
+test('a secret in a Greek-named folder is not committed: hub push stops, hub project ignores it', { skip: process.platform === 'win32' && 'POSIX paths' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-greek-'))), home = path.join(T, 'home');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  fs.mkdirSync(home);
+  const env = { ...process.env, HOME: home, HUB_PUSH_ONLY: '.', HUB_DIR: T, HUB_NTFY_TOPIC: '', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+  const hub = (...a) => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), ...a], { encoding: 'utf8', env, timeout: 60_000 });
+  const fill = dir => { fs.mkdirSync(path.join(dir, 'Μάθημα'), { recursive: true }); fs.writeFileSync(path.join(dir, 'Μάθημα', '.env'), 'K=not-a-real-key\n'); fs.writeFileSync(path.join(dir, 'Κλειδιά.pem'), 'x\n'); fs.writeFileSync(path.join(dir, 'Σημειώσεις.md'), 'x\n'); };
+  const remote = path.join(T, 'r.git'), repo = path.join(T, 'r');
+  git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, repo); git('-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'base'); git('-C', repo, 'push', '-q', '-u', 'origin', 'main');
+  const base = git('-C', repo, 'rev-parse', 'HEAD'); fill(repo); hub('push', repo);
+  assert.match(fs.readFileSync(path.join(home, '.claude', 'hub', 'failed'), 'utf8'), /secret-looking file would be committed \((Κλειδιά\.pem Μάθημα\/\.env|Μάθημα\/\.env Κλειδιά\.pem)\)/);
+  assert.deepEqual([git('-C', repo, 'rev-parse', 'HEAD'), git('-C', remote, 'rev-parse', 'main')], [base, base], 'nothing committed, nothing pushed');
+
+  const plain = path.join(T, 'plain'); fill(plain);
+  const made = hub('project', plain, '--local'); assert.equal(made.status, 0, made.stderr);
+  const kept = git('-C', plain, 'ls-files', '-z').split('\0');
+  assert.deepEqual([kept.includes('Σημειώσεις.md'), kept.some(f => /\.env$|\.pem$/.test(f))], [true, false]);
+});
+
+test('the folder browser opens a folder with a looping, a broken and a locked thing in it', { skip: process.platform === 'win32' && 'links and modes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), dir = path.join(n.T, 'odd'), at = x => path.join(dir, x);
+  for (const d of ['real', 'locked']) fs.mkdirSync(at(d), { recursive: true });
+  fs.writeFileSync(at('note.txt'), 'x');
+  for (const [to, name] of [['loop', 'loop'], ['nowhere', 'broken'], ['real', 'dirlink'], ['note.txt', 'filelink']]) fs.symlinkSync(to, at(name));
+  fs.chmodSync(at('locked'), 0);
+  try {
+    await n.start();
+    const r = await n.call(`fs?files=1&path=${encodeURIComponent(dir)}`);
+    assert.deepEqual([r.error, r.entries?.map(e => e.name), r.fileList?.map(f => f.name), r.files], [undefined, ['dirlink', 'locked', 'real'], ['filelink', 'note.txt'], 2]);
+  } finally { fs.chmodSync(at('locked'), 0o755); }
+});
+
+test('a reply is there from its first word when opened midway; a permission nobody can answer any more stops waiting; an archived thread stays archived', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), f = x => path.join(n.T, x);
+  // fake claude: a new Greek file, half a sentence, then asks the hub for permission; once answered it says the rest
+  fs.writeFileSync(f('fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+fs.writeFileSync('Μάθημα.md', 'x\\n');
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+for (const text of ['The first', ' words']) say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
+await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) });
+say({ type: 'assistant', message: { content: [{ type: 'text', text: 'The first words and the rest.' }] } });
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  // the look at what a turn changed takes a second, so there is time to archive the thread meanwhile
+  fs.writeFileSync(path.join(n.bin, 'git'), `#!/bin/sh\ncase "$*" in *numstat*) touch "${f('looking')}"; sleep 1;; esac\nPATH=/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
+  await n.start();
+  const till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 200, `never: ${what}`); await settled(50); } };
+  const snap = async id => { // the first event a page gets when it opens the thread
+    const r = await fetch(`${n.base()}threads/${id}/events`), rd = r.body.getReader(); let s = '';
+    while (!s.includes('\n\n')) s += new TextDecoder().decode((await rd.read()).value);
+    await rd.cancel(); return JSON.parse(s.match(/^data: (.*)$/m)[1]).thread;
+  };
+  const ask = async () => { const { id } = await n.call('threads', 'POST', { text: 'Go' }); return { id, item: await till('asked', async () => (await n.call(`threads/${id}`)).turns.at(-1).items?.find(x => x.kind === 'approval')) }; };
+
+  const one = await ask();
+  assert.equal((await snap(one.id)).live, 'The first words', 'the words so far');
+  const fork = await n.call(`threads/${one.id}/fork`, 'POST');
+  assert.deepEqual([fork.waiting, (await n.call('threads')).find(x => x.id === one.id).waiting], [0, 1], 'only the original still waits');
+  await n.call(`threads/${one.id}/approvals/${one.item.id}`, 'POST', { allow: true });
+  const card = await till('a card', async () => (await n.call(`threads/${one.id}`)).turns.at(-1).items.find(x => x.kind === 'changes'));
+  assert.deepEqual(card.files.map(x => [x.path, x.add]), [['Μάθημα.md', 1]]);
+  assert.ok(!(await snap(one.id)).live, 'nothing left over once the reply is in');
+
+  const two = await ask(); fs.rmSync(f('looking'), { force: true });
+  await n.call(`threads/${two.id}/approvals/${two.item.id}`, 'POST', { allow: true });
+  await till('the look at the changes', () => fs.existsSync(f('looking')));
+  assert.equal((await n.call(`threads/${two.id}`, 'DELETE')).ok, true);
+  await settled(1800);
+  assert.deepEqual([fs.existsSync(path.join(n.state, 'threads', `${two.id}.json`)), fs.existsSync(path.join(n.state, 'threads', 'archive', `${two.id}.json`))], [false, true]);
+
+  const three = await ask(); await settled(400); // its save has run
+  await n.kill(); await n.start();
+  const sum = (await n.call('threads')).find(x => x.id === three.id), kept = await n.call(`threads/${three.id}`);
+  assert.deepEqual([sum.waiting, sum.lastStatus, kept.turns.at(-1).items.find(x => x.kind === 'approval').status], [0, 'interrupted', 'expired']);
+});
+
+test('a message and a night that start before the hub has looked at its sign-ins wait for that, instead of finding no account', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), slow = async main => {
+    const n = await nightHub(t, { main, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), f = path.join(n.bin, 'claude');
+    fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('[ "$1" = auth ] && {', '[ "$1" = auth ] && { sleep 2;')); n.mode('ok'); await n.start(); return n;
+  };
+  const [a, b] = await Promise.all([slow(), slow(true)]);
+  await Promise.all([(async () => {
+    const { id } = await a.call('threads', 'POST', { text: 'Hello' });
+    for (let i = 0; ; i++) { const th = await a.call(`threads/${id}`); if (th.status === 'idle') { assert.equal(th.turns.at(-1).status, 'done', JSON.stringify(th.turns.at(-1).items)); break; } assert.ok(i < 200, 'stuck'); await settled(100); }
+  })(), (async () => {
+    await b.call('night/start', 'POST');
+    const v = await b.until(x => x.run?.status === 'reported'); assert.deepEqual(v.run.steps.map(s => s.status), ['done']);
+  })()]);
 });

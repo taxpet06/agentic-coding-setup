@@ -32,6 +32,11 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   await t.test('the desktop sidebar has nothing wider than itself', () => {
     assert.equal(page(`await until(() => document.querySelector('.side-q')?.offsetWidth); return side.scrollWidth - side.clientWidth;`), 0);
   });
+  await t.test('a failed or waiting mark in a list keeps its own colour', () => {
+    assert.deepEqual(page(`const box = document.createElement('div'), lead = k => '<span class="lead ' + k + '"><svg class="i sm st-ic ' + k + '"></svg></span>';
+      box.innerHTML = ['failed', 'ask'].map(k => lead(k) + '<div class="group"><div class="row">' + lead(k) + '</div></div>').join('');
+      document.body.append(box); await wait(400); const c = [...box.querySelectorAll('svg')].map(x => getComputedStyle(x).color); box.remove(); return [c[0] === c[1], c[2] === c[3], c[0] !== c[2]];`), [true, true, true]);
+  });
   await t.test('the menu closes when the page changes under it (a phone’s back swipe)', () => {
     assert.equal(page(`location.hash = '#/threads'; await wait(500);
       [...document.querySelectorAll('.logo-btn')].find(b => b.offsetParent).click(); await wait(300);
@@ -79,6 +84,11 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         btn('Merge and push').click(); await until(() => text().includes('Merged 28 commits and pushed'));
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
       } finally { window.fetch = real; }`), ['The <b>menu</b> in app.js opens faster now.', false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
+  });
+  await t.test('What changed shows the two versions and nothing else', () => {
+    const v = ['one', 'two'].map(x => { const f = path.join(state, `${x}.md`); fs.writeFileSync(f, `${x}\n`); return encodeURIComponent(f); });
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${v[1]}&diff=${v[0]}&v=2&was=1`)};
+      if (!await until(() => document.querySelector('.fdiff'))) return 'no diff'; const all = document.querySelector('.fdiff').parentNode; return [...all.childNodes].filter(x => x.nodeType === 3 && x.data).map(x => x.data);`), []);
   });
   await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
     ab('set', 'viewport', '390', '844');
@@ -422,7 +432,7 @@ test('night-shift threads stay behind the Night chip in every thread list and in
   add('day2', 'Lighthouse photos', 'me/photos', 660, 'Sorted.');
   add('old', 'Plan the garden', 'me/garden', 60 * 24 * 5, 'Tomatoes first.');
   for (let i = 0; i < 35; i++) add(`n${i}`, `Night · Tidy up ${i}`, 'site · night', 60 + i, 'Checked the lighthouse again.', { night: '2026-01-02' });
-  add('ask', 'Night · Pick a colour', 'site · night', 50, 'Which one?', { night: '2026-01-02' });
+  add('ask', 'Pick a colour', 'me/site', 50, 'Which one?'); // its question was still open when the hub stopped: nobody can answer it any more
   const ask = path.join(state, 'threads', 'ask.json'), a = JSON.parse(fs.readFileSync(ask, 'utf8'));
   a.turns[1].items.push({ kind: 'question', id: 'q1', status: 'pending', questions: [] }); fs.writeFileSync(ask, JSON.stringify(a));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
@@ -444,7 +454,7 @@ test('night-shift threads stay behind the Night chip in every thread list and in
   await post('threads/n1/messages', { text: 'go on' });
   for (let i = 0; i < 50 && (await get('threads')).find(x => x.id === 'n1').status !== 'running'; i++) await new Promise(r => setTimeout(r, 100));
   const sum = Object.fromEntries((await get('threads')).map(x => [x.id, x]));
-  assert.deepEqual([sum[fork].night, sum.n1.night, sum.n1.status, sum.ask.waiting], [false, true, 'running', 1], 'a fork is a daytime thread; one night thread works, one waits');
+  assert.deepEqual([sum[fork].night, sum.n1.night, sum.n1.status, sum.ask.waiting], [false, true, 'running', 0], 'a fork is a daytime thread; one night thread works; a question from before the restart no longer waits');
   const day = ['ask', fork, 'day1', 'day2', 'old'].sort();
 
   // the search route: the cap must not fill up with night hits, and an app that doesn't send night=0 gets the old answer

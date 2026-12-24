@@ -450,6 +450,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Stopping the turn counts as a deny too. Codex has no prompts to relay.
 - Always in Ask me, and for commands in Accept edits.
 - `hub/mcp.mjs` is Claude's `--permission-prompt-tool` and the hub's stdio MCP server. It posts the request to the hub with a per-start token.
+- A card whose agent is gone (hub restart, fork) turns to **No answer** when the thread is loaded or copied, so the thread no longer says Needs you. Questions too (`server.mjs` `expireAsks`).
 
 ## Questions
 
@@ -514,9 +515,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Slow network
 
 - A screen with no data after 4 seconds says **Waiting for `<machine>`…**.
+- The hub answers before it has looked at its sign-ins (a second or more). Turns and night steps wait for that first look (`server.mjs` `accountsKnown`).
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
+- Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
 - `sw.js`, tested by `open.test.mjs`.
 
 ## No connection
@@ -602,6 +605,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Change summary
 
 - `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- Git runs with `core.quotepath=false`, so Greek file names read as they are. The secret guards read names with `-z`: git otherwise escapes and quotes such a name, and the pattern misses it.
 - The reason comes from `~/.claude/hub/failed`, saved on the card as `pushError`.
 - **Try again** is `POST /api/sync/push`. Once it works, every card of that repo turns to Pushed, on every open screen.
 - **Fix with an agent** opens a new thread in that project with the ask typed in, not sent.
@@ -629,6 +633,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - On desktop, Files is under the machine in the sidebar. It has a filter, and hidden files on request.
 - Code and text have line numbers and a wrap toggle (first 1 MB). Markdown shows rendered or as source, CSV as a table, images tap to actual size.
 - Secret-looking: `.env*`, keys, `.ssh/`, credentials.
+- A link counts as what it points at. A broken, looping or locked one is left out; the folder still opens.
 - Files from disk never run in the app: raw bytes go out with a no-scripts sandbox and `nosniff`, and anything that isn't an image or PDF downloads.
 - Share is the iPhone share sheet. Ask the agent opens a new thread in the file's project with its path typed. On the phone everything but Download and Ask the agent sits behind More.
 - Editing will add a Save to the same viewer.

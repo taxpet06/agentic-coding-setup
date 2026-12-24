@@ -11,7 +11,7 @@ export const HOME = os.homedir();
 // a git repo: .git is a file (worktrees, submodules) or a folder with a HEAD in it. An empty .git folder is not one
 export const isRepo = dir => {
   const g = path.join(dir, '.git');
-  return !!fs.statSync(g, { throwIfNoEntry: false })?.isFile() || fs.existsSync(path.join(g, 'HEAD'));
+  try { return fs.statSync(g).isFile() || fs.existsSync(path.join(g, 'HEAD')); } catch { return false; } // none, or a folder we may not look into
 };
 
 // services and logon tasks start with a bare PATH; add the usual user tool dirs after whatever PATH says

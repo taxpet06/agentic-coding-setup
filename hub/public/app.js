@@ -2474,7 +2474,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const ev = JSON.parse(e.data);
     syncClock(id, ev.thread?.serverNow);
     connection.hidden = true;
-    if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = ''; paintAll(); if (first || isUnread(t)) markSeen(); return; }
+    if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = t.live ?? ''; liveTurn = t.turns.at(-1)?.id ?? null; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
     if (ev.type === 'queue') { t.queue = ev.queue; paintQueue(); paintBand(); paintOut(); return; }
@@ -2908,7 +2908,7 @@ function fileView(id, params) {
     wholeBtn.hidden = false;
     body.classList.add('wrap'); wrapBtn.hidden = false; wrapBtn.setAttribute('aria-pressed', 'true');
     body.replaceChildren(h('p', { class: 'diff-sum num' }, add || del ? `${plural(add, 'line')} added, ${del} removed` : 'No changes in the text.'),
-      /\.pdf$/i.test(p) ? h('p', { class: 'note' }, 'PDFs are compared by their text; pictures and layout aren’t.') : null,
+      /\.pdf$/i.test(p) ? h('p', { class: 'note' }, 'PDFs are compared by their text; pictures and layout aren’t.') : '', // not null: replaceChildren would print the word
       h('div', { class: 'diff fdiff', role: 'figure', 'aria-label': 'What changed' }, r.lines.map(x => x.op === '…'
         ? h('div', { class: 'fold' }, `… ${plural(x.count, 'line')} the same`)
         : h('div', { class: { '+': 'add', '-': 'del', ' ': 'ctx' }[x.op] }, h('span', { class: 'sg', 'aria-hidden': 'true' }, { '+': '+', '-': '−' }[x.op] ?? ''),

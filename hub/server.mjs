@@ -227,6 +227,9 @@ function effectiveAccounts(now = Date.now()) {
   }
   return out;
 }
+// settled once the sign-ins were looked at for the first time. The app is up before that, and a phone resends what waited the moment it is:
+// starting a turn or a night step sooner finds "no account" and gives up
+let accountsSeen; const accountsKnown = new Promise(ok => { accountsSeen = ok; });
 const ready = () => accountIds().filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
 async function checkProviders() {
   discoverAccounts();
@@ -242,7 +245,7 @@ async function checkProviders() {
     }
     state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt };
   }));
-  providerState = state;
+  providerState = state; accountsSeen();
 }
 // Codex's own model list (visible ones, in its order), for the model picker when a Codex account is chosen
 function codexModels() {
@@ -318,6 +321,8 @@ for (const f of fs.readdirSync(THREADS)) {
   if (!f.endsWith('.json')) continue;
   const t = readJSON(path.join(THREADS, f), null);
   if (!t) continue;
+  const dead = expireAsks(t);
+  if (dead && t.status !== 'running') writeJSON(path.join(THREADS, f), t);
   if (t.status === 'running') { // the agent died mid-turn; say so instead of pretending
     t.status = 'idle';
     for (const turn of t.turns) if (turn.status === 'running') { turn.status = 'interrupted'; turn.endedAt = Date.now(); }
@@ -326,12 +331,19 @@ for (const f of fs.readdirSync(THREADS)) {
   }
   threads.set(t.id, t);
 }
+// a permission card or question whose agent is gone (a restart, a fork) can't be answered: without this the thread says "Needs you" for ever
+function expireAsks(t) {
+  const dead = t.turns.flatMap(x => x.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending');
+  for (const i of dead) i.status = 'expired';
+  return dead.length > 0;
+}
 const saveTimers = new Map(), recentFilesCache = {};
 function saveThread(t, now = false, touch = true) { // touch: false for bookkeeping (read state) that mustn't reorder the lists
   if (touch) t.updatedAt = Date.now();
   clearTimeout(saveTimers.get(t.id));
   const w = () => {
     saveTimers.delete(t.id);
+    if (threads.get(t.id) !== t) return; // archived meanwhile (a turn's last save comes after its git calls): writing would bring it back
     try { writeJSON(path.join(THREADS, `${t.id}.json`), t); }
     catch (e) { log('thread save failed; trying again in 5 s', t.id, e.message); if (!saveTimers.has(t.id)) saveTimers.set(t.id, setTimeout(w, 5000)); } // a throw here, on a timer, would take the whole hub down
   };
@@ -347,7 +359,8 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), serverNow: Date.now() });
+// live: the reply being written right now, which is no item yet
+const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
@@ -603,7 +616,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
   if (t.night) env = { ...env, ...nightTmpEnv(t.night) };
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
-    const job = running.get(t.id); if (job) job.child = child;
+    const job = running.get(t.id); if (job) Object.assign(job, { child, live: '' });
     child.stdin.on('error', () => {}); child.stdin.end(prompt);
     let final = null, limited = false, errText = '', stderr = '', sessionId = null;
     const timer = setTimeout(() => { errText = `Stopped after ${TURN_TIMEOUT / 60_000} minutes`; killTree(child); }, TURN_TIMEOUT);
@@ -618,14 +631,14 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
             if (Array.isArray(ev.commands)) noteCommands(ev.commands, ev.skills ?? []);
           } else t.sessions.codex = { id: ev.id, seen: t.sessions.codex?.account === p ? t.sessions.codex.seen ?? 0 : 0, account: p };
           saveThread(t);
-        } else if (ev.kind === 'text') addItem(t, turn, { kind: 'text', text: ev.text });
+        } else if (ev.kind === 'text') { if (job) job.live = ''; addItem(t, turn, { kind: 'text', text: ev.text }); }
         else if (ev.kind === 'tool') addItem(t, turn, { kind: 'tool', id: ev.id, name: ev.name, detail: ev.detail, view: ev.view ?? undefined });
         else if (ev.kind === 'toolResult') {
           const i = turn.items.findIndex(x => x.kind === 'tool' && x.id === ev.id);
           if (i < 0) { if (ev.tool) addItem(t, turn, { ...ev.tool, output: ev.output, failed: ev.failed || undefined }); }
           else { Object.assign(turn.items[i], { output: ev.output, failed: ev.failed || undefined }); patchItem(t, turn, turn.items[i]); }
         }
-        else if (ev.kind === 'delta') emit(t.id, { type: 'delta', turnId: turn.id, text: ev.text });
+        else if (ev.kind === 'delta') { if (job) job.live += ev.text; emit(t.id, { type: 'delta', turnId: turn.id, text: ev.text }); }
         else if (ev.kind === 'usage') { noteUsage(p, ev); if (ev.status === 'rejected') limited = true; }
         else if (ev.kind === 'result') final = ev;
         else if (ev.kind === 'error') { errText = ev.text; if (ev.limited) limited = true; }
@@ -673,6 +686,7 @@ async function runTurn(t, turn, force) {
   const intro = t.rewound ? lib.REWOUND : t.forked ? lib.FORKED : undefined;
   const tried = [];
   let prevLimited = false;
+  await accountsKnown;
   for (;;) {
     const p = lib.pickProvider(effectiveAccounts(), Date.now(), { installed: (t.night ? nightReady() : ready()).filter(q => !t.account || q === t.account), exclude: tried, prefer: t.providerChoice || t.provider, force: tried.length ? undefined : (force || t.providerChoice) });
     if (!p) {
@@ -940,7 +954,8 @@ function askHaiku(c, p, prompt, { ms = 20_000, userSettings = false } = {}) {
 }
 
 // ---------- git: what a turn changed, and whether it got pushed ----------
-const git = async (cwd, args) => (await run('git', ['-C', cwd, ...args], { timeout: 15_000, maxBuffer: 16_000_000 })).stdout;
+// quotepath off: Greek file names come as they are, not as "\316\222…"
+const git = async (cwd, args) => (await run('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], { timeout: 15_000, maxBuffer: 16_000_000 })).stdout;
 const gitHead = cwd => git(cwd, ['rev-parse', 'HEAD']).then(s => s.trim(), () => null);
 const untracked = cwd => git(cwd, ['ls-files', '--others', '--exclude-standard']).then(s => s.split('\n').filter(Boolean), () => []);
 const baseUntracked = new Map(); // turnId -> untracked files that were already there when it started
@@ -1336,7 +1351,7 @@ async function commitStep(dir, title, base) {
   const out = {};
   if ((await git(dir, ['status', '--porcelain'])).trim()) {
     await git(dir, ['add', '-A']);
-    const secret = (await git(dir, ['diff', '--cached', '--name-only'])).split('\n').filter(f => f && SECRET_FILE.test(`/${f}`));
+    const secret = (await git(dir, ['diff', '--cached', '--name-only', '-z'])).split('\0').filter(f => f && SECRET_FILE.test(`/${f}`));
     if (secret.length) { await git(dir, ['reset', '-q']); out.error = `Left uncommitted: ${secret.join(', ')} looks like a secret.`; }
     else {
       await git(dir, [...await gitWho(dir), 'commit', '-qm', `night: ${title}`]).catch(e => { out.error = `Commit failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`; });
@@ -1779,6 +1794,7 @@ async function nightTick(now = Date.now()) {
   if (nightBusy || merging) return;
   nightBusy = true;
   try {
+    await accountsKnown;
     const r = tonight;
     if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
@@ -2465,17 +2481,20 @@ async function local(req, res, parts) {
     }
     const dir = path.resolve(want);
     let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) { throw new HttpError(e.code === 'EACCES' || e.code === 'EPERM' ? 403 : 404, `Can't open ${dir}: ${e.code}`); }
+    // a link counts as what it points at; one that is broken or locked is left out, it doesn't stop the folder from opening
+    const linked = e => { try { return fs.statSync(path.join(dir, e.name)); } catch { return null; } };
+    ents = ents.map(e => { const k = e.isSymbolicLink() ? linked(e) : e; return { name: e.name, isDir: !!k?.isDirectory(), isFile: !!k?.isFile() }; });
     const known = new Map(projects().map(x => [path.resolve(x.path), x]));
     const withFiles = q.get('files') === '1';
-    const entries = ents.filter(e => (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false })?.isDirectory())) && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
+    const entries = ents.filter(e => e.isDir && (hidden || !e.name.startsWith('.')) && e.name !== 'node_modules')
       .map(e => { const full = path.join(dir, e.name); return { name: e.name, path: full, project: known.get(full)?.name ?? null, git: isRepo(full) }; })
       .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true }));
     const root = path.parse(dir).root, crumbs = [];
     for (let d = dir; ; d = path.dirname(d)) { crumbs.unshift({ name: d === root ? (WIN ? root.slice(0, 2) : '/') : path.basename(d), path: d }); if (d === root) break; }
     if (WIN) crumbs.unshift({ name: 'This PC', path: 'drives' });
     return json(res, 200, { path: dir, home: HOME, parent: dir === root ? (WIN ? 'drives' : null) : path.dirname(dir), crumbs, entries,
-      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile()).length,
-      fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile() && (hidden || !e.name.startsWith('.'))).map(async e => {
+      project: known.get(dir)?.name ?? null, git: isRepo(dir), files: ents.filter(e => e.isFile).length,
+      fileList: withFiles ? (await Promise.all(ents.filter(e => e.isFile && (hidden || !e.name.startsWith('.'))).map(async e => {
         const st = await fsp.stat(path.join(dir, e.name)).catch(() => null);
         return { name: e.name, path: path.join(dir, e.name), size: st?.size ?? null, mtime: st?.mtimeMs ?? null };
       }))).sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: 'base', numeric: true })) : undefined });
@@ -2763,6 +2782,7 @@ async function local(req, res, parts) {
       f.seenAt = f.createdAt; // night threads are never marked unread, so the copy starts read
     }
     for (const turn of f.turns) if (turn.status === 'running') turn.status = 'stopped';
+    expireAsks(f);
     if (fs.existsSync(path.join(UPLOADS, t.id))) fs.cpSync(path.join(UPLOADS, t.id), path.join(UPLOADS, f.id), { recursive: true });
     threads.set(f.id, f); saveThread(f, true);
     publishStatus();

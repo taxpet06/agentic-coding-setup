@@ -633,12 +633,12 @@ body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--housing),
 .mkdir input:focus { outline: none; box-shadow: none; }
 .mkdir svg.i { color: var(--text-2); }
 .group.up { margin-bottom: 8px; }
-.group .row svg.i.sm { color: var(--text-2); }
+.group .row svg.i.sm:not(.st-ic) { color: var(--text-2); } /* a state mark keeps its own colour: failed red, needs you yellow */
 .fs-bar .wrap { gap: 8px; }
 .fs-bar .here { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); min-width: 0; }
 .fs-bar .here .p { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; flex: 1; min-width: 0; }
 .fs-bar .fs-actions { display: flex; align-items: center; gap: 12px; }
-.fs-bar .fs-actions .btn { margin-left: auto; min-width: 168px; }
+.fs-bar .fs-actions .btn { margin-left: auto; min-width: 168px; flex: none; white-space: nowrap; }
 .fs-bar .tag { flex: none; }
 
 /* ---------- attached files ---------- */
