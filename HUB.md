@@ -120,6 +120,8 @@ Each night it works through this list, one step at a time:
 
 - **Up next** has one list per project. Tap a task to change it or move it to another project.
 - **Do it tonight** in a thread's **/** panel adds a task without leaving the thread.
+- Or ask any daytime Claude or Codex thread, such as "check every job opening each night". The thread shows `Added to the night shift: <task> · Every night · Recruiting`. Tap the text to open the Night tab. **Undo** takes the task off again.
+- You can also ask it to make a waiting one-off task repeat. The one-off goes away, and **Undo** brings it back.
 - **Repeating** tasks run until you remove them, each with a switch to pause it.
 - Steps 2 to 7 are under **Repeating → Built in**. Turn one off to skip it until you turn it back on.
 
@@ -439,6 +441,7 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 - **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight.
 - **Fork** makes a new thread with the history so far. **Ask about this thread** opens a new one about it.
 - **Do it tonight** adds what you typed to **Up next**, or carries on with the thread if the box is empty.
+- You can also ask in your own words, "do this every Saturday night". If the night shift is off, or on for another machine, the agent says so and adds nothing.
 - **Skills: Manual** makes a thread use a skill only when you pick it from this menu.
 - Claude sees the `gsd-*` and reel skills by name only, so there is room for the other skills' descriptions; they all still run. To give one its description back, delete its line under `skillOverrides` in `~/.claude/settings.json`, then run `./capture.sh` to save the change to this repo.
 

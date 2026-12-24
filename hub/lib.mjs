@@ -132,8 +132,8 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, stepLine } from './public/status.js';
-import { looksLikeLeetCode, replyStatus, nightDay, FEATURES } from './public/status.js';
+export { looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine } from './public/status.js';
+import { looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -439,6 +439,13 @@ export const dayKey = (ms, tz) => { const p = zoneParts(ms, tz); return `${p.yea
 export const eveningOf = (startAt, tz) => { const p = zoneParts(startAt, tz); return new Date(Date.UTC(p.year, p.month - 1, p.day - (p.hour < 12 ? 1 : 0))).getUTCDay(); };
 // the days sent for a repeating task → sorted, or null when they aren't whole numbers 0 to 6, at least one, none twice
 export const checkDays = v => Array.isArray(v) && v.length && v.every(d => Number.isInteger(d) && d >= 0 && d <= 6) && new Set(v).size === v.length ? v.toSorted() : null;
+// an agent's words for when a task runs: 'once', 'every night', or weekdays ('Tuesday, Friday' or a list) → 'once', evenings, or null
+export function nightWhen(v) {
+  const words = [v].flat().join(',').toLowerCase().split(',').map(w => w.trim()).filter(Boolean);
+  if (words.length === 1 && words[0] === 'once') return 'once';
+  if (words.length === 1 && words[0] === 'every night') return [0, 1, 2, 3, 4, 5, 6];
+  return checkDays([...new Set(words.map(w => DAY_NAMES.findIndex(d => [d, `${d}s`, d.slice(0, 3)].some(x => x.toLowerCase() === w))))]);
+}
 // sleep/wake as "HH:MM" in the owner's zone → the night under way now, or else the next one. key: the date it starts.
 export function nightWindow(now, sleep, wake, tz = localZone()) {
   const from = start => { const w = atClock(start, wake, 0, tz); return w > start ? w : atClock(start, wake, 1, tz); };

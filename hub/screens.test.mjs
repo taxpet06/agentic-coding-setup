@@ -418,6 +418,42 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
 });
 
+test('a night task from a thread: the line opens the Night tab, Undo takes it off and brings back the one it replaced, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nighttask-')), session = `hub-nighttask-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const jobs = 'Check every job opening on the list and note which ones closed, with the reason', sizes = [['phone', 390, 844], ['desktop', 1280, 800]];
+  fs.mkdirSync(path.join(state, 'threads'));
+  const old = k => ({ id: `old-${k}`, title: `Check the openings once, ${k}`, prompt: 'Check the openings', source: 'you', status: 'queued', at: 1 });
+  for (const [k] of sizes) fs.writeFileSync(path.join(state, 'threads', `${k}.json`), JSON.stringify({ id: k, title: `Jobs ${k}`, status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'Check them every night' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'tool', id: 't1', name: 'mcp__hub__add_night_task', detail: '' }, { kind: 'text', text: 'Done, it runs every night.' },
+      { kind: 'nighttask', id: `m-${k}`, task: `r-${k}`, title: jobs, when: 'Every night', project: 'money/Recruiting', added: true, replaced: old(k) },
+      { kind: 'nighttask', id: `n-${k}`, task: 'other', title: 'Tidy the notes', when: 'Once', added: false }] }] }));
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ tasks: [], recurring: sizes.map(([k], i) => ({ id: `r-${k}`, title: `${jobs} (${k})`, prompt: jobs, on: true, at: 2 + i })), settings: { tz: 'UTC', tzAuto: false } }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const line = i => document.querySelectorAll('.dl-line')[i], undo = i => line(i).querySelector('button'); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self), saved = () => JSON.parse(fs.readFileSync(path.join(state, 'night.json'), 'utf8'));
+  ab('open', `${base}#/threads`);
+  for (const [k, w, h] of sizes) {
+    ab('set', 'viewport', String(w), String(h));
+    const at = `#/d/${self}/t/${k}`;
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(at)}; await until(() => line(1) && undo(0)); const a = line(0).querySelector('a'), r = a.getBoundingClientRect(); a.scrollIntoView({ block: 'center' }); await wait(300);
+      const out = [a.textContent, !!undo(0), line(1).textContent, !!undo(1), r.height >= 44, document.documentElement.scrollWidth <= innerWidth, document.body.innerText.includes('add_night_task')];
+      a.click(); await until(() => document.querySelector('.nights')); return [...out, location.hash.endsWith('/night')];`),
+    [`Added to the night shift: ${jobs} · Every night · Recruiting · replaces the one-off task`, true, 'Already on the night shift: Tidy the notes · Once · hub', false, true, true, false, true], k);
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(at)}; await until(() => line(1) && undo(0)); undo(0).click(); await until(() => !undo(0)); return line(0).textContent;`), `Taken off the night shift: ${jobs} · Every night · Recruiting · the one-off task is back`, k);
+    assert.ok(!saved().recurring.some(x => x.id === `r-${k}`), k); assert.deepEqual(saved().tasks.find(x => x.id === `old-${k}`), old(k));
+  }
+  assert.equal(saved().tasks.length, 2);
+});
+
 test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-signin-')), bin = path.join(state, 'bin'), session = `hub-signin-${process.pid}`, base = `http://127.0.0.1:${port}/`;

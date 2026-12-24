@@ -107,6 +107,18 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
 
+### Night tasks from a thread
+
+- Daytime Claude and Codex threads have two tools (`mcp.mjs`): `night_tasks` reads this machine's lists, `add_night_task { task, when, project?, replaces? }` adds to them. Night steps don't get them and are refused.
+- `when` is `once`, `every night` or weekday names, separated by commas or as a list (`lib.mjs` `nightWhen`). `project` defaults to the thread's own, and one that isn't on this machine's list is refused rather than moved; `hub` is the hub repo.
+- `night_tasks` answers with id, title, project, when it runs, paused or not, and whether the night shift is on. An Up next task whose title is cut also has its whole text, so an agent that replaces it can keep its words.
+- `POST /api/night-tasks` and `POST /api/night-task` (`server.mjs` `nightTool`) take the same per-start token as `attach_file`, only from a running turn, at most 3 lines per turn.
+- One set of rules for the Night tab, **Do it tonight** and the tool: `taskText` (4000 characters), `addTask`, `putTask`, `dropTask`, `addRecurring`, `dropRecurring`. So a task added while tonight is running joins tonight the same way.
+- Already there means the same words for the same project: waiting in Up next, repeating (on any nights, paused or not), or for a `once` task, repeating tonight. Nothing is added, and the line says so without **Undo**.
+- `replaces` is the id of a waiting one-off task. It is dropped only after the repeating one is saved, and keeps its account. The whole old task is kept on the chat line.
+- **Undo** is `DELETE /api/threads/<id>/nighttasks/<line id>`: only the task that line added, and a replaced one goes back to its old place. A task that is running or has run is refused.
+- With the night shift off here nothing is added; the answer names the machine that has it, found in the same machine list as **Do it tonight**.
+
 ## Which nights
 
 - With no nights chosen, a task runs every night.
@@ -631,7 +643,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A Codex connector call (`mcp_tool_call`) is one row from start to end: running, then its text or its error (`lib.mjs` `parseCodex`). It works like a shell command: `item.started` adds the row, `item.completed` closes it or adds it if the start was missed.
   - Codex 0.180+ sends progress (`item.updated`). The latest message shows on the running row and goes away when the call ends (`toolProgress` in `server.mjs`).
   - The call's arguments are never shown or saved in the thread, because they can hold private text.
-  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card or deadline line is what shows.
+  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line or night task line is what shows.
   - A connector's error doesn't count as Codex's sandbox refusing the work. Only failed shell commands and the agent's own words do.
 
 ## Change summary

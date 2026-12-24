@@ -1902,7 +1902,7 @@ function changesCard(it, device, repaint) {
       } }, busy ? 'Pushing…' : 'Try again'),
       fixPush(device, to, it.pushError, 'btn quiet sm')) : null);
 }
-const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline']); // drawn as labels, the plan card, question cards, file cards and deadline lines // drawn as the skill labels and the plan card instead
+const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline', 'mcp__hub__add_night_task', 'hub.add_night_task']); // drawn as labels, the plan card, question cards, file cards, deadline and night task lines // drawn as the skill labels and the plan card instead
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
@@ -2251,6 +2251,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       else if (it.kind === 'changes') el.append(changesCard(it, id, () => repaintTurn(turn)));
       else if (it.kind === 'file') el.append(fileCard(it));
       else if (it.kind === 'deadline') el.append(deadlineLine(it));
+      else if (it.kind === 'nighttask') el.append(nightTaskLine(it));
       else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));
       // streamed text was already on screen, so only cards and notes ease in
@@ -2299,14 +2300,22 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
   const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
-  // the agent put a date in Coming up; Undo takes off only what this very line added
+  // the agent put a date in Coming up, or a task on the night list; Undo takes off only what this very line added
+  function undoLine(it, said, name, list, draw) {
+    return h('p', { class: 'note dl-line' }, said,
+      it.added && !it.undone ? h('button', { class: 'act', type: 'button', 'aria-label': `Undo: ${name}`, onclick: async e => {
+        const b = e.currentTarget; b.disabled = true;
+        try { Object.assign(it, await api(`${dev(id)}threads/${tid}/${list}/${it.id}`, { method: 'DELETE' })); b.closest('.dl-line')?.replaceWith(draw(it)); } catch (err) { toast(err.message); b.disabled = false; }
+      } }, 'Undo') : null);
+  }
   function deadlineLine(it) {
     const say = it.undone ? 'Removed from Coming up' : it.added ? 'Added to Coming up' : 'Already in Coming up';
-    return h('p', { class: 'note dl-line' }, h('span', {}, `${say}: ${it.action}, due ${dueDay(it.due, new Date().toLocaleDateString('en-CA'))}`),
-      it.added && !it.undone ? h('button', { class: 'act', type: 'button', 'aria-label': `Undo: ${it.action}`, onclick: async e => {
-        const b = e.currentTarget; b.disabled = true;
-        try { Object.assign(it, await api(`${dev(id)}threads/${tid}/deadlines/${it.id}`, { method: 'DELETE' })); b.closest('.dl-line')?.replaceWith(deadlineLine(it)); } catch (err) { toast(err.message); b.disabled = false; }
-      } }, 'Undo') : null);
+    return undoLine(it, h('span', {}, `${say}: ${it.action}, due ${dueDay(it.due, new Date().toLocaleDateString('en-CA'))}`), it.action, 'deadlines', deadlineLine);
+  }
+  function nightTaskLine(it) {
+    const say = it.undone ? 'Taken off the night shift' : it.added ? 'Added to the night shift' : 'Already on the night shift';
+    const old = it.replaced && (it.undone ? 'the one-off task is back' : 'replaces the one-off task');
+    return undoLine(it, h('a', { href: `#/d/${encodeURIComponent(id)}/night` }, [`${say}: ${it.title}`, it.when, short(it.project), old].filter(Boolean).join(' · '), icon('chev', 'xs')), it.title, 'nighttasks', nightTaskLine);
   }
   function fileCard(it) {
     const raw = `/api/${dev(id)}fs/raw?path=${encodeURIComponent(it.stored)}`, ver = t.versions?.[it.id]; // the agent sent this name before

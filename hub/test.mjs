@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -4012,19 +4012,21 @@ const p = spawn(hub.command, hub.args, { env: { ...process.env, ...hub.env }, st
 let buf = ''; p.stdout.on('data', d => { buf += d; for (let i; (i = buf.indexOf('\\n')) >= 0; buf = buf.slice(i + 1)) wait.shift()(JSON.parse(buf.slice(0, i))); });
 const ask = (method, params) => new Promise(r => { wait.push(r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) + '\\n'); });
 const tools = (await ask('tools/list')).result.tools.map(x => x.name), said = [];
-for (const a of calls) { const r = await ask('tools/call', { name: 'add_deadline', arguments: a }); said.push(r.result?.content[0].text ?? r.error.message); }
-const raw = tok => fetch(hub.env.HUB_URL + '/api/deadline', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01' }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
-const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN) };
+while (!tools.includes('add_deadline') && fs.existsSync(T + '/hold')) await new Promise(r => setTimeout(r, 50)); // a night step that stays at work
+for (const a of calls) { const r = await ask('tools/call', { name: a.tool ?? 'add_deadline', arguments: a.tool ? a.args : a }); said.push(r.result?.content[0].text ?? r.error.message); }
+const raw = (tok, route = 'deadline', more = {}) => fetch(hub.env.HUB_URL + '/api/' + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01', ...more }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
+const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN),
+  night: [await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-task', { task: 'x', when: 'once' }), await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-tasks'), ...calls.length ? [] : [await raw(hub.env.HUB_TOKEN, 'night-task', { task: 'x', when: 'once' }), await raw(hub.env.HUB_TOKEN, 'night-tasks')]] };
 fs.writeFileSync(T + '/out.json', JSON.stringify(out)); p.kill();
 if (who === 'claude') { console.log('{"type":"system","subtype":"init","session_id":"s1"}'); console.log('{"type":"result","is_error":false,"result":"ok"}'); }
 else { console.log('{"type":"thread.started","thread_id":"c1"}'); console.log('{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"ok"}}'); console.log('{"type":"turn.completed","usage":{}}'); }
 process.exit();
 `);
   for (const who of ['claude', 'codex']) fs.writeFileSync(path.join(n.bin, who), `#!/bin/sh\nexec "${process.execPath}" "${f('agent.mjs')}" ${who} "$@"\n`, { mode: 0o755 });
-  const turn = async (calls, providerChoice = 'personal') => {
+  const turn = async (calls, providerChoice = 'personal', project) => {
     fs.rmSync(f('out.json'), { force: true }); fs.writeFileSync(f('calls.json'), JSON.stringify(calls));
-    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice });
-    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
+    const { id } = await n.call('threads', 'POST', { text: 'Find my bills', providerChoice, provider: providerChoice, project });
+    for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && th.turns.at(-1).status !== 'running' && fs.existsSync(f('out.json'))) return { th, lines: th.turns.at(-1).items.filter(x => x.kind === 'deadline' || x.kind === 'nighttask'), ...n.json(f('out.json')) }; assert.ok(i < 200, `stuck: ${JSON.stringify(th.turns.at(-1))}`); await settled(100); }
   };
   return { ...n, f, turn };
 }
@@ -4034,7 +4036,7 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
   const day = k => dayKey(Date.now() + k * 86_400_000, noonZone()), d = k => dueDay(day(k), day(0)), list = () => n.call('upcoming');
   const bill = { action: 'Pay the December tuition bill', due: day(9) };
   const one = await n.turn([bill, bill, { action: 'Too late', due: day(-1) }, { action: 'Never', due: '2027-02-30' }]);
-  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline']);
+  assert.deepEqual(one.tools, ['approve', 'attach_file', 'add_deadline', 'night_tasks', 'add_night_task']);
   assert.deepEqual(one.said, [`Added, due ${d(9)}`, `Already there, due ${d(9)}`, 'Not added: That date has already passed.', 'Not added: That isn’t a real date (YYYY-MM-DD).']);
   assert.deepEqual(one.wrong, [403, 'Not a hub turn.']);
   assert.deepEqual(one.lines.map(x => [x.action, x.due, x.added]), [[bill.action, bill.due, true]], 'one line, not one per repeat');
@@ -4042,7 +4044,7 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
 
   // Codex gets the tool too; its repeat is a line without Undo, and undoing it anyway leaves the item alone
   const two = await n.turn([bill], 'codex');
-  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline'], [`Already there, due ${d(9)}`], [false]]);
+  assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline', 'night_tasks', 'add_night_task'], [`Already there, due ${d(9)}`], [false]]);
   assert.match((await n.call(`threads/${two.th.id}/deadlines/${two.lines[0].id}`, 'DELETE')).error, /Nothing to undo/);
   assert.equal((await list()).length, 1);
   assert.equal((await n.call(`threads/${one.th.id}/deadlines/${one.lines[0].id}`, 'DELETE')).undone, true);
@@ -4085,12 +4087,116 @@ console.log(${JSON.stringify([call('item.completed', 'item_2', 'hub', 'attach_fi
   assert.ok(!items.some(i => i.sandbox) && !JSON.stringify(items).includes('PRIVATE'), 'no sandbox note, no arguments');
 });
 
-test('a night step has no add_deadline, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
+test('a night step has no add_deadline and no night list, and asking the hub directly is refused', { timeout: 60_000 }, async t => {
   const n = await toolHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }); await n.start();
   await n.call('night/start', 'POST'); await n.until(x => x.run?.status === 'reported');
   const out = n.json(n.f('out.json'));
   assert.deepEqual(out.tools, ['approve', 'attach_file']); assert.equal(out.direct[0], 200); assert.match(out.direct[1], /night step/);
+  assert.deepEqual(out.night.map(x => x[0]), [403, 403, 200, 200]); for (const [, said] of out.night.slice(2)) assert.match(said, /night step/);
+  assert.deepEqual(n.json(n.file).tasks.map(x => x.id), ['t-A']);
   assert.deepEqual(await n.call('upcoming'), []);
+});
+
+test('when a night task runs, in an agent’s words', () => {
+  for (const [v, want] of [['once', 'once'], [' Once ', 'once'], ['every night', [0, 1, 2, 3, 4, 5, 6]], ['Saturday', [6]], ['Tuesday, Friday', [2, 5]], [['Friday', 'tue', 'Fridays'], [2, 5]],
+    ['', null], [undefined, null], [[], null], ['tomorrow', null], ['once, Friday', null], ['Friday, someday', null], [5, null], [{}, null]]) assert.deepEqual(nightWhen(v), want, JSON.stringify(v));
+});
+
+// what an add_night_task test needs: a night shift that is on but hours away, and a project next to the hub's own repo
+async function nightTools(t, opts = {}) {
+  const fs = await import('node:fs'), n = await toolHub(t, { ...opts, settings: { enabled: true, tz: noonZone(), ...opts.settings } }), dir = path.join(n.T, 'Recruiting');
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(n.state, 'projects.tsv'), `Recruiting\t${dir}\t-\t-\n`);
+  const add = (task, when, more) => ({ tool: 'add_night_task', args: { task, when, ...more } }), look = { tool: 'night_tasks', args: {} };
+  const undo = (one, i = 0) => n.call(`threads/${one.th.id}/nighttasks/${one.lines[i].id}`, 'DELETE');
+  return { ...n, dir, add, look, undo, saved: () => { const v = n.json(n.file); return { tasks: v.tasks, recurring: v.recurring }; } };
+}
+
+test('add_night_task: once, every night, weekdays; a repeat, bad input and a 4th add nothing; Undo takes off only its own', { timeout: 90_000 }, async t => {
+  const n = await nightTools(t); await n.start(); const { add } = n;
+  const one = await n.turn([add('Check every  job opening', 'every night'), add('Tidy the notes', 'once', { project: 'hub' }), add('Read the news', 'Friday, Tuesday'), add('One too many', 'once'), n.look], 'personal', 'Recruiting');
+  assert.deepEqual(one.lines.map(x => [x.title, x.when, x.project, x.added]), [['Check every job opening', 'Every night', 'Recruiting', true], ['Tidy the notes', 'Once', undefined, true], ['Read the news', 'Tue, Fri', 'Recruiting', true]]);
+  assert.match(one.said[0], /^Added to the night shift: Check every job opening · Every night · Recruiting\./); assert.match(one.said[1], / · Once · hub\./); assert.match(one.said[3], /^Not added: that is 3 in this turn/);
+  assert.deepEqual(one.night, [[403, 'Not a hub turn.'], [403, 'Not a hub turn.']]);
+  let v = n.saved();
+  assert.deepEqual(v.recurring.map(x => [x.prompt, x.days, x.repo, x.on]), [['Check every  job opening', undefined, n.dir, true], ['Read the news', [2, 5], n.dir, true]]);
+  assert.deepEqual(v.tasks.map(x => [x.prompt, x.source, x.status, x.repo]), [['Tidy the notes', 'you', 'queued', undefined]]);
+  const seen = JSON.parse(one.said[4]);
+  assert.equal(seen.nightShift, 'on');
+  assert.deepEqual([seen.upNext, seen.repeating], [[{ id: v.tasks[0].id, title: 'Tidy the notes', project: 'hub', runs: 'Once' }], v.recurring.map((x, i) => ({ id: x.id, title: x.title, project: 'Recruiting', runs: ['Every night', 'Tue, Fri'][i], paused: false }))]);
+
+  // Codex: the same words for the same project are there already, whatever the nights; other words are not
+  await n.call(`night/recurring/${v.recurring[1].id}`, 'PATCH', { on: false });
+  const two = await n.turn([add('Read the news', 'every night', { project: 'Recruiting' }), add('Tidy the notes', 'once', { project: 'hub' }), add('Tidy the notes', 'Saturday', { project: 'hub' })], 'codex');
+  assert.match(two.said[0], /^Already on the night list, so nothing was added: Read the news · Tue, Fri, paused · Recruiting\./); assert.match(two.said[1], /^Already/); assert.ok(two.said[2].includes(`replaces: "${v.tasks[0].id}"`), two.said[2]);
+  assert.deepEqual(two.lines.map(x => x.added), [false, false], 'one line for a task, not one per repeat');
+  assert.match((await n.undo(two)).error, /Nothing to undo/);
+  // a paused one doesn't stop a one-off tonight, and another project is another task
+  const three = await n.turn([add('Read the news', 'once', { project: 'Recruiting' }), add('Read the news', 'once', { project: 'hub' }), add('Check every  job opening', 'once', { project: 'Recruiting' })]);
+  assert.deepEqual(three.lines.map(x => x.added), [true, true, false], 'one that runs tonight anyway does');
+
+  // refused, each with its reason, and none of it saved
+  const before = n.saved();
+  const bad = await n.turn([add('x'.repeat(4001), 'once'), add('  ', 'once'), add('Do it', 'tomorrow'), add('Do it', 'once', { project: 'Nowhere' }), add('Do it', 'every night', { replaces: 'gone' }), add('Do it', 'once', { replaces: v.tasks[0].id })]);
+  for (const [i, re] of [/4001 characters; the limit is 4000/, /Say what to do/, /every night/, /No project Nowhere/, /no one-off task with that id/, /one-off task into a repeating one/].entries()) { assert.match(bad.said[i], /^Not added: /); assert.match(bad.said[i], re); }
+  assert.deepEqual([n.saved(), bad.lines], [before, []]);
+  assert.match((await n.call('night/tasks', 'POST', { text: 'x'.repeat(4001) })).error, /the limit is 4000/, 'the Night tab says it too');
+  assert.match((await n.call('night/tasks', 'POST', { text: 'x'.repeat(4001), thread: { id: 't1', title: 'T' } })).error, /the limit is 4000/, 'and Do it tonight');
+
+  // Undo: only that line's task; a second tap changes nothing; one that has run stays
+  assert.equal((await n.undo(one)).undone, true); assert.equal((await n.undo(one)).undone, true);
+  v = n.saved(); assert.deepEqual([v.recurring.map(x => x.title), v.tasks.length], [['Read the news'], 3]);
+  assert.equal((await n.call(`threads/${one.th.id}`)).turns.at(-1).items.find(x => x.kind === 'nighttask').undone, true, 'the line says so after a reload');
+  await n.stop(); n.edit(n.file, x => { x.tasks[0].status = 'done'; }); await n.start();
+  assert.match((await n.undo(one, 1)).error, /already run/); assert.equal(n.saved().tasks.length, 3);
+  // the thread's project left the list: said, not quietly moved to the hub repo
+  const fs = await import('node:fs'); fs.writeFileSync(path.join(n.state, 'projects.tsv'), ''); fs.rmSync(n.f('out.json')); fs.writeFileSync(n.f('calls.json'), JSON.stringify([add('Do it', 'once')]));
+  await n.call(`threads/${one.th.id}/messages`, 'POST', { text: 'And this' }); for (let i = 0; !fs.existsSync(n.f('out.json')); i++) { assert.ok(i < 100, 'no turn'); await settled(100); }
+  await settled(100); assert.match(n.json(n.f('out.json')).said[0], /^Not added: this thread’s project, Recruiting, isn’t on the project list/); assert.equal(n.saved().tasks.length, 3);
+});
+
+test('add_night_task replaces: the one-off goes once the repeating one is saved, and Undo puts it back whole, in its place', { timeout: 60_000 }, async t => {
+  const n = await nightTools(t, { tasks: ['A', 'B', 'C'] }); await n.start();
+  n.edit(n.file, v => v.tasks.forEach((x, i) => { x.at = i + 1; })); await n.stop(); n.edit(n.file, v => { Object.assign(v.tasks[1], { account: 'personal', source: 'agent', why: 'Because' }); }); await n.start();
+  const before = n.saved().tasks, one = await n.turn([n.add('Do WORD-B', 'Saturday', { replaces: 't-B' })]);
+  assert.match(one.said[0], /It replaced the one-off task “Task B”/);
+  let v = n.saved(); assert.deepEqual([v.tasks.map(x => x.id), v.recurring.map(x => [x.title, x.days, x.account])], [['t-A', 't-C'], [['Do WORD-B', [6], 'personal']]]);
+  assert.deepEqual(n.json(n.file).refused, [], 'an agent’s idea that repeats now was not turned down');
+  // undone in a fork too: still one copy
+  const fork = await n.call(`threads/${one.th.id}/fork`, 'POST');
+  await n.undo(one); await n.call(`threads/${fork.id}/nighttasks/${one.lines[0].id}`, 'DELETE');
+  v = n.saved(); assert.deepEqual([v.tasks, v.recurring], [before, []]);
+});
+
+test('add_night_task while tonight is running: joins tonight exactly as the Night tab’s own add does, and Undo takes it out again', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightTools(t, { tasks: ['A', 'B'] }); await n.start();
+  fs.writeFileSync(n.f('hold'), ''); await n.call('night/start', 'POST'); await n.until(v => v.run?.steps[0]?.status === 'running');
+  const steps = async () => (await n.call('night')).run.steps.map(s => [s.title, s.kind, s.status, s.repo, s.source]);
+  const start = await steps(), evening = (await n.call('night')).evening, names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const one = await n.turn([n.add('From a thread', 'once', { project: 'Recruiting' }), n.add('Each night', 'every night'), n.add('Not tonight', names[(evening + 1) % 7])]), mine = await steps();
+  assert.deepEqual(mine.map(s => s[0]), ['Task A', 'Each night', 'From a thread', 'Task B']);
+  for (const i of [0, 1, 2]) await n.undo(one, i);
+  assert.deepEqual(await steps(), start);
+  await n.call('night/tasks', 'POST', { text: 'From a thread', project: 'Recruiting' }); await n.call('night/recurring', 'POST', { text: 'Each night' });
+  assert.deepEqual(await steps(), mine, 'the Night tab’s own');
+  // the one at work can't be replaced
+  assert.match((await n.turn([n.add('Do WORD-A', 'every night', { replaces: 't-A' })])).said[0], /running now/);
+  fs.rmSync(n.f('hold')); await n.call('night/stop', 'POST');
+});
+
+test('add_night_task with the night shift off adds nothing, and names the machine that has it', { timeout: 60_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http'), n = await nightTools(t, { settings: { enabled: false } }), node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  await n.start();
+  const off = await n.turn([n.add('Do it', 'once'), n.look]);
+  assert.equal(off.said[0], 'Not added: the night shift is off. The owner can turn it on in the Night tab.'); assert.equal(JSON.parse(off.said[1]).nightShift, 'off'); assert.deepEqual(off.lines, []);
+  // a second hub, on the same port of 127.0.0.2, that works at night
+  const peer = http.createServer((q, r) => r.end(q.url === '/api/info' ? '{"version":2,"accounts":{},"night":{"enabled":true}}' : '[]'));
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.close(); peer.closeAllConnections(); });
+  fs.writeFileSync(n.f('status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('taxman', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\ncat '${n.f('status.json')}'\n`, { mode: 0o755 });
+  for (let i = 0; !(await n.call('devices?fresh=1')).some(d => d.id === 'taxman' && d.hub); i++) { assert.ok(i < 100, 'the second hub was not found'); await settled(100); }
+  const other = await n.turn([n.add('Do it', 'once'), n.look]);
+  assert.match(other.said[0], /^Not added: the night shift is on for taxman, not for /); assert.equal(JSON.parse(other.said[1]).onFor, 'taxman');
+  assert.deepEqual([n.saved(), other.lines], [{ tasks: [], recurring: [] }, []]);
 });
 
 test('Coming up by hand: add, change, remove and bring back; reminders come without a night shift ever set up, and again after a move', { timeout: 60_000 }, async t => {

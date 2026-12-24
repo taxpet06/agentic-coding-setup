@@ -41,12 +41,12 @@ const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
-const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach and /api/deadline
+const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach, /api/deadline and /api/night-task(s)
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
-const DAY_TOOLS = t => t.night ? '' : ',add_deadline'; // a night step lists its deadlines under 'For you'
+const DAY_TOOLS = t => t.night ? '' : ',add_deadline,night_tasks,add_night_task'; // a night step lists its deadlines under 'For you' and leaves ideas in .night/ideas.json
 const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools + DAY_TOOLS(t) });
 // Claude only: Codex has no TodoWrite, and the plan card draws nothing else
 const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
@@ -1050,6 +1050,40 @@ async function addDeadline(req, res) {
   if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
   return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
 }
+// night_tasks and add_night_task: a daytime thread reads the night list, or adds to it with a line and Undo in the chat
+async function nightTool(req, res, add) {
+  if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
+  const p = await body(req);
+  const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn), no = error => json(res, 200, { error });
+  if (!t || turn?.status !== 'running') return no('that turn is no longer running');
+  if (t.night) return no('a night step can’t use the night list, only a daytime thread can');
+  const on = night.settings.enabled, other = on ? null : (await devices()).find(d => !d.self && d.hub && d.info?.night?.enabled)?.id;
+  if (!add) return json(res, 200, { machine: me.id, nightShift: on ? 'on' : 'off', ...(other && { onFor: other }),
+    upNext: night.tasks.filter(x => x.status === 'queued' || x.status === 'running').map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: x.status === 'running' ? 'Once, running now' : 'Once', ...(x.prompt !== x.title && { task: x.prompt }) })), // task: whole, so one that gets replaced keeps its words
+    repeating: night.recurring.map(x => ({ id: x.id, title: x.title, project: x.project ?? 'hub', runs: lib.nightsText(x.days), paused: !x.on })) });
+  if (!on) return no(other ? `the night shift is on for ${other}, not for ${me.id} where this thread runs. The owner can add it on ${other}’s Night tab, or with Do it tonight in this thread’s / menu.`
+    : 'the night shift is off. The owner can turn it on in the Night tab.');
+  const mine = turn.items.filter(i => i.kind === 'nighttask');
+  if (mine.length >= 3) return no('that is 3 in this turn already; tell the owner about the rest');
+  const when = lib.nightWhen(p.when), once = when === 'once';
+  if (!when) return no('say when: "once", "every night", or weekdays such as "Tuesday, Friday"');
+  const text = taskText(p.task), where = p.project ? projectOf(p.project === 'hub' ? '' : p.project) : whereIs(t.project);
+  if (!p.project && t.project && !where.repo && t.project.path !== HUB_DIR) return no(`this thread’s project, ${t.project.name}, isn’t on the project list here. Run hub scan, or name another one with project ("hub" for the hub repo).`);
+  const old = p.replaces ? night.tasks.find(x => x.id === p.replaces) : null;
+  if (p.replaces && once) return no('replaces turns a one-off task into a repeating one, so "when" must be "every night" or weekdays');
+  if (old?.status === 'running') return no('the task it would replace is running now; try again when it has finished');
+  if (p.replaces && old?.status !== 'queued') return no('no one-off task with that id is waiting; night_tasks lists them');
+  // there already: the same words for the same project, on a schedule that would do the work twice
+  const same = x => x !== old && x.prompt === text && (x.repo ?? HUB_DIR) === (where.repo ?? HUB_DIR);
+  const there = night.tasks.find(x => (x.status === 'queued' || (once && x.status === 'running')) && same(x)) ?? night.recurring.find(x => same(x) && (!once || recurDue(x, eveningNow())));
+  const x = there ?? (once ? addTask({ text, where }) : addRecurring({ text, where, days: when, account: old?.account }));
+  if (old && !there) dropTask(old); // only now that the new one is saved
+  const repeats = night.recurring.includes(x), title = lib.titleOf(x.prompt), nights = repeats ? `${lib.nightsText(x.days)}${x.on ? '' : ', paused'}` : 'Once';
+  if (!there || !mine.some(i => i.task === x.id)) addItem(t, turn, { kind: 'nighttask', id: crypto.randomUUID(), task: x.id, title, when: nights, project: x.project, added: !there, ...(old && !there && { replaced: old }) });
+  const line = `${title} · ${nights} · ${x.project ?? 'hub'}`;
+  if (!there) return json(res, 200, { said: `Added to the night shift: ${line}${old ? `. It replaced the one-off task “${lib.titleOf(old.title)}”` : ''}. The owner sees it in the chat, with Undo.` });
+  return json(res, 200, { said: `Already on the night list, so nothing was added: ${line}. ${repeats ? 'The owner can change its nights or its switch on the Night tab.' : once ? '' : `To make it repeat, call this again with replaces: "${x.id}".`}`.trim() });
+}
 async function askApproval(req, res) {
   if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
   const p = await body(req);
@@ -2042,6 +2076,42 @@ function projectOf(name) {
   if (!proj) throw new HttpError(404, `No project ${name} on ${me.id}`);
   return { repo: proj.path, project: proj.name };
 }
+// a thread's project on this machine: same path, else same name (a clone elsewhere); {} when it isn't here
+function whereIs(project) {
+  const x = project && (projects().find(y => y.path === project.path) ?? projects().find(y => y.name === project.name));
+  return x ? { repo: x.path, project: x.name } : {};
+}
+// The one way onto and off the night lists, for the Night tab, Do it tonight and the agents' add_night_task
+const TASK_MAX = 4000, taskTitle = text => text.replace(/\s+/g, ' ').slice(0, 120);
+function taskText(v, missing = 'Say what to do.') {
+  const text = typeof v === 'string' ? v.trim() : '';
+  if (!text) throw new HttpError(400, missing);
+  if (text.length > TASK_MAX) throw new HttpError(400, `That task has ${text.length} characters; the limit is ${TASK_MAX}.`);
+  return text;
+}
+function addTask({ text, title = taskTitle(text), where, account }) {
+  const task = { id: crypto.randomUUID(), title, prompt: text, source: 'you', status: 'queued', at: Date.now(), ...where, ...accountOf(account) };
+  putTask(task);
+  return task;
+}
+function putTask(task) { // oldest first, so one that Undo puts back gets its old place again
+  const at = night.tasks.findIndex(t => t.at > task.at);
+  night.tasks.splice(at < 0 ? night.tasks.length : at, 0, task); saveNight();
+  if (tonight?.status === 'running') { // tonight's shift picks it up next
+    const i = tonight.steps.findIndex(s => s.status === 'queued');
+    tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
+  }
+}
+function dropTask(task) {
+  night.tasks = night.tasks.filter(t => t !== task); saveNight();
+  if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === task.id && s.status === 'queued')); saveRun(tonight); }
+}
+function addRecurring({ text, where, account, days }) {
+  const x = { id: crypto.randomUUID(), title: taskTitle(text), prompt: text, on: true, at: Date.now(), ...where, ...accountOf(account), ...(days !== undefined && { days: daysOf(days) }) };
+  night.recurring.push(x); saveNight(); syncRecurring(x);
+  return x;
+}
+function dropRecurring(x) { night.recurring = night.recurring.filter(r => r !== x); saveNight(); syncRecurring(x); }
 // the night's hub worktree changed the app's front end: its report gets Try it (/preview/<key>/). Cached a minute, as the Night screen polls every 5 s
 const previewSeen = new Map();
 async function previewable(r) {
@@ -2136,19 +2206,11 @@ async function nightApi(req, res, [b, c]) {
     const p = await body(req), th = p.thread; // thread: 'Do it tonight' from a thread's / panel ({ id, title, project })
     if (th && !(typeof th.id === 'string' && /^[\w-]{1,80}$/.test(th.id))) throw new HttpError(400, 'Which thread?');
     if (th && !night.settings.enabled) throw new HttpError(409, 'Night shift is off; turn it on in the Night tab'); // the app's machine list may be a few seconds old
-    const from = th && lib.tonightTask({ text: str(p.text, 4000) ?? '', thread: { id: th.id, title: str(th.title, 1000) ?? '', project: th.project && { name: str(th.project.name, 1000), path: str(th.project.path, 4000) } } });
-    const text = from?.prompt ?? str(p.text, 4000)?.trim();
-    if (!text) throw new HttpError(400, 'Say what to do.');
-    // a thread's project: same path, else same name (a clone elsewhere); not on this machine → the hub repo, and the reply says so
-    const proj = from ? projects().find(x => x.path === from.path) ?? projects().find(x => x.name === from.project) : p.project ? projects().find(x => x.name === p.project) : null;
-    if (!from && p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
-    const task = { id: crypto.randomUUID(), title: from?.title ?? text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, source: 'you', status: 'queued', at: Date.now(), ...(proj ? { repo: proj.path, project: proj.name } : {}), ...accountOf(p.account) };
-    night.tasks.push(task); saveNight();
-    if (tonight?.status === 'running') { // tonight's shift picks it up next
-      const i = tonight.steps.findIndex(s => s.status === 'queued');
-      tonight.steps.splice(i < 0 ? tonight.steps.length : i, 0, taskStep(task)); saveRun(tonight);
-    }
-    return json(res, 201, from?.project && !proj ? { ...task, missing: from.project } : task);
+    const from = th && lib.tonightTask({ text: str(p.text)?.trim() ? taskText(p.text) : '', thread: { id: th.id, title: str(th.title, 1000) ?? '', project: th.project && { name: str(th.project.name, 1000), path: str(th.project.path, 4000) } } });
+    // a thread's project that isn't on this machine: the hub repo, and the reply says so
+    const where = from ? whereIs({ path: from.path, name: from.project }) : projectOf(p.project);
+    const task = addTask({ text: from?.prompt ?? taskText(p.text), title: from?.title, where, account: p.account });
+    return json(res, 201, from?.project && !where.repo ? { ...task, missing: from.project } : task);
   }
   if (b === 'tasks' && c && m === 'PATCH') {
     const task = night.tasks.find(t => t.id === c);
@@ -2156,7 +2218,7 @@ async function nightApi(req, res, [b, c]) {
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
     const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
     if (acct) { delete task.account; Object.assign(task, acct); }
-    if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do.'); task.prompt = text; if (p.title === undefined && task.source === 'you') task.title = text.replace(/\s+/g, ' ').slice(0, 120); }
+    if (p.text !== undefined) { task.prompt = taskText(p.text); if (p.title === undefined && task.source === 'you') task.title = taskTitle(task.prompt); }
     if (p.title !== undefined) { const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!title) throw new HttpError(400, 'A task needs a name.'); task.title = title; }
     if (p.project !== undefined) {
       const proj = p.project ? projects().find(x => x.name === p.project) : null;
@@ -2169,36 +2231,29 @@ async function nightApi(req, res, [b, c]) {
     return json(res, 200, task);
   }
   if (b === 'recurring' && !c && m === 'POST') {
-    const p = await body(req), text = str(p.text, 4000)?.trim();
-    if (!text) throw new HttpError(400, 'Say what to do every night.');
-    const x = { id: crypto.randomUUID(), title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text, on: true, at: Date.now(), ...projectOf(p.project), ...accountOf(p.account), ...(p.days !== undefined && { days: daysOf(p.days) }) };
-    night.recurring.push(x); saveNight(); syncRecurring(x);
-    return json(res, 201, x);
+    const p = await body(req);
+    return json(res, 201, addRecurring({ text: taskText(p.text, 'Say what to do every night.'), where: projectOf(p.project), account: p.account, days: p.days }));
   }
   if (b === 'recurring' && c && (m === 'PATCH' || m === 'DELETE')) {
     const x = night.recurring.find(r => r.id === c);
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
-    if (m === 'DELETE') night.recurring = night.recurring.filter(r => r !== x);
-    else {
-      const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
-      x.days = days;
-      if (acct) { delete x.account; Object.assign(x, acct); }
-      if (p.text !== undefined) { const text = str(p.text, 4000)?.trim(); if (!text) throw new HttpError(400, 'Say what to do every night.'); Object.assign(x, { title: text.replace(/\s+/g, ' ').slice(0, 120), prompt: text }); }
-      if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
-      if (p.on !== undefined) x.on = !!p.on;
-    }
+    if (m === 'DELETE') { dropRecurring(x); return json(res, 200, { ok: true }); }
+    const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
+    x.days = days;
+    if (acct) { delete x.account; Object.assign(x, acct); }
+    if (p.text !== undefined) { const text = taskText(p.text, 'Say what to do every night.'); Object.assign(x, { title: taskTitle(text), prompt: text }); }
+    if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
+    if (p.on !== undefined) x.on = !!p.on;
     saveNight(); syncRecurring(x);
-    return json(res, 200, m === 'DELETE' ? { ok: true } : x);
+    return json(res, 200, x);
   }
   if (b === 'tasks' && c && m === 'DELETE') {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
-    night.tasks = night.tasks.filter(t => t !== task);
     // an agent's idea deleted by hand is turned down (the owner's own tasks are just a change of mind, e.g. Do it tonight's undo)
     if (task.source === 'agent') night.refused = lib.refusedAdd(night.refused, [{ title: task.title, night: task.from ?? null, date: lib.dayKey(Date.now(), nightZone()) }]);
-    saveNight();
-    if (tonight) { tonight.steps = tonight.steps.filter(s => !(s.taskId === c && s.status === 'queued')); saveRun(tonight); }
+    dropTask(task);
     return json(res, 200, { ok: true });
   }
   if (b === 'start' && m === 'POST') { // now, until the next wake-up
@@ -2752,6 +2807,20 @@ async function local(req, res, parts) {
     emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
     return json(res, 200, item);
   }
+  if (t && c === 'nighttasks' && parts[3] && m === 'DELETE') { // Undo on an 'Added to the night shift' line: only the task that very line added, and the one it replaced comes back
+    const turn = t.turns.find(x => x.items?.some(i => i.kind === 'nighttask' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
+    if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
+    if (item.undone) return json(res, 200, item); // a second device
+    const task = night.tasks.find(x => x.id === item.task), rec = night.recurring.find(x => x.id === item.task);
+    if (task?.status === 'running') throw new HttpError(409, 'That one is running now. Stop the night shift to end it.');
+    if (task && task.status !== 'queued') throw new HttpError(409, 'That one has already run.');
+    if (task) dropTask(task);
+    if (rec) dropRecurring(rec);
+    if (item.replaced && !night.tasks.some(x => x.id === item.replaced.id)) putTask({ ...item.replaced }); // already back: undone in a fork of this thread
+    item.undone = true; saveThread(t, false, false);
+    emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
+    return json(res, 200, item);
+  }
   if (t && c === 'approvals' && parts[3] && m === 'POST') {
     const a = approvals.get(parts[3]);
     if (!a || a.t !== t) throw new HttpError(404, 'That request already has an answer.');
@@ -2878,6 +2947,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/api/approvals' && req.method === 'POST') return await askApproval(req, res); // our own turns, by token
     if (req.url === '/api/deadline' && req.method === 'POST') return await addDeadline(req, res);
+    if ((req.url === '/api/night-tasks' || req.url === '/api/night-task') && req.method === 'POST') return await nightTool(req, res, req.url === '/api/night-task');
     if (req.url === '/api/attach' && req.method === 'POST') return await attachFile(req, res);
     if (!(await authorized(req))) return json(res, 403, { error: 'Only the tailnet owner can use this hub.' });
     if (req.method !== 'GET' && req.method !== 'HEAD') {

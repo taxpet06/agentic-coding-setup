@@ -171,6 +171,9 @@ a.row:active, button.row:active { background: var(--press); }
 .up-form .acts-row { flex-wrap: wrap; margin-top: 2px; }
 .up-form .danger { margin-left: auto; }
 .dl-line { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; overflow-wrap: anywhere; }
+.dl-line a { color: inherit; text-decoration: none; padding: 12px 0; margin: -12px 0; } /* 44px to tap, no taller line */
+.dl-line a svg { margin-left: 3px; vertical-align: -1px; }
+@media (hover: hover) { .dl-line a:hover { color: var(--text); } }
 .dl-line .act { padding: 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .whats-new { margin-bottom: 16px; }
 /* capped and scrolling inside, so a long update never pushes the thread list off a phone screen */
