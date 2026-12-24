@@ -281,7 +281,9 @@ export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light:
   banknote: ['Banknote', 'Fine engraved rosettes in green and rose ink on mint paper'],
   'banknote-dark': ['Banknote dark', 'The same note under a UV lamp, its inks and fibres glowing'],
   vitrail: ['Vitrail', 'A stained-glass window throwing its colours across a pale wall'],
-  'vitrail-dark': ['Vitrail dark', 'The same window after dark, lit from behind'] };
+  'vitrail-dark': ['Vitrail dark', 'The same window after dark, lit from behind'],
+  metro: ['Metro', 'A transit map with running trains, every section its own line'],
+  'metro-dark': ['Metro dark', 'The same network on the night map'] };
 // one line of the night lists, whatever its case, spacing or end punctuation. An answer ({ action, also, repo }) and a line are
 // the same when they share a wording and don't name two different repos
 export const plainLine = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim();

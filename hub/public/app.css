@@ -2860,3 +2860,175 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="vitrail"][data-shade="dark"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 3px #0b0508, inset 0 0 0 9px #2b3fb0, inset 0 0 0 11px #0b0508, 0 0 0 1px var(--seam-strong), 0 12px 30px -6px rgba(255, 178, 60, 0.65); }
 /* last, so it also stops the lamp */
 @media (prefers-reduced-motion: reduce) { :root[data-theme="vitrail"]:not([data-motion="full"]) body::after { animation: none; } }
+
+/* ================= Metro theme (Settings, per device) =================
+   The app as a transit map: a hub is where the lines meet. Every section is a line with its own colour (--l1 to --l7, in menu order;
+   app.js puts the open one in data-nav), and that colour runs under the page title, along the buttons and to its station in the menu,
+   which is drawn as the network itself. Behind the cards is the map, in softened colours so text on it reads, with trains on two lines
+   that stop at the interchanges (rotate, translate and opacity only). Line colours are decoration; blue text and dots keep the "running now" job. */
+:root[data-theme="metro"] {
+  color-scheme: light;
+  --bg: #f2f4f1;
+  --housing: #e9ece8;
+  --housing-2: #d5dad7;
+  --led: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #e0e4e2;
+  --seam: rgba(18, 22, 28, 0.1);
+  --seam-strong: rgba(18, 22, 28, 0.2);
+  --text: #12161c;
+  --text-2: #4a535f;
+  --text-3: #5d6672;
+  --press: rgba(18, 22, 28, 0.05);
+  --user: #e3e9f1;
+  --code-bg: #f0f2ef;
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --live: #0a5bd6;
+  --ok: #0b6e35;
+  --bad: #c4261d;
+  --warn: #805300;
+  --accent: #12161c;
+  --on-accent: #ffffff;
+  --link: #1558c0;
+  --l1: #e4412f;
+  --l2: #1f66d6;
+  --l3: #1f9a4d;
+  --l4: #f5b400;
+  --l5: #7a45c8;
+  --l6: #0a9c9a;
+  --l7: #d93a80;
+  --line: var(--l1);
+  --hole: #ffffff;          /* a station: this inside, --ink round it */
+  --ink: #12161c;
+  --logo-tile: url(#hub-metro);
+  --logo-ring: rgba(18, 22, 28, 0.16);
+  --logo-arms: none;        /* the lines run off the tile, so hub-metro draws the whole mark; the dot fills the station */
+  --logo-core: #ffffff;
+  --orbit-link: var(--l1);
+  --orbit-flow: #ffffff;
+  --orbit-ring: rgba(18, 22, 28, 0.35);
+}
+:root[data-theme="metro"][data-nav="threads"] { --line: var(--l2); }
+:root[data-theme="metro"][data-nav="projects"] { --line: var(--l3); }
+:root[data-theme="metro"][data-nav="accounts"] { --line: var(--l4); }
+:root[data-theme="metro"][data-nav="night"] { --line: var(--l5); }
+:root[data-theme="metro"][data-nav="files"] { --line: var(--l6); }
+:root[data-theme="metro"][data-nav="settings"] { --line: var(--l7); }
+/* the map keeps its size and hangs from the bottom right corner, so the interchange is on a phone too: 180px in, 260px up. It fades out
+   before the top edge, which stays the plain page colour (index.html TOPS). One layer below the trains */
+:root[data-theme="metro"] body { background: var(--bg); }
+:root[data-theme="metro"] body::before { content: ""; position: fixed; inset: 0 0 0 var(--side, 0px); z-index: -2; pointer-events: none; background: linear-gradient(var(--bg) 20px, transparent 150px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2700' height='1600' viewBox='-1300 -700 2700 1600'%3E%3Cpath d='M-1340 300L-760 300Q-700 300 -657.6 342.4L-562.4 437.6Q-520 480 -460 480L360 480Q420 480 462.4 522.4L517.6 577.6Q560 620 620 620L940 620Q1000 620 1042.4 577.6L1077.6 542.4Q1120 500 1120 440L1120 420Q1120 360 1162.4 317.6L1247.6 232.4Q1290 190 1350 190L1420 190' fill='none' stroke='%23d3e7f4' stroke-width='74'/%3E%3Cpath d='M180 284a24 24 0 0 1 24-24h206a24 24 0 0 1 24 24v76a24 24 0 0 1-24 24H280ZM1270 690h160v150h-160a24 24 0 0 1-24-24v-102a24 24 0 0 1 24-24ZM740 330h126a24 24 0 0 1 24 24v66l-60 60h-90a24 24 0 0 1-24-24V354a24 24 0 0 1 24-24ZM1270 340h130v60l-40 40h-90a20 20 0 0 1-20-20v-60a20 20 0 0 1 20-20Z' fill='%23dcedd4'/%3E%3Cg fill='none' stroke-linejoin='round'%3E%3Cpath d='M-1320 170L754 170Q780 170 798.4 188.4L871.6 261.6Q890 280 916 280L1410 280' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M-1320 170L754 170Q780 170 798.4 188.4L871.6 261.6Q890 280 916 280L1410 280' stroke='%23b69ee0' stroke-width='9'/%3E%3Cpath d='M1410 110L1156 110Q1130 110 1111.6 128.4L1048.4 191.6Q1030 210 1030 236L1030 404Q1030 430 1011.6 448.4L918.4 541.6Q900 560 900 586L900 910' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M1410 110L1156 110Q1130 110 1111.6 128.4L1048.4 191.6Q1030 210 1030 236L1030 404Q1030 430 1011.6 448.4L918.4 541.6Q900 560 900 586L900 910' stroke='%23eba0bf' stroke-width='9'/%3E%3Cpath d='M620 -710L620 404Q620 430 638.4 448.4L711.6 521.6Q730 540 730 566L730 910' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M620 -710L620 404Q620 430 638.4 448.4L711.6 521.6Q730 540 730 566L730 910' stroke='%2379cdc9' stroke-width='9'/%3E%3Cpath d='M-1320 730L944 730Q970 730 988.4 711.6L1041.6 658.4Q1060 640 1086 640L1410 640' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M-1320 730L944 730Q970 730 988.4 711.6L1041.6 658.4Q1060 640 1086 640L1410 640' stroke='%23ef9d92' stroke-width='9'/%3E%3Cpath d='M-260 -710L-260 534Q-260 560 -278.4 578.4L-381.6 681.6Q-400 700 -400 726L-400 910' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M-260 -710L-260 534Q-260 560 -278.4 578.4L-381.6 681.6Q-400 700 -400 726L-400 910' stroke='%23eba0bf' stroke-width='9'/%3E%3Cpath d='M1220 -710L1220 910' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M1220 -710L1220 910' stroke='%2390b5ea' stroke-width='9'/%3E%3Cpath d='M1410 450L1058.4 801.6Q1040 820 1014 820L-1320 820' stroke='%23f2f4f1' stroke-width='15'/%3E%3Cpath d='M1410 450L1058.4 801.6Q1040 820 1014 820L-1320 820' stroke='%2391cfa6' stroke-width='9'/%3E%3Ccircle cx='1220' cy='640' r='130' stroke='%23f2f4f1' stroke-width='15'/%3E%3Ccircle cx='1220' cy='640' r='130' stroke='%23f6d471' stroke-width='9'/%3E%3C/g%3E%3Cpath d='M120 170v12M300 170v12M470 170v12M1120 280v12M1320 280v12M-520 170v12M-760 170v12M-1000 170v12M-60 170v12' stroke='%23b69ee0' stroke-width='8'/%3E%3Cpath d='M620 300h12M730 640h-12M620 60h12M620 -160h12M620 -420h12' stroke='%2379cdc9' stroke-width='8'/%3E%3Cpath d='M1310 110v12M1030 350h-12M900 650h12' stroke='%23eba0bf' stroke-width='8'/%3E%3Cpath d='M1220 200h12M1220 390h12M1220 850h12M1220 -120h12M1220 -360h12' stroke='%2390b5ea' stroke-width='8'/%3E%3Cpath d='M560 730v-12M390 730v-12M200 730v-12M-120 730v-12M-620 730v-12M-900 730v-12' stroke='%23ef9d92' stroke-width='8'/%3E%3Cpath d='M560 820v12M360 820v12M160 820v12M-160 820v12M-660 820v12M-960 820v12' stroke='%2391cfa6' stroke-width='8'/%3E%3Cpath d='M-260 -90h-12M-260 330h-12' stroke='%23eba0bf' stroke-width='8'/%3E%3Cg fill='%23ffffff' stroke='%2312161c' stroke-width='4'%3E%3Ccircle cx='1220' cy='640' r='16'/%3E%3Ccircle cx='1090' cy='640' r='8'/%3E%3Ccircle cx='1350' cy='640' r='8'/%3E%3Ccircle cx='1220' cy='510' r='8'/%3E%3Ccircle cx='1220' cy='770' r='8'/%3E%3Ccircle cx='1311.9' cy='548.1' r='8'/%3E%3Ccircle cx='1128.1' cy='731.9' r='8'/%3E%3Ccircle cx='1220' cy='280' r='8'/%3E%3Ccircle cx='1220' cy='110' r='8'/%3E%3Ccircle cx='1030' cy='280' r='8'/%3E%3Ccircle cx='900' cy='730' r='8'/%3E%3Ccircle cx='900' cy='820' r='8'/%3E%3Ccircle cx='730' cy='730' r='8'/%3E%3Ccircle cx='730' cy='820' r='8'/%3E%3Ccircle cx='620' cy='170' r='8'/%3E%3Ccircle cx='-260' cy='170' r='8'/%3E%3Ccircle cx='-400' cy='730' r='8'/%3E%3Ccircle cx='-400' cy='820' r='8'/%3E%3C/g%3E%3C/svg%3E") right bottom / 2700px 1600px no-repeat; }
+/* two trains opposite each other on the circle line. It looks the same after half a turn, so half a turn is the loop */
+:root[data-theme="metro"] body::after { content: ""; position: fixed; right: 42px; bottom: 122px; width: 276px; height: 276px; z-index: -1; pointer-events: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='276' height='276'%3E%3Cg fill='none'%3E%3Cpath d='M266.4 117.7A130 130 0 0 1 266.4 158.3M9.6 158.3A130 130 0 0 1 9.6 117.7' stroke='%2312161c' stroke-width='15' stroke-linecap='round'/%3E%3Cpath d='M266.4 117.7A130 130 0 0 1 266.4 158.3M9.6 158.3A130 130 0 0 1 9.6 117.7' stroke='%23ffc400' stroke-width='10' stroke-linecap='round'/%3E%3Cpath d='M266.7 119.5A130 130 0 0 1 267.6 127.6M267.9 133.9A130 130 0 0 1 267.9 142.1M267.6 148.4A130 130 0 0 1 266.7 156.5M9.3 156.5A130 130 0 0 1 8.4 148.4M8.1 142.1A130 130 0 0 1 8.1 133.9M8.4 127.6A130 130 0 0 1 9.3 119.5' stroke='%2312161c' stroke-width='4.5'/%3E%3C/g%3E%3C/svg%3E"); animation: metro-circle 26s ease-in-out infinite; }
+@keyframes metro-circle { 0%, 5% { rotate: 0deg; } 20%, 25% { rotate: 45deg; } 40%, 45% { rotate: 90deg; } 95%, 100% { rotate: 180deg; } }
+/* and one on the line that runs top to bottom through the interchange */
+:root[data-theme="metro"]::before { content: ""; position: fixed; right: 172px; bottom: 234px; width: 16px; height: 52px; z-index: -1; pointer-events: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='52'%3E%3Crect x='1.25' y='1.25' width='13.5' height='49.5' rx='6.75' fill='%234d8df0' stroke='%2312161c' stroke-width='2.5'/%3E%3Cpath d='M8 9v9M8 21.5v9M8 34v9' stroke='%2312161c' stroke-width='4.5'/%3E%3C/svg%3E"); animation: metro-down 19s 3s infinite backwards; }
+@keyframes metro-down { 0% { translate: 0 -80vh; opacity: 0; animation-timing-function: cubic-bezier(0.3, 0.3, 0.3, 1); } 8% { opacity: 1; } 44%, 52% { translate: 0 0; opacity: 1; animation-timing-function: cubic-bezier(0.7, 0, 0.8, 0.8); } 76%, 100% { translate: 0 300px; opacity: 1; } }
+:root[data-theme="metro"] * { scrollbar-color: rgba(18, 22, 28, 0.28) transparent; }
+:root[data-theme="metro"] ::selection { background: rgba(245, 180, 0, 0.4); }
+/* reading: a conversation is a plain sheet, no map behind the text */
+:root[data-theme="metro"] body:has(.screen.has-composer)::before, :root[data-theme="metro"] body:has(.screen.has-composer)::after, :root[data-theme="metro"]:has(.screen.has-composer)::before { content: none; }
+
+/* text that sits straight on the map gets the page colour round it, as a map's own labels do */
+:root[data-theme="metro"] main:not(.has-composer) :is(h1.title, .subtitle, h2.section, h3.sub, .hint, .list-note, .empty, .crumbs, .act, label.check) { text-shadow: 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg), 0 0 5px var(--bg), 0 0 8px var(--bg); }
+:root[data-theme="metro"] main:not(.has-composer) .group :is(.hint, .list-note, .empty, .act) { text-shadow: none; } /* on a card it is already plain */
+/* running text gets a plain plate and an empty list a sign, so neither crosses a station or a train */
+:root[data-theme="metro"] main:not(.has-composer) :is(p.hint, .crumbs):not(.group *) { background: var(--bg); box-shadow: 0 0 0 5px var(--bg); border-radius: 2px; text-shadow: none; }
+:root[data-theme="metro"] main:not(.has-composer) :is(.empty, p.list-note):not(.group *) { background: var(--panel); box-shadow: inset 0 0 0 1px var(--seam-strong); border-radius: var(--r-row); text-shadow: none; }
+
+/* the open section's line runs under its title, from an interchange to the end stop */
+:root[data-theme="metro"] h1.title:not(.file-title) { padding-bottom: 28px; background: radial-gradient(circle at 10px 10px, var(--hole) 5px, var(--ink) 5.6px 9.4px, transparent 10px) left bottom / 20px 20px no-repeat, linear-gradient(var(--line), var(--line)) right calc(100% - 1px) / 6px 18px no-repeat, linear-gradient(var(--line), var(--line)) 10px calc(100% - 7px) / 100% 6px no-repeat; }
+
+/* surfaces: white enamel signs with a fine edge */
+:root[data-theme="metro"] .group { outline: 1px solid var(--seam-strong); outline-offset: -1px; }
+:root[data-theme="metro"] :is(.new, .todo, details.changes, .file-card, .approval, .qcard, .note-card, .queue .q, .composer .box, .cmds, .update-note) { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="metro"] .composer .box:focus-within { box-shadow: inset 0 0 0 2px var(--line); }
+:root[data-theme="metro"] .bar.scrolled { background: var(--bg); border-bottom-color: var(--seam-strong); }
+:root[data-theme="metro"] .bar:not(.scrolled) { background: none; }
+:root[data-theme="metro"] body.wide .bar.scrolled:not(.always) { box-shadow: 0 0 0 100vmax var(--bg); border-image: linear-gradient(var(--seam-strong), var(--seam-strong)) 0 0 1 / 0 0 1px / 0 100vmax; } /* the edge runs the full width, as the fill does */
+:root[data-theme="metro"] :where(.btn.quiet, .chip, .note-pick, .jump) { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="metro"] :is(select, input[type="search"], input[type="time"], input[type="date"], input[type="text"], textarea) { background-color: var(--panel); border-color: var(--seam-strong); }
+:root[data-theme="metro"] .composer .box textarea { background: none; }
+:root[data-theme="metro"] .logo-btn::before { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+/* the sidebar's edge is the open section's line */
+:root[data-theme="metro"] body.wide #side { border-right: 4px solid var(--line); }
+
+/* controls: platform signs, black enamel with the line's colour along the bottom */
+:root[data-theme="metro"] .btn:not(.quiet, .danger, [aria-pressed="true"]):not(:disabled) { box-shadow: inset 0 -4px 0 var(--line); }
+:root[data-theme="metro"] .switch:checked { background: #1b8745; }
+
+/* sections menu: the network. Each section is a station at the end of its own line, with white trains running out to it; the open one
+   is filled in, with the interchange's ring round it */
+:root[data-theme="metro"] .orbit-veil { background: rgba(242, 244, 241, 0.95); }
+:root[data-theme="metro"] .orbit-links path:not(.flow) { stroke-width: 10; }
+:root[data-theme="metro"] .orbit-links path.flow { stroke-width: 3; stroke-dasharray: 9 15.1; }
+:root[data-theme="metro"] .orbit-node .bub { background: var(--hole); color: var(--ink); box-shadow: inset 0 0 0 6px var(--c), 0 0 0 4px var(--bg); }
+:root[data-theme="metro"] .orbit-node[aria-current="page"] .bub { background: var(--c); color: var(--on-line, #ffffff); box-shadow: inset 0 0 0 0 var(--c), 0 0 0 4px var(--hole), 0 0 0 9px var(--ink); }
+:root[data-theme="metro"] .orbit-core { box-shadow: 0 0 0 5px var(--bg), 0 14px 28px -10px rgba(18, 22, 28, 0.5); }
+:root[data-theme="metro"] .orbit-node .lbl { padding: 0 5px; border-radius: 4px; background: var(--bg); color: var(--text); text-shadow: none; }
+:root[data-theme="metro"] .orbit-node[aria-current="page"] .lbl { top: calc(100% + 14px); } /* clear of the ring */
+:root[data-theme="metro"] .orbit-node:focus-visible .bub { outline-color: var(--ink); outline-offset: 5px; }
+:root[data-theme="metro"] .orbit-node[aria-current="page"]:focus-visible .bub { outline-offset: 12px; }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(1), .orbit-node:nth-child(4)) { --c: var(--l1); --orbit-link: var(--l1); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(3), .orbit-node:nth-child(5)) { --c: var(--l2); --orbit-link: var(--l2); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(5), .orbit-node:nth-child(6)) { --c: var(--l3); --orbit-link: var(--l3); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(7), .orbit-node:nth-child(7)) { --c: var(--l4); --orbit-link: var(--l4); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(9), .orbit-node:nth-child(8)) { --c: var(--l5); --orbit-link: var(--l5); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(11), .orbit-node:nth-child(9)) { --c: var(--l6); --orbit-link: var(--l6); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(13), .orbit-node:nth-child(10)) { --c: var(--l7); --orbit-link: var(--l7); }
+:root[data-theme="metro"] .orbit-node:nth-child(7) { --on-line: #12161c; } /* yellow line: dark icon */
+
+/* ---- Metro dark: the night map. The land goes to asphalt, the line colours light up, signs turn white with dark lettering. */
+:root[data-theme="metro"][data-shade="dark"] {
+  color-scheme: dark;
+  --bg: #11151b;
+  --housing: #161b22;
+  --housing-2: #28303b;
+  --led: #1a2028;
+  --panel: #1a2028;
+  --panel-2: #29313c;
+  --seam: rgba(226, 234, 244, 0.09);
+  --seam-strong: rgba(226, 234, 244, 0.18);
+  --text: #f2f5f8;
+  --text-2: #b7c0cc;
+  --text-3: #97a1ae;
+  --press: rgba(226, 234, 244, 0.07);
+  --user: #273344;
+  --code-bg: #161b22;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --live: #62a8ff;
+  --ok: #4fd487;
+  --bad: #ff7468;
+  --warn: #ffd057;
+  --accent: #f2f5f8;
+  --on-accent: #11151b;
+  --link: #8dbaff;
+  --l1: #ff6a55;
+  --l2: #5a9bff;
+  --l3: #3fc477;
+  --l4: #ffcb2e;
+  --l5: #a67cf5;
+  --l6: #2cc4c0;
+  --l7: #ff6ba9;
+  --hole: #11151b;
+  --ink: #ffffff;
+  --logo-tile: url(#hub-metro-dark);
+  --logo-ring: rgba(255, 255, 255, 0.16);
+  --logo-core: #171d26;
+  --orbit-flow: #11151b;
+  --orbit-ring: rgba(255, 255, 255, 0.45);
+  --on-line: #11151b;
+}
+:root[data-theme="metro"][data-shade="dark"] body::before { background-image: linear-gradient(var(--bg) 20px, transparent 150px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2700' height='1600' viewBox='-1300 -700 2700 1600'%3E%3Cpath d='M-1340 300L-760 300Q-700 300 -657.6 342.4L-562.4 437.6Q-520 480 -460 480L360 480Q420 480 462.4 522.4L517.6 577.6Q560 620 620 620L940 620Q1000 620 1042.4 577.6L1077.6 542.4Q1120 500 1120 440L1120 420Q1120 360 1162.4 317.6L1247.6 232.4Q1290 190 1350 190L1420 190' fill='none' stroke='%2315293b' stroke-width='74'/%3E%3Cpath d='M180 284a24 24 0 0 1 24-24h206a24 24 0 0 1 24 24v76a24 24 0 0 1-24 24H280ZM1270 690h160v150h-160a24 24 0 0 1-24-24v-102a24 24 0 0 1 24-24ZM740 330h126a24 24 0 0 1 24 24v66l-60 60h-90a24 24 0 0 1-24-24V354a24 24 0 0 1 24-24ZM1270 340h130v60l-40 40h-90a20 20 0 0 1-20-20v-60a20 20 0 0 1 20-20Z' fill='%2316261f'/%3E%3Cg fill='none' stroke-linejoin='round'%3E%3Cpath d='M-1320 170L754 170Q780 170 798.4 188.4L871.6 261.6Q890 280 916 280L1410 280' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M-1320 170L754 170Q780 170 798.4 188.4L871.6 261.6Q890 280 916 280L1410 280' stroke='%235e4990' stroke-width='9'/%3E%3Cpath d='M1410 110L1156 110Q1130 110 1111.6 128.4L1048.4 191.6Q1030 210 1030 236L1030 404Q1030 430 1011.6 448.4L918.4 541.6Q900 560 900 586L900 910' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M1410 110L1156 110Q1130 110 1111.6 128.4L1048.4 191.6Q1030 210 1030 236L1030 404Q1030 430 1011.6 448.4L918.4 541.6Q900 560 900 586L900 910' stroke='%238d3f63' stroke-width='9'/%3E%3Cpath d='M620 -710L620 404Q620 430 638.4 448.4L711.6 521.6Q730 540 730 566L730 910' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M620 -710L620 404Q620 430 638.4 448.4L711.6 521.6Q730 540 730 566L730 910' stroke='%231d7070' stroke-width='9'/%3E%3Cpath d='M-1320 730L944 730Q970 730 988.4 711.6L1041.6 658.4Q1060 640 1086 640L1410 640' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M-1320 730L944 730Q970 730 988.4 711.6L1041.6 658.4Q1060 640 1086 640L1410 640' stroke='%23934137' stroke-width='9'/%3E%3Cpath d='M-260 -710L-260 534Q-260 560 -278.4 578.4L-381.6 681.6Q-400 700 -400 726L-400 910' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M-260 -710L-260 534Q-260 560 -278.4 578.4L-381.6 681.6Q-400 700 -400 726L-400 910' stroke='%238d3f63' stroke-width='9'/%3E%3Cpath d='M1220 -710L1220 910' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M1220 -710L1220 910' stroke='%2330558d' stroke-width='9'/%3E%3Cpath d='M1410 450L1058.4 801.6Q1040 820 1014 820L-1320 820' stroke='%2311151b' stroke-width='15'/%3E%3Cpath d='M1410 450L1058.4 801.6Q1040 820 1014 820L-1320 820' stroke='%23296c43' stroke-width='9'/%3E%3Ccircle cx='1220' cy='640' r='130' stroke='%2311151b' stroke-width='15'/%3E%3Ccircle cx='1220' cy='640' r='130' stroke='%23a17c1c' stroke-width='9'/%3E%3C/g%3E%3Cpath d='M120 170v12M300 170v12M470 170v12M1120 280v12M1320 280v12M-520 170v12M-760 170v12M-1000 170v12M-60 170v12' stroke='%235e4990' stroke-width='8'/%3E%3Cpath d='M620 300h12M730 640h-12M620 60h12M620 -160h12M620 -420h12' stroke='%231d7070' stroke-width='8'/%3E%3Cpath d='M1310 110v12M1030 350h-12M900 650h12' stroke='%238d3f63' stroke-width='8'/%3E%3Cpath d='M1220 200h12M1220 390h12M1220 850h12M1220 -120h12M1220 -360h12' stroke='%2330558d' stroke-width='8'/%3E%3Cpath d='M560 730v-12M390 730v-12M200 730v-12M-120 730v-12M-620 730v-12M-900 730v-12' stroke='%23934137' stroke-width='8'/%3E%3Cpath d='M560 820v12M360 820v12M160 820v12M-160 820v12M-660 820v12M-960 820v12' stroke='%23296c43' stroke-width='8'/%3E%3Cpath d='M-260 -90h-12M-260 330h-12' stroke='%238d3f63' stroke-width='8'/%3E%3Cg fill='%2311151b' stroke='%23e9edf2' stroke-width='4'%3E%3Ccircle cx='1220' cy='640' r='16'/%3E%3Ccircle cx='1090' cy='640' r='8'/%3E%3Ccircle cx='1350' cy='640' r='8'/%3E%3Ccircle cx='1220' cy='510' r='8'/%3E%3Ccircle cx='1220' cy='770' r='8'/%3E%3Ccircle cx='1311.9' cy='548.1' r='8'/%3E%3Ccircle cx='1128.1' cy='731.9' r='8'/%3E%3Ccircle cx='1220' cy='280' r='8'/%3E%3Ccircle cx='1220' cy='110' r='8'/%3E%3Ccircle cx='1030' cy='280' r='8'/%3E%3Ccircle cx='900' cy='730' r='8'/%3E%3Ccircle cx='900' cy='820' r='8'/%3E%3Ccircle cx='730' cy='730' r='8'/%3E%3Ccircle cx='730' cy='820' r='8'/%3E%3Ccircle cx='620' cy='170' r='8'/%3E%3Ccircle cx='-260' cy='170' r='8'/%3E%3Ccircle cx='-400' cy='730' r='8'/%3E%3Ccircle cx='-400' cy='820' r='8'/%3E%3C/g%3E%3C/svg%3E"); }
+:root[data-theme="metro"][data-shade="dark"] body::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='276' height='276'%3E%3Cg fill='none'%3E%3Cpath d='M266.4 117.7A130 130 0 0 1 266.4 158.3M9.6 158.3A130 130 0 0 1 9.6 117.7' stroke='%23ffffff' stroke-width='15' stroke-linecap='round'/%3E%3Cpath d='M266.4 117.7A130 130 0 0 1 266.4 158.3M9.6 158.3A130 130 0 0 1 9.6 117.7' stroke='%23ffcf3a' stroke-width='10' stroke-linecap='round'/%3E%3Cpath d='M266.7 119.5A130 130 0 0 1 267.6 127.6M267.9 133.9A130 130 0 0 1 267.9 142.1M267.6 148.4A130 130 0 0 1 266.7 156.5M9.3 156.5A130 130 0 0 1 8.4 148.4M8.1 142.1A130 130 0 0 1 8.1 133.9M8.4 127.6A130 130 0 0 1 9.3 119.5' stroke='%23ffffff' stroke-width='4.5'/%3E%3C/g%3E%3C/svg%3E"); }
+:root[data-theme="metro"][data-shade="dark"]::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='52'%3E%3Crect x='1.25' y='1.25' width='13.5' height='49.5' rx='6.75' fill='%235a9bff' stroke='%23ffffff' stroke-width='2.5'/%3E%3Cpath d='M8 9v9M8 21.5v9M8 34v9' stroke='%23ffffff' stroke-width='4.5'/%3E%3C/svg%3E"); }
+:root[data-theme="metro"][data-shade="dark"] * { scrollbar-color: rgba(226, 234, 244, 0.24) transparent; }
+:root[data-theme="metro"][data-shade="dark"] ::selection { background: rgba(255, 203, 46, 0.32); }
+:root[data-theme="metro"][data-shade="dark"] .switch:checked { background: #23935a; }
+:root[data-theme="metro"][data-shade="dark"] .orbit-veil { background: rgba(17, 21, 27, 0.94); }
+/* last: the trains wait at the interchanges */
+@media (prefers-reduced-motion: reduce) { :root[data-theme="metro"]:not([data-motion="full"]) body::after, :root[data-theme="metro"]:not([data-motion="full"])::before { animation: none; } }
