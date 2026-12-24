@@ -317,6 +317,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The **Night** chip is remembered per device and shows how many night threads are working. It covers these lists, the desktop sidebar and search.
 - A night thread that needs you, or that you have open, always shows. A search ends with how many it left out.
 - The machine chip choice is remembered too.
+- A project folder opens by itself while a thread in it works, needs you or is the open one (sidebar), and closes when that ends. `app.js` `folder`.
+  - Only a tap, Enter or Space on the folder's line is remembered, per device, as `hub.fold.<repo>`: `1` open, `0` closed. That choice then wins over opening and closing by itself.
+  - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.
+  - It never closes around a rename box or the row the keyboard is on; the next redraw after that closes it.
+  - Until 2026-12-24 an automatic opening was saved as `1` too. Those values were kept, so such a folder stays open until it is tapped closed.
 
 ## Thread names
 

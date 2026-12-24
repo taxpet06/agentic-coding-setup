@@ -1387,10 +1387,12 @@ function folder(keep, key, list, row, current, name = key) {
   const open = saved == null ? !!active : saved === '1', unread = list.some(isUnread), color = working[0] && acctColor(working[0].provider);
   const d = keep(`folder/${key}`, 0, () => {
     const d = h('details', { class: 'tfolder' });
-    d.addEventListener('toggle', () => store.set(`hub.fold.${key}`, d.open ? '1' : '0'));
+    // only the owner's own tap, Enter or Space is remembered (toggle also fires when a working thread opens it); the click comes before the change
+    d.addEventListener('click', e => e.target.closest('summary') && store.set(`hub.fold.${key}`, d.open ? '0' : '1'));
     return d;
   });
-  if (d.open !== open) d.open = open;
+  // it never closes around a name being typed or the row the keyboard is on
+  if (d.open !== open && (open || !d.querySelector('.ren-field, .fbody :focus-visible'))) d.open = open;
   return setKids(d, [
     keep(`summary/${key}`, [name, list.length, ago(list[0].updatedAt), unread, asks.length, working.length, color], () => h('summary', {}, icon('chev', 'chev'), icon('folder', 'sm'),
       h('span', { class: 'fb' }, h('span', { class: 'fn' }, unread ? h('span', { class: 'unread', role: 'img', 'aria-label': 'unread inside' }) : null, name ? short(name) : 'No project'),

@@ -522,3 +522,86 @@ test('night-shift threads stay behind the Night chip in every thread list and in
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
+
+test('a project folder opened by a working thread closes when it ends; only the owner’s own tap is remembered', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-folders-')), bin = path.join(state, 'bin'), done = path.join(state, 'done'), session = `hub-folders-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
+  fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // fake claude: a turn works until the file `done` is there
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+while [ ! -e "$HOME/done" ]; do sleep 0.1; done
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  for (const [i, [id, project]] of [['s1', 'me/site'], ['s2', 'me/site'], ['p1', 'me/photos'], ['p2', 'me/photos']].entries()) { const at = Date.now() - (i + 1) * 3600_000;
+    fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: `Thread ${id}`, status: 'idle', provider: 'personal', project: { name: project, path: state }, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
+      turns: [{ id: `u-${id}`, role: 'user', text: 'hello' }, { id: `a-${id}`, role: 'assistant', provider: 'personal', status: 'done', startedAt: at - 60_000, endedAt: at, items: [{ kind: 'text', text: 'Hi.' }] }] })); }
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // folder(list, name): its <details>; open(name): [sidebar, Threads screen]; busy(id): the thread works, in both lists
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const LISTS = { side: '.side-threads', main: '#app main' }, folder = (l, name) => [...document.querySelectorAll(LISTS[l] + ' .tfolder')].find(d => d.querySelector('.fn').textContent === name);
+    const open = name => ['side', 'main'].map(l => folder(l, name)?.open), saved = name => localStorage.getItem('hub.fold.me/' + name), link = (l, id) => document.querySelector(LISTS[l] + ' a[href$="/t/' + id + '"]');
+    const busy = id => ['side', 'main'].filter(l => link(l, id)).every(l => link(l, id).parentElement.closest('.is-run') || link(l, id).matches('.is-run')), ready = () => until(() => folder('side', 'site') && folder('main', 'site')); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, body) => fetch(`${base}api/${p}`, { headers: { connection: 'close', 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = (await call('devices')).find(d => d.self).id;
+  const status = async (id, want) => { for (let i = 0; (await call('threads')).find(x => x.id === id).status !== want; i++) { assert.ok(i < 80, `${id} never got to ${want}`); await new Promise(r => setTimeout(r, 100)); } };
+  let n = 0; // the hub turns away the same text twice in a minute
+  const work = async id => { fs.rmSync(done, { force: true }); await call(`threads/${id}/messages`, { text: `go on ${++n}` }); await status(id, 'running'); };
+  const finish = async id => { fs.writeFileSync(done, ''); await status(id, 'idle'); };
+
+  ab('open', base); ab('set', 'viewport', '1280', '800'); ab('eval', `location.hash = '#/threads'; 1`);
+  assert.deepEqual(page(`await ready(); await wait(300); return [open('site'), open('photos')];`), [[false, false], [false, false]]);
+
+  await t.test('opened by a working thread, closed when it ends, nothing saved', async () => {
+    await work('s1');
+    assert.deepEqual(page(`await until(() => open('site').every(Boolean)); await wait(200); return [open('site'), open('photos'), saved('site')];`), [[true, true], [false, false], null]);
+    await finish('s1');
+    assert.deepEqual(page(`await until(() => !open('site').some(Boolean)); await wait(200); return [open('site'), saved('site')];`), [[false, false], null]);
+  });
+  await t.test('opened by a tap: open after a reload, and after a thread in it has worked and ended', async () => {
+    assert.equal(page(`folder('side', 'photos').querySelector('summary').click(); await wait(200); return saved('photos');`), '1');
+    ab('reload');
+    assert.deepEqual(page(`await ready(); await wait(300); return [open('photos'), open('site')];`), [[true, true], [false, false]]);
+    await work('p1'); page(`return until(() => busy('p1'));`); await finish('p1');
+    assert.deepEqual(page(`await until(() => !busy('p1')); await wait(300); return [open('photos'), saved('photos')];`), [[true, true], '1']);
+  });
+  await t.test('the keyboard: Enter and Space open and close it, and that is remembered too', () => {
+    const press = key => { ab('press', key); return page(`await wait(200); return [folder('main', 'photos').open, saved('photos')];`); };
+    page(`folder('main', 'photos').querySelector('summary').focus(); return 1;`);
+    assert.deepEqual([press('Enter'), press('Space'), press('Enter'), press('Space')], [[false, '0'], [true, '1'], [false, '0'], [true, '1']]);
+  });
+  await t.test('stays open while a thread of it is on screen, then closes', async () => {
+    page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/s2`)}; return until(() => folder('side', 'site').open);`);
+    await work('s1'); page(`return until(() => busy('s1'));`); await finish('s1');
+    assert.deepEqual(page(`const ended = await until(() => !busy('s1')); await wait(300); const during = folder('side', 'site').open; location.hash = '#/threads'; await ready(); await wait(300); return [ended, during, open('site'), saved('site')];`), [true, true, [false, false], null]);
+  });
+  for (const l of ['side', 'main']) await t.test(`stays open around a rename box or the keyboard's place in it (${l === 'side' ? 'sidebar' : 'Threads screen'})`, async () => {
+    const other = l === 'side' ? 'main' : 'side';
+    await work('s1');
+    assert.equal(page(`await until(() => open('site').every(Boolean)); link('${l}', 's2').parentElement.querySelector('.ren').click(); const f = document.querySelector('.ren-field'); f.value = 'Half typed'; return document.activeElement === f;`), true);
+    await finish('s1');
+    // the sidebar holds every redraw back while a name is typed; the Threads screen redraws around it
+    assert.deepEqual(page(`await wait(1000); const f = document.querySelector('.ren-field'), out = [folder('${l}', 'site').open, !!f && document.activeElement === f && f.value];
+      f?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return out;`), [true, 'Half typed']);
+    await work('s1');
+    page(`await until(() => open('site').every(Boolean) && busy('s1')); link('${l}', 's2').focus(); return 1;`);
+    ab('press', 'Shift'); // the keyboard is in use
+    await finish('s1');
+    assert.deepEqual(page(`await until(() => !folder('${other}', 'site').open); await wait(200); return [folder('${other}', 'site').open, folder('${l}', 'site').open, document.activeElement === link('${l}', 's2')];`), [false, true, true]);
+    page(`document.activeElement.blur(); return 1;`);
+    await work('p1'); await finish('p1'); // any change redraws the lists
+    assert.deepEqual(page(`await until(() => !folder('${l}', 'site').open); return [open('site'), saved('site')];`), [[false, false], null]);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});

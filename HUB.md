@@ -278,6 +278,7 @@ A search box and, when more than one machine is on, machine chips: **All machine
 ### Threads tab
 
 - **By project** (the default) shows the last 24 hours, plus anything working or waiting on you. **History** is every thread, newest first.
+- A project folder opens by itself while a thread in it works or needs you, and closes when that ends. Tap a folder to open or close it yourself, and it stays that way on this device.
 - Search matches titles, projects and machine names. From 3 characters it also searches what was said, and opening a match jumps to that message.
 - The night shift's own threads are hidden until you turn on the **Night** chip. One that needs you always shows.
 
