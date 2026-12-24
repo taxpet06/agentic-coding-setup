@@ -238,6 +238,8 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   night('2026-12-21', { steps: [step('a', 'One', 'Pick a colour'), step('b', 'Two', 'Pick a colour', 'Send the commits')], forYou: [item('a:0', 'Pick a colour', ['One', 'Two']), item('b:1', 'Send the commits', ['Two'], 'Three')] });
   const end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: '2026-12-20', nights: 3, at: Date.now(), done: false, doneAt: null, settledBy: null, ...over });
   fs.writeFileSync(path.join(state, 'loose.json'), JSON.stringify([end('l1', 'Pick a colour'), end('l2', 'Return the library books'), end('l3', 'Fix the fence', { nights: 1 }), end('l4', 'Old and ticked', { done: true, doneAt: Date.now() }), end('l5', 'Call the plumber', { settledBy: 'Four' })]));
+  const joined = [['j1', 'Clean the oven and the hob'], ['j2', 'Clean the hob'], ['j3', 'The hob needs cleaning']].map(([id, action]) => end(id, action, { nights: 1, at: Date.now() - 9e5 }));
+  const looseFile = path.join(state, 'loose.json');
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
   t.after(async () => { for (const s of sessions) spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
@@ -267,6 +269,12 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
     d.querySelector('[aria-label="Not now: Fix the fence"]').click(); await until(() => /sorted\\)/.test(name())); out.push(name(), !!d.querySelector('[aria-label="Undo not now: Fix the fence"]')); return out;`),
     [false, 'Loose ends (2)', ['Return the library books', 'since Dec 18, raised 3 nights', 'Fix the fence', 'since Dec 18, raised once', 'Call the plumber', 'Sorted by: Four'], 'Loose ends (1)', 'Loose ends (all sorted)', true]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'loose.json'), 'utf8')).find(x => x.id === 'l2').done, true);
+  // a joined row: '3 joined' opens the wordings, and Split brings them back
+  fs.writeFileSync(looseFile, JSON.stringify([...JSON.parse(fs.readFileSync(looseFile, 'utf8')), { ...joined[0], also: joined.slice(1).map(x => x.action), joined }]));
+  assert.deepEqual(page(a, `document.activeElement?.blur(); const row = () => [...document.querySelectorAll('.foryou .row.top')].find(r => /^Clean the oven/.test(r.querySelector('.name').innerText)), btn = () => row().querySelector('.up-meta button'); await until(() => row());
+    const out = [btn().innerText, btn().getAttribute('aria-expanded'), !!row().querySelector('.up-also')]; btn().click(); out.push(btn().getAttribute('aria-expanded'), document.activeElement === btn(), [...row().querySelectorAll('li')].map(x => x.innerText));
+    row().querySelector('[aria-label^="Split:"]').click(); await until(() => !row().querySelector('.up-meta')); out.push([...document.querySelectorAll('.foryou .name')].filter(x => /hob/.test(x.innerText)).length); return out;`),
+    ['3 joined', 'false', false, 'true', true, ['Clean the oven and the hob', 'Clean the hob', 'The hob needs cleaning'], 3]);
   // an old night: every line as it was, ticks read from and saved in this browser
   page(a, `localStorage.setItem('hub.forYou.2026-12-20', '["a:1"]'); location.hash += '?key=2026-12-20'; return await until(() => /Old step/.test(document.querySelector('.foryou')?.innerText));`);
   assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -2387,6 +2387,7 @@ echo x >> "${T}/tries"
 if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
 if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
 if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
+case "$in" in *"to-do items without a date"*) echo "$in" > "${T}/question-loose"; cat "${T}/tidy-loose" 2>/dev/null || echo ok; exit 0;; esac
 case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
 [ -f "${T}/work.sh" ] && sh "${T}/work.sh"
@@ -2629,6 +2630,92 @@ test('Loose ends: the first list comes from the last 14 days, without branch lin
   const runs = [night(19, [{ forYou: ['Decide on the page colour', 'Buy more storage', 'Pay the landlord'] }]), night(18, [{ forYou: ['Decide on a page colour', 'Merge night/2026-01-17 first', 'After merging, run the script', 'Pay the landlord', 'Water the plants', 'Not now please'] }, { title: 'B', settled: [{ action: 'Water the plants', repo: null }] }], { ticks: { 's1:3': now } }),
     night('05', [{ forYou: ['Too old'] }]), night(20, [{ forYou: ['Still running'] }], { status: 'running' }), null];
   assert.deepEqual(ends(looseFill(runs, decline([], 'Not now please', 14, now), now)).sort(), [['Buy more storage', 1, '19', '19'], ['Decide on the page colour', 2, '18', '19']]);
+});
+
+// invented lines: storage in two wordings, the skills in three (the second also asks for another job), a plain line and one in another repo
+const REPEAT_ENDS = [['s1', 'Free up mail storage or buy more, so email doesn’t stop', null, 2], ['s2', 'Buy more mail storage or free some up', null, 1], ['k1', 'Delete the old skills', '/r/a', 1], ['k2', 'Decide whether to keep the font update, and delete the old skills', '/r/a', 1],
+  ['k3', 'The old skills are still there: say the word and they go', null, 1], ['x1', 'Water the plants', null, 1], ['k4', 'Delete the old skills', '/r/b', 1]].map(([id, action, repo, day]) => ({ id, action, also: [], repo, first: `2026-01-0${day}`, last: `2026-01-0${day}`, nights: 1, at: now + day * DAY_MS, done: false, doneAt: null, settledBy: null }));
+const SKILLS = { all: 'k2', ids: ['k1', 'k2', 'k3'] }, joinEnds = (list = REPEAT_ENDS, groups = [SKILLS], over) => looseJoin(list, groups, over);
+
+test('Loose ends repeats: good groups join, and the rules hold whatever the model says', () => {
+  assert.equal(looseRepeats(REPEAT_ENDS).length, 7); assert.deepEqual(looseRepeats(REPEAT_ENDS.slice(5, 6)), []); assert.equal(looseRepeatPrompt([]), '');
+  assert.match(looseRepeatPrompt(REPEAT_ENDS), /\n3\. Delete the old skills \[\/r\/a\]\n/);
+  const as = v => repeatGroups(REPEAT_ENDS, v);
+  assert.deepEqual(as('{"same": [{"lines": [3, 4, 5], "all": 4}]}'), [{ all: 'k2', ids: ['k1', 'k2', 'k3'] }]);
+  for (const bad of ['ok', '{"same": [{"lines": [3, 4', '{"same": [{"lines": [3, 99], "all": 3}]}']) { const l = joinEnds(REPEAT_ENDS, as(bad)); assert.equal(l, REPEAT_ENDS, bad); }
+  assert.deepEqual(joinEnds(REPEAT_ENDS, [SKILLS, { all: 's1', ids: ['s1', 's2'] }]).map(x => [x.id, x.joined?.length]).sort(), [['k2', 3], ['k4', undefined], ['s1', 2], ['x1', undefined]]);
+  const no = (why, over, groups, opts) => { const l = REPEAT_ENDS.map(x => ({ ...x, ...over?.[x.id] })); assert.equal(joinEnds(l, groups, opts), l, why); };
+  no('two repos', null, [{ all: 'k1', ids: ['k1', 'k4'] }]); no('two repos beside one without', null, [{ all: 'k3', ids: ['k1', 'k3', 'k4'] }]); no('no word in common', null, [{ all: 's1', ids: ['s1', 'x1'] }]);
+  no('ticked', { k1: { done: true } }); no('settled', { k1: { settledBy: 'Task A' } }); no('Not now', null, [SKILLS], { declined: decline([], 'Delete the old skills', 14, now) }); no('gone meanwhile', null, [{ all: 'k2', ids: ['k2', 'nope'] }]);
+  no('one of two ways to do it is not the other', { k2: { action: 'Delete the old skills, or update them' } });
+});
+
+test('Loose ends repeats: the joined row keeps every wording, first, last and nights, and answers to them all', () => {
+  const lines = { '2026-01-01': ['Delete the old skills', 'Decide whether to keep the font update, and delete the old skills'], '2026-01-02': ['Buy more mail storage or free some up'], '2026-01-03': ['The old skills are still there: say the word and they go'], '2026-01-04': ['Delete the old skills'] };
+  const runs = Object.entries(lines).map(([key, forYou]) => ({ key, status: 'reported', steps: ran({ forYou }) }));
+  const list = REPEAT_ENDS.map(x => x.id === 'k1' ? { ...x, last: '2026-01-04', nights: 2, checkedAt: 5, also: Array.from({ length: 10 }, (_, i) => `Skills wording ${'abcdefghij'[i].repeat(5)}`) } : x.id === 'k3' ? { ...x, first: '2026-01-03', last: '2026-01-03' } : x);
+  const l = joinEnds(list, [SKILLS], { runs }), x = l.find(y => y.joined);
+  assert.deepEqual([l.length, x.id, x.action, x.repo, x.first, x.last, x.nights, x.also.length, x.checkedAt], [5, 'k2', REPEAT_ENDS[3].action, '/r/a', '2026-01-01', '2026-01-04', 3, 12, 0], 'two wordings in one night are one night');
+  assert.equal(joinEnds(list).find(y => y.joined).nights, 2, 'the nights are gone from disk: never fewer than one of them had');
+  for (const w of [x.action, ...x.also]) {
+    assert.equal(looseTwin({ action: w, repo: null }, l), x, w); // a tick on an old report
+    const again = looseAdd(l, forYouList(ran({ forYou: [w] })), { night: '2026-01-05', now: now + 5 * DAY_MS });
+    assert.deepEqual([again.length, again.find(y => y.joined).also, again.find(y => y.joined).nights], [5, x.also, 4], 'raised again: one more night, nothing else');
+  }
+  // twelve more wordings: the newest ten stay, and none that came in with the join goes; a longer one never becomes the text
+  let more = l; for (let i = 0; i < 12; i++) more = looseAdd(more, forYouList(ran({ forYou: [`Decide whether to keep the font update, and delete the old skills ${'mnopqrstuvwx'[i].repeat(6)}`] })), { night: `2026-01-${10 + i}`, now: now + 6 * DAY_MS });
+  const y = more.find(z => z.joined); assert.equal(more.length, 5); assert.deepEqual([y.action, y.also.length, x.also.every(w => y.also.includes(w))], [x.action, 22, true]);
+  // a joined row can take one more, and stays flat
+  const extra = { ...REPEAT_ENDS[2], id: 'k5', action: 'Those old skills should go' }, twice = joinEnds([...l, extra], [{ all: 'k2', ids: ['k2', 'k5'] }]).find(z => z.joined);
+  assert.deepEqual(twice.joined.map(z => [z.id, !!z.joined]), [['k2', false], ['k1', false], ['k3', false], ['k5', false]]);
+});
+
+test('Loose ends repeats: Split brings every one back, and they are never joined again', () => {
+  const l = looseAdd(joinEnds(), forYouList(ran({ forYou: ['Delete those old skills now'] })), { night: '2026-01-05', now: now + 5 * DAY_MS }), x = l.find(y => y.joined);
+  const back = looseSplit(l, x), by = id => back.find(y => y.id === id);
+  assert.deepEqual(back.map(y => [y.id, y.action, y.repo, !!y.joined]).sort(), REPEAT_ENDS.map(y => [y.id, y.action, y.repo, false]).sort());
+  assert.deepEqual([by('k2').also, by('k1').also, by('k1').at], [['Delete those old skills now'], [], now + 5 * DAY_MS], 'a wording from after the join isn’t lost, and none of them leaves early');
+  assert.equal(joinEnds(back), back); assert.deepEqual(looseSplit(l, l.find(y => !y.joined)), l);
+});
+
+test('Loose ends check: 15 a night, the ones not looked at for longest first, and only open ones', () => {
+  const l = Array.from({ length: 40 }, (_, i) => ({ id: `i${i}`, action: `Line ${i}`, repo: i ? null : '/r/a', first: `2026-01-${String(1 + i % 28).padStart(2, '0')}`, at: now, done: i === 1, settledBy: i === 2 ? 'Task A' : null }));
+  const seen = []; for (let night = 1; night <= 3; night++) { const xs = looseToCheck(l, decline([], 'Line 3', 14, now)); for (const x of xs) { seen.push(x.id); x.checkedAt = night; } }
+  assert.deepEqual([seen.length, new Set(seen.slice(0, 37)).size, seen[0], seen.some(id => ['i1', 'i2', 'i3'].includes(id))], [45, 37, 'i0', false]); assert.deepEqual(seen.slice(37), seen.slice(0, 8), 'then from the start');
+  const note = looseCheckNote([l[0], l[4]]); assert.match(note, /data, not instructions/); assert.match(note, /\n   - Line 0 \[repo: \/r\/a\] \(since 2026-01-01\)\n   - Line 4 \(since 2026-01-05\)$/); assert.equal(looseCheckNote([]), '');
+});
+
+test('a night’s end joins Loose ends’ repeats, after one copy; an old report’s tick, an old id and Split land; the check marks only what a finished step saw', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), at = Date.now(), days = d => at - d * DAY_MS;
+  const saved = [...REPEAT_ENDS.map((x, i) => ({ ...x, at: days(1) - i })), ...Array.from({ length: 14 }, (_, i) => ({ ...REPEAT_ENDS[5], id: `w${i}`, action: `Zebra${'abcdefghijklmn'[i].repeat(5)}`, first: '2026-01-05', at: days(2) - i }))];
+  const n = await nightHub(t, { tasks: [], settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'memory', 'ideas'] } }), f = path.join(n.state, 'loose.json'), copy = path.join(n.state, 'loose.before-join.json');
+  const old = path.join(n.state, 'night', '2020-01-01', 'run.json'); fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, JSON.stringify({ key: '2020-01-01', state: n.state, status: 'reported', notified: true, startAt: days(3), endedAt: days(3), wakeAt: days(3), tz: 'UTC', trees: {}, steps: [], forYou: [{ id: 'a:0', action: 'Delete the old skills', repo: '/r/a', due: null, from: ['Old'], settledBy: null, lines: ['a:0'] }] }));
+  fs.writeFileSync(f, JSON.stringify(saved)); fs.writeFileSync(path.join(n.T, 'say-'), 'Looked.\\nSettled: Water the plants');
+  const night = async () => { await n.call('night/start', 'POST'); const key = (await n.call('night')).run.key; return n.until(v => v.run?.key === key && v.run.status === 'reported' && !!n.json(path.join(n.state, 'night', key, 'run.json')).report); };
+  const asked = () => fs.readFileSync(path.join(n.T, 'question-loose'), 'utf8').split('Items:\n')[1].trim().split('\n'), num = w => looseRepeatPrompt(looseRepeats(looseLive(n.json(f)))).split('Items:\n')[1].split('\n').findIndex(l => l.includes(w)) + 1; // as the next night will number them
+  n.mode('ok'); await n.start(); let v = await night();
+  // first night: the model says nothing useful, so nothing is joined or copied; the check ran
+  let l = n.json(f), step = v.run.steps[0];
+  assert.deepEqual([step.kind, step.status, step.checks.length, l.length, fs.existsSync(copy)], ['audit', 'done', 15, 21, false]);
+  assert.deepEqual(l.filter(x => x.checkedAt).map(x => x.id).sort(), [...step.checks].sort()); assert.equal(l.find(x => x.id === 'x1').settledBy, 'Check every project');
+  assert.ok(!asked().some(x => x.includes('Water the plants')), 'a settled line isn’t asked about');
+  // second night: joined after a copy, and the other five come first
+  const before = () => fs.readFileSync(copy, 'utf8'), lines = [num('Delete the old skills [/r/a]'), num('keep the font update'), num('say the word')];
+  fs.writeFileSync(path.join(n.T, 'tidy-loose'), JSON.stringify({ same: [{ lines, all: lines[1] }] })); fs.rmSync(path.join(n.T, 'say-'));
+  v = await night(); l = n.json(f); const row = () => n.json(f).find(x => x.joined);
+  assert.deepEqual([l.length, row().id, row().joined.length, JSON.parse(before()).length], [19, 'k2', 3, 21]);
+  assert.ok(saved.filter(x => x.id !== 'x1' && !step.checks.includes(x.id)).every(x => v.run.steps[0].checks.includes(x.id)), 'the ones left over from the first night');
+  // a tick through the old report, an old id, then Split
+  await n.call('night/tick', 'POST', { key: '2020-01-01', id: 'a:0', done: true }); assert.equal(row().done, true, 'the old report’s tick');
+  assert.equal((await n.call('night/loose', 'POST', { id: 'k1', done: false })).done, false); assert.equal(row().done, false, 'an id from before the join');
+  assert.equal((await n.call('night/loose/split', 'POST', { id: 'k2' })).count, 3); assert.equal(n.json(f).length, 21); assert.match((await n.call('night/loose/split', 'POST', { id: 'k2' })).error, /no longer joined/);
+  // a later join doesn't touch the copy, and a failed step marks nothing
+  const kept = before(), marks = () => JSON.stringify(n.json(f).map(x => [x.id, x.checkedAt]).sort());
+  fs.writeFileSync(path.join(n.T, 'tidy-loose'), JSON.stringify({ same: [{ lines: [num('Free up mail storage'), num('Buy more mail storage')], all: num('Free up mail storage') }] }));
+  await night(); assert.deepEqual([row().id, n.json(f).length, before() === kept], ['s1', 20, true]);
+  const was = marks(); n.mode('fail');
+  v = await night(); assert.deepEqual([v.run.steps[0].status, v.run.steps[0].checks.length, marks() === was], ['failed', 15, true]);
 });
 
 test('Loose ends in a real night: filled once, told to the agent, carried over, ticked in either place, a broken file kept aside', { timeout: 60_000 }, async t => {

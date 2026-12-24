@@ -1331,12 +1331,12 @@ Attach the screenshots that show a bug or a fix (before and after). Put what you
   research: { title: 'Look for new tools', desc: 'New Claude Code and Codex features, skills, plugins and repos, each with a verdict; installs nothing', prompt: (prev, seen) => `Find new things that could improve this setup: Claude Code and Codex releases and features, agent skills, plugins, MCP servers and GitHub repos from about the last two weeks. Read README.md, mcp.md and the skill folders first, so you know what is already installed.${seen.length ? ` Earlier nights covered these (skip what they reviewed): ${seen.join(', ')}.` : ''}
 Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
 Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
-  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, and where you left off', prompt: () => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
+  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, where you left off, and old loose ends that may be done', prompt: (prev, seen, step) => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
 1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed. Also list the projects whose recent GitHub Actions runs on the default branch keep failing (\`gh run list --branch <default branch> --limit 10\` in each GitHub repo), with the workflow name and since when.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 Skip test suites inside copied third-party skills (agents-skills/, codex/skills/, and any folder named in bootstrap.sh's skill sources); only run the project's own suites (for this repo: hub's \`npm test\`).
-4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).
+4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).${lib.looseCheckNote((step.checks ?? []).map(id => lib.upcomingFind(looseTry(loose, []), id)).filter(Boolean))}
 Write .night/audit.md and attach it.` },
   memory: { title: 'Remember what you learned', desc: 'Notes on your preferences and decisions from the day’s threads, merged into one graph with every project', prompt: () => `Keep the owner's long-term memory, so every agent (Claude or Codex) knows what they like and what they decided without asking again. It lives in ${MEMORY}, outside any repo: never copy it into a repo, this worktree included.
 1. Read the threads in ${THREADS}/*.json changed since ${path.join(MEMORY, 'notes.md')} was last written (all of them if it doesn't exist yet). Skip night shift threads. What the owner wrote matters most; agents' replies are only context.
@@ -1350,7 +1350,7 @@ Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.
 function stepPrompt(r, step, dir, repo) {
   const prev = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'shots')).find(d => fs.existsSync(d));
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
-  const body = STEPS[step.kind]?.prompt(prev, seen) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
+  const body = STEPS[step.kind]?.prompt(prev, seen, step) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
 ${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in /tmp: the hub deletes that folder when the night ends.\n' : ''}Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
@@ -1508,14 +1508,16 @@ async function startStep(r, step, p) {
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
-  step.threadId = t.id; saveRun(r);
+  step.threadId = t.id;
+  if (step.kind === 'audit') step.checks = looseTry(() => lib.looseToCheck(loose().filter(notSignIn), declined()).map(x => x.id), []); // the old lines it looks at; finishStep marks them
+  saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
 const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'notes', 'files', 'commit']) delete step[k];
+  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1545,7 +1547,11 @@ async function finishStep(r, step) {
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
   step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
-  if (step.status === 'done' && st.items.length) looseTry(() => writeJSON(LOOSEF, lib.looseSettle(loose(), st.items, step.title)));
+  if (step.status === 'done' && (st.items.length || step.checks?.length)) looseTry(() => {
+    const ends = lib.looseSettle(loose(), st.items, step.title);
+    for (const id of step.checks ?? []) { const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
+    writeJSON(LOOSEF, ends);
+  });
   // raised again after the owner ticked it: Coming up or Loose ends keeps the tick, so the report starts with it too
   const ends = looseTry(loose, []);
   fy.items.forEach((x, i) => { if (lib.upcomingTwin(x, upcoming())?.done || lib.looseTicked(lib.looseTwin(x, ends))) lib.tickItem(r, { id: `${step.id}:${i}`, lines: [] }, true); });
@@ -1711,13 +1717,28 @@ async function tidyForYou(r) {
 // Coming up's repeats in other words, joined by one question to the same cheap model (lib.repeatPrompt). The answer goes into the
 // list as it is then, so a tick meanwhile stays. No account, an error or no answer: nothing changes
 async function tidyUpcoming(room) {
-  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok), asked = lib.repeatItems(upcoming());
-  if (!asked.length || !p || !c || c.shell) return; // shortcut: as in tidyForYou
-  const a = await askHaiku(c, p, lib.repeatPrompt(asked), { ms: 27_000 });
-  if (a.code !== 0) return log(`Coming up not tidied: ${lib.plainError(a.err || a.out)}`);
-  const list = upcoming(), out = lib.upcomingJoin(list, lib.repeatGroups(asked, a.out));
+  const groups = await askRepeats(room, 'Coming up', lib.repeatItems(upcoming()), lib.repeatPrompt);
+  const list = upcoming(), out = lib.upcomingJoin(list, groups);
   if (out === list) return;
   writeJSON(UPCOMINGF, out); log(`Coming up: ${list.length - out.length} repeats joined`);
+}
+async function askRepeats(room, what, asked, prompt, ms = 27_000) {
+  const c = command('claude'), p = Object.keys(room).find(p => lib.familyOf(p) === 'claude' && room[p].ok);
+  if (!asked.length || !p || !c || c.shell) return []; // shortcut: as in tidyForYou
+  const a = await askHaiku(c, p, prompt(asked), { ms });
+  if (a.code === 0) return lib.repeatGroups(asked, a.out);
+  log(`${what} not tidied: ${lib.plainError(a.err || a.out)}`); return [];
+}
+// the same for Loose ends, once tonight's own lines are in. It has more lines to read, so more time. The list as it was before
+// the very first join stays in loose.before-join.json
+const LOOSE_BEFORE = path.join(STATE, 'loose.before-join.json');
+async function tidyLoose(room) {
+  const groups = await askRepeats(room, 'Loose ends', lib.looseRepeats(loose().filter(notSignIn), declined()), lib.looseRepeatPrompt, 60_000);
+  if (!groups.length) return;
+  const list = loose(), out = lib.looseJoin(list, groups, { declined: declined(), runs: nightKeys().map(runOf) });
+  if (out === list) return;
+  if (!fs.existsSync(LOOSE_BEFORE)) fs.copyFileSync(LOOSEF, LOOSE_BEFORE);
+  writeJSON(LOOSEF, out); log(`Loose ends: ${list.length - out.length} repeats joined`);
 }
 // once, for what was saved before this existed: upcoming.before-join.json is the copy made first, and the mark that it ran.
 // Only the real hub, as soon as a Claude account has room; if that one call fails, the next night's end does it
@@ -1744,6 +1765,7 @@ async function finishNight(r, why) {
   r.mergeCheck = Object.fromEntries((await Promise.all(Object.entries(r.trees).map(async ([repo, dir]) => [repo, await tryMerge(repo, dir, r.branch)]))).filter(([, c]) => c));
   r.forYou = await tidy; await coming;
   looseTry(() => writeJSON(LOOSEF, lib.looseAdd(loose(), r.forYou, { night: r.key, ticks: r.ticks })));
+  await tidyLoose(room).catch(e => log('loose ends', e.message));
   const test = canTest(r);
   if (test) r.mergeCheck[HUB_DIR].tests = { running: Date.now() };
   await writeReport(r).catch(e => log('night report', e));
@@ -2190,10 +2212,16 @@ async function nightApi(req, res, [b, c]) {
     if (end && !!end.done !== p.done) { lib.looseTick(end, p.done); writeJSON(LOOSEF, ends); }
     return json(res, 200, { ticks: r.ticks });
   }
-  if (b === 'loose' && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
+  if (b === 'loose' && c === 'split' && m === 'POST') { // the originals of a joined row back as their own
+    const p = await body(req), list = loose(), x = list.find(y => y.id === p.id && y.joined);
+    if (!x) throw new HttpError(404, 'That one is no longer joined.');
+    writeJSON(LOOSEF, lib.looseSplit(list, x));
+    return json(res, 200, { count: x.joined.length });
+  }
+  if (b === 'loose' && !c && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
     const p = await body(req);
     if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = loose(), x = list.find(y => y.id === p.id);
+    const list = loose(), x = lib.upcomingFind(list, p.id); // an old id too: a screen from before the join
     if (!x) throw new HttpError(404, 'No such item.');
     lib.looseTick(x, p.done); writeJSON(LOOSEF, list);
     for (const k of nightKeys()) {

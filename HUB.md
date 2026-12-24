@@ -110,7 +110,7 @@ Each night it works through this list, one step at a time:
 2. Update dependencies and skills: the copies in this repo only. Nothing is installed on the machine.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
-5. Check every project: sync problems, dependency audits, tests in throwaway copies, and where you left off.
+5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.
 6. Remember what it learned, in private notes that never go in a repo.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
 
@@ -215,6 +215,8 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
+- When a night ends, lines that ask for the same task are joined into one row that says `3 joined`. Tap it to see every wording. **Split** separates them for good.
+- **Check every project** also looks at up to 15 open lines a night, in turn. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
 
 ### Repeats in other words
 

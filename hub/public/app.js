@@ -868,13 +868,23 @@ function nightScreen(id, params) {
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
     const rows = new Map(); // item → its row on screen
+    // a Loose ends row the night joined from several: '3 joined' in its meta line opens their wordings, and Split
+    const joinedBtn = x => h('button', { type: 'button', 'aria-expanded': String(open.has(`joined:${x.id}`)), 'aria-label': `${x.joined.length} joined: ${x.action}`, onclick: () => {
+      const k = `joined:${x.id}`; open.has(k) ? open.delete(k) : open.add(k);
+      rows.get(x).replaceWith(row(x)); rows.get(x).querySelector('.up-meta button').focus({ preventScroll: true });
+    } }, `${x.joined.length} joined`, icon('chev', `xs chev${open.has(`joined:${x.id}`) ? ' down' : ''}`));
+    const splitBtn = x => h('button', { class: 'btn quiet sm', 'aria-label': `Split: ${x.action}`, onclick: async e => {
+      e.target.disabled = true;
+      try { const { count } = await api(`${dev(id)}night/loose/split`, { method: 'POST', body: { id: x.id } }); toast(`Split into ${count}`); ticks++; await load(true); } catch (err) { toast(err.message); e.target.disabled = false; }
+    } }, 'Split');
     const row = x => {
-      const no = !x.settledBy && isDeclined(x);
+      const no = !x.settledBy && isDeclined(x), spread = !!x.joined && open.has(`joined:${x.id}`);
       const el = h('div', { class: `row top${no || isTicked(x) ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: isTicked(x), 'data-line': x.lines[0], 'aria-label': `Done: ${x.action}`, onchange: e => tick(x, e.target) })),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta' }, no ? 'Skipped for 2 weeks' : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0]),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta${x.joined ? ' up-meta' : ''}` }, no ? 'Skipped for 2 weeks' : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0], x.joined ? joinedBtn(x) : null),
+          spread ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.joined.length} that ask for the same thing:`), h('ul', {}, x.joined.map(w => h('li', {}, w.action)))) : null,
           h('div', { class: 'acts-row' }, no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
-            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')])));
+            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')], spread ? splitBtn(x) : null)));
       rows.set(x, el); return el;
     };
     const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);

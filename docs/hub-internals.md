@@ -285,6 +285,21 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A line ending in `[tonight only]` stays in its own report.
 - `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
 
+**Joining repeats** (`tidyLoose`, after the night's own lines are in)
+
+- Goes the way of [Repeats in other words](#repeats-in-other-words): `repeatItems`, `repeatGroups` and `upcomingJoin` serve both lists. Only the question (`looseRepeatPrompt`, stricter because no shared date narrows it down) and how the joined row is built (`looseJoin`) are its own. One Haiku call, up to 60 seconds, since it reads the whole open list (12 to 35 seconds when tried).
+- Rules the hub enforces: only open lines, never ticked, settled, Not now or split ones, never two different repos, and every two must share a word. A line that offers a choice ("do A, or B") never takes in one that doesn't: Haiku got that one wrong in 2 of 17 tries on the real list, even with the wording as it is now.
+- The row keeps the text and id of the line that covers every job. `also` has all other wordings, `joined` the originals (for the row's `3 joined` and Split), `first` the earliest and `last` the latest night. `nights` counts the saved nights that raised any of the wordings, each once.
+- Ticks from old reports, old ids and later nights find the row by any wording. `LOOSE_WORDINGS` (10) never drops one that a join brought in, and a longer wording never replaces a joined row's text.
+- Before the very first join the list is copied to `loose.before-join.json`.
+- `POST /api/night/loose/split` with `{ id }` brings the originals back (`looseSplit`, on `upcomingSplit`).
+
+**Checking old ones** (`looseToCheck`, `looseCheckNote`)
+
+- The `audit` step's prompt gets up to 15 open lines: never checked first, then the longest ago. Their ids are kept on the step (`checks`).
+- The agent only reads, and settles a line with the usual `Settled: <exact text>` when it saw the evidence. Each line and its evidence goes in `.night/audit.md`.
+- `checkedAt` is saved on the lines only when the step finished, so a failed one looks at the same lines again.
+
 ## Repeats in other words
 
 - Items brought back with **Split** are never joined again.
@@ -296,7 +311,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A new date on the item's own text moves it. A new date on one of the other wordings can only make it earlier, since that may be just one of its jobs.
 - No account, a bad answer or no answer in 27 seconds: nothing changes.
 - The first time the machine's real hub starts with this, it does the same once for what is already saved, after copying the list to `upcoming.before-join.json`.
-- `lib.mjs` `repeatPrompt`, `repeatGroups`, `upcomingJoin`, `upcomingSplit`; `server.mjs` `tidyUpcoming`, `joinSaved`.
+- `lib.mjs` `repeatPrompt`, `repeatGroups`, `upcomingJoin`, `upcomingSplit`; `server.mjs` `tidyUpcoming`, `askRepeats`, `joinSaved`.
 
 ## Deadlines from a thread or from you
 

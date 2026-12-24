@@ -161,6 +161,7 @@ a.row:active, button.row:active { background: var(--press); }
 .up-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
 .up-meta :is(button, a) { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; min-height: 44px; margin: -4px 0; padding: 0; background: none; border: 0; color: var(--text-2); font: inherit; font-size: 14px; }
 .up-meta button { cursor: pointer; }
+.foryou .up-meta { overflow: visible; white-space: normal; } /* .meta clips, which cut the focus ring on '3 joined' */
 .up-meta .warn { color: var(--warn); }
 .up-meta a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .up-form { display: grid; gap: 10px; padding: 14px; }
