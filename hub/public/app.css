@@ -149,6 +149,7 @@ a.row:active, button.row:active { background: var(--press); }
 .row.dim .name, .row.dim .meta { color: var(--text-3); }
 .foryou .name { white-space: normal; overflow-wrap: anywhere; } /* an action is a sentence: let it wrap */
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
+.row.top > .up-key { width: 18px; color: var(--text-3); } /* as wide as the tick box in the other rows */
 .foryou .acts-row { margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 .coming { margin-bottom: 16px; } /* Coming up on the Threads screen: room before the search box */
 .coming-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 16px 0 2px 4px; }
@@ -208,9 +209,9 @@ a.row:active, button.row:active { background: var(--press); }
 .acct .state { color: var(--text-2); font-size: 14px; grid-column: 1 / -1; }
 .acct .state.bad { color: var(--bad); }
 .acct .state.warn, .signins .warn { color: var(--warn); }
-.acct .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.acct .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
-.acct .fix .act { flex: none; min-height: 44px; }
+:is(.acct, .coming) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:is(.acct, .coming) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+:is(.acct, .coming) .fix .act { flex: none; min-height: 44px; }
 .acct .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .acct .fill { height: 100%; background: var(--c); width: var(--w, 0%); }
 .acct.out .fill { background: var(--bad); width: 100%; }

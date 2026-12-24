@@ -670,6 +670,11 @@ export function openNote(list) {
   const open = (Array.isArray(list) ? list : []).filter(x => x && !x.done && x.action && x.due).sort((a, b) => a.due.localeCompare(b.due)).slice(0, 15);
   return open.length ? `Already on the owner's screen, with reminders. Don't list one of these again in For you, in any wording, unless something about it changed; if it did, copy its text exactly and give the new date:\n${open.map(x => `- ${x.action.replace(/\s+/g, ' ')} (due ${x.due})`).join('\n')}` : '';
 }
+// the night prompt's paragraph about this machine's Claude sign-ins ('' when no date is known), so no step lists one
+export function signInNote(accounts, machine, tz = localZone()) {
+  const rows = accounts.flatMap(a => { const e = signInEnds(a.loginExpiresAt, Date.now(), tz); return a.signedOut ? [`- ${a.label}: signed out now`] : e ? [`- ${a.label}: ends ${e.date}`] : []; });
+  return rows.length ? `The hub tracks the Claude sign-ins on ${machine} itself: it shows them to the owner and sends the reminders. Don't list signing in to one of these in For you, whatever date Claude warns about:\n${rows.join('\n')}` : '';
+}
 // the night prompt's paragraph about the undated lines tonight's earlier steps already raised ('' when none): the newest 25
 export function tonightNote(steps) {
   const open = forYouList(steps).filter(x => !x.due && !x.settledBy).slice(-25);
@@ -1103,10 +1108,11 @@ Let this steer the ideas, but read it with care: unused may mean hard to find, o
 
 // ---------- when a Claude sign-in ends ----------
 // `claude auth status` → only what the hub keeps; the rest (it holds the email) stops here. No readable date: no field.
+// failed: it gave no answer (a crash, a timeout), which says nothing about the sign-in
 export function authStatus(stdout) {
   let s; try { s = JSON.parse(stdout); } catch {}
   const at = typeof s?.loginExpiresAt === 'string' ? Date.parse(s.loginExpiresAt) : NaN;
-  return { loggedIn: !!s?.loggedIn, ...(Number.isFinite(at) ? { loginExpiresAt: new Date(at).toISOString() } : {}) };
+  return { loggedIn: !!s?.loggedIn, ...(typeof s?.loggedIn !== 'boolean' && { failed: true }), ...(Number.isFinite(at) ? { loginExpiresAt: new Date(at).toISOString() } : {}) };
 }
 // what `codex login status` printed → its error line when Codex can't read its settings file, else undefined. Only that line, and
 // without a value it may quote from the file (a key pasted in the wrong place)
@@ -1135,6 +1141,41 @@ export function signInReminders(list, sent, now = Date.now(), tz = localZone()) 
       when: e.at <= now ? 'has ended' : e.days === 0 ? 'ends today' : e.days === 1 ? 'ends tomorrow' : `ends in ${e.days} days` }))
       .filter(x => x.day === today && !sent[x.key]);
   });
+}
+// Coming up's own sign-in lines, worked out on each read and never saved, so a new sign-in takes its line away. One per Claude
+// account that ends within 7 days or is signed out. accounts: this machine's [{ id, label, loginExpiresAt, signedOut }]
+export function signInLines(accounts, machine, { now = Date.now(), tz = localZone(), win = false } = {}) {
+  return accounts.flatMap(({ id, label, loginExpiresAt, signedOut }) => {
+    const e = signInEnds(loginExpiresAt, now, tz);
+    if (!signedOut && !e?.soon) return [];
+    return [{ id: `signin-${id}`, action: signedOut ? `${label} is signed out on ${machine}` : `Sign in to ${label} again on ${machine}`,
+      due: signedOut ? dayKey(now, tz) : e.date, done: false, command: signInCommand(id, win), ...(signedOut && { signedOut: true }) }];
+  });
+}
+// Which account a line asks to sign in to again, or null. Every word left after the command, the account, this machine and the
+// dates must be one of these, so a second job, another machine or an unknown account keeps the line on the list.
+// machine: this one's name, null when it isn't sure
+const SIGNIN_WORDS = new Set(`sign signing signed in login log logging again renew refresh claude account run it with use using the this that
+  for on of to a its it's is isn't not urgent yet so ends end ending expires expire expiring from until by before can could may will any time
+  now says say warns warned reports date newer than one you your ticked off what changed soon today tomorrow days th st nd rd`.split(/\s+/));
+const SIGNIN_COMMAND = /(?:(?:\$env:)?claude_config_dir=\S*?\.claude-([\w.-]+?)["']?;?\s+)?claude(?:-([\w.-]+))? auth login/g;
+const MONTHS = /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/g;
+const wordRe = w => new RegExp(`(?<![\\w-])${w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'g');
+export function signInOf(action, ids, machine) {
+  let s = String(action ?? '').toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
+  if (!/\bclaude\b/.test(s) || !/\b(?:sign|log)[ -]?in\b/.test(s)) return null;
+  s = s.replace(SIGNIN_COMMAND, (_, a, b) => ` ${a ?? b ?? ''} `).replace(machine ? wordRe(machine) : '', ' ').replace(/\bthis (?:machine|pc|computer|laptop)(?:'s)?\b/g, ' ')
+    .replace(/\b(?:or|otherwise),? (?:the |your )?(?:night shifts?|nights|threads) (?:will|won't|can't|may) (?:fail|stop|start|run|work)\b/g, ' ');
+  const named = [...ids].sort((a, b) => b.length - a.length).filter(id => { const t = s.replace(wordRe(id), ' '), hit = t !== s; s = t; return hit; });
+  const left = s.replace(MONTHS, ' ').replace(/[\d:,-]+/g, ' ').replace(/\bbetween\s+and\b/g, ' ').match(/\p{L}[\p{L}']*/gu) ?? [];
+  return named.length === 1 && left.every(w => SIGNIN_WORDS.has(w)) ? named[0] : null;
+}
+// true: leave this saved item off the screen and out of the reminders, because the hub has its own word on that account.
+// Only ever used when reading. Never what the owner typed or changed; a joined item only when all its wordings are sign-ins.
+export function signInHidden(x, accounts, machine) {
+  if (x.ownText || x.ownDue) return false;
+  const ids = accounts.map(a => a.id), known = id => accounts.some(a => a.id === id && (a.signedOut || signInEnds(a.loginExpiresAt)));
+  return [x, ...(x.also ?? [])].every(w => known(signInOf(w.action ?? w, ids, machine)));
 }
 
 // ---------- ready for tonight? (the Night tab's check) ----------

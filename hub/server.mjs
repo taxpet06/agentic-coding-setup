@@ -183,7 +183,7 @@ async function authorized(req) {
 // ---------- providers & accounts ----------
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
-let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known), broken? (Codex: why it can't read its settings file) }
+let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known), signedOut? (Claude: was signed in here, and says it no longer is), broken? (Codex: why it can't read its settings file) }
 // ---------- the accounts on this machine: any number ----------
 // Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
@@ -231,22 +231,31 @@ function effectiveAccounts(now = Date.now()) {
 // starting a turn or a night step sooner finds "no account" and gives up
 let accountsSeen; const accountsKnown = new Promise(ok => { accountsSeen = ok; });
 const ready = () => accountIds().filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
+// the Claude accounts seen signed in on this machine, { <id>: true }: one that never was isn't "signed out", also after a restart
+const SIGNEDINF = path.join(STATE, 'signed-in.json');
 async function checkProviders() {
   discoverAccounts();
   const claude = command('claude'), codex = command('codex');
-  const state = {};
+  const state = {}, seenIn = readJSON(SIGNEDINF, {}), before = Object.keys(seenIn).length;
   await Promise.all(ACCTS.map(async a => {
-    let loggedIn = false, loginExpiresAt, broken;
+    let loggedIn = false, loginExpiresAt, signedOut, broken;
     if (a.family === 'claude' && claude) {
-      try { ({ loggedIn, loginExpiresAt } = lib.authStatus((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout)); } catch {}
+      const r = await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 }).catch(e => e); // signed out exits 1 and still answers
+      const said = lib.authStatus(r.stdout);
+      if (said.failed) ({ loggedIn, loginExpiresAt, signedOut } = providerState[a.id] ?? { loggedIn }); // no answer: what it said last time stands
+      else { ({ loggedIn, loginExpiresAt } = said); if (loggedIn) seenIn[a.id] = true; else signedOut = seenIn[a.id]; }
     }
     if (a.family === 'codex' && codex) {
       try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch (e) { broken = lib.codexConfigError(e.stderr); }
     }
-    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt, broken };
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt, signedOut, broken };
   }));
+  if (Object.keys(seenIn).length > before) writeJSON(SIGNEDINF, seenIn);
   providerState = state; accountsSeen();
 }
+const signIns = () => ACCTS.filter(a => a.family === 'claude').map(({ id, label }) => ({ id, label, loginExpiresAt: providerState[id]?.loginExpiresAt, signedOut: providerState[id]?.signedOut }));
+// for lists agents wrote: the hub has its own line for these. Only the tailnet name counts: a WSL shares its hostname with the Windows beside it
+const notSignIn = x => !lib.signInHidden(x, signIns(), me.ts ? me.id : null);
 // Codex's own model list (visible ones, in its order), for the model picker when a Codex account is chosen
 function codexModels() {
   try {
@@ -1038,6 +1047,7 @@ async function addDeadline(req, res) {
   writeJSON(UPCOMINGF, r.list);
   const { item, added } = r, day = lib.dueDay(item.due, zoneToday());
   if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
+  if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
   return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
 }
 async function askApproval(req, res) {
@@ -1315,7 +1325,7 @@ If something needs the owner, or an action outside the night branch (pushing, pa
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
 For you:
-- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming()), lib.openNote(upcoming()), lib.looseNote(looseTry(loose, []), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
+- <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
 ${body}`;
 }
@@ -1852,7 +1862,7 @@ async function bedtimeTest(w) {
 // Recorded before sending, so a restart never repeats one; only the real hub sends (a private copy may hold a copy of the file).
 function remindUpcoming(now = Date.now()) {
   if (!MAIN_HUB || !push.subs.length || !fs.existsSync(UPCOMINGF)) return;
-  const list = lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), now, nightZone()), due = lib.upcomingReminders(list, now, nightZone());
+  const list = lib.upcomingLive(lib.upcomingAdd(readJSON(UPCOMINGF, []), []), now, nightZone()), due = lib.upcomingReminders(list.filter(notSignIn), now, nightZone()); // sign-ins: remindSignIn
   if (!due.length) return;
   for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
   writeJSON(UPCOMINGF, list);
@@ -1914,7 +1924,7 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
-  const forYou = lib.forYouOf(r) ?? lib.forYouList(r.steps), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
+  const forYou = (lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(notSignIn), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
   const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
   const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
   // the first page: a line per step, each linked to its section
@@ -2057,7 +2067,7 @@ function nightRow(k) {
 function looseShown(r) {
   return looseTry(() => {
     const list = loose(), no = declined(), here = new Set((lib.forYouOf(r) ?? lib.forYouList(r.steps)).map(x => lib.looseTwin(x, list)));
-    return list.filter(x => !here.has(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
+    return list.filter(x => !here.has(x) && notSignIn(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
   }, []);
 }
 async function nightApi(req, res, [b, c]) {
@@ -2066,7 +2076,7 @@ async function nightApi(req, res, [b, c]) {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
-    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r);
+    const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r)?.filter(notSignIn);
     const runs = keys.map(nightRow);
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
       builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
@@ -2575,7 +2585,8 @@ async function local(req, res, parts) {
   if (a === 'night') return nightApi(req, res, parts.slice(1));
   // Coming up. ?v=2 also says this hub can add and edit; an older hub ignores it and sends the bare list, so the app hides the buttons
   if (a === 'upcoming' && !b && m === 'GET') {
-    const list = upcoming().filter(x => !x.removed);
+    await accountsKnown; // before that, the lines it stands in for would show for a minute
+    const list = [...upcoming().filter(x => !x.removed && notSignIn(x)), ...lib.signInLines(signIns(), me.id, { tz: nightZone(), win: WIN })];
     return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
   }
   if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
@@ -2584,6 +2595,7 @@ async function local(req, res, parts) {
     const r = lib.upcomingPut(upcoming(), x, true); writeJSON(UPCOMINGF, r.list);
     return json(res, 200, { item: r.item, added: r.added });
   }
+  if (a === 'upcoming' && b?.startsWith('signin-')) throw new HttpError(409, 'The hub keeps this line itself. It goes once you sign in again.'); // an app from before these lines still has a tick on them
   if (a === 'upcoming' && b && (m === 'PATCH' || m === 'DELETE')) { // change the text or the date, or take it off (POST done: false brings it back)
     const p = m === 'PATCH' ? await body(req) : null;
     const list = upcoming(), x = list.find(y => y.id === b && !y.removed);

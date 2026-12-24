@@ -418,6 +418,38 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
 });
 
+test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-signin-')), bin = path.join(state, 'bin'), session = `hub-signin-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  for (const d of ['bin', '.claude-personal', '.claude-school']) fs.mkdirSync(path.join(state, d));
+  for (const d of ['.claude-personal', '.claude-school']) fs.writeFileSync(path.join(state, d, '.claude.json'), '{}');
+  fs.writeFileSync(path.join(state, 'signed-in.json'), '{"school":true}');
+  const due = n => new Date(Date.now() + n * 86_400_000), day = n => due(n).toLocaleDateString('en-CA');
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([{ id: 'a', action: 'Renew the Claude personal sign-in on this PC with `claude auth login`', due: day(1), done: false }, { id: 'b', action: 'Pay the electricity bill', due: day(2), done: false }]));
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *school) echo '{"loggedIn":false}'; exit 1;; esac\necho '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'\n`, { mode: 0o755 });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  ab('open', `${base}#/threads`);
+  for (const [w, h] of [['390', '844'], ['1280', '800']]) {
+    ab('set', 'viewport', w, h); ab('reload');
+    assert.deepEqual(ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), rows = () => [...document.querySelectorAll('.coming .group > .row')]; for (let i = 0; i < 80 && rows().length < 3; i++) await wait(100);
+      let copied; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async x => { copied = x; } } });
+      const line = rows()[2], copy = line.querySelector('.fix button'), box = line.getBoundingClientRect(), c = copy.getBoundingClientRect(), edge = r => Math.round(r.querySelector('.body').getBoundingClientRect().left); copy.click(); await wait(50);
+      return [rows().map(r => [r.querySelector('.name').textContent, r.querySelector('.meta').textContent, r.querySelectorAll('input').length, [...r.querySelectorAll('button')].map(b => b.textContent)]), copied, copy.textContent,
+        c.height >= 44 && c.right <= box.right && line.scrollWidth <= line.clientWidth, Math.abs(edge(rows()[1]) - edge(line)) <= 1]; })()`).result,
+    [[[`Claude school is signed out on ${self}`, 'now', 0, ['Copy']], ['Pay the electricity bill', 'in 2 days', 1, ['in 2 days', 'Do it']], [`Sign in to Claude personal again on ${self}`, 'in 6 days', 0, ['Copied']]],
+      'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login', 'Copied', true, true], `${w} px`);
+  }
+});
+
 test('night-shift threads stay behind the Night chip in every thread list and in search', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nights-')), bin = path.join(state, 'bin'), session = `hub-nights-${process.pid}`, base = `http://127.0.0.1:${port}/`;

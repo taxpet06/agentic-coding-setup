@@ -207,6 +207,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 
 ### Loose ends
 
@@ -346,6 +347,8 @@ Turning notifications on through one hub covers all of them, even when that one 
 - **Accounts** shows when each Claude sign-in runs out on that machine, and the desktop sidebar shows the earliest one.
 - From 7 days before, it turns yellow and gives the command to copy: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`.
 - You get one notification 3 days before and one on the last day.
+- **Coming up** shows it too, one line per account. If the account is already signed out, the line says so and stays until you sign in.
+- Agents' own notes about the same sign-in are hidden. A note you wrote, or one about another machine or another job as well, stays.
 
 ### When Codex can't start
 

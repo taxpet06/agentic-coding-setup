@@ -264,6 +264,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
 - Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
+- The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
 
 ## Loose ends
 
@@ -418,6 +419,21 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `hub doctor` warns too. **Ready for tonight?** warns when a sign-in ends before the wake-up time or within 3 days.
 - Notifications go out at 9:00 in the night's time zone, or the morning before if it ends earlier than 9:00. Each is noted in `~/.claude/hub/signin-reminders.json`, so none repeats.
 - `lib.mjs` `signInEnds`, `signInReminders`.
+
+**The line in Coming up** (`signInLines`)
+
+- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
+- No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
+- Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
+- A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
+
+**Agents' lines about the same thing** (`signInOf`, `signInHidden`)
+
+- Hidden in Coming up, For you, Loose ends, the printed report and the deadline reminders. Always when reading: `upcoming.json` and `loose.json` keep them.
+- A line counts only when it names one account of this machine and every other word is on a short list (`SIGNIN_WORDS`), after taking out the command, this machine's name and the dates. Any other word (TAXMAN, another account, a second job) keeps it. A new harmless wording may stay visible too: add its word to the list.
+- This machine's name counts only when Tailscale gave it: a WSL has the same hostname as the Windows beside it. "This machine" and "this PC" always count.
+- Never hidden: what the owner typed or edited, and an account whose date the hub doesn't know.
+- Night agents get the current dates in their prompt (`signInNote`), so they shouldn't list one at all.
 
 ## Routing
 

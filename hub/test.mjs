@@ -3271,7 +3271,7 @@ test('when a sign-in ends: unknown, far away, 7 days, last day, past, renewed; r
     assert.equal(signInEnds(x, at(29), 'UTC'), null);
     assert.deepEqual(signInReminders([{ id: 'personal', loginExpiresAt: x }], {}, at(29), 'UTC'), []);
   }
-  assert.deepEqual(authStatus('not json'), { loggedIn: false });
+  assert.deepEqual(authStatus('not json'), { loggedIn: false, failed: true }); assert.deepEqual(authStatus('{"loggedIn":false}'), { loggedIn: false }, 'an answer, not a failure');
   const show = now => { const e = signInEnds(iso, now, 'UTC'); return [e.days, e.soon, e.text]; };
   assert.deepEqual(show(at('01')), [29, false, 'Sign-in ends Mar 30']);
   assert.deepEqual(show(at(22, 23)), [8, false, 'Sign-in ends Mar 30']);
@@ -3330,6 +3330,89 @@ test('sign-in reminder: one push, not again after a restart, fresh after a new s
   assert.match(doctor(), /^WARN .*logged in, sign-in ends \w+ \d+  Fix: CLAUDE_CONFIG_DIR=~\/\.claude-personal claude auth login$/);
   sign(30); assert.match(doctor(), /^OK .*logged in, sign-in ends \w+ \d+$/);
   n.auth({ loggedIn: true }); assert.match(doctor(), /^OK .*: logged in$/);
+});
+
+// the four wordings saved on 2026-12-24, and the later one
+const SIGNIN_LINES = [['personal', 'Renew the Claude personal sign-in on this PC with `claude auth login`, or night shifts will fail; it ends between Dec 27 and Dec 30'],
+  ['school', 'Run `claude auth login` for the school account. Claude now says this sign-in ends between 27 and 30 December, a newer date than the one you ticked off'],
+  ['personal', 'Sign in again on dell-wsl for the personal Claude account with `claude auth login`; Claude warns it can expire from 27 December'],
+  ['personal', 'Sign in again to Claude personal on this machine: run `CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login`'],
+  ['school', 'Run `claude auth login` for the school account. Claude now says this sign-in ends between 27 and 30 December, a newer date than the one you ticked off. What changed: Claude now reports 18 January for this account, so it isn\'t urgent']];
+test('which sign-in lines the hub takes over: the real wordings, never another machine, account, job or the owner’s own', async () => {
+  const { signInOf, signInHidden, signInLines, signInNote } = await import('./lib.mjs'), ids = ['personal', 'school'], of = a => signInOf(a, ids, 'dell-wsl');
+  for (const [id, a] of SIGNIN_LINES) assert.equal(of(a), id, a);
+  assert.equal(of('Run `$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-school"; claude auth login` before 2027-01-18'), 'school');
+  assert.equal(signInOf('Log in to Claude lab-2 again on TAXMAN', ['lab', 'lab-2'], 'taxman'), 'lab-2', 'the machine in any case, the longer name first');
+  assert.deepEqual([signInOf(SIGNIN_LINES[2][1], ids, null), signInOf(SIGNIN_LINES[3][1], ids, null)], [null, 'personal'], 'not sure of its own name: only "this machine" counts');
+  for (const a of ['Run `claude auth login` for the personal account on TAXMAN', 'Sign in to Claude personal again on dell-wsl and on TAXMAN', 'Sign in to Claude personal again on dell-wsl-2', 'Sign in to Claude personal again on the other machine',
+    'Run `claude auth login` for the work account', 'Run `CLAUDE_CONFIG_DIR=~/.claude-lab claude auth login`', 'Run `claude auth login`', 'Sign in to Claude personal and lab again', 'Sign in to Claude personal and school again',
+    'Run `claude auth login` for the personal account, then run `hub doctor`', 'Sign in to Claude personal again and pay the electricity bill', 'Run `claude auth login` for the school account, or set up `claude setup-token` for unattended jobs',
+    'Sign in to Codex personal again', 'Sign in to the school website', 'Apply to Anthropic with your personal account', 'Decide whether Claude personal should do the night shift', '']) assert.equal(of(a), null, a);
+
+  const accounts = [{ id: 'personal', label: 'Claude personal', loginExpiresAt: '2026-12-30T18:15:40.941Z' }, { id: 'school', label: 'Claude school', loginExpiresAt: '2027-01-18T19:18:14.483Z' }];
+  const [mine, theirs] = SIGNIN_LINES.map(([, action]) => ({ action, due: '2026-12-27' })), hid = (x, a = accounts) => signInHidden(x, a, 'dell-wsl');
+  assert.ok(hid(mine) && hid(theirs));
+  assert.ok(!hid({ ...mine, ownText: true }) && !hid({ ...mine, ownDue: true }), 'the owner’s stays');
+  assert.ok(!hid(mine, [{ id: 'personal' }]) && hid(mine, [{ id: 'personal', signedOut: true }]), 'no date known: the line stays');
+  assert.ok(hid({ ...mine, also: [mine, theirs] }) && !hid({ ...mine, also: [mine, { action: 'Pay the bill' }] }), 'a joined item only when all of it is');
+  assert.ok(hid({ action: mine.action, also: [theirs.action] }) && !hid({ action: mine.action, also: ['Pay the bill'] }), 'Loose ends keeps wordings as text');
+
+  const lines = (now, a = accounts) => signInLines(a, 'dell-wsl', { now: Date.parse(now), tz: 'Europe/Bucharest' });
+  assert.deepEqual(lines('2026-12-22T12:00:00Z'), [], 'more than 7 days');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z'), [{ id: 'signin-personal', action: 'Sign in to Claude personal again on dell-wsl', due: '2026-12-30', done: false, command: 'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login' }]);
+  assert.deepEqual(lines('2026-12-31T12:00:00Z').map(x => x.due), ['2026-12-30'], 'ended: still there, overdue');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal' }]), [], 'an older Claude Code');
+  assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal', signedOut: true }]).map(x => [x.action, x.due, x.signedOut]), [['Claude personal is signed out on dell-wsl', '2026-12-24', true]]);
+
+  assert.match(signInNote(accounts, 'dell-wsl', 'Europe/Bucharest'), /sign-ins on dell-wsl itself[^\n]*\n- Claude personal: ends 2026-12-30\n- Claude school: ends 2027-01-18$/);
+  assert.match(signInNote([{ ...accounts[0], signedOut: true }], 'x'), /- Claude personal: signed out now$/); assert.equal(signInNote([{ id: 'personal', label: 'P' }], 'x'), '');
+});
+
+test('Coming up keeps one line per Claude sign-in itself: soon, renewed, a failed check, signed out, never two pushes', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { main: true, accounts: ['personal', 'school', 'spare'], tasks: ['A'], settings: { tz: noonZone(), wake: utc(Date.now() + 8 * 3_600_000) } });
+  // one answer per account; "hang up" is a check that fails without one
+  const claude = path.join(n.bin, 'claude');
+  fs.writeFileSync(claude, fs.readFileSync(claude, 'utf8').replace(/^\[ "\$1" = auth \].*$/m, () => `[ "$1" = auth ] && { cat "${n.T}/auth-\${CLAUDE_CONFIG_DIR##*.claude-}"; grep -q true "${n.T}/auth-\${CLAUDE_CONFIG_DIR##*.claude-}"; exit $?; }`));
+  const says = (id, x) => fs.writeFileSync(path.join(n.T, `auth-${id}`), x === null ? '' : JSON.stringify(x)), out = { loggedIn: false, loginExpiresAt: null };
+  const { dayKey } = await import('./lib.mjs'), day = d => dayKey(Date.now() + d * 86_400_000, noonZone());
+  // due today, so each would push: the hub's own reminder is the only one about the sign-in
+  const file = path.join(n.state, 'upcoming.json'), saved = [...SIGNIN_LINES.slice(0, 4).map(([, action]) => action), 'Run `claude auth login` for the personal account on TAXMAN', 'Run `claude auth login` for the lab account',
+    'Run `claude auth login` for the personal account, then pay the WORD-BILL'].map((action, i) => ({ id: `i${i}`, action: action.replace('dell-wsl', 'this machine'), due: day(0), repo: `/r/${i}`, done: false, remindedAt: [] }));
+  saved.push({ id: 'own', action: 'Sign in to Claude school again', due: day(0), repo: '/r/own', done: false, remindedAt: [], ownText: true, ownDue: true });
+  fs.writeFileSync(file, JSON.stringify(saved));
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://127.0.0.1:1/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  says('personal', { loggedIn: true, loginExpiresAt: expires(3) }); says('school', { loggedIn: true, loginExpiresAt: expires(30) }); says('spare', out);
+  n.mode('ok'); await n.start(); await settled(300);
+  const list = async () => (await n.call('upcoming?v=2')).list, mine = async () => (await list()).filter(x => x.command).map(x => [x.id, x.action.replace(/ on \S+$/, ''), x.due]), rest = async () => (await list()).filter(x => !x.command).map(x => x.id).sort();
+  const soon = [['signin-personal', 'Sign in to Claude personal again', day(3)]], kept = ['i4', 'i5', 'i6', 'own'];
+  assert.deepEqual([await mine(), await rest()], [soon, kept]);
+  assert.ok(Array.isArray(await n.call('upcoming')), 'an app from before v=2 still gets the bare list');
+  assert.match((await n.call('upcoming/signin-personal', 'POST', { done: true })).error, /^The hub keeps this line itself/, 'an older app’s tick');
+  assert.deepEqual(n.notes().sort(), ['Claude personal: sign-in ends in 3 days', ...kept.map(() => 'Due today')], 'the hidden lines push nothing');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).length, saved.length, 'and are still in the file');
+
+  // a night: the agent hears the dates, and a line it raises anyway shows on neither list
+  fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Done.\\nFor you:\\n- ${SIGNIN_LINES[3][1]} (due ${day(4)})\\n- Sign in to Claude personal again\\n- Water the plants`);
+  await n.call('night/start', 'POST'); const v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(v.run.forYou.map(x => x.action), ['Water the plants']);
+  const thread = JSON.stringify(n.json(path.join(n.state, 'threads', `${v.run.steps[0].threadId}.json`)));
+  assert.match(thread, new RegExp(`Claude personal: ends ${day(3)}`)); assert.ok(!thread.includes('Renew the Claude personal'));
+  assert.deepEqual([await mine(), await rest()], [soon, kept]);
+
+  // the hub looks again within 15 s of a change to the sign-in file
+  const login = path.join(n.home, '.claude-personal', '.credentials.json');
+  const recheck = async ok => { fs.writeFileSync(login, String(Math.random())); for (let i = 0; !await ok(); i++) { assert.ok(i < 200, JSON.stringify(await list())); await settled(100); } };
+  const failed = async () => n.read('looked').length >= 2;
+  fs.writeFileSync(claude, fs.readFileSync(claude, 'utf8').replace('[ "$1" = auth ] && {', `$& echo x >> "${n.T}/looked";`));
+  says('personal', null); await recheck(failed); await settled(300);
+  assert.deepEqual([await mine(), await rest()], [soon, kept], 'one failed check changes nothing'); assert.equal((await n.call('info')).accounts.personal.loggedIn, true);
+  says('personal', out); await recheck(async () => (await mine())[0]?.[1] === 'Claude personal is signed out');
+  assert.deepEqual([await mine(), await rest()], [[['signin-personal', 'Claude personal is signed out', day(0)]], kept], 'and never one for an account that was never signed in here');
+  await n.stop(); await n.start(); assert.equal((await mine())[0]?.[1], 'Claude personal is signed out', 'also after a restart');
+  says('personal', { loggedIn: true, loginExpiresAt: expires(30) }); await recheck(async () => !(await mine()).length);
+  assert.deepEqual(await rest(), kept, 'signed in again: gone');
+  await n.stop(); says('personal', null); await n.start(); assert.deepEqual(await mine(), [], 'the first check after a start failed: not signed out');
 });
 
 test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, async t => {

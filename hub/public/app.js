@@ -1107,6 +1107,10 @@ async function allThreads() {
       if (upForm === x) return comingForm(x);
       const n = Math.round((Date.parse(x.due) - now) / 86_400_000);
       const when = h('span', { class: n < 0 ? 'warn' : null }, n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`), day = dueDay(x.due, localDay());
+      // a Claude sign-in that ends soon, the hub's own line: nothing to tick or change, it leaves once you signed in again
+      if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
+          h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
