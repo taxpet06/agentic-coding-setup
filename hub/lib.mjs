@@ -1108,6 +1108,10 @@ export function authStatus(stdout) {
   const at = typeof s?.loginExpiresAt === 'string' ? Date.parse(s.loginExpiresAt) : NaN;
   return { loggedIn: !!s?.loggedIn, ...(Number.isFinite(at) ? { loginExpiresAt: new Date(at).toISOString() } : {}) };
 }
+// what `codex login status` printed → its error line when Codex can't read its settings file, else undefined. Only that line, and
+// without a value it may quote from the file (a key pasted in the wrong place)
+export const codexConfigError = out => String(out ?? '').match(/^Error loading configuration.*/m)?.[0].trimEnd()
+  .replace(/(string )".*"/, '$1"…"').replace(/(unknown variant )`.*?`(?=, expected)/, '$1`…`');
 // ISO time → { at, date, days (calendar days left in tz), soon (7 or fewer), text }; null when the date isn't known
 export function signInEnds(iso, now = Date.now(), tz = localZone()) {
   const at = typeof iso === 'string' ? Date.parse(iso) : NaN;
@@ -1161,13 +1165,13 @@ export function awakeCheck(helper) {
   const how = { Windows: 'The hub asks Windows to stay awake', caffeinate: 'The hub runs caffeinate', 'systemd-inhibit': 'The hub holds off sleep with systemd-inhibit' }[helper] ?? `The hub runs ${helper}`;
   return { ok: true, detail: `${how} while the night shift runs. The screen can still turn off.` };
 }
-// list: [{ id, label, loggedIn, installed, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
+// list: [{ id, label, loggedIn, installed, broken, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
 // An account without room only fails the check when no account has room. a.signIn: a sign-in ending before wakeAt or within 3 days warns.
 export function accountChecks(list, clock, wakeAt) {
   const any = list.some(x => x.loggedIn && x.room?.ok);
-  return list.map(({ id, label, loggedIn, installed, a = {}, room }) => {
+  return list.map(({ id, label, loggedIn, installed, broken, a = {}, room }) => {
     const ok = loggedIn && room?.ok ? true : any ? 'warn' : false;
-    if (!loggedIn) return { id: `acct-${id}`, label, ok, detail: installed === false ? 'Not installed' : 'Logged out' };
+    if (!loggedIn) return { id: `acct-${id}`, label, ok, detail: installed === false ? 'Not installed' : broken ? 'Its settings file is broken. Accounts shows the fix' : 'Logged out' };
     const used = [a.utilization != null && `${Math.round(a.utilization * 100)}% used`, a.resetsAt && `resets ${clock(a.resetsAt)}`].filter(Boolean);
     const verdict = room?.ok ? 'will have room' : `no room: ${room?.why ?? 'unknown'}${room?.until ? `, back at ${clock(room.until)}` : ''}`;
     const s = a.signIn, ending = s && (s.at <= wakeAt || s.days <= 3);

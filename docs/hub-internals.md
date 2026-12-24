@@ -381,7 +381,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It waits until no turn, push, `npm ci` or night shift is running. There is no terminal, so its sudo step skips itself. 15-minute limit.
 - Full output: `~/.claude/hub/bootstrap.log`. `~/.claude/hub/setup.json` remembers which setup was last tried and how it went, so a failed run isn't retried until the setup changes again.
 - The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
-- Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now".
+- Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now". Not when a step below failed.
+- Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
+- `codex/config-merge.mjs` puts the tables of `codex/config.portable.toml` into `~/.codex/config.toml`, going by their headers. The marker comment it used to look for is dropped when GSD rewrites the file, so every later run added the tables again, and Codex and GSD refuse a doubled file.
+- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
 
 ## Same repos
 
@@ -703,6 +706,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/d/<machine>/doctor` (`hub doctor --json`, read-only, kept 5 minutes, `?fresh=1` reruns it), fetched once when the Machines screen opens. A hub on older code shows no line.
 - **Fix with an agent** opens the new-thread form on that machine, in this repo, with "Run hub doctor on this machine and fix each problem…" typed but not sent.
 - **Agent tools** WARNs when claude, codex, graphify or agent-browser is behind its newest release (npm / PyPI), with the update commands as the fix. Looked up at most every 12 hours and kept in `~/.claude/hub/tool-versions.json`; offline, it skips the lookup.
+- **Accounts** also runs `codex login status` for each Codex account: `Error loading configuration` is a FAIL with that line, even when `auth.json` is there. `lib.mjs` `codexConfigError` keeps only that line and blanks a value it quotes.
+- The hub's own account check uses the same function: the account is `loggedIn: false` with `broken: <the line>`, so the Accounts screen and **Ready for tonight?** say the settings file is broken. A change to `config.toml` is noticed within 15 seconds.
 
 ## Leftover code maps
 

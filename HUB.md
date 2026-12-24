@@ -315,7 +315,7 @@ When a project's GitHub Actions keep failing, its row says so in red, with **Fix
 
 ### Same setup
 
-- When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went.
+- When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went, and names a step that failed.
 - Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`.
 
 ### Same repos
@@ -346,6 +346,10 @@ Turning notifications on through one hub covers all of them, even when that one 
 - **Accounts** shows when each Claude sign-in runs out on that machine, and the desktop sidebar shows the earliest one.
 - From 7 days before, it turns yellow and gives the command to copy: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`.
 - You get one notification 3 days before and one on the last day.
+
+### When Codex can't start
+
+**Accounts** says so when the Codex settings file on that machine is broken, and gives the command to copy: `./bootstrap.sh` takes out settings that are in there twice. `hub doctor` shows the exact line.
 
 ## Threads
 

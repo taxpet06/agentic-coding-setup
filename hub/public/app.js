@@ -366,9 +366,9 @@ function meters(info) {
     const resets = a.resetsAt > now ? a.resetsAt : null;
     // a narrow meter drops the caption's lead word ("resets 4h 08m" -> "4h 08m", "next · 4h 08m" -> "next 4h 08m") so it stays one line; the title keeps the full text
     const nextUp = next && !out && !off, [lead, until] = out ? ['back in ', a.limitedUntil] : off || live ? [] : resets ? [nextUp ? ' · ' : 'resets ', resets] : [];
-    const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (a.installed ? 'logged out' : 'not set up') : live ? 'running' : resets ? `resets ${countdown(resets - now)}` : pct != null ? 'used' : '';
+    const state = out ? `back in ${countdown(a.limitedUntil - now)}` : off ? (!a.installed ? 'not set up' : a.broken ? 'bad settings' : 'logged out') : live ? 'running' : resets ? `resets ${countdown(resets - now)}` : pct != null ? 'used' : '';
     return h('div', { class: `cell${out ? ' out' : ''}${off ? ' off' : ''}${live ? ' live' : ''}${next ? ' next' : ''}`, role: 'listitem',
-      style: { '--w': `${pct ?? 0}%`, '--c': acctColor(p) }, 'aria-label': `${acctLabel(p)}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
+      style: { '--w': `${pct ?? 0}%`, '--c': acctColor(p) }, 'aria-label': `${acctLabel(p)}: ${out ? `out of usage for ${resetIn(a.limitedUntil, now)}` : pct != null && !off ? `${pct}% used${resets ? `, resets in ${resetIn(resets, now)}` : ''}` : state}${live ? ', running now' : next ? ', used next' : ''}` },
       h('div', { class: 'k' }, live ? h('span', { class: 'poss', 'aria-hidden': 'true' }) : null, h('span', { class: 'kn' }, acctShort(p))),
       h('div', { class: 'score num', 'aria-hidden': 'true' }, out ? 'Out' : off ? 'Off' : pct == null ? 'Ready' : [String(pct), h('small', {}, '%')]),
       h('div', { class: 'bar-t', 'aria-hidden': 'true' }, h('i')),
@@ -1458,14 +1458,17 @@ function accountsPanel(id, info, onChange) {
     const a = info.accounts?.[p] ?? {};
     const out = a.limitedUntil && a.limitedUntil > now;
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
-    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? 'Logged out: run the login once on this machine'
+    const broken = a.installed && !a.loggedIn && a.broken; // Codex can't read its settings file; the setup script repairs the main account's
+    const fix = broken && p === 'codex' ? `cd "${info.hubDir}" && ./bootstrap.sh` : null;
+    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? (broken ? `Can’t start: its settings file is broken (${broken.replace(/^Error loading configuration: (.*[\\/])?/, '')}).${fix ? ` To fix it, run this on ${id}:` : ' Correct that line on this machine'}` : 'Logged out: run the login once on this machine')
       : out ? `Out of usage, back in ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets in ${resetIn(a.resetsAt, now)}` : ''}`
       : isCodex(p) ? 'Ready. Used once every Claude account is out' : 'Ready. Usage shows after its first turn';
     return h('div', { class: `acct${out ? ' out' : ''}`, style: { '--c': acctColor(p) } },
       h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p), info.next === p ? h('span', { class: 'tag' }, 'next') : null),
       out ? h('button', { class: 'btn quiet sm', onclick: async () => { try { const acc = await api(`${dev(id)}accounts/${p}/reset`, { method: 'POST' }); onChange({ ...info, accounts: acc }); toast(`${acctLabel(p)} will be tried again`); } catch (e) { toast(e.message); } } }, 'Try again') : h('span'),
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
-      h('div', { class: `state num${out ? ' bad' : ''}` }, state),
+      h('div', { class: `state num${out || broken ? ' bad' : ''}` }, state),
+      fix ? h('div', { class: 'fix' }, h('code', {}, fix), copyButton(fix)) : null,
       a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon ? `. To renew it, run this on ${id}:` : null) : null,
       a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
   }));
@@ -2969,7 +2972,7 @@ function allAccounts(hubs) {
     for (const p of acctsOf(info)) if (!providers.some(x => x.id === p.id)) providers.push(p);
     for (const [id, a] of Object.entries(info.accounts ?? {})) {
       const b = accounts[id];
-      accounts[id] = !b ? { ...a } : { ...((a.seenAt ?? 0) > (b.seenAt ?? 0) ? a : b), installed: a.installed || b.installed, loggedIn: (a.installed && a.loggedIn) || (b.installed && b.loggedIn),
+      accounts[id] = !b ? { ...a } : { ...((a.seenAt ?? 0) > (b.seenAt ?? 0) ? a : b), installed: a.installed || b.installed, loggedIn: (a.installed && a.loggedIn) || (b.installed && b.loggedIn), broken: a.broken ?? b.broken,
         limitedUntil: Math.max(a.limitedUntil ?? 0, b.limitedUntil ?? 0) || undefined };
       // each machine has its own sign-in: the one that ends first, and where
       accounts[id].signIn = [b?.signIn, a.signIn && { ...a.signIn, on: info.id }].filter(Boolean).sort((x, y) => x.at - y.at)[0];

@@ -21,7 +21,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -424,10 +424,12 @@ const DOCTOR = [
   ['Accounts', () => {
     const homes = fs.readdirSync(HOME, { withFileTypes: true }).filter(e => e.isDirectory() && /^\.(claude-[\w.-]+|codex(-[\w.-]+)?)$/.test(e.name)).map(e => e.name).sort();
     if (!homes.length) return res(false, 'no ~/.claude-<name> or ~/.codex account folders', `${bootstrap}, then run claude-personal and /login`);
-    // existence only: the credential files are never opened
+    // existence only: the credential files are never opened. Codex is asked too: with a broken settings file it can't start, signed in or not
     const logged = homes.map(d => [d, fs.existsSync(path.join(HOME, d, d.startsWith('.codex') ? 'auth.json' : '.credentials.json'))]);
-    const any = logged.some(([, x]) => x), claude = command('claude');
+    const any = logged.some(([, x]) => x), claude = command('claude'), codex = command('codex');
     return logged.map(([d, x]) => {
+      const broken = codex && d.startsWith('.codex') && codexConfigError(run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: path.join(HOME, d) }, shell: codex.shell, timeout: 20_000 }).err);
+      if (broken) return { label: `Account ${d.slice(1)}`, ...res(false, broken, d === '.codex' ? bootstrap : `correct that line in ${path.join(HOME, d, 'config.toml')}`) };
       const id = x && claude && d.startsWith('.claude-') ? d.slice('.claude-'.length) : null;
       const ends = id && signInEnds(authStatus(run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(HOME, d) }, shell: claude.shell, timeout: 20_000 }).out).loginExpiresAt);
       if (ends) return { label: `Account ${d.slice(1)}`, ...res(ends.soon ? 'warn' : true, `logged in, ${ends.text.replace(/^S/, 's')}`, signInCommand(id, WIN)) };

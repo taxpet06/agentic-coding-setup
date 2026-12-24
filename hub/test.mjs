@@ -3762,6 +3762,101 @@ test('setup scripts: a .trash folder in the skills is neither captured nor insta
   }
 });
 
+test('Codex settings: the portable tables land in config.toml once, and doubled copies go', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-codexcfg-')), f = path.join(T, 'config.toml'), kept = `${f}.pre-repair`;
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const codex = path.join(import.meta.dirname, '..', 'codex'), portable = fs.readFileSync(path.join(codex, 'config.portable.toml'), 'utf8');
+  const tables = portable.slice(portable.indexOf('\n[') + 1), count = (s, x) => s.split(x).length - 1;
+  const go = mode => { const r = spawnSync(process.execPath, [path.join(codex, 'config-merge.mjs'), mode, f], { encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+  // a whole setup run, minus GSD: → what the file holds after it
+  const setup = () => { go('repair'); const r = go('append'); assert.equal(r.code, 0, r.out); return fs.readFileSync(f, 'utf8'); };
+  const start = (text, mode = 0o600) => { for (const x of [f, kept]) fs.rmSync(x, { force: true }); if (text != null) fs.writeFileSync(f, text, { mode }); };
+  const once = s => { for (const h of tables.match(/^\[.*\]$/gm)) assert.equal(count(s, h), 1, `${h} in:\n${s}`); };
+  const thrice = () => { const first = setup(); once(first); assert.equal(setup(), first); assert.equal(setup(), first); return first; };
+  const model = 'model = "gpt-5.6-luna"\nmodel_reasoning_effort = "medium"\n';
+
+  start(null); assert.equal(go('repair').code, 0); assert.ok(!fs.existsSync(f), 'repair makes no file');
+  const fresh = thrice(); assert.equal(fresh, `${model}\n${portable}`); assert.ok(!fs.existsSync(kept), 'nothing to repair, no backup');
+  const gsd = '# managed by gsd-core installer\n\n[agents]\nmax_depth = 1\n';
+  start(gsd); assert.equal(thrice(), `${model}${gsd}\n${portable}`);
+  start(fresh); assert.equal(thrice(), fresh, 'already there');
+  const noMark = `model = "mine"\n\n${tables}\n${gsd}`;
+  start(noMark); assert.equal(thrice(), noMark, 'GSD dropped the comment: nothing is added again');
+  start(noMark.replace('[mcp_servers.dali-os]', '[mcp_servers."dali-os"]').replaceAll('\n', '\r\n')); go('append');
+  assert.equal(count(fs.readFileSync(f, 'utf8'), 'dali-os'), 1, 'the same table written another way, with Windows line ends');
+
+  // the state this machine was in, with the owner's own settings around it
+  const own = '[projects."/home/me/a[b]"]\ntrust_level = "trusted"\n\n[mcp_servers.mine]\nargs = [\n  "x", # one\n  ["y"],\n]\nnote = """\n[marketplaces.ponytail]\nnot a table\n"""\n';
+  start(`model = "mine"\n\n${tables}\n# my note\n${own}\n${portable}\n# last\n${gsd}`, 0o600);
+  const doubled = fs.readFileSync(f, 'utf8'), r = go('repair'), fixed = fs.readFileSync(f, 'utf8');
+  assert.equal(r.code, 0); assert.equal(count(r.out, 'removed 1 repeated ['), 3, r.out);
+  assert.equal(fixed, `model = "mine"\n\n${tables}\n# my note\n${own}\n${portable.slice(0, portable.indexOf('\n[') + 1)}# last\n${gsd}`, 'every other line is as it was');
+  assert.equal(fs.readFileSync(kept, 'utf8'), doubled);
+  if (process.platform !== 'win32') for (const x of [f, kept]) assert.equal(fs.statSync(x).mode & 0o777, 0o600, x);
+  for (let i = 0; i < 3; i++) assert.equal(setup(), fixed);
+  fs.appendFileSync(f, `\n${tables}`); go('repair'); assert.equal(fs.readFileSync(kept, 'utf8'), doubled, 'the first backup stays');
+
+  // copies that differ: only the owner knows which is right
+  const differ = `model = "mine"\n\n[plugins."ponytail@ponytail"]\nenabled = false\nsecret = "s3cret"\n\n${tables}`;
+  start(differ);
+  for (const mode of ['repair', 'append', 'append']) {
+    const x = go(mode); assert.equal(x.code, 1); assert.match(x.out, /^WARN \[plugins\."ponytail@ponytail"\] .* 2 times .*lines 3, 11\)$/m); assert.ok(!x.out.includes('s3cret'));
+    assert.equal(fs.readFileSync(f, 'utf8'), differ);
+  }
+  assert.ok(!fs.existsSync(kept));
+  // the owner's own effort isn't set a second time
+  start(`model_reasoning_effort = "high"\n`); assert.equal(count(thrice(), 'model_reasoning_effort'), 1);
+});
+
+test('bootstrap.sh: a step that matters and fails is named on the last line, and the rest still runs', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-bootfail-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), root = path.join(import.meta.dirname, '..');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  // the whole script installs far too much to run here: only its GSD, Codex and npm ci lines, with fake tools
+  const src = fs.readFileSync(path.join(root, 'bootstrap.sh'), 'utf8'), part = re => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
+  const script = ['set -uo pipefail', part(/^have\(\).*/m), part(/^FAILED=;.*/m), part(/^GSD_PKG=[\s\S]*?\|\| fail GSD$/m), part(/^if ! node "\$R\/codex\/config-merge[\s\S]*?^fi$/m), part(/^\{ have npm .*/m), part(/^\[ -z "\$FAILED" \] \|\| .*/m)].join('\n');
+  const run = tools => {
+    fs.rmSync(T, { recursive: true, force: true }); for (const d of [bin, path.join(home, '.codex')]) fs.mkdirSync(d, { recursive: true });
+    for (const [n, body] of Object.entries({ npx: 'exit 0', npm: 'echo added', codex: 'echo "Not logged in" >&2; exit 1', ...tools })) fs.writeFileSync(path.join(bin, n), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, HOME: home, R: root, PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } });
+    assert.match(fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8'), /dali-os/, 'the Codex step still ran');
+    return [r.status, r.stdout.trimEnd().split('\n').at(-1), r.stdout];
+  };
+  assert.deepEqual(run({}), [0, 'added', 'added\n']);
+  assert.deepEqual(run({ npx: 'exit 1' }).slice(0, 2), [1, 'FAILED: GSD']);
+  assert.deepEqual(run({ npx: 'exit 1', npm: 'exit 1' }).slice(0, 2), [1, 'FAILED: GSD, hub npm ci']);
+  const [code, last, all] = run({ codex: 'echo "Error loading configuration: /x/config.toml:3:9: invalid type: string \\"s3cret\\", expected a boolean" >&2; exit 1' });
+  assert.deepEqual([code, last], [1, 'FAILED: Codex settings']); assert.ok(!all.includes('s3cret'));
+});
+
+test('a broken Codex settings file: doctor fails with the line and the fix, and the account says so instead of logged out', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), { codexConfigError } = await import('./lib.mjs');
+  const why = 'Error loading configuration: /h/.codex/config.toml:28:15: duplicate key';
+  assert.equal(codexConfigError(`WARNING: x\n${why}\r\n28 | key = "s3cret"\n`), why, 'that line only');
+  assert.equal(codexConfigError('Error loading configuration: c.toml:3:9: invalid type: string "s3 "cret", expected a boolean'), 'Error loading configuration: c.toml:3:9: invalid type: string "…", expected a boolean');
+  assert.equal(codexConfigError('Error loading configuration: c.toml:1:19: unknown variant `s3cret`, expected one of `a`, `b`'), 'Error loading configuration: c.toml:1:19: unknown variant `…`, expected one of `a`, `b`');
+  for (const x of ['Not logged in', '', undefined]) assert.equal(codexConfigError(x), undefined);
+
+  const n = await nightHub(t, {}), dir = path.join(n.home, '.codex');
+  for (const d of [dir, `${dir}-lab`]) { fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'auth.json'), '{}'); }
+  const codex = body => fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  codex(`echo "WARNING: x" >&2; echo '${why}' >&2; echo '28 | key = "s3cret"' >&2; exit 1`);
+  const doctor = () => spawnSync(process.execPath, [path.join(import.meta.dirname, 'cli.mjs'), 'doctor'], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, HOME: n.home, PATH: [n.bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) } }).stdout;
+  const said = doctor(), line = (s, l) => s.split('\n').find(x => x.includes(`Account ${l}:`));
+  assert.ok(line(said, 'codex').startsWith('FAIL') && line(said, 'codex').includes(why) && line(said, 'codex').includes('./bootstrap.sh'), line(said, 'codex'));
+  assert.match(line(said, 'codex-lab'), /^FAIL.*correct that line in .*\.codex-lab/); assert.ok(!said.includes('s3cret'));
+
+  await n.start(); await settled(300);
+  const info = await n.call('info');
+  assert.deepEqual([info.accounts.codex.loggedIn, info.accounts.codex.broken], [false, why]); assert.ok(!info.ready.includes('codex')); assert.ok(!JSON.stringify(info).includes('s3cret'));
+  assert.match((await n.call('night/check')).checks.find(c => c.id === 'acct-codex').detail, /settings file is broken/);
+  // repaired: the account comes back by itself, long before the next 10-minute look
+  codex('echo "Logged in using ChatGPT" >&2'); fs.writeFileSync(path.join(dir, 'config.toml'), 'model = "x"\n');
+  for (let i = 0, a; !(a = (await n.call('info')).accounts.codex).loggedIn || a.broken; i++) { assert.ok(i < 100, JSON.stringify(a)); await settled(250); }
+  assert.match(line(doctor(), 'codex'), /^OK .*: logged in$/);
+});
+
 test('a deadline’s input: a real date, today or later, one line of up to 200 characters', () => {
   const ok = (action, due) => checkDeadline({ action, due }, '2026-12-22').error ?? 'ok';
   assert.deepEqual(checkDeadline({ action: ' Pay the bill ', due: '2026-12-22' }, '2026-12-22'), { action: 'Pay the bill', due: '2026-12-22' }, 'today is fine');

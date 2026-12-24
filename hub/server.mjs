@@ -183,7 +183,7 @@ async function authorized(req) {
 // ---------- providers & accounts ----------
 const ACCOUNTS = path.join(STATE, 'accounts.json');
 let accounts = readJSON(ACCOUNTS, {});
-let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known) }
+let providerState = {}; // p -> { installed, loggedIn, loginExpiresAt? (Claude: ISO time, when known), broken? (Codex: why it can't read its settings file) }
 // ---------- the accounts on this machine: any number ----------
 // Claude: every ~/.claude-<name> profile (claude-personal, claude-school, … via claude-profile.mjs).
 // Codex: ~/.codex, plus ~/.codex-<name> (run with CODEX_HOME). Order: ~/.claude/hub/accounts.order (one id per line)
@@ -236,14 +236,14 @@ async function checkProviders() {
   const claude = command('claude'), codex = command('codex');
   const state = {};
   await Promise.all(ACCTS.map(async a => {
-    let loggedIn = false, loginExpiresAt;
+    let loggedIn = false, loginExpiresAt, broken;
     if (a.family === 'claude' && claude) {
       try { ({ loggedIn, loginExpiresAt } = lib.authStatus((await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 })).stdout)); } catch {}
     }
     if (a.family === 'codex' && codex) {
-      try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch {}
+      try { await run(codex.cmd, [...codex.pre, 'login', 'status'], { env: { ...process.env, CODEX_HOME: a.home }, shell: codex.shell, windowsHide: true, timeout: 20_000 }); loggedIn = true; } catch (e) { broken = lib.codexConfigError(e.stderr); }
     }
-    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt };
+    state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt, broken };
   }));
   providerState = state; accountsSeen();
 }
@@ -2931,9 +2931,9 @@ setInterval(async () => { await loadSelf(); for (const ip of me.ips.filter(i => 
 for (const ip of me.ips.filter(i => i.includes('.'))) listen(ip);
 await checkProviders();
 setInterval(checkProviders, 10 * 60_000).unref();
-// a login (or logout) shows up within seconds, not at the next 10-minute check: watch the accounts' login files
+// a login (or logout), or a repaired Codex settings file, shows up within seconds, not at the next 10-minute check: watch those files
 const loginStamp = () => { try { return fs.readdirSync(HOME).filter(n => /^\.(claude|codex)(-[\w.-]+)?$/.test(n))
-  .map(n => `${n}:${['.credentials.json', 'auth.json'].map(f => fs.statSync(path.join(HOME, n, f), { throwIfNoEntry: false })?.mtimeMs ?? 0)}`).join('|'); } catch { return ''; } };
+  .map(n => `${n}:${['.credentials.json', 'auth.json', 'config.toml'].map(f => fs.statSync(path.join(HOME, n, f), { throwIfNoEntry: false })?.mtimeMs ?? 0)}`).join('|'); } catch { return ''; } };
 let lastLogin = loginStamp();
 setInterval(() => { const now = loginStamp(); if (now !== lastLogin) { lastLogin = now; checkProviders(); } }, 15_000).unref();
 pollUsage(); setInterval(pollUsage, 60_000).unref();
