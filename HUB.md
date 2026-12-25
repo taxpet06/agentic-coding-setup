@@ -422,6 +422,8 @@ When Claude asks something, tap an option (several where it says Pick any) or wr
 ### Queue and stop
 
 - Messages sent during a turn wait and run after it. You can edit or remove them while they wait.
+- A waiting message whose account was removed goes out on Auto, and a note in the reply says so.
+- One that can't start stays first in line and you get a notification with the reason. To try again, send another message, or edit the waiting one.
 - While a turn runs and the input is empty, the send button is Stop.
 - Sending the exact same message twice within a minute asks first: **You just sent this. Send it again?**
 

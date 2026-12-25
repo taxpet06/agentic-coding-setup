@@ -4782,3 +4782,45 @@ test('Yes with the night shift off, or on for another machine, says so and chang
   for (let i = 0; !(await n.call('devices?fresh=1')).some(d => d.id === 'taxman' && d.hub); i++) { assert.ok(i < 100, 'the second hub was not found'); await settled(100); }
   assert.match((await n.say({ id: 'l2' }, 'yes')).error, /^Nothing was added: the night shift is on for taxman, not for /); assert.deepEqual(all(), was);
 });
+
+test('a queued message is never lost: its account is gone, so Auto sends it once and says so; one that can’t start stays first in line', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), at = Date.now(), dir = path.join(n.state, 'threads'), f = id => path.join(dir, `${id}.json`);
+  const seed = (id, queue, extra) => fs.writeFileSync(f(id), JSON.stringify({ id, title: id, auto: false, project: { name: 'x', path: n.repo }, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, turns: [], queue, ...extra }));
+  const q = (text, extra) => ({ id: `q-${text}`, text, provider: null, settings: {}, images: [], files: [], at, ...extra });
+  fs.mkdirSync(dir, { recursive: true }); n.mode('ok');
+  seed('message', [q('WORD-ONE', { provider: 'gone', providerChoice: 'gone' })]);
+  seed('thread', [q('WORD-ONE')], { providerChoice: 'gone' }); // picked for the thread, not with this message
+  seed('blank', [q(' ')]);
+  // drawing this thread throws, after its new turn was already added
+  seed('broken', [q('WORD-ONE')], { turns: [{ id: 'a', role: 'assistant', status: 'done', startedAt: at, items: ['f', 'g'].map(id => ({ kind: 'file', id, name: 5 })) }] });
+  await n.start();
+  const users = th => th.turns.filter(x => x.role === 'user').map(x => x.text);
+  const send = id => fetch(`${n.base()}threads/${id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'WORD-TWO' }) }).then(r => r.status);
+
+  for (const id of ['message', 'thread']) {
+    assert.equal(await send(id), 202, 'the new message isn’t refused for the old one');
+    let th; for (let i = 0; ; i++) { th = await n.call(`threads/${id}`); if (th.status === 'idle' && !th.queue.length && users(th).length > 1) break; assert.ok(i < 200, `stuck: ${JSON.stringify([th.queue, users(th)])}`); await settled(50); }
+    assert.deepEqual(users(th), ['WORD-ONE', 'WORD-TWO'], 'each once, in order');
+    const replies = th.turns.filter(x => x.role === 'assistant'), told = replies.map(x => x.items.filter(i => i.kind === 'note' && /“gone”/.test(i.text)).length);
+    assert.deepEqual([replies.map(x => [x.provider, x.status]), told, th.providerChoice], [[['personal', 'done'], ['personal', 'done']], [1, 0], null]);
+  }
+
+  for (const [id, first] of [['blank', ' '], ['broken', 'WORD-ONE']]) {
+    const turns = n.json(f(id)).turns.length;
+    await send(id); await settled(1000);
+    const th = n.json(f(id));
+    assert.deepEqual([th.queue.map(x => x.text), th.turns.length, th.status], [[first, 'WORD-TWO'], turns, 'idle'], id);
+    assert.equal(fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8').split(`queued message couldn't start ${id}`).length, 2, 'tried once, not in a loop');
+  }
+});
+
+test('a night step whose message can’t start fails with the reason, instead of holding up the night', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'sleep 20\n'); n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.steps[0].threadId && n.read('ran').length), id = v.run.steps[0].threadId;
+  await n.kill(); fs.rmSync(path.join(n.T, 'work.sh'));
+  n.edit(path.join(n.state, 'threads', `${id}.json`), th => { th.turns = []; th.queue = [{ id: 'q', text: 'Do it', settings: {}, stuck: 'No room on the disk' }]; });
+  await n.start();
+  const end = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(end.run.steps.map(s => [s.status, s.summary]), [['failed', 'No room on the disk']]);
+});

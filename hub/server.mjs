@@ -882,11 +882,24 @@ function saveAttachments(t, list) {
 function queueChanged(t) { saveThread(t, true); emit(t.id, { type: 'queue', queue: t.queue }); }
 function drain(t) {
   if (running.has(t.id) || !t.queue?.length || applying || merging) return queueChanged(t); // applying: ./bootstrap.sh is running (same setup, end of file), merging: Merge now; drained after
-  const q = t.queue.shift();
+  // not saved before startTurn has it in the turns: a crash in between would lose it
+  const q = t.queue.shift(), turns = t.turns.length;
+  delete q.stuck;
   Object.assign(t, q.settings);
-  queueChanged(t);
   if (q.providerChoice !== undefined) t.providerChoice = q.providerChoice;
-  startTurn(t, q.text, q.provider || t.providerChoice || undefined, q.images, q.files, q.attach, q.clientId);
+  const want = q.provider || t.providerChoice, gone = want && !accountIds().includes(want); // removed while the message waited
+  if (gone) t.providerChoice = null;
+  try {
+    startTurn(t, q.text, gone ? undefined : want || undefined, q.images, q.files, q.attach, q.clientId);
+  } catch (e) { // first in line again, tried when something next drains this thread; never from here, or it would loop
+    t.turns.length = turns; t.status = 'idle';
+    t.queue.unshift({ ...q, stuck: e.message });
+    log("queued message couldn't start", t.id, e);
+    queueChanged(t);
+    if (!t.night) notify({ title: `${(t.project?.name ?? 'hub').split('/').pop()} · message not sent`, body: `It’s still first in line: ${e.message}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` }).catch(() => {});
+    return;
+  }
+  if (gone) addItem(t, t.turns.at(-1), { kind: 'note', text: `The account “${want}” is no longer on this device, so this went out on Auto.` });
 }
 
 const drainAll = () => { for (const t of threads.values()) if (t.queue?.length) try { drain(t); } catch (e) { log('queue failed', e); } }; // messages sent while nothing could start
@@ -1565,7 +1578,7 @@ function requeue(r, step) {
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
 }
 async function finishStep(r, step) {
-  const t = threads.get(step.threadId), turn = t?.turns.filter(x => x.role === 'assistant').at(-1);
+  const t = threads.get(step.threadId), stuck = t?.queue?.[0]?.stuck, turn = stuck ? undefined : t?.turns.filter(x => x.role === 'assistant').at(-1); // stuck: its message couldn't start, so the last turn isn't this step's
   const items = turn?.items ?? [];
   // every account ran out mid-step: back in the queue, and the same thread carries on once one has room
   if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
@@ -1585,7 +1598,7 @@ async function finishStep(r, step) {
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
-  const said = t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
@@ -1929,7 +1942,7 @@ async function nightTick(now = Date.now()) {
     if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
       const step = r.steps.find(s => s.status === 'running');
-      if (step && !running.has(step.threadId) && !threads.get(step.threadId)?.queue?.length) await finishStep(r, step);
+      if (step && !running.has(step.threadId) && (!threads.get(step.threadId)?.queue?.length || threads.get(step.threadId).queue[0].stuck)) await finishStep(r, step);
       else if (step && (r.stop || now >= r.wakeAt - 15 * MIN)) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } return; }
       if (r.steps.some(s => s.status === 'running')) return;
       if (r.stop || now >= r.wakeAt - 15 * MIN) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');

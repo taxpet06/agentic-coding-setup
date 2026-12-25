@@ -572,6 +572,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Editing a queued message pulls it back into the input.
 - The repeat check compares text and attachments while the first copy is queued or running, or within a minute of it. The text stays in the box, and **Send again** queues it anyway.
 - With more queued, only failures send a notification.
+- A message leaves the queue only once it is saved as a turn (`server.mjs` `drain`). Before 2026-12-25 it was taken off first, and one whose account had been removed meanwhile disappeared.
+- Its account, or the one picked for the thread, is gone: it goes out on Auto, the thread's account goes back to Auto, and the turn starts with a note naming the old account.
+- Anything else that keeps it from starting puts it back first in line, with the reason on it (`stuck`) and one `<project> · message not sent` notification (not for night threads). `drain` never tries again by itself: the next message, the end of a turn, or the end of a merge or setup run does.
+- Sending behind a stuck message still answers 202, because the new one is safely in line.
+- A night step with a stuck message fails with that reason, so the night goes on.
 - Safety links look like `linkedin.com/safety/go/?url=…`. They are swapped before queueing, so the thread, its title, Claude and Codex all see the real page (`lib.mjs` `unwrapLinks`). Messages already sent stay as they were.
 
 ## Edit and Retry
