@@ -491,13 +491,13 @@ async function findFiles(q) {
   const hits = await Promise.all(lib.findFiles(all, q, 2000).map(e => fsp.stat(e.path).then(st => st.isFile() ? { ...e, mtime: st.mtimeMs, size: st.size } : null, () => null)));
   return lib.findFiles(hits.filter(Boolean), q);
 }
-// a project's own `.hub/<name>` file (see HUB.md): only its first 4 KB, as text, with its modified time; null when missing
-function hubFile(dir, name) {
+// a project's own `.hub/<name>` file (see HUB.md): only its first `max` bytes, as text, with its modified time; null when missing
+function hubFile(dir, name, max = 4096) {
   let fd;
   try {
     fd = fs.openSync(path.join(dir, '.hub', name), 'r');
-    const st = fs.fstatSync(fd), buf = Buffer.alloc(Math.min(st.size, 4096));
-    return { text: buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)), at: st.mtimeMs };
+    const st = fs.fstatSync(fd), buf = Buffer.alloc(Math.min(st.size, max));
+    return { text: buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)), at: st.mtimeMs, cut: st.size > max };
   } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 function statusOf(dir) {
@@ -513,6 +513,20 @@ function withWords(p) {
   let c = wordsCache.get(p.path);
   if (c?.at !== at) { const f = hubFile(p.path, 'words.txt'); c = { at, words: f ? lib.topicWords(f.text) : [] }; wordsCache.set(p.path, c); }
   return c.words.length ? { ...p, words: c.words } : p;
+}
+// its links and what is known about each (.hub/links.txt), kept the same way; null: no such file
+const linksCache = new Map(); // path → { at, list }
+function linksOf(dir) {
+  let at;
+  try { at = fs.statSync(path.join(dir, '.hub', 'links.txt')).mtimeMs; } catch { linksCache.delete(dir); return null; }
+  let c = linksCache.get(dir);
+  if (c?.at !== at) {
+    const f = hubFile(dir, 'links.txt', lib.LINKS_BYTES);
+    if (!f) return null;
+    c = { at: f.at, list: lib.linkList(f.cut ? f.text.slice(0, f.text.lastIndexOf('\n') + 1) : f.text) }; // a line cut in half could name another posting
+    linksCache.set(dir, c);
+  }
+  return c.list;
 }
 const projectsWithCi = () => projects().map(p => {
   const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
@@ -2791,6 +2805,15 @@ async function local(req, res, parts) {
     return json(res, 200, { ok: true });
   }
   if (a === 'threads' && !b && m === 'GET') return tagged(req, res, [...threads.values()].map(summary).sort((x, y) => y.updatedAt - x.updatedAt));
+  // what the project's list says about these links; POST because 100 addresses don't fit in one. Not under /projects: an older hub's
+  // POST there sets up a new project whatever follows. labels: { link: label, or null when its lines disagree }, null without a list
+  if (a === 'links' && !b && m === 'POST') {
+    const { project, urls } = await body(req);
+    if (!isProjectPath(project)) throw new HttpError(404, `No such project on ${me.id}.`);
+    if (!Array.isArray(urls) || urls.length > 100 || urls.some(u => typeof u !== 'string')) throw new HttpError(400, 'urls is a list of up to 100 links.');
+    const list = linksOf(project);
+    return json(res, 200, { labels: list && Object.fromEntries(urls.map(u => [u, lib.linkLabel(list, u)]).filter(([, l]) => l !== undefined)) });
+  }
   if (a === 'shortcuts' && !b && m === 'GET') {
     const p = new URL(req.url, 'http://x').searchParams.get('project');
     if (!isProjectPath(p)) throw new HttpError(404, `No such project on ${me.id}.`);

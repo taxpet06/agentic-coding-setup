@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -2142,6 +2142,87 @@ test('statusLine: a project\'s .hub/status.txt shows its first non-empty line, c
   assert.ok(cut.endsWith('…'));
   assert.equal(statusLine('y'.repeat(120)), 'y'.repeat(120), 'exactly 120 is kept whole');
   assert.equal(statusLine('<b>hi</b>'), '<b>hi</b>', 'plain text, left as typed (the app sets it as text, never HTML)');
+});
+
+test('linkList and linkLabel: a posting is found by its address or its job number, and never by less', () => {
+  const same = (a, b) => linkLabel(linkList(`${a}\tApplied Dec 23`), b) === 'Applied Dec 23', ID = '0a1b2c3d-1111-4222-8333-444455556666', ID2 = '0a1b2c3d-1111-4222-8333-444455556667';
+  for (const [a, b] of [
+    ['https://acme.example/careers/search/job/293543', 'https://www.acme.example/careers/search/job/internship-software-tools-summer-2027-293543?source=li'],
+    ['https://acme.example/jobs/web-intern', 'http://www.acme.example/jobs/web-intern/?utm_source=x&utm_medium=y&ref=z&gh_src=1&trk=2&src=3#apply'],
+    ['https://acme.example/open?team=web&role=7', 'https://acme.example/open?role=7&team=web'],
+    [`https://jobs.globex.example/globex/${ID}`, `https://jobs.globex.example/globex/web-intern-${ID.toUpperCase()}`],
+    ['https://globex.example/careers?gh_jid=4471234', 'https://globex.example/careers/openings/4471234'],
+    ['https://globex.example/a?jobId=88123', 'https://globex.example/b?job_id=88123'],
+    ['https://hooli.example/details/Intern_R1234567', 'https://hooli.example/en/details/R1234567'],
+  ]) { assert.ok(same(a, b), `${a} = ${b}`); assert.ok(same(b, a), `${b} = ${a}`); }
+  for (const [a, b] of [
+    ['https://acme.example', 'https://www.acme.example/'], // the host alone
+    ['https://acme.example', 'https://acme.example/jobs/293543'],
+    ['https://acme.example/jobs/internship-2027', 'https://acme.example/jobs/new-grad-2027'], // a year
+    ['https://acme.example/a/1234', 'https://acme.example/b/1234'], // under 5 digits
+    ['https://acme.example/jobs/293543', 'https://globex.example/jobs/293543'], // two hosts
+    ['https://jobs.acme.example/293543', 'https://acme.example/293543'],
+    ['https://acme.example/jobs/293543', 'https://acme.example/jobs/1293543'],
+    ['https://acme.example/jobs/293543/apply', 'https://acme.example/jobs/293544/apply'],
+    [`https://jobs.globex.example/globex/${ID}`, `https://jobs.globex.example/globex/${ID2}`],
+    ['https://globex.example/careers?gh_jid=4471234', 'https://globex.example/careers?gh_jid=4471235'], // one page, two jobs
+    ['https://globex.example/careers/10001?gh_jid=4471234', 'https://globex.example/careers/10001?gh_jid=4471235'],
+    ['https://globex.example/careers?gh_jid=4471234', 'https://globex.example/careers'],
+    ['https://globex.example/open?role=7', 'https://globex.example/open?role=8'],
+    ['https://acme.example/jobs/1', 'not a link'], ['https://acme.example/jobs/1', 'mailto:jobs@acme.example'], ['https://acme.example/jobs/1', 'https://acme.example/%'],
+  ]) { assert.equal(same(a, b), false, `${a} ≠ ${b}`); assert.equal(same(b, a), false, `${b} ≠ ${a}`); }
+
+  const list = linkList(['\ufeffhttps://acme.example/jobs/1\tApplied  Dec 23\t· APP-1 \r', '# https://acme.example/jobs/2\tcommented out', 'https://acme.example/jobs/3', 'https://acme.example/jobs/4\t  ', 'no address\tApplied', '\tApplied', '',
+    'https://acme.example/jobs/11111\tApplied', 'https://acme.example/jobs/web-11111\tRejected', 'https://acme.example/jobs/22222\tApplied', 'https://acme.example/x/22222\tApplied',
+    `https://acme.example/jobs/5\t${'x'.repeat(80)}`, 'https://acme.example/jobs/6\t<img src=x onerror=alert(1)>'].join('\n'));
+  const says = n => linkLabel(list, `https://acme.example/jobs/${n}`);
+  assert.equal(says(1), 'Applied Dec 23 · APP-1', 'a BOM, CRLF and extra spaces are fine');
+  assert.deepEqual([says(2), says(3), says(4)], [undefined, undefined, undefined], 'bad lines are skipped');
+  assert.equal(says(11111), null, 'two answers: nothing to say');
+  assert.equal(says(22222), 'Applied', 'two lines that agree');
+  assert.equal(says(5).length, 60);
+  assert.equal(says(6), '<img src=x onerror=alert(1)>', 'kept as typed (the app sets it as text)');
+  const long = linkList(Array.from({ length: LINKS_LINES + 1 }, (_, i) => `https://acme.example/role-${i}\tApplied`).join('\n'));
+  assert.deepEqual([linkLabel(long, `https://acme.example/role-${LINKS_LINES - 1}`), linkLabel(long, `https://acme.example/role-${LINKS_LINES}`)], ['Applied', undefined], 'at most 5,000 lines');
+  assert.equal(linkList(null).size, 0);
+});
+
+test('POST /links: labels from the project\'s .hub/links.txt, read again when it changes, on this machine and through its own address', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-links-')), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), bare = path.join(T, 'bare'), file = path.join(jobs, '.hub', 'links.txt');
+  for (const d of [state, path.dirname(file), bare]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\nbare\t${bare}\t-\t-\n`);
+  fs.writeFileSync(file, 'https://acme.example/jobs/11111\tApplied Dec 23 · APP-1\nhttps://acme.example/jobs/22222\tApplied\nhttps://acme.example/jobs/22222\tRejected\n');
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await (await fetch(`${base}devices`)).json()).find(d => d.self).id;
+  const ask = async (body, at = '') => { const r = await fetch(`${base}${at}links`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return r.ok ? (await r.json()).labels : r.status; };
+  const A = 'https://www.acme.example/jobs/web-intern-11111?utm_source=x', B = 'https://acme.example/jobs/22222', C = 'https://acme.example/jobs/33333', urls = [A, B, C, 'junk'];
+  assert.deepEqual(await ask({ project: jobs, urls }), { [A]: 'Applied Dec 23 · APP-1', [B]: null }, 'two answers: null; not on the list: not there');
+  assert.deepEqual(await ask({ project: jobs, urls }, `d/${encodeURIComponent(self)}/`), { [A]: 'Applied Dec 23 · APP-1', [B]: null }, 'the per-machine address the app uses');
+  assert.equal(await ask({ project: bare, urls }), null, 'no file');
+  assert.deepEqual([await ask({ project: T, urls }), await ask({ project: `${jobs}/..`, urls }), await ask({ urls }), await ask({ project: jobs }), await ask({ project: jobs, urls: [1] }), await ask({ project: jobs, urls: Array(101).fill(A) })], [404, 404, 404, 400, 400, 400]);
+  assert.deepEqual(Object.keys(await ask({ project: jobs, urls: Array(100).fill(A) })), [A], '100 are fine');
+
+  // the same modified time: not read again. A new one: read
+  const { mtime } = fs.statSync(file);
+  fs.writeFileSync(file, `${C}\tInterview\n`); fs.utimesSync(file, mtime, mtime);
+  const first = await ask({ project: jobs, urls }); // the clock's sub-millisecond part may be lost in utimes, so either is right here; from now on it is kept
+  fs.writeFileSync(file, `${C}\tOffer\n`); fs.utimesSync(file, mtime, mtime);
+  assert.deepEqual(await ask({ project: jobs, urls }), first, 'unchanged time: not read again');
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual(await ask({ project: jobs, urls }), { [C]: 'Offer' });
+
+  // up to 1 MB: the line the limit cuts through is left out, the ones before it count
+  const pad = 'https://acme.example/pad\t' + 'x'.repeat(1000) + '\n', n = Math.floor((1 << 20) / pad.length), last = 'https://acme.example/jobs/44444';
+  fs.writeFileSync(file, `${pad.repeat(n - 1)}${C}\tLate\n${last}\t${'y'.repeat(3000)}\n`); fs.utimesSync(file, new Date(), new Date(Date.now() + 9000));
+  assert.ok(fs.statSync(file).size > 1 << 20);
+  assert.deepEqual(await ask({ project: jobs, urls: [C, last] }), { [C]: 'Late' });
+  fs.rmSync(file);
+  assert.equal(await ask({ project: jobs, urls }), null, 'gone again');
 });
 
 test('mergeProjects: a project on several machines shows the newest status line', () => {

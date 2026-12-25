@@ -822,3 +822,89 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
       return [said(), scrollY === y, len() > was, document.documentElement.scrollHeight > 2 * innerHeight, document.querySelector('.stop').getBoundingClientRect().bottom <= innerHeight];`), ['Acme: did you apply?', true, true, true, true]);
   });
 });
+
+test('what the project’s list says about a job link shows after it in a reply and over a pasted one, and is looked up again after a turn', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-listed-')), session = `hub-listed-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), bare = path.join(T, 'bare'), file = path.join(jobs, '.hub', 'links.txt');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads'), path.dirname(file), bare]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const at = (co, n) => `https://jobs.${co}.example/careers/web-intern-${n}`;
+  const list = extra => ['# invented', `${at('acme', 11111)}\tApplied Dec 23 · APP-1220`, `${at('globex', 22222)}\tRejected Dec 20 · APP-0911`, `${at('initech', 44444)}\tApplied`, `${at('initech', 44444)}\tRejected`,
+    `${at('umbrella', 55555)}\t<img src=x onerror="window.hacked=1">`, ...extra].join('\n');
+  fs.writeFileSync(file, list([]));
+  // the agent of this test: it starts its reply, adds a line to the list and changes another (both longer), then ends
+  const say = text => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+  fs.writeFileSync(path.join(T, 'after.txt'), list([`${at('hooli', 33333)}\tInterview Jan 8, bring the signed form · APP-1301`]).replace('Applied Dec 23 · APP-1220', 'Interview Jan 12, second round with the team · APP-1220'));
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '%s\\n' '${say(`Marked [Hooli](${at('hooli', 33333)}) as sent.`)}'
+printf '%s\\n' '${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: `Marked [Hooli](${at('hooli', 33333)}) as sent.` }] } })}'
+sleep 2.5
+cat '${path.join(T, 'after.txt')}' > '${file}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const row = (n, co, city, id) => `| ${n} | ${co} | ${city} | [Apply](${at(co.toLowerCase(), id)}) |`;
+  const text = `Five are worth a look. [Acme Web Intern](${at('acme', 11111)}?utm_source=list) is the closest match, and [their page](https://acme.example/about) has more.\n\n| # | Company | City | Link |\n|---|---|---|---|\n${[row(1, 'Acme', 'Leeds', 11111), row(2, 'Globex', 'York', 22222), row(3, 'Hooli', 'Porto', 33333), row(4, 'Initech', 'Ghent', 44444), row(5, 'Umbrella', 'Turin', 55555)].join('\n')}\n\n${Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the notes.`).join('\n\n')}`;
+  const sizes = [['phone', 390, 844], ['desktop', 1280, 800]];
+  for (const [k] of sizes) for (const [id, name, dir] of [[k, 'jobs', jobs], [`${k}-bare`, 'bare', bare]]) fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: `Internships ${id}`, project: { name, path: dir }, status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2,
+    turns: [{ id: 'u', role: 'user', text: 'Which ones should I apply to?' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'text', text }] }] }));
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\nbare\t${bare}\t-\t-\n`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); // HUB_SHOTS=<folder>: keep pictures for a report
+  // calls: what the app asked, counted by wrapping fetch; broken makes it fail like a hub without the route
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 200 && !f(); i++) await wait(20); return !!f(); };
+    if (!window.calls) { window.calls = []; const real = fetch; window.fetch = (u, o) => { if (!/\\/links$/.test(u)) return real(u, o); calls.push(JSON.parse(o.body).urls); return window.broken ? Promise.resolve(new Response('{"error":"Not found"}', { status: 404 })) : real(u, o); };
+      addEventListener('click', e => { if (e.target.closest?.('.prose a')) e.preventDefault(); }); }
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]'), type = s => { box().value = s; box().dispatchEvent(new Event('input')); }, says = () => { const e = document.querySelector('.says'); return e.hidden ? '' : e.textContent; };
+    const tags = () => [...document.querySelectorAll('.linktag')].map(e => e.previousElementSibling.textContent + ': ' + e.textContent), btn = s => [...document.querySelectorAll('button')].find(b => b.textContent === s && b.offsetParent); ${body} })()`).result;
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  const before = ['Acme Web Intern: Applied Dec 23 · APP-1220', 'Apply: Applied Dec 23 · APP-1220', 'Apply: Rejected Dec 20 · APP-0911', 'Apply: <img src=x onerror="window.hacked=1">'];
+  for (const [k, w, hgt] of sizes) await t.test(k, () => {
+    fs.writeFileSync(file, list([])); fs.utimesSync(file, new Date(), new Date(Date.now() - (k === 'phone' ? 60_000 : 30_000)));
+    ab('set', 'viewport', String(w), String(hgt)); ab('open', `${base}?${k}#/d/${self}/t/${k}`);
+    // each link the list knows, as text; one that isn't on it, two lines that disagree and an ordinary link get nothing. The page still opens on its last line
+    assert.deepEqual(page(`await until(() => tags().length); await wait(300); return [tags(), !!window.hacked, innerHeight + scrollY >= document.documentElement.scrollHeight - 2];`), [before, false, true], k);
+    // the table keeps its rows and cells, every tag is inside its own cell, and the page is no wider than the screen
+    assert.deepEqual(page(`const rows = [...document.querySelectorAll('.tbl tbody tr')], inside = [...document.querySelectorAll('td .linktag')].every(x => { const a = x.getBoundingClientRect(), b = x.closest('td').getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.bottom <= b.bottom; });
+      document.querySelector('.tbl').scrollIntoView({ block: 'center' }); await wait(200);
+      return [rows.length, rows.every(r => r.cells.length === 4), inside, document.documentElement.scrollWidth <= innerWidth, Math.max(...rows.map(r => r.offsetHeight)) <= 96];`), [5, true, true, true, true], k);
+    shot(`${k}-reply`);
+    // the tags aren't part of a row's or a job's name
+    assert.deepEqual(page(`btn('Pick rows').click(); await wait(100); document.querySelector('.tbl tbody tr').click(); btn('Skip').click(); btn('Pick rows').click(); const picked = box().value; type('');
+      document.querySelectorAll('.tbl a')[1].click(); const asked = document.querySelector('.jobbar .jn').textContent; localStorage.removeItem('hub.jobs'); type(''); return [picked, asked, tags().length];`), ['Skip: #1 Acme (Leeds)', 'Globex (York)', 4], k);
+    // pasted: the label is there within 300 ms and asked for once, however the link got into the box
+    const [ms, ...rest] = page(`await wait(300); calls.length = 0; const t0 = performance.now(); type('${at('globex', 22222)}?src=mail'); while (!says() && performance.now() - t0 < 3000) await wait(5);
+      const ms = performance.now() - t0, e = document.querySelector('.says').getBoundingClientRect(), b = document.querySelector('.job-words').getBoundingClientRect(); const out = [says(), e.bottom <= b.top, calls.length];
+      type(''); out.push(says()); type('${at('nowhere', 66666)}'); await until(says); out.push(says());
+      type('${at('initech', 44444)}'); await wait(500); out.push(says(), document.querySelector('.job-words').hidden);
+      calls.length = 0; const url = '${at('acme', 11111)}'; for (let i = 24; i <= url.length; i++) { type(url.slice(0, i)); await wait(30); } await until(says); await wait(300); out.push(says(), calls.length); return [ms, ...out];`);
+    assert.ok(ms < 300, `${k}: ${ms} ms`);
+    assert.deepEqual(rest, ['Rejected Dec 20 · APP-0911', true, 1, '', 'Not on this project’s list', '', false, 'Applied Dec 23 · APP-1220', 1], k);
+    shot(`${k}-pasted`);
+    // a turn that changes the list: nothing after its link while it runs, then every label is new, without moving a reader further up.
+    // On the phone the browser's own scroll anchoring is off, as in iPhone Safari
+    assert.deepEqual(page(`type(''); await wait(300); calls.length = 0; ${k === 'phone' ? `document.documentElement.style.overflowAnchor = 'none';` : ''}
+      type('Mark it'); document.querySelector('.send').click(); const link = () => [...document.querySelectorAll('.prose a')].find(a => a.textContent === 'Hooli'); await until(link); await wait(300);
+      const p = [...document.querySelectorAll('.prose p')].find(x => x.textContent === 'Line 9 of the notes.'); p.scrollIntoView({ block: 'center' }); await wait(150);
+      const y = p.getBoundingClientRect().top, tall = document.querySelector('.turn').offsetHeight, live = tags().some(x => x.startsWith('Hooli')); calls.length = 0;
+      await until(() => tags().some(x => x.startsWith('Hooli'))); await wait(300);
+      return [live, tags(), Math.abs(p.getBoundingClientRect().top - y) < 2, document.querySelector('.turn').offsetHeight > tall, y > 0 && y < innerHeight, calls.length];`),
+    [false, ['Acme Web Intern: Interview Jan 12, second round with the team · APP-1220', 'Apply: Interview Jan 12, second round with the team · APP-1220', 'Apply: Rejected Dec 20 · APP-0911', 'Apply: Interview Jan 8, bring the signed form · APP-1301', 'Apply: <img src=x onerror="window.hacked=1">', 'Hooli: Interview Jan 8, bring the signed form · APP-1301'], true, true, true, 1], k);
+    // a hub without the route: the labels go, and nothing else changes
+    assert.deepEqual(page(`window.broken = true; type('${at('acme', 11111)}'); await wait(600); const out = [says(), document.querySelector('.job-words').hidden, !!document.querySelector('.toast')]; window.broken = false; type(''); return out;`), ['', false, false], k);
+    // a project without the file looks as it always did
+    ab('open', `${base}?${k}-bare#/d/${self}/t/${k}-bare`);
+    assert.deepEqual(page(`await until(() => document.querySelector('.tbl a')); type('${at('acme', 11111)}'); await wait(700); const out = [tags(), says(), document.querySelector('.job-words').hidden]; type(''); return out;`), [[], '', false], k);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});

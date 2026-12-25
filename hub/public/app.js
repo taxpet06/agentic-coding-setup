@@ -66,6 +66,9 @@ function prose(src, cls = 'prose') {
   return el;
 }
 
+// an element's words without the tags the hub put after its links, so a row keeps its own name
+const ownText = n => { const c = n.cloneNode(true); c.querySelectorAll?.('.linktag').forEach(x => x.remove()); return c.className === 'linktag' ? '' : c.textContent; };
+
 // rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
 // cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
 function pickRows(turnEl, min = 3) {
@@ -73,7 +76,7 @@ function pickRows(turnEl, min = 3) {
   for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
     const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
     if (rows.length >= (g.tagName === 'OL' ? 3 : min)) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
-      cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(c => c.textContent).join('')] : [...r.cells].map(c => c.textContent) }));
+      cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(ownText).join('')] : [...r.cells].map(ownText) }));
   }
   return out;
 }
@@ -2170,7 +2173,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const onLink = e => {
     const a = e.button < 2 && e.target.closest('.prose a[target="_blank"]');
     if (!a || !looksLikeJob(a.href)) return;
-    const cells = [...a.closest('tr')?.cells ?? []].map(c => c.textContent);
+    const cells = [...a.closest('tr')?.cells ?? []].map(ownText);
     keepJobs([...myJobs().filter(j => j.url !== a.href), { t: dkey, url: a.href, name: jobName(a.textContent, cells), at: Date.now() }]);
   };
   turnsEl.addEventListener('click', onLink); turnsEl.addEventListener('auxclick', onLink); // auxclick: a middle click opens it too
@@ -2184,12 +2187,59 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     }
     const only = input.value.trim();
     linkEl.hidden = !!editing || /\s/.test(only) || !looksLikeJob(only);
+    const link = linkEl.hidden ? '' : only;
+    if (link !== pasted) { pasted = link; listed.delete(link); if (link) lookUp(); }
+    const says = listed.get(link) === '' ? 'Not on this project’s list' : listed.get(link) ?? ''; // never "you haven't applied": the list can be behind
+    if (saysEl.textContent !== says) saysEl.textContent = says;
+    saysEl.hidden = !says;
   }
   // the box holds one job link and nothing else: the two things usually said about it, added after the link, unsent
   const linkEl = h('div', { class: 'next-steps job-words', role: 'group', 'aria-label': 'About this job link', hidden: true }, ['I applied to this', 'Did I apply to this?'].map(v =>
     h('button', { class: 'chip', type: 'button', onclick: () => { used('job-link'); input.value = `${input.value.trim()} ${v}`; saved.set(dkey, input.value); grow(); paintSend(); input.focus(); } }, v)));
+  // what the project's own list (.hub/links.txt) says about the job links in finished replies and the one in the box. link → its label,
+  // '' not on the list, null nothing to say (no list, lines that disagree, no answer); not there: not asked yet
+  const listed = new Map();
+  let pasted = '', again = false, askTimer = 0, asking = Promise.resolve();
+  const saysEl = h('p', { class: 'note says', role: 'status', hidden: true });
+  const doneLinks = root => [...root.querySelectorAll('.prose a[target="_blank"]')].filter(a => looksLikeJob(a.href));
+  function lookUp(all) { // all: ask about every link again. The wait makes a burst one call: a link typed by hand, a turn's last events
+    again ||= !!all;
+    clearTimeout(askTimer); askTimer = setTimeout(() => { asking = asking.then(askList).catch(() => {}); }, 180);
+  }
+  onCleanup(() => clearTimeout(askTimer));
+  async function askList() { // one at a time, so an older answer never lands on a newer one
+    const project = t?.project?.path, all = again; again = false;
+    const urls = [...new Set([...[...turnsEl.querySelectorAll('.turn.ended')].flatMap(doneLinks).map(a => a.href), pasted])].filter(u => u && (all || !listed.has(u)));
+    if (!project || !urls.length) return;
+    const got = new Map();
+    try {
+      for (let i = 0; i < urls.length; i += 100) {
+        const part = urls.slice(i, i + 100), { labels } = await api(`${dev(id)}links`, { method: 'POST', body: { project, urls: part }, timeout: 8000 });
+        for (const u of part) got.set(u, labels ? labels[u] === undefined ? '' : labels[u] : null);
+      }
+    } catch { for (const u of urls) got.set(u, null); } // offline, or a hub without this: say nothing
+    if (left) return;
+    if (all) listed.clear();
+    for (const [u, l] of got) listed.set(u, l);
+    // the reader stays on the line they were on, whatever the tags above it did to the page
+    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
+    const y = line?.getBoundingClientRect().top;
+    stick(() => turnsEl.querySelectorAll('.turn.ended').forEach(tagLinks));
+    const moved = line && line.getBoundingClientRect().top - y;
+    if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
+    paintSend();
+  }
+  function tagLinks(root) {
+    if (!t.project) return;
+    for (const a of doneLinks(root)) {
+      const label = listed.get(a.href), tag = a.nextElementSibling?.className === 'linktag' ? a.nextElementSibling : null;
+      if (label === undefined) lookUp();
+      if ((tag?.textContent ?? '') === (label ?? '')) continue;
+      if (!label) tag.remove(); else if (tag) tag.textContent = label; else a.after(h('span', { class: 'linktag' }, label));
+    }
+  }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, saysEl, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -2312,7 +2362,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
-    const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
+    const el = h('div', { class: `turn${turn.status === 'running' ? '' : ' ended'}`, 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
     // name whoever started the turn and how it ran; each handoff seam names who took over after that
     const first = turn.items.find(i => i.kind === 'seam')?.from ?? turn.provider;
     const how = [modelOf(turn, first), turn.effort ? `${EFFORTS[turn.effort]} effort` : null, turn.mode && turn.mode !== 'auto' ? MODES[turn.mode] : null].filter(Boolean);
@@ -2353,6 +2403,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
+    if (!running) tagLinks(el);
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
@@ -2546,7 +2597,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
-    paintOpts(); paintQueue(); paintBand(); paintOut();
+    paintOpts(); paintQueue(); paintBand(); paintOut(); lookUp(true);
   }
 
   let es, retry = 0, left = false;
@@ -2587,6 +2638,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
       if (turn) {
+        if (turn.status === 'running' && ev.turn?.status !== 'running') lookUp(true); // the agent may have just updated the list
         Object.assign(turn, ev.turn, { items: turn.items });
         if (turn.status !== 'running') live = '';
         repaintTurn(turn);

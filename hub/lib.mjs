@@ -1330,6 +1330,34 @@ export function statusLine(text, max = 120) {
   const l = String(text ?? '').split(/\r?\n/).map(x => x.trim()).find(Boolean);
   return !l ? null : l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
 }
+// ---- a project's `.hub/links.txt`: a link, a tab and a short label a line ("Applied Dec 23 · APP-1220"), so the app can say what is known about a link ----
+// what an address is matched by: host + path + the parameters that aren't tracking, and host + job number. Never the host alone
+const TRACKING = /^(utm_.*|source|src|ref|referr?er|ref_?id|gh_src|trk|tracking_?id|lever-(source|origin).*|iisn?|fbclid|gclid|msclkid|mc_[ce]id)$/i;
+const JOB_NUM = /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{5,})$/i; // at the end: a UUID, or 5+ digits (so never a year)
+function linkKeys(url) {
+  let u; try { u = new URL(url); } catch { return []; }
+  if (!/^https?:$/.test(u.protocol) || url.length > 2000) return [];
+  const host = u.host.replace(/^www\./, ''), at = u.pathname.replace(/\/+$/, ''), rest = [...u.searchParams].filter(([k]) => !TRACKING.test(k));
+  const param = rest.find(([k, v]) => /^(gh_jid|job_?id)$/i.test(k) && JOB_NUM.exec(v)?.[0] === v)?.[1]; // it beats the path's: that one can be a shared page's
+  const id = param ?? JOB_NUM.exec(at.split('/').at(-1))?.[0];
+  return [at && `${host}${at}?${new URLSearchParams(rest.sort())}`, id && `${host}#${id.toLowerCase()}`].filter(Boolean);
+}
+export const LINKS_BYTES = 1 << 20, LINKS_LINES = 5000;
+// the file's text → what linkLabel looks in: each key's labels. A line without a tab, a label or a web address is skipped
+export function linkList(text) {
+  const out = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/, LINKS_LINES)) {
+    const [url, ...more] = line.split('\t'), label = statusLine(more.join(' ').replace(/\s+/g, ' '), 60);
+    if (!label || line.startsWith('#')) continue;
+    for (const k of linkKeys(url.trim())) out.set(k, (out.get(k) ?? new Set()).add(label));
+  }
+  return out;
+}
+// → its label; undefined when it isn't on the list, null when lines with different labels match (nobody knows which one is right)
+export function linkLabel(list, url) {
+  const said = new Set(linkKeys(url).flatMap(k => [...list.get(k) ?? []]));
+  return said.size > 1 ? null : [...said][0];
+}
 // `gh run list --json conclusion,status,workflowName,createdAt,url` (newest first) → the current failing streak, or null.
 // A newer success ends it; runs still going (no conclusion yet) and cancelled/skipped ones don't count either way.
 const CI_FAIL = new Set(['failure', 'timed_out', 'startup_failure']);

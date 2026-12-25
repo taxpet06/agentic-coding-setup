@@ -310,6 +310,15 @@ A project can keep `.hub/status.txt`. Its first line shows under the project's n
 
 A project can keep `.hub/words.txt`: words or short phrases, separated by commas or new lines, at most 50. An Auto thread whose first message says one of them runs in that project.
 
+### Project links
+
+A project can keep `.hub/links.txt`: one link a line, then a tab, then a short label such as `Applied Dec 23 · APP-1220`. In that project's threads the Hub shows the label by itself, with no message to an agent:
+
+- as a small tag after a job link in a finished reply
+- above the two buttons when you paste a job link on its own. **Not on this project’s list** means only that: the list can be behind.
+
+The labels are looked up again when a turn ends. If two lines say different things about one job, nothing shows.
+
 ### Is it on GitHub?
 
 - Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
@@ -472,7 +481,7 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 
 - Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
 - Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
-- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?**
+- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?** If the project keeps a list of links, what it says is above them (see Project links).
 - Links inside an open file don't ask; use Pick rows there.
 
 ### Tool calls

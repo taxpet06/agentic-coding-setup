@@ -844,6 +844,11 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 /* the one-tap follow-ups above the message box: one line that scrolls sideways on a narrow phone */
 .next-steps { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .composer .note.doubt { margin: 0; padding: 0 4px; font-size: 13px; }
+.composer .note.says { margin: 0; padding: 0 4px; overflow-wrap: anywhere; }
+/* what the project's list says about a job link in a reply. In a table it goes under the link and wraps there, so a column never grows by a whole label */
+.linktag { display: inline-block; max-width: 100%; box-sizing: border-box; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: var(--panel-2); color: var(--text-2);
+  font-size: 12px; font-weight: 500; line-height: 1.4; vertical-align: 1px; overflow-wrap: anywhere; }
+.prose td .linktag { display: block; min-width: 11ch; max-width: 24ch; margin: 2px 0 0; padding: 0; background: none; }
 .pickbar { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .pickbar > .num { flex: none; padding: 0 6px 0 4px; color: var(--text-2); font-size: 13.5px; }
 /* "did you apply?" for a job link just opened: one line, or on a phone the question over its buttons */

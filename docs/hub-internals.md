@@ -397,6 +397,20 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Matched as whole words in any case, except one written in capitals only (`AT`, `CV`), which matches only in capitals so `AT` never catches "look at".
 - Read again only when the file changes (`lib.mjs` `topicWords`).
 
+## Project links
+
+- `.hub/links.txt`: address, a tab, a label. `#` lines, lines without a tab, a label or a web address are skipped. A label is cut to 60 characters. At most 1 MB (`hubFile` with its `max`; a line the limit cuts through is dropped) and 5,000 lines.
+- Kept parsed in `linksOf` (`server.mjs`) and read again only when the modified time changes.
+- Matching is `linkList` and `linkLabel` in `lib.mjs`. An address has up to two keys, and one in common is a match:
+  - host + path + the parameters that aren't tracking. Those stay in because `careers?gh_jid=1` and `careers?gh_jid=2` are two jobs on one page. No path: no key, so a company's home page never matches.
+  - host + job number: a UUID or 5+ digits, from `gh_jid`, `jobId` or `job_id`, else from the end of the last path part. The parameter wins, because the path's number can belong to a page several jobs share.
+- Labels that disagree give `null`, and the app says nothing.
+- `POST /api/d/<machine>/links` with `{ project, urls }`, up to 100 links → `{ labels: { link: label or null } }`. A link that isn't on the list is left out, and `labels` is `null` without a file. It only reads. It is a POST because 100 addresses don't fit in a URL.
+- It is not `/projects/links`: an older hub sets up a new project for any POST under `/projects`. There, `/links` is a plain 404 and the app shows nothing.
+- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time, 100 links a call), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
+- A tag that arrives late can make lines above the reader taller, and iPhone Safari doesn't correct for that by itself, so `askList` puts the first visible line back where it was.
+- The tag is a `.linktag` next to the link. `ownText` leaves it out where a row or a job gets its name (Pick rows, "did you apply?").
+
 ## Is it on GitHub?
 
 - `behind by 4` alone stays grey: nothing is at risk.
