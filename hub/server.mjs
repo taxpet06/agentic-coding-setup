@@ -73,7 +73,7 @@ function commands() {
   let dirs = []; try { dirs = fs.readdirSync(SKILLS).filter(hasSkill); } catch {}
   return lib.commandMenu([...Object.keys(lib.BUILTINS), ...dirs], dirs, describeSkill);
 }
-let HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents.';
+let HUB_NOTE = 'You are running inside the Hub app: the user reads this conversation on their phone or another computer and cannot see this machine\'s disk. When you make or find a file they should look at (a report, chart, screenshot, PDF, CSV, log, or a file you changed), attach it with the hub attach_file tool instead of pasting its contents. When you write text the user will paste somewhere else, such as a form answer, an email or a message, put each piece alone in its own Markdown quote (`> `), with your comments outside it.';
 // file explorer: what can be shown in the app, and what counts as a secret (needs a deliberate Reveal)
 const VIEW_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml', pdf: 'application/pdf' };
 const { SECRET_FILE, md, esc, REPORT_CSS } = lib;

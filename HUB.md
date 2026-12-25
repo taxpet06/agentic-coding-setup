@@ -479,6 +479,13 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
 - Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
 
+### Copy a drafted answer
+
+- When the agent writes something for you to paste elsewhere (a form answer, an email, a message), it puts each piece in its own quote. A quote of 80 characters or more has a small Copy button under it, with its length for forms that have a limit: `112 words · 684 characters`.
+- It copies that piece alone, as plain text: no `**` or `>`, an empty line between paragraphs, `- ` before every list item (numbered lists too), and a link's address in brackets after its text.
+- On a computer the button shows when the mouse is over the quote; on a phone it is always there. Quotes in an open Markdown file have it too.
+- **Copy** under the whole reply still takes everything, formatting marks included.
+
 ### Did you apply?
 
 - Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.

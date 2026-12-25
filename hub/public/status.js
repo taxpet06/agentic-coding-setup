@@ -304,13 +304,42 @@ export function yesNo(action) {
   const asked = text.split(/[.!:;]\s+/).at(-1).replace(/^(?:do you want|is it (?:ok|okay|fine|all right))\b/i, ''); // the question itself, without what leads up to it
   return !FACT.test(asked);
 }
+// a drawn quote as the plain text to paste into a form: an empty line between paragraphs, '- ' before list items, a link's address after its
+// text unless the text is that address, no Markdown marks. It only reads the elements
+const BLOCKS = /^(?:P|DIV|UL|OL|PRE|H[1-6]|BLOCKQUOTE|TABLE|HR|DETAILS|SUMMARY)$/;
+const address = s => { try { s = decodeURI(s); } catch {} return s.trim().replace(/^(?:https?:\/\/|mailto:|tel:)/i, '').replace(/\/$/, '').toLowerCase(); };
+function inlineText(n) {
+  if (n.nodeType === 3) return n.data.replace(/[ \t\r\n\f]+/g, ' ');
+  if (n.nodeName === 'BR') return '\n';
+  const text = [...n.childNodes].map(inlineText).join(''), href = n.nodeName === 'A' && n.getAttribute('href');
+  if (!href) return text;
+  const to = href.replace(/^(?:mailto|tel):/i, '');
+  return !text.trim() ? to : address(text) === address(href) ? text : `${text} (${to})`;
+}
+function blockTexts(el) {
+  const out = []; let line = '';
+  const flush = () => { const s = line.replace(/ {2,}/g, ' ').replace(/ *\n */g, '\n').trim(); if (s) out.push(s); line = ''; };
+  for (const n of el.childNodes) {
+    if (!BLOCKS.test(n.nodeName)) { line += inlineText(n); continue; }
+    flush();
+    if (n.nodeName === 'PRE') out.push(n.textContent.replace(/\n+$/, ''));
+    else if (n.nodeName === 'TABLE') out.push([...n.rows].map(r => [...r.cells].map(c => blockTexts(c).join(' ')).join('\t')).join('\n'));
+    else if (/^[UO]L$/.test(n.nodeName)) out.push([...n.children].map(li => `- ${blockTexts(li).join('\n').replace(/\n/g, '\n  ')}`).join('\n'));
+    else out.push(...blockTexts(n));
+  }
+  flush();
+  return out;
+}
+export const quoteText = el => blockTexts(el).join('\n\n');
+// its length as people count it: an emoji is one character, and a lone dash isn't a word
+export const textSize = s => ({ words: s.match(/\S*[\p{L}\p{N}]\S*/gu)?.length ?? 0, chars: [...new Intl.Segmenter().segment(s)].length });
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
   machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen',
   memory: 'What the hub remembers', thread: 'Opening a thread', file: 'Opening a file',
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
-  'pick-rows': 'Pick rows', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
+  'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
   'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };

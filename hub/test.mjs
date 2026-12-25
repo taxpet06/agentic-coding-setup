@@ -4337,7 +4337,7 @@ const tools = (await ask('tools/list')).result.tools.map(x => x.name), said = []
 while (!tools.includes('add_deadline') && fs.existsSync(T + '/hold')) await new Promise(r => setTimeout(r, 50)); // a night step that stays at work
 for (const a of calls) { const r = await ask('tools/call', { name: a.tool ?? 'add_deadline', arguments: a.tool ? a.args : a }); said.push(r.result?.content[0].text ?? r.error.message); }
 const raw = (tok, route = 'deadline', more = {}) => fetch(hub.env.HUB_URL + '/api/' + route, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': tok }, body: JSON.stringify({ thread: hub.env.HUB_THREAD, turn: hub.env.HUB_TURN, action: 'Straight to the hub', due: '2099-01-01', ...more }) }).then(async r => [r.status, (await r.json()).error ?? 'added']);
-const out = { tools, said, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN),
+const out = { tools, said, drafts: (args.join('\\n') + fs.readFileSync(0, 'utf8')).split('put each piece alone in its own Markdown quote').length - 1, wrong: await raw('0'.repeat(hub.env.HUB_TOKEN.length)), direct: calls.length ? null : await raw(hub.env.HUB_TOKEN),
   night: [await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-task', { task: 'x', when: 'once' }), await raw('0'.repeat(hub.env.HUB_TOKEN.length), 'night-tasks'), ...calls.length ? [] : [await raw(hub.env.HUB_TOKEN, 'night-task', { task: 'x', when: 'once' }), await raw(hub.env.HUB_TOKEN, 'night-tasks')]] };
 fs.writeFileSync(T + '/out.json', JSON.stringify(out)); p.kill();
 if (who === 'claude') { console.log('{"type":"system","subtype":"init","session_id":"s1"}'); console.log('{"type":"result","is_error":false,"result":"ok"}'); }
@@ -4366,6 +4366,7 @@ test('add_deadline: a daytime thread adds, repeats fold, Undo takes off only its
 
   // Codex gets the tool too; its repeat is a line without Undo, and undoing it anyway leaves the item alone
   const two = await n.turn([bill], 'codex');
+  assert.deepEqual([one.drafts, two.drafts], [1, 1], 'Claude and Codex are both told, once a turn, to quote text the owner will paste elsewhere');
   assert.deepEqual([two.tools, two.said, two.lines.map(x => x.added)], [['attach_file', 'add_deadline', 'night_tasks', 'add_night_task'], [`Already there, due ${d(9)}`], [false]]);
   assert.match((await n.call(`threads/${two.th.id}/deadlines/${two.lines[0].id}`, 'DELETE')).error, /Nothing to undo/);
   assert.equal((await list()).length, 1);

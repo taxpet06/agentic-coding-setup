@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, quoteText, textSize } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -54,15 +54,24 @@ const icon = (name, cls = '') => { const s = h('svg', { class: `i ${cls}`, 'aria
 // because agent output can carry raw HTML. Single newlines break lines, like a chat.
 marked.use({ gfm: true, breaks: true });
 DOMPurify.addHook('afterSanitizeAttributes', n => { if (n.tagName === 'A' && n.hasAttribute('href')) { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener noreferrer'); } });
+// the small copy tab of a code block or a drafted answer
+function copyIcon(label, text, copied) {
+  const b = h('button', { class: 'copy-code', type: 'button', 'aria-label': label, onclick: async () => {
+    try { await navigator.clipboard.writeText(text()); b.replaceChildren(icon('check', 'sm')); setTimeout(() => b.replaceChildren(icon('copy', 'sm')), 1400); copied?.(); } catch { toast('Couldn’t copy'); }
+  } }, icon('copy', 'sm'));
+  return b;
+}
 function prose(src, cls = 'prose') {
   const el = h('div', { class: cls, html: DOMPurify.sanitize(marked.parse(src, { async: false })) });
   for (const t of el.querySelectorAll('table')) t.replaceWith(h('div', { class: 'tbl' }, t.cloneNode(true))); // wide tables scroll, the page doesn't
-  for (const pre of el.querySelectorAll('pre')) { // code blocks get a copy button
-    const b = h('button', { class: 'copy-code', type: 'button', 'aria-label': 'Copy code', onclick: async () => {
-      try { await navigator.clipboard.writeText(pre.innerText); b.replaceChildren(icon('check', 'sm')); setTimeout(() => b.replaceChildren(icon('copy', 'sm')), 1400); } catch { toast('Couldn’t copy'); }
-    } }, icon('copy', 'sm'));
-    pre.replaceWith(h('div', { class: 'code' }, pre.cloneNode(true), b));
+  // a draft the owner will paste elsewhere (a top-level quote of 80+ characters) gets its own Copy and its length. Read before the hub adds
+  // its own things to links. While a reply is still being written the same row is there but hidden (app.css), so nothing moves when it ends
+  for (const q of el.querySelectorAll(':scope > blockquote')) {
+    const text = quoteText(q), { words, chars } = textSize(text);
+    if (chars >= 80) q.append(h('div', { class: 'quote-bar num', 'data-size': `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'} · ${chars.toLocaleString()} characters` },
+      copyIcon('Copy this answer', () => text, () => used('copy-draft'))));
   }
+  for (const pre of el.querySelectorAll('pre')) pre.replaceWith(h('div', { class: 'code' }, pre.cloneNode(true), copyIcon('Copy code', () => pre.innerText)));
   return el;
 }
 

@@ -687,6 +687,18 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
 
+## Copy a drafted answer
+
+- `prose()` in `app.js` adds the row (`.quote-bar`) to each quote directly in the reply, so also in an open Markdown file and a night step's summary. A quote inside a list or another quote gets none.
+- `quoteText` (`status.js`) turns the quote's elements into the text; `textSize` counts it: characters as people see them (`Intl.Segmenter`, so an emoji is one), and words are the pieces between spaces with a letter or digit. The 80-character limit is on that text.
+- The text is read once, when the quote is drawn, before `linkPaths` and `tagLinks` add file links and job labels, so those never end up in it.
+- A link gets its address in brackets unless its text already is that address (ignoring `https://`, `mailto:` and a last `/`). Table cells are separated by tabs.
+- While a reply is being written the row is there but hidden (`.prose.live .quote-bar`), so the reply keeps its height when it ends. iPhone Safari doesn't correct the scroll by itself.
+- The length is drawn by CSS from `data-size`, so selecting text to comment on it doesn't pick it up.
+- `copyIcon` is the button, shared with code blocks. A copy that worked counts as `copy-draft`.
+- Agents are asked for quotes in `HUB_NOTE` (`server.mjs`). Claude gets it in its system prompt, Codex at the top of each message.
+- The headless test browser says it has no mouse. `--blink-settings` in the test in `screens.test.mjs` gives it one, or the hover rule is never tried.
+
 ## Did you apply?
 
 - `looksLikeJob(url)` in `status.js` decides by host and path only. Measured on 2026-12-24: 980 of the 1,219 links in the owner's job tracker (nearly all the rest are company home pages) and none of the 67 links in other projects' replies. GitHub, documentation sites, LeetCode and NeetCode never count, since their "jobs" are CI runs, cron and problem names.
