@@ -558,6 +558,8 @@ Each machine on the Machines screen shows **Setup OK** in green, or **N setup pr
 
 One of the checks, **Skills**, looks through the skills installed on that machine (on WSL, the Windows side too) for known signs of the fake skills.sh skills that stole passwords in December 2026. If it finds one, it names the skill and its folder: don't use it, disconnect that machine from the internet, and read the page it links before deleting anything. "No known signs" is not a promise that a skill is harmless.
 
+Another, **agent-browser**, tells you when the Chrome that agents use to open websites is older than the current one, and so lacks the newest security fixes. It shows both versions. To update it, run `agent-browser install` on that machine; the check never installs anything itself. On Windows and Mac, Google can announce a version some days before that command offers it, so there the warning can stay for a while after you update.
+
 ### Leftover code maps
 
 `hub doctor` warns about code graphs that belong to no project and gives the command that removes them. The hub never removes them by itself.

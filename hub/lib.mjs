@@ -1443,6 +1443,15 @@ export function toolsCheck(installed, latest, win) {
   return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
 }
 
+// `hub doctor`'s agent-browser check. file: the command; dirs: the names in ~/.agent-browser/browsers; latest: today's stable Chrome,
+// or undefined when the lookup failed.
+export function browserCheck(file, dirs, latest) {
+  const have = dirs.map(d => d.match(/^chrome-(\d+(?:\.\d+)+)$/)?.[1]).filter(Boolean).reduce((a, b) => (a && newer(a, b) ? a : b), null);
+  if (!have || !latest) return { ok: true, detail: file };
+  return newer(latest, have) ? { ok: 'warn', detail: `its Chrome ${have} is behind the current ${latest}, so it lacks the newest security fixes`, fix: 'agent-browser install' }
+    : { ok: true, detail: `${file}, Chrome ${have}` };
+}
+
 // `hub doctor`'s Skills check: the known signs of the fake skills.sh skills that steal passwords. Text in, reasons out; cli.mjs
 // reads the files and never runs them. The markers come from JFrog's hunting rules, the page the fix names.
 const SKILL_PAGE = 'https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/';

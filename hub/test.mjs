@@ -753,6 +753,60 @@ test('hub doctor Agent tools: which CLIs are behind their newest release, and ho
   assert.equal(newer('2.1.348', '2.1.351'), false, 'installed newer than the release (a prerelease) is not behind');
 });
 
+test('hub doctor agent-browser: says when its own Chrome is older than the current one, and never lists Chrome under Agent tools', { skip: process.platform === 'win32' && 'uses shell scripts', timeout: 120_000 }, async t => {
+  const { browserCheck } = await import('./lib.mjs');
+  const f = '/bin/agent-browser', now = '159.0.8154.112';
+  assert.deepEqual(browserCheck(f, ['chrome-158.0.8127.88', 'chrome-159.0.8154.59', 'tmp'], now), { ok: 'warn', fix: 'agent-browser install',
+    detail: 'its Chrome 159.0.8154.59 is behind the current 159.0.8154.112, so it lacks the newest security fixes' }, 'by number: 59 is older than 112');
+  for (const dirs of [['chrome-159.0.8154.59', 'chrome-159.0.8154.112'], ['chrome-159.0.8154.112', 'chrome-159.0.8154.59']])
+    assert.deepEqual(browserCheck(f, dirs, now), { ok: true, detail: `${f}, Chrome 159.0.8154.112` }, 'the newest folder counts, in any order');
+  assert.equal(browserCheck(f, ['chrome-160.0.1.0'], now).ok, true, 'ahead of the list is fine');
+  for (const [dirs, latest] of [[['chrome-159.0.8154.59'], undefined], [[], now], [['tmp', 'chrome-', 'chrome-x.y'], now]])
+    assert.deepEqual(browserCheck(f, dirs, latest), { ok: true, detail: f }, 'nothing to compare: as before');
+
+  // the real command, in a home of its own, with a fake npm and a fake network
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-chrome-'))), home = path.join(T, 'home'), bin = path.join(T, 'bin'), H = path.join(home, '.claude', 'hub');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const cache = path.join(H, 'tool-versions.json'), asked = path.join(T, 'asked'), ran = path.join(T, 'ran'), browsers = path.join(home, '.agent-browser', 'browsers');
+  for (const d of [H, bin, path.join(browsers, 'chrome-159.0.8154.59')]) fs.mkdirSync(d, { recursive: true });
+  const sh = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  sh('agent-browser', `case "$1" in --version) echo 'agent-browser 0.45.1';; *) echo "$*" >> '${ran}';; esac`);
+  sh('npm', '[ -n "$OFFLINE" ] && exit 1; echo 0.45.1');
+  fs.writeFileSync(path.join(T, 'net.mjs'), `import fs from 'node:fs';
+globalThis.fetch = async url => {
+  if (String(url).includes('versionhistory')) fs.appendFileSync(${JSON.stringify(asked)}, url + '\\n');
+  if (process.env.OFFLINE || !String(url).includes('versionhistory')) throw new TypeError('fetch failed');
+  return Response.json({ versions: [{ version: '${now}' }] });
+};`);
+  const doctor = (extra = {}) => {
+    const r = spawnSync(process.execPath, ['--import', path.join(T, 'net.mjs'), path.join(import.meta.dirname, 'cli.mjs'), 'doctor', '--json'], { encoding: 'utf8', timeout: 60_000,
+      env: { ...process.env, HOME: home, USERPROFILE: home, HUB_STATE: H, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter), ...extra } });
+    const all = JSON.parse(r.stdout), line = l => all.find(c => c.label === l);
+    return { browser: line('agent-browser'), tools: line('Agent tools') };
+  };
+  const lookups = () => (fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8').trim().split('\n') : []);
+  const plain = { label: 'agent-browser', ok: true, detail: path.join(bin, 'agent-browser') };
+
+  assert.deepEqual(doctor({ OFFLINE: '1' }).browser, plain, 'offline: as before');
+  assert.equal(lookups().length, 1, 'offline, one doctor run waits for the network once'); assert.ok(!fs.existsSync(cache));
+
+  const first = doctor();
+  assert.equal(first.browser.ok, 'warn'); assert.equal(first.browser.fix, 'agent-browser install'); assert.match(first.browser.detail, /159\.0\.8154\.59 .*159\.0\.8154\.112/);
+  assert.match(first.tools.detail, /agent-browser 0\.45\.1/); assert.ok(!/chrome/i.test(first.tools.detail + first.tools.fix), first.tools.detail);
+  assert.equal(JSON.parse(fs.readFileSync(cache, 'utf8')).latest.chrome, now);
+  assert.equal(lookups().at(-1), `https://versionhistory.googleapis.com/v1/chrome/platforms/${process.platform === 'darwin' ? 'mac' : 'linux'}/channels/stable/versions?pageSize=1`);
+  fs.mkdirSync(path.join(browsers, 'chrome-159.0.8154.112'));
+  assert.deepEqual(doctor().browser, { ...plain, detail: `${plain.detail}, Chrome 159.0.8154.112` });
+  assert.equal(lookups().length, 2, 'kept 12 hours with the other versions');
+
+  fs.writeFileSync(cache, JSON.stringify({ at: Date.now(), latest: { 'agent-browser': '0.45.1' } })); // saved by an older hub
+  const old = doctor(); assert.deepEqual(old.browser, plain); assert.equal(old.tools.ok, true);
+  fs.rmSync(cache); fs.rmSync(path.join(home, '.agent-browser'), { recursive: true });
+  assert.deepEqual(doctor().browser, plain, 'agent-browser uses another Chrome: as before');
+  assert.ok(!fs.existsSync(ran), 'doctor installs nothing');
+});
+
 test('hub doctor on Windows: long paths and skill links checked out as placeholders', async () => {
   const { windowsCheckout } = await import('./lib.mjs');
   const fix = { longpaths: 'git config core.longpaths true', links: 'run ./bootstrap.sh' };

@@ -21,7 +21,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, skillSigns, moduleSign, skillsCheck, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, skillSigns, moduleSign, skillsCheck, strayInPublicRepo, pushOnly, toolsCheck, browserCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -504,8 +504,11 @@ const DOCTOR = [
     const { count, bad, unread } = await scanSkills([HOME, win].filter(Boolean));
     return skillsCheck(count, bad, dir === null || win ? unread : [...unread, 'the Windows home folder']);
   }],
-  ['agent-browser', () => { const f = which('agent-browser');
-    return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
+  ['agent-browser', async () => { const f = which('agent-browser');
+    if (!f) return res('warn', 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`);
+    let dirs = []; try { dirs = fs.readdirSync(path.join(HOME, '.agent-browser', 'browsers')); } catch {} // it uses another Chrome
+    return browserCheck(f, dirs, (await latestTools()).chrome);
+  }],
   ['PDF pages', () => { const ok = which('pdftoppm') && which('pdfinfo');
     return res(ok ? true : 'warn', ok ? 'poppler-utils draws PDFs page by page, with page numbers, for the phone'
       : 'poppler-utils is missing, so PDFs show in the simple viewer (on iPhone that can mean only the first page, and no page numbers)', popplerInstall(which, process.platform)); }],
@@ -530,17 +533,21 @@ const DOCTOR = [
   ...(WIN ? [['Logon task', () => run('schtasks', ['/Query', '/TN', TASK]).ok ? res(true, `${TASK} starts the hub at sign-in`)
     : res('warn', `no ${TASK} task, so the hub stops when you sign out`, 'open PowerShell with "Run as administrator" and run hub app there once')]] : []),
 ];
-// newest release of each agent CLI: npm package, or pypi: project. Kept 12 hours (the app runs doctor every 5 minutes);
+// newest release of each agent CLI (npm package, or pypi: project) and of Chrome, for the agent-browser check. Kept 12 hours (the app runs doctor every 5 minutes);
 // a failed lookup (offline) is left out, and nothing is cached when every lookup failed.
 const TOOL_SRC = { claude: '@anthropic-ai/claude-code', codex: '@openai/codex', graphify: 'pypi:graphifyy', 'agent-browser': 'agent-browser' };
-async function latestTools() {
+const CHROME_SRC = `https://versionhistory.googleapis.com/v1/chrome/platforms/${WIN ? 'win64' : process.platform === 'darwin' ? 'mac' : 'linux'}/channels/stable/versions?pageSize=1`;
+let looking; // two checks need it; offline nothing is cached, so without this each would wait for the network
+const latestTools = () => (looking ??= lookTools());
+async function lookTools() {
   const f = path.join(H, 'tool-versions.json');
   try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); if (Date.now() - c.at < 12 * 3600_000) return c.latest; } catch {}
   const npm = command('npm'), opts = { timeout: 10_000, windowsHide: true };
-  const look = async src => src.startsWith('pypi:')
-    ? fetch(`https://pypi.org/pypi/${src.slice(5)}/json`, { signal: AbortSignal.timeout(10_000) }).then(r => r.json()).then(j => j.info.version)
+  const json = url => fetch(url, { signal: AbortSignal.timeout(10_000) }).then(r => r.json());
+  const look = async src => src === CHROME_SRC ? json(src).then(j => j.versions[0].version)
+    : src.startsWith('pypi:') ? json(`https://pypi.org/pypi/${src.slice(5)}/json`).then(j => j.info.version)
     : promisify(execFile)(npm.cmd, [...npm.pre, 'view', src, 'version'], { ...opts, shell: npm.shell }).then(r => r.stdout.trim());
-  const got = await Promise.all(Object.entries(TOOL_SRC).map(([t, src]) => look(src).then(v => /^\d+\.\d+\.\d+/.test(v) && [t, v], () => null)));
+  const got = await Promise.all(Object.entries({ ...TOOL_SRC, chrome: CHROME_SRC }).map(([t, src]) => look(src).then(v => /^\d+\.\d+\.\d+/.test(v) && [t, v], () => null)));
   const latest = Object.fromEntries(got.filter(Boolean));
   if (Object.keys(latest).length) try { fs.mkdirSync(H, { recursive: true }); fs.writeFileSync(f, JSON.stringify({ at: Date.now(), latest })); } catch {}
   return latest;
