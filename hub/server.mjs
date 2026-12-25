@@ -1353,6 +1353,7 @@ const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects()
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
 const saveRun = r => { fs.mkdirSync(path.join(NIGHT, r.key), { recursive: true }); writeJSON(path.join(NIGHT, r.key, 'run.json'), r); };
 const nightKeys = () => { try { return fs.readdirSync(NIGHT).filter(k => fs.existsSync(path.join(NIGHT, k, 'run.json'))).sort().reverse(); } catch { return []; } };
+const PDFPAGES = path.join(os.tmpdir(), 'hub-pdfpages'); // the PDF viewer's page pictures; sweepPdfPages clears old ones
 // Only the machine's real hub (default STATE) runs nights on schedule; a private copy (HUB_STATE=…, like the bug-hunt
 // step's) may hold a copy of the real night.json and run.json, so it neither starts a night nor drives one it didn't start.
 const MAIN_STATE = path.join(HOME, '.claude/hub'), MAIN_HUB = path.resolve(STATE) === path.resolve(MAIN_STATE);
@@ -2657,11 +2658,11 @@ async function local(req, res, parts) {
     const want = lib.pdfPageArgs(q.get('page'), q.get('w'));
     if (!want) throw new HttpError(400, 'The page is a whole number from 1.');
     // kept by path + mtime + page + width, so opening it again is instant; a changed PDF gets new keys
-    // shortcut: old pages stay in the temp folder until the OS clears it; add a sweep if it ever grows large
-    const dir = path.join(os.tmpdir(), 'hub-pdfpages');
+    const dir = PDFPAGES;
     const key = crypto.createHash('sha256').update(`${f}\0${st.mtimeMs}\0${want.page}\0${want.width}`).digest('hex').slice(0, 32);
     const png = path.join(dir, `${key}.png`);
-    if (!fs.existsSync(png)) {
+    if (fs.existsSync(png)) try { fs.lutimesSync(png, new Date(), new Date()); } catch {} // in use: sweepPdfPages leaves it
+    else {
       fs.mkdirSync(dir, { recursive: true });
       const part = path.join(dir, `${key}-${process.pid}-${crypto.randomUUID()}`); // pdftoppm adds .png; renamed in whole, so a reader never sees half a file
       try {
@@ -3164,6 +3165,19 @@ const joinTick = () => joinSaved().catch(e => log('coming up', e.message)); setT
 if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));
 setTimeout(prune, 60_000).unref(); setInterval(prune, 6 * 3_600_000).unref();
+// PDF page pictures nobody opened for 7 days. Only the names /fs/pdfpage writes (a page, or the unfinished one of a killed hub),
+// and only real files in a real folder: lstat, so a link is left alone
+function sweepPdfPages() {
+  try {
+    if (!fs.lstatSync(PDFPAGES, { throwIfNoEntry: false })?.isDirectory()) return;
+    for (const n of fs.readdirSync(PDFPAGES)) {
+      if (!/^[0-9a-f]{32}(-\d+-[0-9a-f-]{36})?\.png$/.test(n)) continue;
+      const f = path.join(PDFPAGES, n), st = fs.lstatSync(f, { throwIfNoEntry: false });
+      if (st?.isFile() && Date.now() - st.mtimeMs > 7 * 86_400_000) fs.rmSync(f, { force: true });
+    }
+  } catch (e) { log('pdf pages', e.message); }
+}
+setTimeout(sweepPdfPages, Number(process.env.HUB_PDFPAGES_DELAY_MS) || 90_000).unref(); setInterval(sweepPdfPages, 86_400_000).unref(); // tests shorten the first wait
 // The daily backup (backup.mjs), in its own process so a slow Windows disk never stalls the app. A failed one is tried again
 // every hour and logged once a day, across restarts too (backup.json).
 const BACKUPF = path.join(STATE, 'backup.json');

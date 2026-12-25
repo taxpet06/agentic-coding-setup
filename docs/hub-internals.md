@@ -763,6 +763,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Files from disk never run in the app: raw bytes go out with a no-scripts sandbox and `nosniff`, and anything that isn't an image or PDF downloads.
 - Share is the iPhone share sheet. Ask the agent opens a new thread in the file's project with its path typed. On the phone everything but Download and Ask the agent sits behind More.
 - Editing will add a Save to the same viewer.
+- The phone shows a PDF as page pictures (`GET /api/fs/pdfinfo`, `/api/fs/pdfpage`, poppler-utils). Each picture is kept in `hub-pdfpages` in the temp folder, so opening it again is instant.
+- A picture not opened for 7 days is deleted, 90 seconds after the hub starts and then once a day (`sweepPdfPages`). Opening one sets its modified time. A browser keeps its own copy for a day, so those openings don't count. Only the cache's own file names go; links are never followed.
 
 ## Find a file
 

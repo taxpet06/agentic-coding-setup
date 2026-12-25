@@ -2155,6 +2155,39 @@ test('GET /fs/pdfinfo and /fs/pdfpage: page count, and one page as a PNG', { tim
   assert.equal((await fetch(`${base}pdfinfo?path=${encodeURIComponent(path.join(T, 'state'))}`)).status, 400, 'a folder');
 });
 
+test('kept PDF page pictures go after 7 days without use; pages in use, other files and links stay', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const { spawnSync } = await import('node:child_process'), fs = await import('node:fs');
+  const hub = await nightHub(t, { env: () => ({ HUB_PDFPAGES_DELAY_MS: '100' }) });
+  const tmp = path.join(hub.T, 'tmp'), dir = path.join(tmp, 'hub-pdfpages'), other = path.join(hub.T, 'other'), name = c => `${c.repeat(32)}.png`;
+  const DAY = 86_400_000, age = (f, days) => fs.lutimesSync(f, new Date(Date.now() - days * DAY), new Date(Date.now() - days * DAY));
+  const put = (d, f, days) => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, f), 'x'); age(path.join(d, f), days); };
+  const part = `${'b'.repeat(32)}-123-0a1b2c3d-1111-4222-8333-444455556666.png`; // left by a hub that was killed while it made a page
+  put(dir, name('a'), 8); put(dir, part, 8);
+  put(dir, name('c'), 6); put(dir, 'holiday.png', 30); put(dir, `${name('a')}.txt`, 30); put(dir, `x${name('a')}`, 30);
+  put(tmp, name('a'), 30); put(other, name('d'), 30); put(other, 'target', 30);
+  fs.symlinkSync(path.join(other, 'target'), path.join(dir, name('e'))); age(path.join(dir, name('e')), 30);
+  fs.mkdirSync(path.join(dir, name('f'))); age(path.join(dir, name('f')), 30);
+  const stay = [name('c'), 'holiday.png', `${name('a')}.txt`, `x${name('a')}`, name('e'), name('f')].sort();
+  const swept = async () => { for (let i = 0; fs.existsSync(path.join(dir, name('a'))) || fs.existsSync(path.join(dir, part)); i++) { assert.ok(i < 100, 'the old pages are still there'); await new Promise(r => setTimeout(r, 100)); } };
+  await hub.start(); await swept();
+  assert.deepEqual(fs.readdirSync(dir).sort(), stay);
+  assert.deepEqual([fs.existsSync(path.join(tmp, name('a'))), fs.readdirSync(other).sort()], [true, [name('d'), 'target']], 'nothing outside the folder');
+
+  if (!spawnSync('pdftoppm', ['-v']).error) { // a page made long ago and opened again just now is in use
+    const doc = path.join(hub.T, 'one.pdf'); fs.writeFileSync(doc, tinyPdf(1));
+    const open = async () => assert.equal((await fetch(`${hub.base()}fs/pdfpage?path=${encodeURIComponent(doc)}&page=1&w=500`)).status, 200);
+    await open();
+    const page = fs.readdirSync(dir).find(f => !stay.includes(f)); assert.ok(page, 'the page is kept');
+    age(path.join(dir, page), 30); await open();
+    await hub.stop(); put(dir, name('a'), 8); await hub.start(); await swept();
+    assert.ok(fs.existsSync(path.join(dir, page)), 'a page opened again was removed');
+  }
+
+  await hub.stop(); fs.rmSync(dir, { recursive: true }); fs.symlinkSync(other, dir); // the folder itself is a link
+  await hub.start(); await new Promise(r => setTimeout(r, 1500));
+  assert.deepEqual(fs.readdirSync(other).sort(), [name('d'), 'target'], 'a linked folder was cleaned');
+});
+
 test('statusLine: a project\'s .hub/status.txt shows its first non-empty line, cut to 120 characters', () => {
   assert.equal(statusLine(undefined), null, 'no file');
   assert.equal(statusLine('\n  \r\n'), null, 'only blank lines');
