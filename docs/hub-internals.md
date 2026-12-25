@@ -487,6 +487,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
 - Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
 - A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
+- With nothing to keep (the first check after a start, or a new account), the hub asks again after 15 seconds, at most 5 times in a row, then goes back to every 10 minutes. Until an answer comes the account still counts as not signed in. `server.mjs` `checkProviders`, `unanswered`; tests shorten the wait with `HUB_SIGNIN_RETRY_MS`.
 
 **Agents' lines about the same thing** (`signInOf`, `signInHidden`)
 

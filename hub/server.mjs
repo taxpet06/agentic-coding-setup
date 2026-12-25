@@ -233,16 +233,22 @@ let accountsSeen; const accountsKnown = new Promise(ok => { accountsSeen = ok; }
 const ready = () => accountIds().filter(p => providerState[p]?.installed && providerState[p]?.loggedIn);
 // the Claude accounts seen signed in on this machine, { <id>: true }: one that never was isn't "signed out", also after a restart
 const SIGNEDINF = path.join(STATE, 'signed-in.json');
+// the Claude accounts that never answered since the start: asked again soon, at most 5 times in a row, not only at the next 10-minute check
+const SIGNIN_RETRY_MS = Number(process.env.HUB_SIGNIN_RETRY_MS) || 15_000; // tests shorten it
+let unanswered = new Set(), retries = 0, retryTimer;
 async function checkProviders() {
   discoverAccounts();
   const claude = command('claude'), codex = command('codex');
-  const state = {}, seenIn = readJSON(SIGNEDINF, {}), before = Object.keys(seenIn).length;
+  const state = {}, silent = new Set(), seenIn = readJSON(SIGNEDINF, {}), before = Object.keys(seenIn).length;
   await Promise.all(ACCTS.map(async a => {
     let loggedIn = false, loginExpiresAt, signedOut, broken;
     if (a.family === 'claude' && claude) {
       const r = await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 }).catch(e => e); // signed out exits 1 and still answers
       const said = lib.authStatus(r.stdout);
-      if (said.failed) ({ loggedIn, loginExpiresAt, signedOut } = providerState[a.id] ?? { loggedIn }); // no answer: what it said last time stands
+      if (said.failed) { // no answer: what it said last time stands
+        ({ loggedIn, loginExpiresAt, signedOut } = providerState[a.id] ?? { loggedIn });
+        if (!providerState[a.id]?.installed || unanswered.has(a.id)) silent.add(a.id);
+      }
       else { ({ loggedIn, loginExpiresAt } = said); if (loggedIn) seenIn[a.id] = true; else signedOut = seenIn[a.id]; }
     }
     if (a.family === 'codex' && codex) {
@@ -252,6 +258,9 @@ async function checkProviders() {
   }));
   if (Object.keys(seenIn).length > before) writeJSON(SIGNEDINF, seenIn);
   providerState = state; accountsSeen();
+  unanswered = silent; clearTimeout(retryTimer);
+  if (!silent.size) retries = 0;
+  else if (retries < 5) { retries++; retryTimer = setTimeout(checkProviders, SIGNIN_RETRY_MS).unref(); }
 }
 const signIns = () => ACCTS.filter(a => a.family === 'claude').map(({ id, label }) => ({ id, label, loginExpiresAt: providerState[id]?.loginExpiresAt, signedOut: providerState[id]?.signedOut }));
 // for lists agents wrote: the hub has its own line for these. Only the tailnet name counts: a WSL shares its hostname with the Windows beside it

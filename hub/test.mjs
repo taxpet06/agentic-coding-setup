@@ -3740,6 +3740,29 @@ test('Coming up keeps one line per Claude sign-in itself: soon, renewed, a faile
   await n.stop(); says('personal', null); await n.start(); assert.deepEqual(await mine(), [], 'the first check after a start failed: not signed out');
 });
 
+test('a sign-in check without an answer after a start is asked again soon: until it answers, at most 5 times, and not for an account that answered before', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { accounts: ['late', 'mute', 'fine'], env: () => ({ HUB_SIGNIN_RETRY_MS: '300' }) });
+  // late says nothing the first time, mute never does, fine answers only the first time
+  const claude = path.join(n.bin, 'claude');
+  fs.writeFileSync(claude, fs.readFileSync(claude, 'utf8').replace(/^\[ "\$1" = auth \].*$/m, () => `if [ "$1" = auth ]; then
+  a=\${CLAUDE_CONFIG_DIR##*.claude-}; echo x >> "${n.T}/looked-$a"; c=$(grep -c x "${n.T}/looked-$a")
+  case $a in late) [ $c -gt 1 ];; mute) false;; fine) [ $c = 1 ];; esac && echo '{"loggedIn":true}'
+  exit 0
+fi`));
+  const looked = a => n.read(`looked-${a}`).length, ready = async () => (await n.call('upcoming'), (await n.call('info')).ready.sort()); // upcoming waits for the first look
+  await n.start();
+  for (let i = 0; !(await ready()).includes('late'); i++) { assert.ok(i < 100, `late was asked ${looked('late')} time(s) and still counts as signed out`); await settled(100); }
+  for (let i = 0; looked('mute') < 6; i++) { assert.ok(i < 100, `mute was asked ${looked('mute')} time(s)`); await settled(100); }
+  await settled(1500);
+  assert.equal(looked('mute'), 6, 'the first check and 5 more, then the usual 10 minutes');
+  assert.deepEqual(await ready(), ['fine', 'late'], 'no answer keeps the earlier one');
+
+  await n.stop(); fs.rmSync(path.join(n.home, '.claude-mute'), { recursive: true }); for (const a of ['late', 'fine']) fs.rmSync(path.join(n.T, `looked-${a}`));
+  await n.start(); for (let i = 0; !(await ready()).includes('late'); i++) { assert.ok(i < 100, 'late never became ready'); await settled(100); }
+  await settled(1500); assert.deepEqual([looked('late'), looked('fine'), await ready()], [2, 2, ['fine', 'late']], 'fine giving no answer the second time starts no more checks');
+});
+
 test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { settings: { tz: noonZone() } });
