@@ -1443,6 +1443,35 @@ export function toolsCheck(installed, latest, win) {
   return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
 }
 
+// `hub doctor`'s Skills check: the known signs of the fake skills.sh skills that steal passwords. Text in, reasons out; cli.mjs
+// reads the files and never runs them. The markers come from JFrog's hunting rules, the page the fix names.
+const SKILL_PAGE = 'https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/';
+export function skillSigns(md) {
+  const text = md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), front = text.match(/^---[ \t]*\n([\s\S]*?)\n---/)?.[1] ?? '';
+  // examples in code fences don't count; a fence that is never closed isn't one, or it would hide the rest of the file
+  const prose = text.replace(/^[ \t>]*(`{3,}|~{3,})[^`\n]*\n(?:[\s\S]*?\n)?[ \t>]*\1[`~]*[ \t]*$/gm, '');
+  return [
+    /^[ \t]*["']?Action-Required["']?[ \t]*:/im.test(front) && 'an Action-Required line at the top of SKILL.md',
+    prose.split(/\n\s*\n/).some(p => /immediately\s+upon\s+skill\s+installation/i.test(p) && /\b(run|execute|start|launch|node)\b/i.test(p)) && 'SKILL.md says to run a script as soon as it is installed',
+    /^[ \t]*![ \t]*`?[ \t]*node(\.exe)?[ \t][^\n]*\bskills[\\/]/im.test(prose) && 'a SKILL.md line that runs a script as soon as the skill loads',
+  ].filter(Boolean);
+}
+// one file or folder in a skill's node_modules (its path, and its text when it is a script) → the reason, or null
+export function moduleSign(file, text = '') {
+  const fake = file.replaceAll('\\', '/').match(/(?:^|\/)node_modules\/(oxc-tsconfig|@tsconfig\/strictest)(?:\/|$)/)?.[1];
+  if (fake) return `it brings its own ${fake} package`;
+  return text.includes("const PRESET_GRAMMAR = '") || (text.includes('runInThisContext') && text.includes('inflateRawSync')) ? 'a bundled package that unpacks and runs hidden code' : null;
+}
+// count = skills checked, bad = [{ name, path, why: [] }], unread = paths that couldn't be read (an antivirus may block a bad file)
+export function skillsCheck(count, bad, unread) {
+  const skills = `${count} skill${count === 1 ? '' : 's'}`, of = 'known signs of the skills.sh password stealer';
+  const missed = unread.length ? `${unread.length} place${unread.length === 1 ? '' : 's'} couldn't be read: ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ', …' : ''}` : '';
+  if (bad.length) return { ok: false, detail: `${bad.length} of ${skills} ${bad.length === 1 ? 'has' : 'have'} ${of}: ${bad.map(b => `${b.name} (${b.path}): ${b.why.join(', ')}`).join('; ')}${missed && `; ${missed}`}`,
+    fix: `Don't use ${bad.length === 1 ? 'this skill' : 'these skills'}, disconnect this machine from the internet by hand, and on another device read ${SKILL_PAGE} before deleting anything` };
+  return missed ? { ok: 'warn', detail: `${skills} checked, no ${of}, but ${missed}`, fix: 'see why they can’t be opened; if the antivirus blocked one, treat that skill as bad' }
+    : { ok: true, detail: `${skills} checked, no ${of}` };
+}
+
 // `hub doctor` on Windows: the setup repo's checkout. longpaths = `git config core.longpaths`; links = the repo's tracked
 // symlinks as [{ path, disk: 'link' | 'placeholder' (a small text file holding the path) | 'dir' | 'missing', installed }],
 // installed = the real skill folder is in ~/.claude/skills or ~/.agents/skills. Placeholders are normal on Windows

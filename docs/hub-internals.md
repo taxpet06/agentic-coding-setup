@@ -818,6 +818,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Accounts** also runs `codex login status` for each Codex account: `Error loading configuration` is a FAIL with that line, even when `auth.json` is there. `lib.mjs` `codexConfigError` keeps only that line and blanks a value it quotes.
 - The hub's own account check uses the same function: the account is `loggedIn: false` with `broken: <the line>`, so the Accounts screen and **Ready for tonight?** say the settings file is broken. A change to `config.toml` is noticed within 15 seconds.
 
+- **Skills** looks for known signs of the fake skills.sh skills that steal passwords ([JFrog's hunting rules](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). It only reads; nothing from a skill is run or imported.
+  - Where: `skills` in `~/.agents`, `~/.claude`, `~/.codex` and each `~/.claude-<name>`, and on WSL the same folders in the Windows home, which it takes from the backup folder's path (`backup.json`). Links are followed, each real folder is visited once, `.trash` and `.git` are skipped. Plugin skills (`~/.claude/plugins`) and skills inside projects are not looked at.
+  - Signs in `SKILL.md`: an `Action-Required` line in the front matter, text to run a script "immediately upon skill installation", or a line starting with `!` that runs node on a file in a skills folder. Closed code fences don't count.
+  - Signs in a skill's `node_modules`: `oxc-tsconfig` or `@tsconfig/strictest`, or a script with `const PRESET_GRAMMAR = '` or with both `runInThisContext` and `inflateRawSync`.
+  - A match is a FAIL with the skill, its path and the reason. A file that can't be read is a WARN, as an antivirus may be blocking it. The malware swaps its loader for a clean copy after it runs, so OK says "no known signs", never "safe".
+  - `cli.mjs` `scanSkills` reads side by side: 451 skills on a WSL machine take 0.24 s, most of it the Windows drive. A skill with a big `node_modules` adds to that. New markers go in `lib.mjs` `skillSigns` and `moduleSign`.
+
 ## Leftover code maps
 
 - The warning gives their total size. The hub removes neither these nor an empty `~/.git` by itself.

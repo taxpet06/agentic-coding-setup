@@ -21,7 +21,7 @@ import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
-import { repoCheck, doctorReport, windowsCheckout, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
+import { repoCheck, doctorReport, windowsCheckout, skillSigns, moduleSign, skillsCheck, strayInPublicRepo, pushOnly, toolsCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
@@ -380,6 +380,41 @@ To use this copy instead of what the hub has now:
 // except Agent tools' cache of the newest versions (tool-versions.json).
 const res = (ok, detail, fix) => ({ ok, detail, fix });
 const bootstrap = `run ./bootstrap.sh in ${HUB_DIR}${WIN ? ' (Git Bash)' : ''}`;
+// Every skill under each home's skills folders, for the Skills check. Reads only: nothing from a skill is run or imported.
+// Read side by side, because the Windows drive answers slowly: one at a time took three times as long on a WSL machine.
+async function scanSkills(homes) {
+  const P = fs.promises, seen = new Set(), skills = [], unread = [];
+  const get = (f, read) => read(f).catch(e => { if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) unread.push(f); return null; }); // not there, or a dangling link: nothing to check
+  const list = (d, recursive = false) => get(d, f => P.readdir(f, { withFileTypes: true, recursive }));
+  async function modules(dir, skill) {
+    const flag = why => { if (why && !skill.why.includes(why)) skill.why.push(why); };
+    for (const e of await list(dir, true) ?? []) { // one file at a time: a package folder can hold thousands
+      const f = path.join(e.parentPath ?? e.path, e.name);
+      flag(moduleSign(path.join('node_modules', path.relative(dir, f)), e.isFile() && /\.[cm]?js$/i.test(e.name) ? await get(f, x => P.readFile(x, 'utf8')) ?? '' : ''));
+    }
+  }
+  // dir is a real path. Links are followed down to a skill; inside one only node_modules is, so a stray link can't lead across the disk
+  async function visit(dir, skill) {
+    if (seen.has(dir)) return;
+    seen.add(dir);
+    const all = await list(dir) ?? [], md = all.find(e => /^skill\.md$/i.test(e.name));
+    if (md) {
+      skills.push(skill = { name: path.basename(dir), path: dir, why: [] });
+      skill.why.push(...skillSigns(await get(path.join(dir, md.name), x => P.readFile(x, 'utf8')) ?? ''));
+    }
+    await Promise.all(all.map(async e => {
+      const f = path.join(dir, e.name), inside = skill && e.name === 'node_modules', link = e.isSymbolicLink();
+      if (['.trash', '.git'].includes(e.name) || !(e.isDirectory() || (link && (inside || !skill)))) return;
+      const real = link ? await get(f, P.realpath) : f;
+      if (real) await (inside ? modules(real, skill) : visit(real, skill));
+    }));
+  }
+  await Promise.all(homes.map(async home => {
+    const dirs = (await P.readdir(home).catch(() => { unread.push(home); return []; })).filter(n => /^\.(agents|codex|claude(-[\w.-]+)?)$/.test(n));
+    await Promise.all(dirs.map(async d => { const real = await get(path.join(home, d, 'skills'), P.realpath); if (real) await visit(real); }));
+  }));
+  return { count: skills.length, bad: skills.filter(s => s.why.length).sort((a, b) => (a.path < b.path ? -1 : 1)), unread };
+}
 const DOCTOR = [
   ['Node', () => { const [a, b] = process.versions.node.split('.').map(Number);
     return res(a > 20 || (a === 20 && b >= 11), `v${process.versions.node}`, `install Node.js 22 LTS${WIN ? ' (winget install OpenJS.NodeJS.LTS)' : ''}, then ${bootstrap}`); }],
@@ -462,6 +497,12 @@ const DOCTOR = [
     if (!all.length) return hasThreads(H) ? res('warn', 'none yet', 'hub backup') : res(true, 'no conversations to back up yet');
     const days = Math.round((Date.parse(today()) - Date.parse(all[0].day)) / 86_400_000);
     return res(days > 3 ? 'warn' : true, `${days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 ? `${days} days ago` : all[0].day}, ${sizeText(all[0].size)}, ${all.length} kept`, 'hub backup');
+  }],
+  ['Skills', async () => {
+    // the Windows home, from the backup folder in it: that path is remembered, so Windows isn't asked every time
+    const dir = await backupDir(H).catch(() => ''), win = dir?.match(/^(.+)[\\/]AppData[\\/]Local[\\/]HubBackup$/)?.[1];
+    const { count, bad, unread } = await scanSkills([HOME, win].filter(Boolean));
+    return skillsCheck(count, bad, dir === null || win ? unread : [...unread, 'the Windows home folder']);
   }],
   ['agent-browser', () => { const f = which('agent-browser');
     return res(f ? true : 'warn', f ?? 'not found (no screenshots or PDF in night reports)', `npm i -g agent-browser, then agent-browser install${WIN ? '' : ' --with-deps'}`); }],
