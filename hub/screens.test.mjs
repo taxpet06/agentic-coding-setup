@@ -459,7 +459,7 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     return out.data;
   };
   const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
-    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => [...x.children].slice(0, 2).map(c => c.innerText).join(' ').replace(/\\s+/g, ' ').trim());
     const field = (k, v) => { document.querySelector('.up-form input[type=' + k + ']').value = v; }; ${body} })()`).result;
   t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
@@ -527,6 +527,38 @@ test('a night task from a thread: the line opens the Night tab, Undo takes it of
     assert.ok(!saved().recurring.some(x => x.id === `r-${k}`), k); assert.deepEqual(saved().tasks.find(x => x.id === `old-${k}`), old(k));
   }
   assert.equal(saved().tasks.length, 2);
+});
+
+test('Coming up: Practise first only on a coding test, and what it types, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-practise-')), bin = path.join(state, 'bin'), session = `hub-practise-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'), exam = 'Do the Acme coding test and the voice interview; the links are in the email from Monday';
+  fs.mkdirSync(bin);
+  for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([['a', exam, 4, 'me/jobs'], ['b', 'Do the Globex voice interview', 5, 'me/jobs'], ['c', 'Pay the electricity bill', 6, null]].map(([id, action, n, project]) => ({ id, action, due: day(n), project, done: false, remindedAt: [] }))));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const rows = () => [...document.querySelectorAll('.coming .group > .row')], btns = r => [...r.querySelectorAll('.btn')], box = () => document.querySelector('.new textarea'); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  ab('open', `${base}#/threads`);
+  for (const [w, h] of [['390', '844'], ['1280', '800']]) for (const theme of ['dark', 'light']) {
+    const at = `${w} px, ${theme}`;
+    ab('set', 'viewport', w, h); page(`localStorage.setItem('hub.theme', '${theme}'); location.hash = '#/threads';`); ab('reload');
+    assert.deepEqual(page(`await until(() => rows().length === 3); const [r] = rows(), [d, p] = btns(r).map(b => b.getBoundingClientRect()), out = r.getBoundingClientRect();
+      return [getComputedStyle(document.documentElement).colorScheme, rows().map(r => btns(r).map(b => b.textContent)), btns(r).at(-1).getAttribute('aria-label'), p && d && p.top === d.top && d.right < p.left && p.right <= out.right, ${w} > 1000 || (p.height >= 44 && d.height >= 44), document.documentElement.scrollWidth <= innerWidth];`),
+    [theme, [['Do it', 'Practise first'], ['Do it'], ['Do it']], `Practise first: ${exam}`, true, true, true], at);
+    // typed, not sent, and with no project, so Auto picks ~/leetcode; Do it beside it still goes to the row's own project
+    assert.deepEqual(page(`btns(rows()[0])[1].click(); await until(() => box()); const out = [box().value, location.hash.split('?')[1]]; location.hash = '#/threads'; await until(() => rows().length === 3);
+      btns(rows()[0])[0].click(); await until(() => box()?.value === ${JSON.stringify(exam)}); return [...out, location.hash.split('?')[1], (await fetch('/api/threads').then(r => r.json())).length];`),
+    [`LeetCode mock test, like the real one: ${exam}. Ask me how long it is if you don't know, then start.`, 'new=', 'new=me%2Fjobs', 0], at);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
 test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {

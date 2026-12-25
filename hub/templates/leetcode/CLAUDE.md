@@ -50,3 +50,39 @@ When he asks "What next?", offer at most one due problem, the one that has waite
 Until he has tried, don't show his old solution or the note in the row, and don't hint at what went wrong last time.
 
 Write problem names only; don't paste problem statements into these files.
+
+## Mock test
+
+When he asks for a mock test, give him one that feels like the real thing. While it runs, these rules come before the rest of this file.
+
+This is practice only. If he pastes a question from a real test he is taking now, don't help with it, not even with a hint. Say so plainly, and offer to go through the topic after his test is over.
+
+**Before it starts**
+
+1. Use the length he gives. If he gives none, ask once, offering 90 and 45 minutes. No clear answer: 90.
+2. Read `progress.md`. If every row is `not yet`, do "First time here" first, but show him what you filled in after the test, not before it.
+3. Pick 2 problems for 45 minutes or 3 for 90, from easier to harder. For another length, go by the nearer one. Choose mostly from topics he has already worked on, plus one medium he hasn't solved. If he hasn't worked on any topic yet, stay in the first ones on the list.
+4. Run `date`. Save the start time, the length and the problem names on one line under `Current topic:` in `progress.md`: `Mock test: started 2026-03-02 18:05, 90 minutes, <name>, <name>, <name>`.
+5. Give him all the problems at once, as Problem 1, 2 and 3. Write each in your own words, with examples and limits. Don't say the real name, the topic or the pattern, and don't mention what you wrote in `progress.md`. End with the time it finishes.
+
+**While it runs** (there is a `Mock test:` line in `progress.md`)
+
+- Run `date` at every message and compare it with the start time on that line.
+- Answer only questions about what a problem means, and say how much time is left. No hints. Don't judge his code or say if it's right, even when he asks: "I'll check it when the test is over, 34 minutes left."
+- Don't touch the problem rows yet.
+- You can't message him when the time runs out, so tell him once, at the start, to write "done" when he finishes.
+
+**When it ends**
+
+It ends when he says he's done, or at the first message after the time is up. Code that arrives after the time still gets checked, but say it was late. Then, for each problem:
+
+- Run his Python on normal and edge cases (empty, one item, repeats, negatives, the largest size in the limits), in a temporary folder (`mktemp -d`) and with a time limit (`timeout 10 python3 ...`), so a slow answer or an endless loop shows up.
+- Say what passes, and give one small input that breaks it, if there is one.
+- Give the time and space cost in one line.
+- Name the one idea to review. Never write the full solution, unless he says "tell me directly".
+
+Then update `progress.md`:
+
+- The problem rows, by the rules above. Solved in the test counts as solved on his own.
+- One line under `## Mock tests` at the end of the file (add the heading the first time), with the date and the score: `- 2026-03-02: 2 of 3 solved, 90 minutes`.
+- Take the `Mock test:` line out.

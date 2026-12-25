@@ -297,6 +297,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
 - Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
+- **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
+- It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
 - The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
 
 ## Loose ends
@@ -519,6 +521,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - by the method or class name in pasted Python (`METHODS`), leaving out helpers that another method calls. Two problems can share a name (`SHARED`: `search`, `maxProfit`, `rob`, `twoSum`): a word in that message or the one before picks the second.
   - It can't see a problem that is only in a screenshot.
 - "Bring back" lives in the rules, not in code. A `hints used` row keeps every date it needed hints, so one date means due after 7 days and two or more means 21 days after the last. `Last offer:` under `Current topic:` stops a second offer the same day, in any thread.
+- "Mock test" lives in the rules too. The clock is the `Mock test:` line under `Current topic:` (start time, length, problem names), checked with `date` at every message, so a new thread or the other agent can carry on. Scores go under `## Mock tests`, which the agent adds the first time.
 - Then `hub project` runs on it: git, a private GitHub repo when `gh` is logged in, and a place in the index.
 - In other threads the line is "Looks like LeetCode. Send it to your practice thread?" above the box. **Move it** opens the newest `~/leetcode` thread with the text in its box, or the new-thread form. The Send button still works as usual.
 

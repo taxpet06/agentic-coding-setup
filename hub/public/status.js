@@ -115,6 +115,9 @@ export function looksLikeLeetCode(text) {
     return w.length >= 2 && w.every(x => /^[A-Z0-9(]/.test(x) || SMALL.test(x));
   });
 }
+// 'Practise first' on a Coming up row that names a coding test, and what it types (Auto reads it as LeetCode)
+export const isCodingTest = text => /\b(coding (test|assessment)|online assessment|hackerrank|codesignal|codility|coderpad)/i.test(text ?? '');
+export const practiseText = action => `LeetCode mock test, like the real one: ${action.trim().replace(/[.!?]+$/, '')}. Ask me how long it is if you don't know, then start.`;
 // a link to a job posting: an application site or an employer's careers pages, by address only (tapping one in a thread offers 'did you apply?').
 // go.vansh.nyc is the short link the internship lists use. GitHub and documentation have jobs of their own (CI, cron), so never those
 const JOB_HOST = /careers\.|(^|[.-])(career|jobs?|greenhouse|lever|ashbyhq|myworkday(jobs|site)|smartrecruiters|icims|workable|ultipro|avature|taleo|applytojob|joinhandshake|pinpointhq|lifeattiktok)\.|\.jobs$|^go\.vansh\.nyc$|^higher\.gs\.com$/;
@@ -340,7 +343,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,

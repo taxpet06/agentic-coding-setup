@@ -206,6 +206,34 @@ test('looksLikeLeetCode: practice goes to ~/leetcode, the rest stays put', () =>
   ]) assert.equal(looksLikeLeetCode(no), false, String(no));
 });
 
+test('Practise first: which Coming up rows name a coding test, and what the button types', async () => {
+  const { isCodingTest, practiseText } = await import('./public/status.js');
+  for (const yes of ['Take the Acme coding test', 'Finish the CODING ASSESSMENT for Acme', 'Do the online assessment, 70 minutes', 'Do the Acme HackerRank and the voice interview', 'Open the CodeSignal link', 'codility for Acme', 'Acme CoderPad round', 'Two coding tests for Acme'])
+    assert.equal(isCodingTest(yes), true, yes);
+  for (const no of ['Do the Acme voice interview', 'Take the personality test', 'Voice interview and personality test for Acme', 'Fix the encoding test', 'Test the coding lamp', 'Pay the electricity bill', '', null, undefined])
+    assert.equal(isCodingTest(no), false, String(no));
+  assert.equal(practiseText('Take the Acme coding test'), 'LeetCode mock test, like the real one: Take the Acme coding test. Ask me how long it is if you don\'t know, then start.');
+  assert.equal(practiseText(' Take the Acme coding test. '), practiseText('Take the Acme coding test'), 'one full stop, not two');
+  assert.equal(looksLikeLeetCode(practiseText('Do the Acme online assessment')), true, 'Auto sends it to ~/leetcode');
+});
+
+test('a mock test sent on Auto makes ~/leetcode with the rules for both agents, and never overwrites one that is there', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), { practiseText } = await import('./public/status.js');
+  const n = await nightHub(t, {}), dir = path.join(n.home, 'leetcode'), read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+  fs.writeFileSync(path.join(n.bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); // never a real GitHub repo
+  n.mode('ok'); await n.start();
+  const send = async () => {
+    const { id } = await n.call('threads', 'POST', { text: practiseText('Take the Acme coding test') });
+    for (let i = 0; ; i++) { const x = await n.call(`threads/${id}`); if (x.status !== 'running') return x; assert.ok(i < 300, 'the turn never ended'); await settled(100); }
+  };
+  const first = await send();
+  assert.deepEqual([first.project.path, first.turns.at(-1).status], [dir, 'done']);
+  assert.match(read('CLAUDE.md'), /^## Mock test$/m); assert.equal(read('AGENTS.md'), read('CLAUDE.md'), 'Codex gets the same rules');
+  for (const f of ['CLAUDE.md', 'AGENTS.md', 'progress.md']) fs.writeFileSync(path.join(dir, f), `mine: ${f}`);
+  assert.equal((await send()).project.path, dir);
+  for (const f of ['CLAUDE.md', 'AGENTS.md', 'progress.md']) assert.equal(read(f), `mine: ${f}`);
+});
+
 test('looksLikeJob: application sites and careers pages, by address alone; jobName names the posting', () => {
   for (const yes of ['https://www.tesla.com/careers/search/job/internship-software-engineer-293543', 'https://jobs.ashbyhq.com/acme/1', 'https://job-boards.greenhouse.io/acme/jobs/447', 'https://jobs.lever.co/acme/130e',
     'https://acme.wd5.myworkdayjobs.com/en-US/External/details/Intern_R1', 'https://jobs.smartrecruiters.com/Acme/7', 'https://careers-acme.icims.com/jobs/1/intern/job', 'https://apply.workable.com/acme/j/1', 'https://www.metacareers.com/profile/job_details/1',

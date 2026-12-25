@@ -219,6 +219,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 
 ### Loose ends
@@ -391,6 +392,15 @@ Turning notifications on through one hub covers all of them, even when that one 
 - The first time, it reads your old practice threads on that machine, fills in the list, and asks you what's wrong with it.
 - A problem you needed hints for comes back after 7 days, and 21 days after that if you needed hints again. Solve it alone and it's done.
 - "What next?" offers at most one of those before the next new problem. Say no and it won't ask again that day.
+- Ask for a **mock test** to practise under time: 2 problems in 45 minutes or 3 in 90, all given at once, with no hints and no word on whether your code is right. It tells you the time left whenever you write.
+- Write "done" when you finish; it can't message you when the time runs out. Then it runs your code, shows what breaks it, names one idea to review per problem and saves the score in `progress.md`.
+- It is practice only: it won't help with a question from a real test you are taking.
+- The hub never changes a `~/leetcode` you already have. To give it the newest rules, run these two lines in this repo's folder. They replace any changes you made to those two files; your progress list stays as it is.
+
+  ```
+  cp hub/templates/leetcode/CLAUDE.md ~/leetcode/CLAUDE.md
+  cp hub/templates/leetcode/CLAUDE.md ~/leetcode/AGENTS.md
+  ```
 - Anywhere else, typing LeetCode offers **Move it** to your practice thread or **Send here**.
 
 ### Model and effort
