@@ -104,6 +104,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
 - Step threads belong to the project `<repo> · night`.
+- Editing a task is `PATCH /api/night/tasks/<id>` or `/night/recurring/<id>`. Every field is checked before any is changed (`server.mjs` `nightApi`), so a refused edit leaves the whole task as it was, in memory and in `night.json`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
   - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.

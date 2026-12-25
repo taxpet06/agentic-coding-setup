@@ -2717,6 +2717,29 @@ test('a night queues only what is due that evening, and choosing nights mid-run 
   assert.equal(v.run.rounds, 1, 'no extra Find improvements rounds on a night it isn’t due'); assert.ok(!list(v).includes('ideas'));
 });
 
+test('an edit the hub refuses leaves the whole night task as it was, in memory too', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { accounts: ['personal', 'school'] });
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `Recruiting\t${n.T}\t-\t-\n`);
+  const x = { title: 'Old name', prompt: 'Old words', account: 'personal', project: 'Recruiting', repo: n.T };
+  n.edit(n.file, v => { v.tasks = [{ ...x, id: 'one', source: 'you', status: 'queued', at: 1 }]; v.recurring = [{ ...x, id: 'each', on: true, days: [1] }]; });
+  await n.start();
+  const seen = async () => { const v = await n.call('night'); return [v.tasks[0], v.recurring[0]]; }, before = await seen();
+  const good = { account: 'school', text: 'New words', project: '' }, long = 'x'.repeat(4001);
+  for (const [url, bad, status, re] of [
+    ['tasks/one', { text: long }, 400, /the limit is 4000/], ['tasks/one', { project: 'Nowhere' }, 404, /No project Nowhere/], ['tasks/one', { title: ' ' }, 400, /needs a name/], ['tasks/one', { account: 'nobody' }, 400, /Unknown account/],
+    ['recurring/each', { days: [2], on: false, project: 'Nowhere' }, 404, /No project Nowhere/], ['recurring/each', { days: [2], text: long }, 400, /the limit is 4000/], ['recurring/each', { days: [7] }, 400, /Days are/],
+  ]) {
+    const r = await fetch(`${n.base()}night/${url}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...good, ...bad }) });
+    assert.equal(r.status, status, url); assert.match((await r.json()).error, re);
+    assert.deepEqual(await seen(), before, `${url} ${re}`);
+  }
+  await n.call('night/tasks/one', 'PATCH', good); await n.call('night/recurring/each', 'PATCH', { ...good, days: [2], on: false }); // the same edits without the bad field all land
+  const now = { title: 'New words', prompt: 'New words', account: 'school' }, saved = n.json(n.file);
+  assert.deepEqual([saved.tasks[0], saved.recurring[0]], [{ ...now, id: 'one', source: 'you', status: 'queued', at: 1 }, { ...now, id: 'each', on: false, days: [2] }]);
+  await n.call('night/tasks/one', 'PATCH', { account: '', project: 'Recruiting' }); await n.call('night/recurring/each', 'PATCH', { account: '', project: 'Recruiting' });
+  for (const y of await seen()) assert.deepEqual([y.account, y.project, y.repo, y.title], [undefined, 'Recruiting', n.T, 'New words'], 'any account again, and a project');
+});
+
 test('a night agent is told what is already open on Coming up', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });

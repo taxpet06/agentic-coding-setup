@@ -2334,15 +2334,12 @@ async function nightApi(req, res, [b, c]) {
     const task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
-    const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account);
-    if (acct) { delete task.account; Object.assign(task, acct); }
-    if (p.text !== undefined) { task.prompt = taskText(p.text); if (p.title === undefined && task.source === 'you') task.title = taskTitle(task.prompt); }
-    if (p.title !== undefined) { const title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!title) throw new HttpError(400, 'A task needs a name.'); task.title = title; }
-    if (p.project !== undefined) {
-      const proj = p.project ? projects().find(x => x.name === p.project) : null;
-      if (p.project && !proj) throw new HttpError(404, `No project ${p.project} on ${me.id}`);
-      if (proj) Object.assign(task, { repo: proj.path, project: proj.name }); else { delete task.repo; delete task.project; }
-    }
+    const p = await body(req), set = {}; // checked whole before any of it is kept: a refused edit changes nothing
+    if (p.account !== undefined) set.account = accountOf(p.account).account;
+    if (p.text !== undefined) { set.prompt = taskText(p.text); if (p.title === undefined && task.source === 'you') set.title = taskTitle(set.prompt); }
+    if (p.title !== undefined) { set.title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!set.title) throw new HttpError(400, 'A task needs a name.'); }
+    if (p.project !== undefined) Object.assign(set, { repo: undefined, project: undefined }, projectOf(p.project));
+    Object.assign(task, set);
     saveNight();
     const step = tonight?.steps.find(s => s.taskId === c && s.status === 'queued');
     if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo, account: task.account }); saveRun(tonight); }
@@ -2356,12 +2353,13 @@ async function nightApi(req, res, [b, c]) {
     const x = night.recurring.find(r => r.id === c);
     if (!x) throw new HttpError(404, 'That recurring task is already gone.');
     if (m === 'DELETE') { dropRecurring(x); return json(res, 200, { ok: true }); }
-    const p = await body(req), acct = p.account === undefined ? null : accountOf(p.account), days = p.days === undefined ? x.days : daysOf(p.days);
-    x.days = days;
-    if (acct) { delete x.account; Object.assign(x, acct); }
-    if (p.text !== undefined) { const text = taskText(p.text, 'Say what to do every night.'); Object.assign(x, { title: taskTitle(text), prompt: text }); }
-    if (p.project !== undefined) { delete x.repo; delete x.project; Object.assign(x, projectOf(p.project)); }
-    if (p.on !== undefined) x.on = !!p.on;
+    const p = await body(req), set = {}; // as above
+    if (p.account !== undefined) set.account = accountOf(p.account).account;
+    if (p.days !== undefined) set.days = daysOf(p.days);
+    if (p.text !== undefined) { set.prompt = taskText(p.text, 'Say what to do every night.'); set.title = taskTitle(set.prompt); }
+    if (p.project !== undefined) Object.assign(set, { repo: undefined, project: undefined }, projectOf(p.project));
+    if (p.on !== undefined) set.on = !!p.on;
+    Object.assign(x, set);
     saveNight(); syncRecurring(x);
     return json(res, 200, x);
   }
