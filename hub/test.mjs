@@ -3727,6 +3727,26 @@ test('without a home-folder row: home threads, their shortcuts, files outside pr
   assert.deepEqual([dir.entries.find(e => e.name === 'cv')].map(e => [e.project, e.git]), [['cv', true]]);
 });
 
+test('a refused edit keeps the conversation, an unreadable file says why, and a null body is no crash', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-refused-')), state = path.join(T, 'state'), file = path.join(state, 'threads', 'x.json'), locked = path.join(T, 'locked.txt');
+  fs.mkdirSync(path.join(state, 'threads'), { recursive: true }); fs.writeFileSync(locked, 'no', { mode: 0 });
+  const turns = ['a', 'b', 'c'].map(id => ({ id, role: 'user', text: id, at: 1 }));
+  fs.writeFileSync(file, JSON.stringify({ id: 'x', title: 'Old', status: 'idle', updatedAt: 9, project: { name: 'x', path: T }, queue: [], sessions: { claude: 's', codex: null }, turns }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: path.join(import.meta.dirname, '..'), HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, body !== undefined ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  for (let i = 0; !(await call('info').then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  // a page left open can still name an account or a model that is gone
+  for (const bad of [{ provider: 'gone' }, { codexModel: 'no such model' }]) assert.equal((await call('threads/x/rewind', { turnId: 'b', text: 'B', ...bad })).status, 400);
+  assert.deepEqual((await (await call('threads/x')).json()).turns.map(x => x.id), ['a', 'b', 'c']);
+  assert.equal((await call('threads', null)).status, 400);
+  if (process.platform !== 'win32' && process.getuid()) for (const r of ['raw', 'read']) { // root and Windows can read it anyway
+    const a = await call(`fs/${r}?path=${encodeURIComponent(locked)}`); assert.equal(a.status, 403, r); assert.match((await a.json()).error, /^Can't open /);
+  }
+});
+
 // ---------- backup: always a throwaway HOME and HUB_BACKUP_DIR, never the owner's data ----------
 async function backupBox(t) {
   const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');

@@ -1732,7 +1732,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   pickField('Project', proj),
   text, sc.el, att.strip, att.input, opts,
   h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
-    h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send));
+    h('div', { class: 'new-end' }, h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send)));
   text.addEventListener('keydown', e => sendKey(e, f));
   return f;
 }
@@ -1804,7 +1804,7 @@ async function shrink(file) {
   return { type: 'image/jpeg', data, url: URL.createObjectURL(blob) };
 }
 function attacher(onChange = () => {}) {
-  const files = [];
+  const files = []; let taken = []; // taken: what the last take() handed over to be sent
   // images are downscaled on the phone; anything else (PDF, CSV, code, zip...) goes as-is, up to 20 MB each
   async function add(list) {
     for (const f of list) {
@@ -1840,7 +1840,8 @@ function attacher(onChange = () => {}) {
     zone.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); zone.classList.remove('dropping'); add([...e.dataTransfer.files]); });
   }
   return { input, strip, bind, open: () => input.click(), count: () => files.length,
-    take: () => files.map(f => ({ type: f.type, name: f.name, data: f.data })), clear: () => { files.forEach(f => URL.revokeObjectURL(f.url)); files.length = 0; paint(); } };
+    take: () => (taken = [...files]).map(f => ({ type: f.type, name: f.name, data: f.data })), clear: () => drop([...files]), clearTaken: () => drop(taken) };
+  function drop(list) { for (const f of list) { const i = files.indexOf(f); if (i >= 0) { URL.revokeObjectURL(f.url); files.splice(i, 1); } } paint(); }
 }
 
 // ---------- tool calls ----------
@@ -2016,13 +2017,18 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { used('ask-thread'); if (t) await askInHubRepo(id, askAboutThread(t, id)); }
+  // take what was sent out of the box; on a slow line more was typed by now, and that stays
+  function emptyBox(sent) {
+    const now = input.value.trim();
+    input.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : now; saved.set(dkey, input.value); grow();
+  }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
   async function doTonight() {
     const text = input.value.trim(), night = (await api('devices')).find(d => d.hub && d.info?.night?.enabled);
     if (!night) return toast('Night shift is off; turn it on in the Night tab');
     const task = await api(`${dev(night.id)}night/tasks`, { method: 'POST', body: { text, thread: { id: tid, title: t?.title ?? '', project: t?.project } } });
     used('tonight');
-    if (text) { input.value = ''; saved.set(dkey, ''); grow(); paintSend(); }
+    if (text) { emptyBox(text); paintSend(); }
     toast(`Added to tonight · ${task.missing ? `hub (${short(task.missing)} isn’t on ${night.id})` : short(task.project)}`, { label: 'Undo', onclick: () =>
       api(`${dev(night.id)}night/tasks/${task.id}`, { method: 'DELETE' }).then(() => toast('Taken off tonight’s list'), e => toast(e.message)) });
   }
@@ -2097,7 +2103,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
       await sendText(text, again ? { again: true } : {}, att.take(), held);
-      cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
+      cmdsEl.hidden = true; emptyBox(text); att.clearTaken(); paintOpts(); opts.open = false;
       if (picking) endPick();
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
     busy = false; send.disabled = false; paintSend();

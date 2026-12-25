@@ -29,6 +29,12 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
   ab('open', base); ab('set', 'viewport', '1280', '800');
 
+  await t.test('the new-thread form fits a 320 px phone', () => {
+    ab('set', 'viewport', '320', '568');
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}?new`)}; await until(() => document.querySelector('form.new .new-end'));
+      const right = x => x.getBoundingClientRect().right; return [document.documentElement.scrollWidth, right(document.querySelector('.new-end')) <= right(document.querySelector('form.new'))];`), [320, true]);
+    ab('set', 'viewport', '1280', '800'); page(`location.hash = '#/'; await wait(300);`);
+  });
   await t.test('the desktop sidebar has nothing wider than itself', () => {
     assert.equal(page(`await until(() => document.querySelector('.side-q')?.offsetWidth); return side.scrollWidth - side.clientWidth;`), 0);
   });
@@ -161,6 +167,20 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     assert.deepEqual(page(`await until(() => shown('start')); const seen = new Set(); let on = true; (function look() { seen.add(shown('from the bus')); if (on) requestAnimationFrame(look); })();
       back(); await until(() => !left() && shown('and one more')); await wait(500); on = false; return [[...seen], rows(), shown('from the bus'), shown('and one more')];`), [[1], [], 1, 1]);
     assert.deepEqual(await said(id), ['start', 'from the bus', 'and one more']);
+  });
+  await t.test('what is typed while a message is still going out stays in the box, and in the draft', async () => {
+    assert.deepEqual(page(`await until(() => shown('and one more')); const real = window.fetch; let go; window.fetch = async (u, o) => { if (/messages$/.test(u)) await new Promise(ok => go = ok); return real(u, o); };
+      const out = []; for (const [sent, then] of [['slow one', 'slow one and more'], ['slow two', 'next thought']]) {
+        await send(sent); await until(() => go); type(box(), then); go(); go = null; await until(() => shown(sent) && box().value !== then || (sent === 'slow two' && shown(sent))); await wait(200);
+        out.push(box().value, Object.keys(localStorage).some(k => localStorage.getItem(k).includes(box().value))); }
+      window.fetch = real; type(box(), ''); return out;`), ['and more', true, 'next thought', true]);
+    assert.deepEqual((await said(id)).slice(-2), ['slow one', 'slow two']);
+  });
+  await t.test('an edit replaces the message and what came after it', async () => {
+    const idle = async () => { for (let i = 0; ; i++) { const x = await call(`threads/${id}`); if (x.status === 'idle' && !x.queue.length) return x; assert.ok(i < 100, 'still busy'); await new Promise(r => setTimeout(r, 100)); } };
+    const x = await idle(), turnId = x.turns.find(y => y.text === 'slow one').id;
+    await call(`threads/${id}/rewind`, { turnId, text: 'edited' }); await idle();
+    assert.deepEqual((await said(id)).slice(-2), ['and one more', 'edited']);
   });
   await t.test('the hub took the message but its answer was lost: still one message', async () => {
     page(`net('lost'); await send('lost reply'); await until(() => localStorage.getItem('test.net') === 'off'); await wait(300);`);

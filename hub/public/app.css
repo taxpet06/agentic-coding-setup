@@ -250,6 +250,8 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 .new textarea { min-height: 96px; }
 .new-acts { display: flex; gap: 8px; align-items: center; }
 .new-acts .grow { flex: 1; }
+.new-acts:has(> .new-end) { flex-wrap: wrap; } /* a 320 px phone: Cancel and Start go under the icons together */
+.new-end { display: flex; gap: 8px; margin-left: auto; }
 .new .thumbs { padding-top: 2px; }
 .hint { font-size: 14px; color: var(--text-2); margin: 0; }
 .hint code, .prose code, .setup .meta code { font-family: var(--mono); font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
@@ -725,11 +727,13 @@ body.wide .update-note { left: calc(var(--side) + 12px); }
 .file-acts a.btn { text-decoration: none; }
 .acts-more { display: contents; }
 body.wide .acts-more-btn { display: none; }
+body.wide .file-acts { gap: 6px; }
+body.wide .file-acts .btn { padding: 0 9px; } /* all of them on one row at 1280 px */
 .acts-more-btn .pk-ch { width: 14px; height: 14px; color: var(--text-2); transform: rotate(-90deg); transition: transform 160ms var(--ease); }
 .acts-more-btn[aria-expanded="true"] .pk-ch { transform: rotate(90deg); }
 /* phone: one row; More opens the rest as a list above it, so the row stays under the thumb */
 body:not(.wide) .file-acts .btn { min-height: 44px; }
-body:not(.wide) .file-acts .ask { margin-left: auto; }
+.file-acts .ask { margin-left: auto; }
 /* still one row where the labels run wide (Dorfic's capitals) or the phone is narrow */
 :root[data-theme="dorfic"] body:not(.wide) .file-acts { gap: 6px; }
 :root[data-theme="dorfic"] body:not(.wide) .file-acts > .btn { padding: 0 8px; letter-spacing: 0.03em; }

@@ -801,15 +801,22 @@ function clientIdOf(p) {
 const alreadySent = (t, cid) => !!cid && (t.gone?.includes(cid) || [...(t.queue ?? []), ...t.turns].some(x => x.clientId === cid));
 const forget = (t, dropped) => { const ids = dropped.map(x => x.clientId).filter(Boolean); if (ids.length) t.gone = [...(t.gone ?? []), ...ids].slice(-100); };
 
+// can this message go in? Throws why not; null: it is here already. Rewind asks before it drops the old turns
+function checkSend(t, p) {
+  if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
+  const clientId = clientIdOf(p);
+  if (alreadySent(t, clientId)) return null;
+  if (t.queue?.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
+  return { clientId, settings: parseSettings(p) };
+}
+
 // Every message goes through the thread's queue: it runs now if the thread is idle, otherwise after the current
 // turn ends (done, failed or stopped), in order. Settings travel with each message and apply when it starts.
 function enqueue(t, p, { front = false, images, files, check = false, auto = false } = {}) {
-  if (p.provider && !accountIds().includes(p.provider)) throw new HttpError(400, `Unknown account ${p.provider}`);
+  const ok = checkSend(t, p);
+  if (!ok) return;
+  const { clientId, settings } = ok;
   t.queue ??= [];
-  const clientId = clientIdOf(p);
-  if (alreadySent(t, clientId)) return;
-  if (t.queue.length >= 20) throw new HttpError(429, 'Twenty messages are already queued here.');
-  const settings = parseSettings(p);
   if (!str(p.text)?.trim() && !p.images?.length && !images?.length && !files?.length) throw new HttpError(400, 'Message is empty.');
   // fingerprints of what the app sent: saved copies get new names, so this is how the same image sent twice is recognised
   const sent = images ? [] : Array.isArray(p.images) ? p.images : [];
@@ -2420,7 +2427,7 @@ async function bytes(req, max) {
 async function body(req, max = 1_000_000) {
   const b = await bytes(req, max);
   if (!b.length) return {};
-  try { return JSON.parse(b.toString('utf8')); } catch { throw new HttpError(400, 'Body is not JSON'); }
+  try { return JSON.parse(b.toString('utf8')) ?? {}; } catch { throw new HttpError(400, 'Body is not JSON'); }
 }
 
 // ---------- dictation where the browser has no speech recognition: its recording, transcribed by a local Whisper ----------
@@ -2527,6 +2534,7 @@ async function local(req, res, parts) {
     const f = path.resolve(str(q.get('path'), 4000) ?? '');
     let st; try { st = await fsp.stat(f); } catch (e) { throw new HttpError(404, `Can't open ${f}: ${e.code}`); }
     if (!st.isFile()) throw new HttpError(400, `${f} is not a file`);
+    try { await fsp.access(f, fs.constants.R_OK); } catch (e) { throw new HttpError(403, `Can't open ${f}: ${e.code}`); } // now: once the reply has started, a failed read only cuts it off
     const ext = path.extname(f).slice(1).toLowerCase(), secret = SECRET_FILE.test(f) && q.get('reveal') !== '1';
     if (b === 'raw') {
       if (secret) throw new HttpError(403, 'This looks like a secret. Reveal it first.');
@@ -2654,7 +2662,7 @@ async function local(req, res, parts) {
     if (WIN) { spawn('explorer.exe', st.isDirectory() ? [f] : [`/select,${f}`], { detached: true, stdio: 'ignore' }).unref(); ok = true; } // explorer exits non-zero even when it works
     else if (process.platform === 'darwin') ok = await tryRun('open', st.isDirectory() ? [f] : ['-R', f]);
     else ok = (!st.isDirectory() && await tryRun('gdbus', ['call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1',
-        '--method', 'org.freedesktop.FileManager1.ShowItems', `['${new URL(`file://${f}`).href.replace(/'/g, '%27')}']`, ''])) || await tryRun('xdg-open', [dir]);
+        '--method', 'org.freedesktop.FileManager1.ShowItems', `['${pathToFileURL(f).href.replace(/'/g, '%27')}']`, ''])) || await tryRun('xdg-open', [dir]);
     if (!ok) throw new HttpError(500, `Couldn't open a file manager on ${me.id} (is anyone logged in to its desktop?).`);
     return json(res, 200, { ok: true, dir });
   }
@@ -2904,9 +2912,9 @@ async function local(req, res, parts) {
     const orig = t.turns[i];
     const text = p.text === undefined ? orig.text : str(p.text)?.trim();
     if (!text) throw new HttpError(400, 'Message is empty.');
-    const removed = t.turns.splice(i); // kept on disk, not shown
-    forget(t, removed);
-    fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: removed }) + '\n');
+    if (!checkSend(t, p)) return json(res, 202, summary(t));
+    fs.appendFileSync(path.join(THREADS, 'archive', `${t.id}.rewound.jsonl`), JSON.stringify({ at: Date.now(), turns: t.turns.slice(i) }) + '\n'); // kept on disk, not shown
+    forget(t, t.turns.splice(i));
     t.sessions = { claude: null, codex: null }; t.rewound = true; // a fresh session gets the earlier turns as a recap
     if (i === 0 && !t.renamed) { t.title = lib.titleOf(text); t.autoTitle = true; }
     enqueue(t, { ...p, text }, { front: true, images: orig.images ?? [], files: orig.files ?? [] });
