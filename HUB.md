@@ -185,6 +185,8 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - When a night ends, the hub tries the merge without touching main. The report says so for each repo, for example `Merges cleanly · 146 tests pass` or `Clashes with main in app.css, app.js`. Yellow means there is something to look at.
 - For the hub repo it also runs the tests on the merged result, when there is time before you wake up.
+- If 1 to 3 tests fail, it runs them all once more. When everything passes the second time, the line says which test needed it, for example `Merges cleanly · 268 tests pass (1 needed a second try: Coming up…)`, and **Merge now** stays available.
+- If anything fails the second time, every test that failed in either run counts as a failure.
 
 ### Merge now
 

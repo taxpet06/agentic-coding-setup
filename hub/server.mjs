@@ -1700,7 +1700,7 @@ const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => {
 const includedLines = r => Object.entries(r?.included ?? {}).map(([repo, x]) => ({ path: repo, name: projects().find(p => p.path === repo)?.name ?? path.basename(repo), ...lib.includedLine(x) })).filter(x => x.text);
 // npm test on the merged result, in a throwaway worktree. Only the machine's real hub may: the tests start private hub copies
 // that finish nights of their own, so a copy that tested too would start the tests again forever.
-const MERGE_TEST = process.env.HUB_MERGE_TEST || 'npm ci --no-fund --no-audit && npm test'; // tests inject a harmless command and a short limit
+const [MERGE_TEST, MERGE_TEST_AGAIN] = process.env.HUB_MERGE_TEST ? [process.env.HUB_MERGE_TEST, process.env.HUB_MERGE_TEST] : ['npm ci --no-fund --no-audit && npm test', 'npm test']; // tests inject a harmless command and a short limit
 const MERGE_TEST_MS = Number(process.env.HUB_MERGE_TEST_MS) || lib.MERGE_TEST_MIN * MIN;
 let mergeJob = null; // the check that is running: { child }
 const mergeTree = key => path.join(NIGHT, key, 'merge-check');
@@ -1709,12 +1709,13 @@ async function dropTree(repo, dir) {
   await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // retries: a stopped test may still be writing
   await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {}); // the folder is gone; this takes git's note of it out
 }
-const canTest = r => MAIN_HUB && !mergeJob && r.mergeCheck?.[HUB_DIR]?.state === 'clean' && r.wakeAt - Date.now() >= 12 * MIN;
-function runMergeTest(cwd, job) {
+const timeToTest = r => r.wakeAt - Date.now() >= 12 * MIN; // before either run
+const canTest = r => MAIN_HUB && !mergeJob && r.mergeCheck?.[HUB_DIR]?.state === 'clean' && timeToTest(r);
+function runMergeTest(cwd, job, cmd) {
   return new Promise(done => {
     // no HUB_* (HUB_DIR would point the tests at the live hub, HUB_NTFY_TOPIC would buzz the phone); TAP is the format parseTap reads
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('HUB_'))), NODE_OPTIONS: '--test-reporter=tap' };
-    const child = job.child = spawn(MERGE_TEST, { ...childOpts, cwd, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = job.child = spawn(cmd, { ...childOpts, cwd, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', late = false, code = null;
     for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', d => { out = (out + d).slice(-8_000_000); });
     const timer = setTimeout(() => { late = true; killTree(child); }, MERGE_TEST_MS);
@@ -1736,7 +1737,12 @@ async function testMerge(r) {
     await dropMergeTree(dir);
     const commit = (await git(HUB_DIR, ['-c', 'user.name=Hub night shift', '-c', `user.email=hub@${me.id}`, 'commit-tree', c.tree, '-p', c.live, '-p', c.branch, '-m', 'night merge check'])).trim();
     await run('git', ['-C', HUB_DIR, '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--detach', dir, commit], { timeout: 120_000 });
-    c.tests = await runMergeTest(path.join(dir, 'hub'), job);
+    const first = c.tests = await runMergeTest(path.join(dir, 'hub'), job, MERGE_TEST);
+    if (lib.tryAgain(first) && timeToTest(r)) {
+      log(`night shift ${r.key} merge check: ${lib.mergeLine(c).text}. Running the tests a second time`);
+      c.tests = { running: Date.now(), first }; saveRun(r);
+      c.tests = lib.bothTries(first, await runMergeTest(path.join(dir, 'hub'), job, MERGE_TEST_AGAIN));
+    }
   } catch (e) { c.tests = { error: gitWhy(e) }; }
   finally { await dropMergeTree(dir).catch(e => log('merge check cleanup', e.message)); mergeJob = null; }
   saveRun(r);
@@ -3090,6 +3096,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.requestTimeout = 0; // event streams
+if (process.env.HUB_KEEP_ALIVE_MS) server.keepAliveTimeout = Number(process.env.HUB_KEEP_ALIVE_MS); // tests only (testhub.mjs)
 
 // Bind loopback (for `tailscale serve`) and the tailnet address (for peer hubs). Never all interfaces.
 const bound = new Set();

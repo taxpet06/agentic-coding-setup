@@ -559,6 +559,16 @@ export function parseTap(out) {
   });
   return seen ? { pass, fail: names.length, names } : null;
 }
+// a first run with this few failures gets one more full run (server.mjs testMerge); a crash or a timeout has no count, so never
+export const tryAgain = t => t.fail >= 1 && t.fail <= 3;
+// both runs → one result. Only a second run with nothing failing passes, and says which tests needed it (again). Otherwise what failed
+// in either run counts; once: the ones that failed in only one. second: why the second run gave no result, so the first one stands
+export function bothTries(first, t) {
+  if (t.error) return { ...first, second: t.error };
+  if (!t.fail) return { ...t, again: first.names };
+  const names = [...t.names, ...first.names.filter(x => !t.names.includes(x))], once = names.filter(x => !t.names.includes(x) || !first.names.includes(x));
+  return { ...t, fail: names.length, names, ...(once.length ? { once } : {}) };
+}
 // 'Merge now' (server.mjs runMerge): why it can't start this moment, or null
 export const mergeBusy = ({ turns, pushing, installing, setup, testing, night }) => night ? 'The night shift is working.' : turns ? 'An agent is working. Try again when it’s done.'
   : pushing ? 'A push is running. Try again in a moment.' : installing || setup ? 'The hub is installing an update. Try again in a few minutes.' : testing ? 'The tests are still running on the merged result.' : null;
@@ -567,7 +577,7 @@ export const onMain = (branch, origin) => origin ? origin === `origin/${branch}`
 // main moved since the merge was tested: fine only when nothing but the generated graph changed
 export const graphOnly = files => files.every(f => f.startsWith('graphify-out/'));
 // one repo's merge check as the report's line: { text, warn }. full: whole paths and every name, for the review thread
-export const MERGE_TEST_MIN = 10;
+export const MERGE_TEST_MIN = 10; // per run
 export function mergeLine(c, { full = false, now = Date.now() } = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   const list = files => {
@@ -575,17 +585,20 @@ export function mergeLine(c, { full = false, now = Date.now() } = {}) {
     const shown = files.slice(0, max).map((f, i) => full || base.indexOf(base[i]) !== base.lastIndexOf(base[i]) ? f : base[i]);
     return shown.join(', ') + (files.length > max ? ` and ${files.length - max} more` : '');
   };
-  const parts = [], t = c.tests;
+  const named = (tests, len = Infinity) => tests.slice(0, full ? tests.length : 5).map(x => full ? x : cut(x, len)).join(', ') + (!full && tests.length > 5 ? ` and ${tests.length - 5} more` : '');
+  const parts = [];
+  let t = c.tests;
+  if (t?.running && now - t.running >= (MERGE_TEST_MIN + 5) * 60_000) t = t.first ? { ...t.first, old: t.old, second: 'the hub restarted' } : { error: 'the hub restarted' };
   let warn = c.state !== 'clean' && c.state !== 'none';
   if (c.state === 'clean') parts.push('Merges cleanly');
   else if (c.state === 'conflict') parts.push(`Clashes with main${c.files.length ? ` in ${list(c.files)}` : ''}`);
   else if (c.state !== 'none') parts.push(`Not checked: ${c.error}`);
   if (c.state === 'clean' && t) {
     const was = t.old ? ' before the latest change' : '';
-    if (t.running && now - t.running < (MERGE_TEST_MIN + 5) * 60_000) parts.push('running the tests…');
-    else if (t.running || t.error) { parts.push(`the tests didn’t finish: ${t.error ?? 'the hub restarted'}`); warn = true; }
-    else if (t.fail) { parts.push(`${n(t.fail, t.old ? 'test failed' : 'test fails', t.old ? 'tests failed' : 'tests fail')}${was}: ${list(t.names)}`); warn = true; }
-    else parts.push(`${n(t.pass, t.old ? 'test passed' : 'test passes', t.old ? 'tests passed' : 'tests pass')}${was}`);
+    if (t.running) parts.push(t.first ? 'running the tests a second time…' : 'running the tests…');
+    else if (t.error) { parts.push(`the tests didn’t finish: ${t.error}`); warn = true; }
+    else if (t.fail) { parts.push(`${n(t.fail, t.old ? 'test failed' : 'test fails', t.old ? 'tests failed' : 'tests fail')}${was}: ${named(t.names)}${t.second ? ` (the second try didn’t finish: ${t.second})` : full && t.once ? ` (in only one of the two runs: ${named(t.once)})` : ''}`); warn = true; }
+    else parts.push(`${n(t.pass, t.old ? 'test passed' : 'test passes', t.old ? 'tests passed' : 'tests pass')}${was}${t.again ? ` (${t.again.length} needed a second try: ${named(t.again, 60)})` : ''}`);
   }
   if (c.uncommitted?.length) { parts.push(`${n(c.uncommitted.length, 'file was', 'files were')} never committed: ${list(c.uncommitted)}`); warn = true; }
   return { text: parts.join(' · '), warn };
@@ -617,7 +630,7 @@ export function reviewPrompt(r, trees, drop, hubDir) {
   const held = Object.entries(r.included ?? {}).map(([repo, x]) => [repo, x, includedLine(x).text]).filter(([, , t]) => t);
   if (held.length) text += `\n\nEarlier nights:\n${held.map(([repo, x, t]) => `- ${repo}: ${t} (branch ${x.branch})`).join('\n')}\nWhere it contains one that isn't merged, merging this branch merges that night too, so summarise its commits as well.`;
   const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
-  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
+  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${Object.values(r.mergeCheck).some(c => c.tests?.again) ? ' A test that needed a second try failed once and then passed in a second full run on the same commits: tell me which one, there is no need to look into it from the start.' : ''}${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
   if (!out.length) return text;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;

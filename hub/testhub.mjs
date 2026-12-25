@@ -1,4 +1,4 @@
-// The one way a test ends the hubs it started and removes their folder.
+// What every test that starts a throwaway hub shares: how long that hub keeps connections, and the one way to end it and remove its folder.
 import fs from 'node:fs';
 import { once } from 'node:events';
 
@@ -8,6 +8,11 @@ const using = dir => (fs.existsSync('/proc/self/environ') ? fs.readdirSync('/pro
   if (!/^\d+$/.test(p) || Number(p) === process.pid) return false;
   try { return fs.readFileSync(`/proc/${p}/environ`, 'utf8').includes(dir) && !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${p}/status`, 'utf8')); } catch { return false; } // gone meanwhile, or not ours
 }).map(Number);
+
+// Every hub a test starts gets this through process.env. The browser calls (spawnSync) freeze the test for seconds; a hub that closed
+// its idle connections meanwhile (Node: after 6 s) leaves the next fetch writing to a closed one: 'fetch failed', UND_ERR_SOCKET.
+// Not `connection: close` per request: the hub then hangs up on an upload it refused early, and the answer can get lost (EPIPE)
+process.env.HUB_KEEP_ALIVE_MS = '600000';
 
 export async function stopHub(h) {
   if (!h?.pid || h.exitCode !== null || h.signalCode !== null) return;

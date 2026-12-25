@@ -208,11 +208,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `git merge-tree` works the result out beside the checkout. Nothing there is checked out, merged, committed or stashed.
 - One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
 - Hub repo only, merge clean and at least 12 minutes left before wake-up: `npm ci` and `npm test` on the merged result in a throwaway worktree, `~/.claude/hub/night/<date>/merge-check`, 10 minutes at most, always removed.
-- The report and its notification don't wait. The line says `running the tests…`, and the report and PDF are written again with the result.
+- 1 to 3 failed tests (`tryAgain`): one more full `npm test` in the same worktree, without `npm ci`, only if there are still 12 minutes left before wake-up, with its own 10 minutes. More failures, a crash or a timeout: no second run.
+  - The second run passes completely: the result counts as passed, `tests.again` holds the names that failed the first time, and the review thread is told so.
+  - It doesn't: what failed in either run counts (`bothTries`). `tests.once` holds the ones that failed in only one run, which the review thread also gets.
+  - It crashes or takes too long: the first run's failures stand, with the reason in `tests.second`.
+  - While it works, `run.json` has `tests.first`, so a restart in the middle still names what failed. The run ends with the hub, and the next start removes the worktree.
+- The report and its notification don't wait. The line says `running the tests…`, then `running the tests a second time…`, and the report and PDF are written again with the result.
 - Saved in `run.json` as `mergeCheck` with both commit ids.
 - The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging.
 - Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
-- `lib.mjs` `parseMergeTree`, `parseTap`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command with `HUB_MERGE_TEST`.
+- `lib.mjs` `parseMergeTree`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
 
 ## Merge now
 
@@ -850,6 +855,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
 - Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
 - The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- `testhub.mjs` sets `HUB_KEEP_ALIVE_MS`, so every hub a test starts keeps idle connections for 10 minutes; the live hub keeps Node's default. The browser calls freeze a test for seconds, and with the default the hub closes idle connections after 6, so the next `fetch` could write to a closed one (`fetch failed`, `UND_ERR_SOCKET`). `connection: close` on every request is no cure: an upload the hub refuses early then fails now and then (`EPIPE`).
 - A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
 - A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.
 

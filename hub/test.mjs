@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -1303,6 +1303,11 @@ test('Review and merge lists the steps the owner left out, with their commit ran
   assert.equal(reviewPrompt(r, trees, [...Array(100).fill('x'), 'a'], hub), plain, 'only the first 100 ids are read');
 });
 
+test('a test’s hub keeps idle connections for 10 minutes, so a long browser call can’t leave the test a closed one', { timeout: 30_000 }, async t => {
+  const n = await nightHub(t, {}); await n.start();
+  assert.equal((await fetch(`${n.base()}info`)).headers.get('keep-alive'), 'timeout=600');
+});
+
 test('the merge the hub tried: git’s answer, the test run’s output, and the report’s line', () => {
   const id = 'a'.repeat(40);
   assert.deepEqual(parseMergeTree(0, `${id}\0`), { state: 'clean', tree: id });
@@ -1328,12 +1333,29 @@ test('the merge the hub tried: git’s answer, the test run’s output, and the 
   assert.deepEqual(line({ state: 'none', uncommitted: ['x/jobs.csv', 'notes/'] }), ['2 files were never committed: jobs.csv, notes', true]);
   assert.deepEqual(line({ state: 'unknown', error: 'not a git repository' }), ['Not checked: not a git repository', true]);
 
+  // a second run: when it is due, what the two add up to, and how that reads
+  const got = (pass, ...names) => ({ pass, fail: names.length, names }), long = 'Coming up: add, change the date and/or remove with Undo, Undo in a thread', tests = (t, o) => line({ state: 'clean', tests: t }, o);
+  assert.deepEqual([got(9), got(9, 'a'), got(9, 'a', 'b', 'c'), got(9, 'a', 'b', 'c', 'd'), { error: 'late' }].map(tryAgain), [false, true, true, false, false]);
+  const saved = bothTries(got(267, long), got(268));
+  assert.deepEqual(saved, { pass: 268, fail: 0, names: [], again: [long] });
+  assert.deepEqual(tests(saved), ['Merges cleanly · 268 tests pass (1 needed a second try: Coming up: add, change the date and/or remove with Undo, Un…)', false]);
+  assert.deepEqual(tests(saved, { full: true }), [`Merges cleanly · 268 tests pass (1 needed a second try: ${long})`, false]);
+  assert.deepEqual(bothTries(got(8, 'a'), got(8, 'a')), got(8, 'a'), 'the same one twice reads as it always did');
+  const mixed = bothTries(got(8, 'a', 'b'), got(8, 'c/d', 'b'));
+  assert.deepEqual(tests(mixed), ['Merges cleanly · 3 tests fail: c/d, b, a', true]);
+  assert.deepEqual(tests(mixed, { full: true }), ['Merges cleanly · 3 tests fail: c/d, b, a (in only one of the two runs: c/d, a)', true]);
+  assert.deepEqual(tests(bothTries(got(8, 'a'), { error: 'they took over 10 minutes' })), ['Merges cleanly · 1 test fails: a (the second try didn’t finish: they took over 10 minutes)', true]);
+  assert.deepEqual(tests({ running: 1000, first: got(8, 'a') }, { now: 2000 }), ['Merges cleanly · running the tests a second time…', false]);
+  assert.deepEqual(tests({ running: 1000, first: got(8, 'a') }, { now: 3_600_000 }), ['Merges cleanly · 1 test fails: a (the second try didn’t finish: the hub restarted)', true]);
+
   const r = { key: 'k', branch: 'night/k', report: '/r', trees: { '/h': '/w' }, steps: [{ id: 'a', title: 'A', base: 'b', commit: { commits: 1, head: 'h' } }],
     mergeCheck: { '/h': { state: 'conflict', files: ['hub/public/app.css'], uncommitted: [], live: 'c'.repeat(40), branch: 'd'.repeat(40) } } };
   const say = drop => reviewPrompt(r, [['/h', '/w']], drop, '/h');
   assert.match(say(), /already tried this merge.*\n- \/h \(main at cccccccccc, night branch at dddddddddd\): Clashes with main in hub\/public\/app\.css\n/);
   assert.match(say(), /ask me before merging/); assert.doesNotMatch(say(), /full branch/);
-  assert.match(say(['a']), /covered the full branch, including the steps I left out/);
+  assert.match(say(['a']), /covered the full branch, including the steps I left out/); assert.doesNotMatch(say(), /second/);
+  Object.assign(r.mergeCheck['/h'], { state: 'clean', files: [], tests: saved });
+  assert.ok(say().includes(`268 tests pass (1 needed a second try: ${long})`)); assert.match(say(), /no need to look into it from the start/);
 });
 
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
@@ -3172,13 +3194,14 @@ test('the report’s PDF gets smaller pictures, all pages, and a full-size print
 });
 
 // a night with nothing left to do but end: its work is already on the branch in a worktree, and the hub finishes it on its first tick
-async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_000, env = {} }) {
+async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_000, env = {}, wait = true }) {
   const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
   const n = await nightHub(t, { main, env: T => ({ HUB_MERGE_TEST: `sh '${T}/suite.sh'`, ...env }) });
   const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout; };
   const put = (dir, f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
   const commit = (dir, f, text) => { put(dir, f, text); git(dir, 'add', f); git(dir, 'commit', '-qm', f); };
-  fs.writeFileSync(path.join(n.T, 'suite.sh'), `echo "$PWD" > '${n.T}/tested'; env | grep '^HUB_' > '${n.T}/hubenv'; ls > '${n.T}/merged'\n${suite}\n`);
+  fs.writeFileSync(path.join(n.T, 'suite.sh'), `T='${n.T}'
+echo "$PWD" >> '${n.T}/tested'; env | grep '^HUB_' > '${n.T}/hubenv'; ls > '${n.T}/merged'\n${suite}\n`);
   commit(n.repo, 'hub/app.css', 'one\n'); commit(n.repo, 'hub/app.js', 'one\n');
   const night = path.join(n.state, 'night', '2026-12-20'), tree = path.join(night, 'work', 'repo-1');
   git(n.repo, 'worktree', 'add', '-q', '-b', 'night/2026-12-20', tree);
@@ -3192,7 +3215,8 @@ async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_0
   const live = () => [['rev-parse', 'HEAD'], ['symbolic-ref', 'HEAD'], ['ls-files', '-s'], ['status', '--porcelain'], ['diff'], ['stash', 'list']].map(a => git(n.repo, ...a));
   const before = live();
   n.mode('ok'); await n.start();
-  const lines = async () => (await n.call('night?key=2026-12-20')).merge.map(x => x.text), saved = () => n.json(n.run()).mergeCheck[n.repo];
+  const lines = async () => (await n.call('night?key=2026-12-20')).merge.map(x => x.text), saved = () => n.json(n.run()).mergeCheck?.[n.repo], tested = () => n.read('tested');
+  if (!wait) return { n, fs, night, git, lines, saved, tested };
   await n.until(x => x.merge.length && !x.merge[0].text.includes('running') && n.json(n.run()).mergeCheck);
   for (let i = 0; fs.existsSync(path.join(night, 'merge-check')); i++) { assert.ok(i < 100, 'the temporary worktree stayed'); await settled(100); }
   assert.deepEqual(live(), before, 'the live checkout is as it was');
@@ -3200,7 +3224,7 @@ async function mergeNight(t, { main = true, suite = '', work, wake = 3 * 3_600_0
   assert.match((await lines())[1], /^Not checked: not a git repository/);
   const report = () => fs.readFileSync(path.join(night, 'report.html'), 'utf8');
   for (let i = 0; report().includes('running the tests'); i++) { assert.ok(i < 300, 'the report was not written again'); await settled(100); }
-  return { n, tree, lines, saved, report, commit: (f, x) => commit(n.repo, f, x), git, tested: () => n.read('tested') };
+  return { n, tree, lines, saved, report, commit: (f, x) => commit(n.repo, f, x), git, tested };
 }
 
 test('a night’s end tries the merge: clean with tests, failing tests, a time limit, and too close to wake-up', { timeout: 120_000 }, async t => {
@@ -3235,6 +3259,51 @@ test('a night’s end tries the merge: clean with tests, failing tests, a time l
   // merged by hand and cleaned up: nothing left to say about that repo
   ok.git(ok.n.repo, 'worktree', 'remove', '--force', ok.tree); ok.git(ok.n.repo, 'branch', '-D', 'night/2026-12-20');
   assert.deepEqual((await ok.lines()).map(x => x.slice(0, 11)), ['Not checked'], 'only the broken repo’s line is left');
+});
+
+test('a night’s end runs the tests a second time for 1 to 3 failures, and only then: passed, failed twice, two different ones, 4, a slow one, no time left', { skip: process.platform === 'win32', timeout: 120_000 }, async t => {
+  const work = x => x.commit('hub/app.css', 'two\n'), key = '2026-12-20';
+  const fails = (...names) => `printf "${names.map(x => `not ok 1 - ${x}\\n  ---\\n  failureType: 'testCodeFailure'\\n`).join('')}# pass 145\\n"; exit 1`;
+  const runs = (one, two) => `if [ $(wc -l < $T/tested) = 1 ]; then ${one}; else ${two}; fi`, pass = 'echo "# pass 146"';
+  const [lucky, twice, mixed, four, slow, late] = await Promise.all([
+    mergeNight(t, { work, suite: runs(fails('the menu opens'), pass) }),
+    mergeNight(t, { work, suite: runs(fails('the menu opens'), fails('the menu opens')) }),
+    mergeNight(t, { work, suite: runs(fails('the menu opens'), fails('a file saves')) }),
+    mergeNight(t, { work, suite: runs(fails('a', 'b', 'c', 'd'), pass) }),
+    mergeNight(t, { work, suite: runs(fails('the menu opens'), 'sleep 60'), env: { HUB_MERGE_TEST_MS: '4000' } }),
+    // enough time for the first run, which ends when less than 12 minutes are left
+    mergeNight(t, { wait: false, work, wake: 12 * 60_000 + 20_000, suite: runs(`'${process.execPath}' -e 'setTimeout(() => {}, JSON.parse(fs.readFileSync("../../run.json")).wakeAt - 12 * 60_000 - Date.now() + 500)'; ${fails('the menu opens')}`, pass) }),
+  ]);
+  for (let i = 0; !late.saved()?.tests?.pass || late.fs.existsSync(`${late.night}/merge-check`); i++) { assert.ok(i < 400, 'the first run never ended'); await settled(100); }
+  const said = async x => [(await x.lines())[0], x.tested().length];
+  assert.deepEqual(await said(lucky), ['Merges cleanly · 146 tests pass (1 needed a second try: the menu opens)', 2]);
+  assert.deepEqual(lucky.saved().tests, { pass: 146, fail: 0, names: [], again: ['the menu opens'] });
+  assert.match(lucky.report(), /<p class="merge"><b>repo<\/b>: Merges cleanly · 146 tests pass \(1 needed a second try: the menu opens\)<\/p>/);
+  assert.deepEqual(await said(twice), ['Merges cleanly · 1 test fails: the menu opens', 2]);
+  assert.deepEqual(await said(mixed), ['Merges cleanly · 2 tests fail: a file saves, the menu opens', 2]);
+  assert.deepEqual(await said(four), ['Merges cleanly · 4 tests fail: a, b, c, d', 1]);
+  assert.deepEqual(await said(slow), ['Merges cleanly · 1 test fails: the menu opens (the second try didn’t finish: they took over 10 minutes)', 2]);
+  assert.deepEqual(await said(late), ['Merges cleanly · 1 test fails: the menu opens', 1]);
+  const hub = x => x.n.repo, ready = x => mergeReady({ status: 'reported', steps: [], mergeCheck: { [hub(x)]: x.saved() } }, [], hub(x));
+  assert.equal(ready(lucky).ok, true); assert.deepEqual([twice, mixed, four, slow, late].map(x => ready(x).ok), [false, false, false, false, false]);
+  const made = await lucky.n.call('night/review', 'POST', { key, drop: [] });
+  assert.match((await lucky.n.call(`threads/${made.id}`)).turns[0].text, /146 tests pass \(1 needed a second try: the menu opens\)/);
+});
+
+test('the hub stopped during the second run: the tests end with it, and the next start takes the worktree away', { skip: process.platform === 'win32', timeout: 60_000 }, async t => {
+  const x = await mergeNight(t, { wait: false, work: x => x.commit('hub/app.css', 'two\n'),
+    suite: `[ $(wc -l < $T/tested) = 1 ] && { printf "not ok 1 - the menu opens\\n# pass 145\\n"; exit 1; }; echo $$ > $T/second; exec sleep 60` });
+  await x.n.until(() => x.n.read('second').length);
+  assert.equal((await x.lines())[0], 'Merges cleanly · running the tests a second time…');
+  assert.deepEqual(x.saved().tests.first, { pass: 145, fail: 1, names: ['the menu opens'] });
+  const pid = Number(x.n.read('second')[0]), there = () => { try { process.kill(pid, 0); return true; } catch { return false; } }, dir = `${x.night}/merge-check`;
+  assert.ok(there() && x.fs.existsSync(dir));
+  await x.n.stop();
+  for (let i = 0; there(); i++) { assert.ok(i < 60, 'the tests outlived the hub'); await settled(100); }
+  await x.n.start();
+  for (let i = 0; x.fs.existsSync(dir) || x.git(x.n.repo, 'worktree', 'list').trim().split('\n').length > 2; i++) { assert.ok(i < 100, 'the temporary worktree stayed'); await settled(100); }
+  assert.equal(x.tested().length, 2, 'not started a third time');
+  assert.equal(mergeReady({ status: 'reported', steps: [], mergeCheck: { [x.n.repo]: x.saved() } }, [], x.n.repo).ok, false);
 });
 
 test('a night’s end names clashing and uncommitted files, and a private copy never starts the tests', { timeout: 120_000 }, async t => {
