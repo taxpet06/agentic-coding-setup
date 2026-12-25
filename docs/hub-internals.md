@@ -90,8 +90,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## What you use
 
 - The fixed feature list is `FEATURES` in `status.js`. `used('id')` in `app.js` adds one.
-- Stored for 60 days in `~/.claude/hub/used.json` through `/api/used`, on the machine serving the app. Each machine knows only what was used through it.
-- Once 7 days have counts, the Find improvements prompt gets the most used and the unused features (`usedNote`).
+- Stored for 60 days in `~/.claude/hub/used.json` through `/api/used`, on the machine serving the app. Settings shows that machine's own counts.
+- The night machine reads the others with `GET /api/used?raw=1` (`usedRaw`: `on`, `since`, `known`, `days`; ids and numbers only; the same access check as every other route). It asks when a night starts and again just before a Find improvements step (`askPeersUsed`), and waits 4 s at most.
+- `checkUsedRaw` checks an answer: listed ids, whole numbers, real dates no later than tomorrow, at most 60 days. Anything else is ignored whole, also from a hub too old to know `raw`.
+- The last good answer per machine is in `~/.claude/hub/used-peers.json` (`usedKeep`), so a machine that is off still counts. An answer with counting off, or without counts after Clear, deletes that machine's copy. Days older than 60 go too.
+- `usedMerge` adds this machine and the copies up per day and feature, with the earliest `since` and the earliest `known` date per feature. Counting switched off on the night machine: no note at all.
+- Once 7 of the last 30 merged days have counts, the Find improvements prompt gets the most used and the unused features (`usedNote`).
 
 ## Night shift (work while you sleep)
 

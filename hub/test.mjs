@@ -2438,6 +2438,58 @@ test('the Find improvements step is told what gets used, once 7 days have counts
   assert.match(said, /What the owner uses \(uses in the last 30 days, counted since [\d-]+\): Star a file 14\. Not used in that time: Fork thread\./);
 });
 
+// a night hub that works on ideas only and finds one other hub, taxman, on its own port of 127.0.0.2
+async function ideasHub(t, own, saved) {
+  const fs = await import('node:fs'), node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'audit', 'memory'] } }), peersf = path.join(n.state, 'used-peers.json');
+  fs.writeFileSync(path.join(n.T, 'status.json'), JSON.stringify({ Self: node('one', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('taxman', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat '${path.join(n.T, 'status.json')}'\nexit 1\n`, { mode: 0o755 });
+  if (own) fs.writeFileSync(path.join(n.state, 'used.json'), JSON.stringify(own));
+  if (saved) fs.writeFileSync(peersf, JSON.stringify(saved));
+  n.mode('ok'); await n.start();
+  return { ...n, saved: () => n.json(peersf), ideas: async () => { // runs the night up to its first ideas step → what that step was told
+    await n.call('night/start', 'POST');
+    const { run } = await n.until(v => v.run?.steps.some(s => s.kind === 'ideas' && s.status === 'done')), step = run.steps.find(s => s.kind === 'ideas');
+    return { waited: step.startedAt - run.startAt, said: n.json(path.join(n.state, 'threads', `${step.threadId}.json`)).turns[0].text };
+  } };
+}
+const daysAgo = d => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
+const usedOn = (id, ...ago) => ({ on: true, since: daysAgo(Math.max(...ago)), known: { [id]: daysAgo(Math.max(...ago)) }, days: Object.fromEntries(ago.map(d => [daysAgo(d), { [id]: 2 }])) });
+
+test('two real hubs: one counts, and the other’s Find improvements step is told about it', { timeout: 90_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), net = await import('node:net');
+  const taxman = await nightHub(t, {});
+  fs.writeFileSync(path.join(taxman.state, 'used.json'), JSON.stringify(usedOn('star', 1, 2, 3, 4)));
+  await taxman.start(); assert.deepEqual(await taxman.call('used', 'POST', { star: 3 }), { ok: true });
+  const n = await ideasHub(t, usedOn('fork', 5, 6)), open = new Set(); // 2 days here and 5 there: only together are they 7
+  const door = net.createServer(c => { const to = net.connect(Number(new URL(taxman.base()).port), '127.0.0.1'); for (const s of [c, to]) { open.add(s); s.on('error', () => {}); } c.pipe(to).pipe(c); });
+  await new Promise(ok => door.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { door.close(); for (const s of open) s.destroy(); });
+  const { said } = await n.ideas();
+  assert.ok(said.includes(`counted since ${daysAgo(6)}): Star a file 11, Fork thread 4.`), said);
+  assert.deepEqual(n.saved().taxman.days, taxman.json(path.join(taxman.state, 'used.json')).days);
+  assert.equal((await n.call('used')).rows.find(r => r.id === 'star').n, 0, 'Settings still shows this machine’s own counts');
+});
+
+test('a machine that is off, slow, too old or answers rubbish counts with its saved copy; off or cleared there drops the copy; the night goes on', { timeout: 120_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const http = await import('node:http'), copy = { taxman: usedOn('star', 0, 1, 2, 3, 4, 5, 6) };
+  const one = async (what, answer, kept, own) => {
+    const n = await ideasHub(t, own, copy); let asked = 0;
+    if (answer) {
+      const peer = http.createServer((q, r) => {
+        if (q.url !== '/api/used?raw=1') return r.end(q.url === '/api/info' ? '{"version":2,"accounts":{}}' : '[]');
+        asked++; if (answer !== 'drip') return r.end(answer);
+        r.write('{'); const drip = setInterval(() => r.write(' '), 200); r.on('close', () => clearInterval(drip)); // never silent, never done
+      });
+      await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.close(); peer.closeAllConnections(); });
+    }
+    const { said, waited } = await n.ideas(), noted = kept && own?.on !== false;
+    assert.equal(/Star a file 14\./.test(said), noted, `${what}: ${said}`); assert.equal(said.includes('What the owner uses'), noted, what);
+    assert.deepEqual(n.saved(), kept ? copy : {}, what); assert.equal(asked > 0, !!answer, what); assert.ok(waited < 15_000, `${what}: waited ${waited} ms`);
+  };
+  await Promise.all([one('off', null, true), one('slow', 'drip', true), one('rubbish', '<html>', true), one('too old', JSON.stringify({ on: true, since: daysAgo(0), rows: [] }), true)]);
+  await Promise.all([one('counting off', '{"on":false}', false), one('cleared', '{"on":true,"since":null,"known":{},"days":{}}', false), one('counting off here', null, true, { on: false })]);
+});
+
 test('a night where Claude can’t start pauses, survives a restart, and ends with every step done once', { timeout: 90_000 }, async t => {
   const n = await nightHub(t, { tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
   n.mode('fail'); await n.start();

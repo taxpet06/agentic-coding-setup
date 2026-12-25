@@ -3216,7 +3216,7 @@ const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', 
 const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
 function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
-// 'What you use': the counts kept by the hub serving the app, for every device that opens it. Closed until tapped; hidden on an older hub
+// 'What you use': this hub's own counts, for every device that opens the app through it. Closed until tapped; hidden on an older hub
 function usageSection() {
   const meta = h('div', { class: 'meta wrap num' }), list = h('div');
   const load = () => api('used').then(paint, () => {});
@@ -3235,7 +3235,7 @@ function usageSection() {
   const names = rows => rows.map(r => r.fresh ? `${r.label} (new)` : r.label).join(', ');
   const fold = h('details', { class: 'nstep use', ontoggle: () => fold.open && load() },
     h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Features by use'), meta), icon('chev', 'chev')), list,
-    h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Count what I use'), h('div', { class: 'meta wrap' }, 'A number per feature per day, kept for 60 days on the machine this app comes from. No text, names or times.')), sw),
+    h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Count what I use'), h('div', { class: 'meta wrap' }, 'A number per feature per day, kept for 60 days. No text, names or times. The numbers stay on your own machines, and the one that works at night reads them.')), sw),
     h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Clear the counts'), h('div', { class: 'meta wrap' }, 'Counting starts again from zero.')), clear));
   const el = h('section', { hidden: true, 'aria-label': 'What you use' }, h('h2', { class: 'section' }, 'What you use'), h('div', { class: 'group' }, fold));
   function paint({ on, since, rows }) {

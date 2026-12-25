@@ -124,9 +124,9 @@ const log = (...a) => {
 };
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-function getJSON(url, timeout = 2500, { method = 'GET', body } = {}) {
+function getJSON(url, timeout = 2500, { method = 'GET', body, signal } = {}) { // timeout: silence; signal: a limit on the whole answer
   return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, timeout, headers: { 'content-type': 'application/json' } }, res => {
+    const req = http.request(url, { method, timeout, signal, headers: { 'content-type': 'application/json' } }, res => {
       let s = ''; res.setEncoding('utf8'); res.on('data', c => (s += c));
       res.on('end', () => { // a throw in here would take the whole hub down
         if (res.statusCode >= 300) return reject(new Error(`${res.statusCode}`));
@@ -1158,7 +1158,7 @@ function adoptSubs(list) {
   const next = lib.mergeSubs(push.subs, list, push.gone);
   if (next !== push.subs) { push.subs = next; writeJSON(PUSHF, push, 0o600); }
 }
-const peerHubs = async () => (await devices().catch(() => [])).filter(d => d.hub && !d.self);
+const peerHubs = async fresh => (await devices(fresh).catch(() => [])).filter(d => d.hub && !d.self);
 async function syncSubs() { // catch up on phones that signed up while this machine was off
   for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
@@ -1294,13 +1294,24 @@ const STARSF = path.join(STATE, 'stars.json');
 function starsFile() {
   try { return JSON.parse(fs.readFileSync(STARSF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw new HttpError(500, 'stars.json isn’t valid JSON; fix or delete it.'); }
 }
-// what the owner uses, on the machine serving the app only (lib.usedAdd). A file that doesn't parse is an error, so a broken one can't switch counting back on
+// what the owner uses through this machine (lib.usedAdd). A file that doesn't parse is an error, so a broken one can't switch counting back on
 const USEDF = path.join(STATE, 'used.json');
 function usedFile() {
   try { return JSON.parse(fs.readFileSync(USEDF, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return {}; throw new HttpError(500, 'used.json isn’t valid JSON; fix or delete it.'); }
 }
 const counting = () => { try { return usedFile().on !== false; } catch { return false; } };
-const usedNote = () => { try { return lib.usedNote(usedFile(), zoneToday()); } catch (e) { log('used', e.message); return ''; } }; // never stops a night
+// the other hubs' counts, for the night: each one's last good answer, so a machine asleep at 5 AM still counts (lib.usedKeep)
+const USEDPEERSF = path.join(STATE, 'used-peers.json');
+const keepUsed = answers => writeJSON(USEDPEERSF, lib.usedKeep(readJSON(USEDPEERSF, {}), answers, zoneToday()), 0o600);
+async function readPeersUsed() {
+  keepUsed({}); // days past 60 go, also for a machine that never answers again
+  await Promise.all((await peerHubs(true)).map(async d => {
+    try { keepUsed({ [d.id]: await getJSON(`http://${d.ip}:${PORT}/api/used?raw=1`, 4000, { signal: AbortSignal.timeout(4000) }) }); } catch (e) { log(`used: ${d.id} didn't answer: ${e.message}`); }
+  }));
+}
+// never throws, and the night waits 4 s at most: a later answer is still kept for the next time
+const askPeersUsed = () => Promise.race([readPeersUsed().catch(e => log('used', e.message)), new Promise(ok => setTimeout(ok, 4000).unref())]);
+const usedNote = () => { try { return lib.usedNote(lib.usedMerge(usedFile(), Object.values(readJSON(USEDPEERSF, {}))), zoneToday()); } catch (e) { log('used', e.message); return ''; } }; // never stops a night
 // a thread keeps its shortcuts after its folder leaves the index (the home folder did)
 const isProjectPath = p => typeof p === 'string' && (p === HUB_DIR || projects().some(x => x.path === p) || [...threads.values()].some(t => t.project?.path === p));
 const nightRun = key => readJSON(path.join(NIGHT, key, 'run.json'), null);
@@ -1474,6 +1485,7 @@ function startNight(key, wakeAt, now = Date.now(), manual = false) {
   log(`night shift ${key} started: ${r.steps.length} steps until ${zClock(wakeAt, r.tz)}`);
   if (MAIN_HUB) background([HUB_CLI, 'scan', '--graph'], null, { cwd: HUB_DIR, env: process.env }); // graphs fresh by morning
   pruneNights(key).catch(e => log('night prune', e.message));
+  askPeersUsed();
 }
 // One temporary folder per night, for its agents' clones and scratch files: made when a turn needs it, deleted once the night is
 // over. Only the real hub has them: a private copy could share the machine's temp folder and the key with the real night.
@@ -1517,6 +1529,7 @@ async function startStep(r, step, p) {
   const repo = step.repo ?? HUB_DIR;
   let dir;
   try { dir = await treeFor(r, repo); } catch (e) { Object.assign(step, { status: 'failed', summary: `Couldn’t make a worktree of ${repo}: ${String(e.stderr || e.message).trim()}` }); return saveRun(r); }
+  if (step.kind === 'ideas') await askPeersUsed(); // its prompt says what gets used on every machine
   const old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
   if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
   Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
@@ -2692,6 +2705,7 @@ async function local(req, res, parts) {
   if (a === 'version' && m === 'GET') return json(res, 200, { code: codeVersion(), pending: codeStamp() !== bornStamp, waitingOn: running.size, pushing: !!pushing, counting: counting() }); // pending: self-update (end of file) is waiting to restart
   if (a === 'used' && !b) { // 'What you use' in Settings; the counts come from app.js used()
     let u = usedFile();
+    if (m === 'GET' && new URL(req.url, 'http://x').searchParams.has('raw')) return json(res, 200, lib.usedRaw(u)); // the hub that works at night asks
     if (m === 'POST') {
       const counts = lib.checkUsed(await body(req, 8000));
       if (!counts) throw new HttpError(400, 'Not a count of known features.');

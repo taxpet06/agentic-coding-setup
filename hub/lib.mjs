@@ -1146,17 +1146,46 @@ export function refusedNote(list) {
 // used.json: { on, since: the day counting began, known: { id: the day it joined the list here }, days: { day: { id: count } } }
 const daysBefore = (day, n) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10);
 const USED_KEEP = 60, USED_DAYS = 30, USED_NEW = 14, USED_ENOUGH = 7;
-// what the app sent: only listed ids with whole counts from 1 to 1000, or null
-export function checkUsed(v) {
+const keptDays = (days, today) => Object.fromEntries(Object.entries(days ?? {}).filter(([d]) => d > daysBefore(today, USED_KEEP)));
+// what the app sent: only listed ids with whole counts from 1 to 1000, or null. max: a whole day's sum may be higher
+export function checkUsed(v, max = 1000) {
   const e = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : [];
-  return e.length && e.every(([k, n]) => Object.hasOwn(FEATURES, k) && Number.isInteger(n) && n > 0 && n <= 1000) ? v : null;
+  return e.length && e.every(([k, n]) => Object.hasOwn(FEATURES, k) && Number.isInteger(n) && n > 0 && n <= max) ? v : null;
 }
 export function usedAdd(u, counts, today) {
   if (u.on === false) return u;
   const since = u.since ?? today, sum = { ...u.days?.[today] };
   for (const [k, n] of Object.entries(counts)) sum[k] = (sum[k] ?? 0) + n;
   return { on: true, since, known: Object.fromEntries(Object.keys(FEATURES).map(k => [k, u.known?.[k] ?? today])),
-    days: { ...Object.fromEntries(Object.entries(u.days ?? {}).filter(([d]) => d > daysBefore(today, USED_KEEP))), [today]: sum } };
+    days: { ...keptDays(u.days, today), [today]: sum } };
+}
+// what another hub gets to read (GET /api/used?raw=1). Ids that left the list since are left out: the reader refuses the whole answer over one
+const listed = o => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => Object.hasOwn(FEATURES, k)));
+export const usedRaw = u => u.on === false ? { on: false } : { on: true, since: u.since ?? null, known: listed(u.known),
+  days: Object.fromEntries(Object.entries(u.days ?? {}).map(([d, c]) => [d, listed(c)]).filter(([, c]) => Object.keys(c).length)) };
+// such an answer, checked as strictly as the app's own, or null: rubbish, or a hub too old to know raw. Tomorrow is fine: its zone may be ahead
+export function checkUsedRaw(v, today) {
+  if (v?.on === false) return { on: false };
+  const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), date = d => typeof d === 'string' && realDay(d) && d <= daysBefore(today, -1);
+  if (v?.on !== true || !obj(v.known) || !obj(v.days)) return null;
+  const { since, known, days } = v, n = Object.keys(days).length;
+  return n <= USED_KEEP && (date(since) || (!n && since === null)) && Object.entries(known).every(([k, d]) => Object.hasOwn(FEATURES, k) && date(d))
+    && Object.entries(days).every(([d, c]) => date(d) && checkUsed(c, 1_000_000)) ? { on: true, since, known, days } : null;
+}
+// used-peers.json, { machine: its last good answer }, with new answers in. A machine that is switched off or cleared has no days, so its copy goes
+export const usedKeep = (saved, answers, today) => Object.fromEntries(Object.entries({ ...saved,
+  ...Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, checkUsedRaw(a, today)]).filter(([, u]) => u)) })
+  .map(([id, u]) => [id, { ...u, days: keptDays(u.days, today) }]).filter(([, u]) => Object.keys(u.days).length));
+// this machine's counts and the others' as one, in the shape of used.json. Switched off here: nothing is added, so there is no note
+export function usedMerge(own, others) {
+  if (own.on === false) return own;
+  const first = (a, b) => a && a < b ? a : b, out = { on: true, since: null, known: {}, days: {} };
+  for (const u of [own, ...others.filter(x => x.on !== false)]) {
+    if (u.since) out.since = first(out.since, u.since);
+    for (const [k, d] of Object.entries(u.known ?? {})) out.known[k] = first(out.known[k], d);
+    for (const [d, c] of Object.entries(u.days ?? {})) for (const [k, n] of Object.entries(c)) (out.days[d] ??= {})[k] = (out.days[d][k] ?? 0) + n;
+  }
+  return out;
 }
 // every feature, most used first. n: the last 30 days; ever: in the days kept; fresh: added after counting began and under 14 days ago
 export function usedRows(u, today) {

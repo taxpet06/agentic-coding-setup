@@ -90,9 +90,10 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 
 ### What you use
 
-- Settings shows how often you use each feature, as a number per day. It never records text, names, paths or times.
-- A switch turns it off, and **Clear** empties it. Counts are kept for 60 days and never leave the machine serving the app.
-- The night uses them to improve what you use and suggest removing the rest.
+- Settings shows how often you use each feature through the machine this app comes from, as a number per day. It never records text, names, paths or times.
+- A switch turns it off, and **Clear** empties it, both for that machine only. Counts are kept for 60 days.
+- The counts stay on your own machines, and the one that works at night reads them.
+- The night adds up every machine's counts to improve what you use and suggest removing the rest. It starts once 7 days have counts.
 
 ### Desktop layout
 
