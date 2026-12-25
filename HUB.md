@@ -41,6 +41,8 @@ About `./bootstrap.sh`:
 - It installs `hub` and its hooks, the `$HOME` permission, the first project list and the app's dependencies.
 - On Windows, run it in Git Bash. It also installs Node, Claude Code, uv and Tailscale.
 - `tmux` is optional on Linux.
+- It updates the shared instructions for Claude (`~/.claude/CLAUDE.md`) and Codex (`~/.codex/AGENTS.md`). Lines you added there yourself stay, at the end of the file.
+- Those instructions tell both agents not to choose a skill by its skills.sh rank, install count or audit badge, and to install only from a GitHub `owner/repo` you named or already use.
 
 ### Commands
 
@@ -108,7 +110,7 @@ On the **Night** tab, pick the machine at the top, turn the night shift on, and 
 Each night it works through this list, one step at a time:
 
 1. Your tasks for tonight from **Up next**, then your **Repeating** tasks.
-2. Update dependencies and skills: the copies in this repo only. Nothing is installed on the machine.
+2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
 5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.

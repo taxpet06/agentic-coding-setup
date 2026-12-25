@@ -1960,6 +1960,19 @@ test('night audit skips test suites in copied third-party skills', async () => {
   assert.match(audit, /Skip test suites inside copied third-party skills \(agents-skills\/, codex\/skills\//);
 });
 
+test('the night never installs from skills.sh, and both agents are told not to trust its ranking', async () => {
+  const fs = await import('node:fs'), root = path.join(import.meta.dirname, '..'), read = f => fs.readFileSync(path.join(root, f), 'utf8');
+  const step = (kind, next) => read('hub/server.mjs').match(new RegExp(`^  ${kind}: \\{[\\s\\S]*?\\n  ${next}: `, 'm'))?.[0] || '';
+  const upkeep = step('upkeep', 'bugs');
+  assert.match(upkeep, /original GitHub repo/);
+  assert.match(upkeep, /Never run \\`npx skills add\\` or \\`npx skills update\\`/);
+  assert.doesNotMatch(upkeep, /marketplace, npx skills/, 'npx skills is no source to update from');
+  assert.match(step('research', 'audit'), /skills\.sh[^.]*(\.[^.]+)*not evidence of quality/);
+  const rule = f => read(f).match(/^# Installing skills\n[\s\S]*?(?=\n# |$(?![\s\S]))/m)?.[0].trim();
+  for (const re of [/skills\.sh/, /install count/, /audit badge/, /owner\/repo/, /every script/, /surge\.sh/, /tunnel/, /wins over the `find-skills` skill/]) assert.match(rule('claude/CLAUDE.md') ?? '', re);
+  assert.equal(rule('codex/AGENTS.md'), rule('claude/CLAUDE.md'), 'Codex gets the same rule');
+});
+
 test('For-you due tags: parsed into item.due and stripped, lenient, and absent when there is none', () => {
   const { items } = forYouFrom('Done.\n\nFor you:\n- Take the Snowflake coding test (due 2026-12-29) [repo: none]\n- Finish the Amazon application [repo: /home/x/jobs] (Due: 2027-01-05)\n- Fix the bounced IKEA email\n- Bad date (due 2026-02-30)');
   assert.deepEqual(items[0], { action: 'Take the Snowflake coding test', repo: null, due: '2026-12-29' });
@@ -4363,6 +4376,35 @@ test('Codex settings: the portable tables land in config.toml once, and doubled 
   assert.ok(!fs.existsSync(kept));
   // the owner's own effort isn't set a second time
   start(`model_reasoning_effort = "high"\n`); assert.equal(count(thrice(), 'model_reasoning_effort'), 1);
+});
+
+test('setup scripts: the shared instructions reach a machine, its own lines stay, and capture.sh brings them back', { skip: process.platform === 'win32' && 'needs rsync' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { spawnSync } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rules-')), home = path.join(T, 'home'), root = path.join(import.meta.dirname, '..');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const src = fs.readFileSync(path.join(root, 'bootstrap.sh'), 'utf8'), fn = src.match(/^put_rules\(\) \{[\s\S]*?^\}/m)?.[0] ?? '';
+  const install = (from, to, text) => { fs.writeFileSync(path.join(T, from), text); const r = spawnSync('bash', ['-c', `set -uo pipefail; R='${T}'\n${fn}\nput_rules "$R/${from}" ~/${to}`], { env: { ...process.env, HOME: home }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  for (const [from, to] of [['claude/CLAUDE.md', '.claude/CLAUDE.md'], ['codex/AGENTS.md', '.codex/AGENTS.md']]) {
+    assert.ok(src.includes(`\nput_rules "$R/${from}" ~/${to}\n`), `${from} is installed this way`);
+    const ours = path.join(T, from), live = path.join(home, to), now = () => fs.readFileSync(live, 'utf8'), count = x => now().split('\n').filter(l => l === x).length;
+    for (const f of [ours, live]) fs.mkdirSync(path.dirname(f), { recursive: true });
+    const v1 = '# one\n- old rule\n\n# two\n- same\n', v2 = '# one\n- new rule\n\n# two\n- same\n\n# three\n- added\n';
+    install(from, to, v1); assert.equal(now(), v1, 'a new machine gets the file as it is');
+    install(from, to, v2); assert.equal(now(), v2, 'nothing of its own: an update is the new file, dropped lines go');
+    fs.writeFileSync(live, `${v1.replace('- same', '- same\n- inside')}\n# mine\n- my line\n\n- my last`); fs.rmSync(`${live}.setup`); // set up before this existed, no newline at the end
+    let was; for (let i = 0; i < 3; i++) { install(from, to, v2); assert.equal(now(), was ??= now(), 'the same every run'); for (const x of ['# one', '# two', '- new rule', '# three', '- added', '# mine', '- my line', '- my last', '- same', '- inside', '# Added on this machine']) assert.equal(count(x), 1, `${x} in:\n${now()}`); }
+    install(from, to, v2.replace('- added', '- added, better')); assert.equal(count('- added'), 0); assert.equal(count('- added, better'), 1); assert.equal(count('- my line'), 1);
+    assert.ok(now().startsWith(fs.readFileSync(ours, 'utf8')) && now().endsWith('\n# mine\n- my line\n\n- my last\n'), now());
+  }
+  const put = (f, x = 'x') => { const p = path.join(T, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, x); };
+  for (const f of ['.claude/settings.json', '.codex/config.toml', '.codex/hooks.json', '.codex/rules/r', '.claude/skills/a/SKILL.md', '.agents/skills/a/SKILL.md', '.codex/skills/a/SKILL.md']) put(`home/${f}`);
+  for (const d of ['claude/skills', 'agents-skills', 'codex/rules', 'codex/skills']) fs.mkdirSync(path.join(T, d), { recursive: true });
+  fs.copyFileSync(path.join(root, 'capture.sh'), path.join(T, 'capture.sh'));
+  const r = spawnSync('bash', [path.join(T, 'capture.sh')], { env: { ...process.env, HOME: home }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr);
+  for (const [from, to] of [['claude/CLAUDE.md', '.claude/CLAUDE.md'], ['codex/AGENTS.md', '.codex/AGENTS.md']]) {
+    const back = fs.readFileSync(path.join(T, from), 'utf8'); assert.equal(back, fs.readFileSync(path.join(home, to), 'utf8')); assert.match(back, /- my line/);
+    install(from, to, back); assert.equal(fs.readFileSync(path.join(home, to), 'utf8'), back, 'captured lines are not added twice');
+  }
 });
 
 test('bootstrap.sh: a step that matters and fails is named on the last line, and the rest still runs', async t => {

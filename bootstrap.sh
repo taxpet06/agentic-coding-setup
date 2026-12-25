@@ -55,8 +55,16 @@ step "claude shared config -> ~/.claude (existing files backed up once)"
 mkdir -p ~/.claude/skills ~/.local/bin ~/.agents/skills
 for f in CLAUDE.md settings.json; do
   [ -f ~/.claude/$f ] && ! cmp -s "$R/claude/$f" ~/.claude/$f && cp -n ~/.claude/$f ~/.claude/$f.pre-setup
-  cp "$R/claude/$f" ~/.claude/$f
+  [ $f = CLAUDE.md ] || cp "$R/claude/$f" ~/.claude/$f
 done
+put_rules() {   # $1 = the repo's instructions, $2 = the live file: the repo's version, then the lines added on this machine. $2.setup = what the last run put there, so a line the repo dropped goes
+  local own=
+  [ -f "$2" ] && own=$(grep -vFxf <(cat "$1" "$2.setup" 2>/dev/null | grep .) "$2" | cat -s) && own=${own#$'\n'}
+  case $own in ''|'#'*) ;; *) own="# Added on this machine"$'\n'"$own" ;; esac   # else they would read as part of the repo's last section
+  { cat "$1"; [ -z "$own" ] || printf '\n%s\n' "$own"; } > "$2"
+  cp "$1" "$2.setup"
+}
+put_rules "$R/claude/CLAUDE.md" ~/.claude/CLAUDE.md
 # hooks hardcode the source machine's node path and home; point them at this machine's
 sed -i "s#/home/petros/#$HOME/#g; s#/usr/bin/node#$(command -v node)#g" ~/.claude/settings.json   # home first + trailing slash, so a $HOME like /home/petros_x is not rewritten twice
 mkdir -p ~/.claude/hooks
@@ -121,7 +129,8 @@ echo "see mcp.md for the OAuth logins and the linkedin MCP"
 
 step "codex"
 mkdir -p ~/.codex/rules ~/.codex/skills
-cp -a "$R/codex/AGENTS.md" "$R/codex/hooks.json" ~/.codex/
+cp -a "$R/codex/hooks.json" ~/.codex/
+put_rules "$R/codex/AGENTS.md" ~/.codex/AGENTS.md
 cp -a "$R/codex/rules/." ~/.codex/rules/; cp -a "$R/codex/skills/." ~/.codex/skills/
 # GSD generates config.toml; add only the portable settings that aren't in it yet (full desktop config: codex/config.toml)
 if ! node "$R/codex/config-merge.mjs" append ~/.codex/config.toml; then fail "Codex settings"
