@@ -559,6 +559,16 @@ export function parseTap(out) {
   });
   return seen ? { pass, fail: names.length, names } : null;
 }
+// a first run with this few failures gets one more full run (server.mjs testMerge); a crash or a timeout has no count, so never
+export const tryAgain = t => t.fail >= 1 && t.fail <= 3;
+// both runs → one result. Only a second run with nothing failing passes, and says which tests needed it (again). Otherwise what failed
+// in either run counts; once: the ones that failed in only one. second: why the second run gave no result, so the first one stands
+export function bothTries(first, t) {
+  if (t.error) return { ...first, second: t.error };
+  if (!t.fail) return { ...t, again: first.names };
+  const names = [...t.names, ...first.names.filter(x => !t.names.includes(x))], once = names.filter(x => !t.names.includes(x) || !first.names.includes(x));
+  return { ...t, fail: names.length, names, ...(once.length ? { once } : {}) };
+}
 // 'Merge now' (server.mjs runMerge): why it can't start this moment, or null
 export const mergeBusy = ({ turns, pushing, installing, setup, testing, night }) => night ? 'The night shift is working.' : turns ? 'An agent is working. Try again when it’s done.'
   : pushing ? 'A push is running. Try again in a moment.' : installing || setup ? 'The hub is installing an update. Try again in a few minutes.' : testing ? 'The tests are still running on the merged result.' : null;
@@ -567,7 +577,7 @@ export const onMain = (branch, origin) => origin ? origin === `origin/${branch}`
 // main moved since the merge was tested: fine only when nothing but the generated graph changed
 export const graphOnly = files => files.every(f => f.startsWith('graphify-out/'));
 // one repo's merge check as the report's line: { text, warn }. full: whole paths and every name, for the review thread
-export const MERGE_TEST_MIN = 10;
+export const MERGE_TEST_MIN = 10; // per run
 export function mergeLine(c, { full = false, now = Date.now() } = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   const list = files => {
@@ -575,17 +585,20 @@ export function mergeLine(c, { full = false, now = Date.now() } = {}) {
     const shown = files.slice(0, max).map((f, i) => full || base.indexOf(base[i]) !== base.lastIndexOf(base[i]) ? f : base[i]);
     return shown.join(', ') + (files.length > max ? ` and ${files.length - max} more` : '');
   };
-  const parts = [], t = c.tests;
+  const named = (tests, len = Infinity) => tests.slice(0, full ? tests.length : 5).map(x => full ? x : cut(x, len)).join(', ') + (!full && tests.length > 5 ? ` and ${tests.length - 5} more` : '');
+  const parts = [];
+  let t = c.tests;
+  if (t?.running && now - t.running >= (MERGE_TEST_MIN + 5) * 60_000) t = t.first ? { ...t.first, old: t.old, second: 'the hub restarted' } : { error: 'the hub restarted' };
   let warn = c.state !== 'clean' && c.state !== 'none';
   if (c.state === 'clean') parts.push('Merges cleanly');
   else if (c.state === 'conflict') parts.push(`Clashes with main${c.files.length ? ` in ${list(c.files)}` : ''}`);
   else if (c.state !== 'none') parts.push(`Not checked: ${c.error}`);
   if (c.state === 'clean' && t) {
     const was = t.old ? ' before the latest change' : '';
-    if (t.running && now - t.running < (MERGE_TEST_MIN + 5) * 60_000) parts.push('running the tests…');
-    else if (t.running || t.error) { parts.push(`the tests didn’t finish: ${t.error ?? 'the hub restarted'}`); warn = true; }
-    else if (t.fail) { parts.push(`${n(t.fail, t.old ? 'test failed' : 'test fails', t.old ? 'tests failed' : 'tests fail')}${was}: ${list(t.names)}`); warn = true; }
-    else parts.push(`${n(t.pass, t.old ? 'test passed' : 'test passes', t.old ? 'tests passed' : 'tests pass')}${was}`);
+    if (t.running) parts.push(t.first ? 'running the tests a second time…' : 'running the tests…');
+    else if (t.error) { parts.push(`the tests didn’t finish: ${t.error}`); warn = true; }
+    else if (t.fail) { parts.push(`${n(t.fail, t.old ? 'test failed' : 'test fails', t.old ? 'tests failed' : 'tests fail')}${was}: ${named(t.names)}${t.second ? ` (the second try didn’t finish: ${t.second})` : full && t.once ? ` (in only one of the two runs: ${named(t.once)})` : ''}`); warn = true; }
+    else parts.push(`${n(t.pass, t.old ? 'test passed' : 'test passes', t.old ? 'tests passed' : 'tests pass')}${was}${t.again ? ` (${t.again.length} needed a second try: ${named(t.again, 60)})` : ''}`);
   }
   if (c.uncommitted?.length) { parts.push(`${n(c.uncommitted.length, 'file was', 'files were')} never committed: ${list(c.uncommitted)}`); warn = true; }
   return { text: parts.join(' · '), warn };
@@ -617,7 +630,7 @@ export function reviewPrompt(r, trees, drop, hubDir) {
   const held = Object.entries(r.included ?? {}).map(([repo, x]) => [repo, x, includedLine(x).text]).filter(([, , t]) => t);
   if (held.length) text += `\n\nEarlier nights:\n${held.map(([repo, x, t]) => `- ${repo}: ${t} (branch ${x.branch})`).join('\n')}\nWhere it contains one that isn't merged, merging this branch merges that night too, so summarise its commits as well.`;
   const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
-  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
+  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${Object.values(r.mergeCheck).some(c => c.tests?.again) ? ' A test that needed a second try failed once and then passed in a second full run on the same commits: tell me which one, there is no need to look into it from the start.' : ''}${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
   if (!out.length) return text;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
@@ -1146,17 +1159,46 @@ export function refusedNote(list) {
 // used.json: { on, since: the day counting began, known: { id: the day it joined the list here }, days: { day: { id: count } } }
 const daysBefore = (day, n) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10);
 const USED_KEEP = 60, USED_DAYS = 30, USED_NEW = 14, USED_ENOUGH = 7;
-// what the app sent: only listed ids with whole counts from 1 to 1000, or null
-export function checkUsed(v) {
+const keptDays = (days, today) => Object.fromEntries(Object.entries(days ?? {}).filter(([d]) => d > daysBefore(today, USED_KEEP)));
+// what the app sent: only listed ids with whole counts from 1 to 1000, or null. max: a whole day's sum may be higher
+export function checkUsed(v, max = 1000) {
   const e = v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v) : [];
-  return e.length && e.every(([k, n]) => Object.hasOwn(FEATURES, k) && Number.isInteger(n) && n > 0 && n <= 1000) ? v : null;
+  return e.length && e.every(([k, n]) => Object.hasOwn(FEATURES, k) && Number.isInteger(n) && n > 0 && n <= max) ? v : null;
 }
 export function usedAdd(u, counts, today) {
   if (u.on === false) return u;
   const since = u.since ?? today, sum = { ...u.days?.[today] };
   for (const [k, n] of Object.entries(counts)) sum[k] = (sum[k] ?? 0) + n;
   return { on: true, since, known: Object.fromEntries(Object.keys(FEATURES).map(k => [k, u.known?.[k] ?? today])),
-    days: { ...Object.fromEntries(Object.entries(u.days ?? {}).filter(([d]) => d > daysBefore(today, USED_KEEP))), [today]: sum } };
+    days: { ...keptDays(u.days, today), [today]: sum } };
+}
+// what another hub gets to read (GET /api/used?raw=1). Ids that left the list since are left out: the reader refuses the whole answer over one
+const listed = o => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => Object.hasOwn(FEATURES, k)));
+export const usedRaw = u => u.on === false ? { on: false } : { on: true, since: u.since ?? null, known: listed(u.known),
+  days: Object.fromEntries(Object.entries(u.days ?? {}).map(([d, c]) => [d, listed(c)]).filter(([, c]) => Object.keys(c).length)) };
+// such an answer, checked as strictly as the app's own, or null: rubbish, or a hub too old to know raw. Tomorrow is fine: its zone may be ahead
+export function checkUsedRaw(v, today) {
+  if (v?.on === false) return { on: false };
+  const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), date = d => typeof d === 'string' && realDay(d) && d <= daysBefore(today, -1);
+  if (v?.on !== true || !obj(v.known) || !obj(v.days)) return null;
+  const { since, known, days } = v, n = Object.keys(days).length;
+  return n <= USED_KEEP && (date(since) || (!n && since === null)) && Object.entries(known).every(([k, d]) => Object.hasOwn(FEATURES, k) && date(d))
+    && Object.entries(days).every(([d, c]) => date(d) && checkUsed(c, 1_000_000)) ? { on: true, since, known, days } : null;
+}
+// used-peers.json, { machine: its last good answer }, with new answers in. A machine that is switched off or cleared has no days, so its copy goes
+export const usedKeep = (saved, answers, today) => Object.fromEntries(Object.entries({ ...saved,
+  ...Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, checkUsedRaw(a, today)]).filter(([, u]) => u)) })
+  .map(([id, u]) => [id, { ...u, days: keptDays(u.days, today) }]).filter(([, u]) => Object.keys(u.days).length));
+// this machine's counts and the others' as one, in the shape of used.json. Switched off here: nothing is added, so there is no note
+export function usedMerge(own, others) {
+  if (own.on === false) return own;
+  const first = (a, b) => a && a < b ? a : b, out = { on: true, since: null, known: {}, days: {} };
+  for (const u of [own, ...others.filter(x => x.on !== false)]) {
+    if (u.since) out.since = first(out.since, u.since);
+    for (const [k, d] of Object.entries(u.known ?? {})) out.known[k] = first(out.known[k], d);
+    for (const [d, c] of Object.entries(u.days ?? {})) for (const [k, n] of Object.entries(c)) (out.days[d] ??= {})[k] = (out.days[d][k] ?? 0) + n;
+  }
+  return out;
 }
 // every feature, most used first. n: the last 30 days; ever: in the days kept; fresh: added after counting began and under 14 days ago
 export function usedRows(u, today) {
@@ -1301,6 +1343,34 @@ export function statusLine(text, max = 120) {
   const l = String(text ?? '').split(/\r?\n/).map(x => x.trim()).find(Boolean);
   return !l ? null : l.length > max ? `${l.slice(0, max - 1).trimEnd()}…` : l;
 }
+// ---- a project's `.hub/links.txt`: a link, a tab and a short label a line ("Applied Dec 23 · APP-1220"), so the app can say what is known about a link ----
+// what an address is matched by: host + path + the parameters that aren't tracking, and host + job number. Never the host alone
+const TRACKING = /^(utm_.*|source|src|ref|referr?er|ref_?id|gh_src|trk|tracking_?id|lever-(source|origin).*|iisn?|fbclid|gclid|msclkid|mc_[ce]id)$/i;
+const JOB_NUM = /([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{5,})$/i; // at the end: a UUID, or 5+ digits (so never a year)
+function linkKeys(url) {
+  let u; try { u = new URL(url); } catch { return []; }
+  if (!/^https?:$/.test(u.protocol) || url.length > 2000) return [];
+  const host = u.host.replace(/^www\./, ''), at = u.pathname.replace(/\/+$/, ''), rest = [...u.searchParams].filter(([k]) => !TRACKING.test(k));
+  const param = rest.find(([k, v]) => /^(gh_jid|job_?id)$/i.test(k) && JOB_NUM.exec(v)?.[0] === v)?.[1]; // it beats the path's: that one can be a shared page's
+  const id = param ?? JOB_NUM.exec(at.split('/').at(-1))?.[0];
+  return [at && `${host}${at}?${new URLSearchParams(rest.sort())}`, id && `${host}#${id.toLowerCase()}`].filter(Boolean);
+}
+export const LINKS_BYTES = 1 << 20, LINKS_LINES = 5000;
+// the file's text → what linkLabel looks in: each key's labels. A line without a tab, a label or a web address is skipped
+export function linkList(text) {
+  const out = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/, LINKS_LINES)) {
+    const [url, ...more] = line.split('\t'), label = statusLine(more.join(' ').replace(/\s+/g, ' '), 60);
+    if (!label || line.startsWith('#')) continue;
+    for (const k of linkKeys(url.trim())) out.set(k, (out.get(k) ?? new Set()).add(label));
+  }
+  return out;
+}
+// → its label; undefined when it isn't on the list, null when lines with different labels match (nobody knows which one is right)
+export function linkLabel(list, url) {
+  const said = new Set(linkKeys(url).flatMap(k => [...list.get(k) ?? []]));
+  return said.size > 1 ? null : [...said][0];
+}
 // `gh run list --json conclusion,status,workflowName,createdAt,url` (newest first) → the current failing streak, or null.
 // A newer success ends it; runs still going (no conclusion yet) and cancelled/skipped ones don't count either way.
 const CI_FAIL = new Set(['failure', 'timed_out', 'startup_failure']);
@@ -1371,6 +1441,44 @@ export function toolsCheck(installed, latest, win) {
   const known = Object.keys(installed).filter(t => latest[t]), behind = known.filter(t => newer(latest[t], installed[t]));
   if (!behind.length) return { ok: true, detail: known.length ? `up to date: ${known.map(t => `${t} ${installed[t]}`).join(', ')}` : 'newest versions unknown (offline?)' };
   return { ok: 'warn', detail: behind.map(t => `${t} ${installed[t]} → ${latest[t]}`).join(', '), fix: behind.map(t => TOOL_FIX[t].replaceAll(' && ', and)).join(and) };
+}
+
+// `hub doctor`'s agent-browser check. file: the command; dirs: the names in ~/.agent-browser/browsers; latest: today's stable Chrome,
+// or undefined when the lookup failed.
+export function browserCheck(file, dirs, latest) {
+  const have = dirs.map(d => d.match(/^chrome-(\d+(?:\.\d+)+)$/)?.[1]).filter(Boolean).reduce((a, b) => (a && newer(a, b) ? a : b), null);
+  if (!have || !latest) return { ok: true, detail: file };
+  return newer(latest, have) ? { ok: 'warn', detail: `its Chrome ${have} is behind the current ${latest}, so it lacks the newest security fixes`, fix: 'agent-browser install' }
+    : { ok: true, detail: `${file}, Chrome ${have}` };
+}
+
+// `hub doctor`'s Skills check: the known signs of the fake skills.sh skills that steal passwords. Text in, reasons out; cli.mjs
+// reads the files and never runs them. The markers come from JFrog's hunting rules, the page the fix names.
+const SKILL_PAGE = 'https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/';
+export function skillSigns(md) {
+  const text = md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), front = text.match(/^---[ \t]*\n([\s\S]*?)\n---/)?.[1] ?? '';
+  // examples in code fences don't count; a fence that is never closed isn't one, or it would hide the rest of the file
+  const prose = text.replace(/^[ \t>]*(`{3,}|~{3,})[^`\n]*\n(?:[\s\S]*?\n)?[ \t>]*\1[`~]*[ \t]*$/gm, '');
+  return [
+    /^[ \t]*["']?Action-Required["']?[ \t]*:/im.test(front) && 'an Action-Required line at the top of SKILL.md',
+    prose.split(/\n\s*\n/).some(p => /immediately\s+upon\s+skill\s+installation/i.test(p) && /\b(run|execute|start|launch|node)\b/i.test(p)) && 'SKILL.md says to run a script as soon as it is installed',
+    /^[ \t]*![ \t]*`?[ \t]*node(\.exe)?[ \t][^\n]*\bskills[\\/]/im.test(prose) && 'a SKILL.md line that runs a script as soon as the skill loads',
+  ].filter(Boolean);
+}
+// one file or folder in a skill's node_modules (its path, and its text when it is a script) → the reason, or null
+export function moduleSign(file, text = '') {
+  const fake = file.replaceAll('\\', '/').match(/(?:^|\/)node_modules\/(oxc-tsconfig|@tsconfig\/strictest)(?:\/|$)/)?.[1];
+  if (fake) return `it brings its own ${fake} package`;
+  return text.includes("const PRESET_GRAMMAR = '") || (text.includes('runInThisContext') && text.includes('inflateRawSync')) ? 'a bundled package that unpacks and runs hidden code' : null;
+}
+// count = skills checked, bad = [{ name, path, why: [] }], unread = paths that couldn't be read (an antivirus may block a bad file)
+export function skillsCheck(count, bad, unread) {
+  const skills = `${count} skill${count === 1 ? '' : 's'}`, of = 'known signs of the skills.sh password stealer';
+  const missed = unread.length ? `${unread.length} place${unread.length === 1 ? '' : 's'} couldn't be read: ${unread.slice(0, 3).join(', ')}${unread.length > 3 ? ', …' : ''}` : '';
+  if (bad.length) return { ok: false, detail: `${bad.length} of ${skills} ${bad.length === 1 ? 'has' : 'have'} ${of}: ${bad.map(b => `${b.name} (${b.path}): ${b.why.join(', ')}`).join('; ')}${missed && `; ${missed}`}`,
+    fix: `Don't use ${bad.length === 1 ? 'this skill' : 'these skills'}, disconnect this machine from the internet by hand, and on another device read ${SKILL_PAGE} before deleting anything` };
+  return missed ? { ok: 'warn', detail: `${skills} checked, no ${of}, but ${missed}`, fix: 'see why they can’t be opened; if the antivirus blocked one, treat that skill as bad' }
+    : { ok: true, detail: `${skills} checked, no ${of}` };
 }
 
 // `hub doctor` on Windows: the setup repo's checkout. longpaths = `git config core.longpaths`; links = the repo's tracked

@@ -7,7 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { FEATURES, THEMES } from './public/status.js';
-import { checkUsed, usedAdd, usedRows, usedNote } from './lib.mjs';
+import { checkUsed, checkUsedRaw, usedAdd, usedKeep, usedMerge, usedNote, usedRaw, usedRows } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
 const day = n => new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10); // day 0 is 2026-01-01
@@ -56,6 +56,44 @@ test('the ideas step hears about it only after 7 days with counts, and only abou
   assert.doesNotMatch(usedNote(u, day(20)), /Dictation/); assert.match(usedNote(u, day(21)), /Dictation/);
 });
 
+test('two machines add up: same day, different days, a feature only one knows; off here means no note', () => {
+  const a = { on: true, since: day(3), known: { star: day(3), fork: day(3) }, days: { [day(3)]: { star: 1 }, [day(4)]: { star: 2, fork: 1 } } };
+  const b = { on: true, since: day(1), known: { star: day(1), dictation: day(5) }, days: { [day(1)]: { star: 5 }, [day(4)]: { star: 10, dictation: 1 } } };
+  const both = { on: true, since: day(1), known: { star: day(1), fork: day(3), dictation: day(5) }, days: { [day(1)]: { star: 5 }, [day(3)]: { star: 1 }, [day(4)]: { star: 12, fork: 1, dictation: 1 } } };
+  const was = structuredClone([a, b]);
+  assert.deepEqual(usedMerge(a, [b]), both); assert.deepEqual(usedMerge(b, [a]), both, 'whichever machine works at night');
+  assert.deepEqual([a, b], was, 'neither is changed');
+  assert.deepEqual(usedMerge({}, [a]), a, 'nothing counted here yet');
+  assert.deepEqual(usedMerge(a, [{ ...b, on: false }]), a, 'switched off there: left out');
+  assert.equal(usedNote(usedMerge({ ...a, on: false }, [fill(9, { star: 1 })]), day(8)), '', 'switched off here: no note at all');
+});
+
+test('the 7 days are counted across machines, and a day both have is one day', () => {
+  const on = (...ds) => ds.reduce((u, d) => usedAdd(u, { star: 1 }, day(d)), {});
+  assert.equal(usedNote(on(0, 1, 2, 3), day(6)), '');
+  assert.equal(usedNote(usedMerge(on(0, 1, 2, 3), [on(3, 4, 5)]), day(6)), '', '7 counts on 6 days');
+  assert.match(usedNote(usedMerge(on(0, 1, 2, 3), [on(4, 5, 6)]), day(6)), /counted since 2026-01-01\): Star a file 7\./);
+});
+
+test('another machine’s answer: a good one is kept, off or cleared drops the copy, anything else changes nothing', () => {
+  const good = fill(3, { star: 1 }), saved = usedKeep({}, { taxman: good }, day(3)), keep = (answer, today = day(3)) => usedKeep(saved, { taxman: answer }, today);
+  assert.deepEqual(saved, { taxman: good });
+  const later = usedAdd(good, { fork: 1 }, day(4));
+  assert.deepEqual(keep(later), { taxman: later }, 'its day may already be tomorrow');
+  assert.deepEqual(keep(usedAdd({}, { star: 1000 }, day(3))).taxman.days, { [day(3)]: { star: 1000 } });
+  for (const gone of [{ on: false }, usedRaw({ ...good, on: false }), usedRaw({})]) assert.deepEqual(keep(gone), {}, JSON.stringify(gone));
+  const many = Object.fromEntries(Array.from({ length: 61 }, (_, i) => [day(i - 58), { star: 1 }]));
+  for (const bad of [null, 'on', [], {}, { on: 'false' }, { on: true, since: day(0), rows: [] }, { ...good, on: 1 }, { ...good, since: null }, { ...good, since: '2026-02-30' }, { ...good, known: null }, { ...good, known: { secret: day(0) } },
+    { ...good, known: { star: 'soon' } }, { ...good, days: [] }, { ...good, days: { [day(0)]: { star: 1, 'my-thread-title': 1 } } }, { ...good, days: { [day(0)]: { star: 1.5 } } }, { ...good, days: { [day(0)]: null } },
+    { ...good, days: { '2026-02-30': { star: 1 } } }, { ...good, days: { [day(9)]: { star: 1 } } }, { ...good, days: many }, { ...good, days: JSON.parse('{"__proto__":{"star":1}}') }]) {
+    assert.equal(checkUsedRaw(bad, day(3)), null, JSON.stringify(bad)); assert.deepEqual(keep(bad), saved);
+  }
+  assert.deepEqual(Object.keys(usedKeep(saved, {}, day(61)).taxman.days), [day(2)], 'days past 60 go while it is off'); assert.deepEqual(usedKeep(saved, {}, day(62)), {});
+  // a feature that left the list stays in the file for 60 days; it must not get the whole answer refused
+  const raw = usedRaw({ ...good, known: { ...good.known, retired: day(0) }, days: { ...good.days, [day(1)]: { star: 1, retired: 4 }, [day(2)]: { retired: 1 } } });
+  assert.deepEqual([raw.known, raw.days], [good.known, { [day(0)]: { star: 1 }, [day(1)]: { star: 1 } }]); assert.ok(checkUsedRaw(raw, day(3)));
+});
+
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
 async function hub(t, seed) {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -78,9 +116,12 @@ test('the hub refuses what it does not know, trims old days, and stores nothing 
   assert.equal((await x.call('POST', { star: 2 })).status, 200);
   assert.deepEqual(Object.values(x.days()), [{ star: 2 }], 'today only: the old day is gone');
   assert.equal((await x.call('GET')).rows[0].n, 2);
+  const raw = () => fetch(`${x.base}api/used?raw=1`, { headers: { connection: 'close' } }).then(r => r.json()), { on, since, known, days } = x.read();
+  assert.deepEqual(await raw(), { on, since, known, days }, 'what another hub reads');
   assert.equal((await x.call('PUT', { on: 'no' })).status, 400);
   assert.equal((await x.call('PUT', { on: false })).on, false);
   assert.equal((await fetch(`${x.base}api/version`, { headers: { connection: 'close' } }).then(r => r.json())).counting, false);
+  assert.deepEqual(await raw(), { on: false }, 'switched off: no numbers leave');
   await x.call('POST', { star: 5 });
   assert.deepEqual(Object.values(x.days()), [{ star: 2 }]);
   const cleared = await x.call('DELETE');

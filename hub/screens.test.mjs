@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
+import { textSize } from './public/status.js';
 import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -29,6 +30,12 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
   ab('open', base); ab('set', 'viewport', '1280', '800');
 
+  await t.test('the new-thread form fits a 320 px phone', () => {
+    ab('set', 'viewport', '320', '568');
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}?new`)}; await until(() => document.querySelector('form.new .new-end'));
+      const right = x => x.getBoundingClientRect().right; return [document.documentElement.scrollWidth, right(document.querySelector('.new-end')) <= right(document.querySelector('form.new'))];`), [320, true]);
+    ab('set', 'viewport', '1280', '800'); page(`location.hash = '#/'; await wait(300);`);
+  });
   await t.test('the desktop sidebar has nothing wider than itself', () => {
     assert.equal(page(`await until(() => document.querySelector('.side-q')?.offsetWidth); return side.scrollWidth - side.clientWidth;`), 0);
   });
@@ -161,6 +168,20 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     assert.deepEqual(page(`await until(() => shown('start')); const seen = new Set(); let on = true; (function look() { seen.add(shown('from the bus')); if (on) requestAnimationFrame(look); })();
       back(); await until(() => !left() && shown('and one more')); await wait(500); on = false; return [[...seen], rows(), shown('from the bus'), shown('and one more')];`), [[1], [], 1, 1]);
     assert.deepEqual(await said(id), ['start', 'from the bus', 'and one more']);
+  });
+  await t.test('what is typed while a message is still going out stays in the box, and in the draft', async () => {
+    assert.deepEqual(page(`await until(() => shown('and one more')); const real = window.fetch; let go; window.fetch = async (u, o) => { if (/messages$/.test(u)) await new Promise(ok => go = ok); return real(u, o); };
+      const out = []; for (const [sent, then] of [['slow one', 'slow one and more'], ['slow two', 'next thought']]) {
+        await send(sent); await until(() => go); type(box(), then); go(); go = null; await until(() => shown(sent) && box().value !== then || (sent === 'slow two' && shown(sent))); await wait(200);
+        out.push(box().value, Object.keys(localStorage).some(k => localStorage.getItem(k).includes(box().value))); }
+      window.fetch = real; type(box(), ''); return out;`), ['and more', true, 'next thought', true]);
+    assert.deepEqual((await said(id)).slice(-2), ['slow one', 'slow two']);
+  });
+  await t.test('an edit replaces the message and what came after it', async () => {
+    const idle = async () => { for (let i = 0; ; i++) { const x = await call(`threads/${id}`); if (x.status === 'idle' && !x.queue.length) return x; assert.ok(i < 100, 'still busy'); await new Promise(r => setTimeout(r, 100)); } };
+    const x = await idle(), turnId = x.turns.find(y => y.text === 'slow one').id;
+    await call(`threads/${id}/rewind`, { turnId, text: 'edited' }); await idle();
+    assert.deepEqual((await said(id)).slice(-2), ['and one more', 'edited']);
   });
   await t.test('the hub took the message but its answer was lost: still one message', async () => {
     page(`net('lost'); await send('lost reply'); await until(() => localStorage.getItem('test.net') === 'off'); await wait(300);`);
@@ -384,7 +405,7 @@ END
   ab('open', `${base}#/d/${self}/night`); ab('set', 'viewport', '390', '844');
 
   await t.test('a closed step shows its result, two lines at most on a phone', () => {
-    assert.deepEqual(page(`await until(() => document.querySelector('.said')); const x = document.querySelector('.nstep:not([open]) .said'), lh = parseFloat(getComputedStyle(x).lineHeight) || x.offsetHeight / 2;
+    assert.deepEqual(page(`await until(() => !document.body.classList.contains('wide') && document.querySelector('.said')); const x = document.querySelector('.nstep:not([open]) .said'), lh = parseFloat(getComputedStyle(x).lineHeight) || x.offsetHeight / 2;
       return [x.textContent.endsWith('now…'), Math.round(x.offsetHeight / lh), document.documentElement.scrollWidth <= 390];`), [true, 2, true]);
   });
   await t.test('opened from the morning report: rows of every table are picked by tap or key, links and heights stay as they were', () => {
@@ -438,7 +459,7 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     return out.data;
   };
   const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
-    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => x.innerText.replace(/\\s+/g, ' ').trim());
+    const btn = s => [...document.querySelectorAll('.coming button, .toast button, .dl-line button')].find(b => b.textContent === s && b.offsetParent), rows = () => [...document.querySelectorAll('.coming .row .body')].map(x => [...x.children].slice(0, 2).map(c => c.innerText).join(' ').replace(/\\s+/g, ' ').trim());
     const field = (k, v) => { document.querySelector('.up-form input[type=' + k + ']').value = v; }; ${body} })()`).result;
   t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
   for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
@@ -506,6 +527,38 @@ test('a night task from a thread: the line opens the Night tab, Undo takes it of
     assert.ok(!saved().recurring.some(x => x.id === `r-${k}`), k); assert.deepEqual(saved().tasks.find(x => x.id === `old-${k}`), old(k));
   }
   assert.equal(saved().tasks.length, 2);
+});
+
+test('Coming up: Practise first only on a coding test, and what it types, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-practise-')), bin = path.join(state, 'bin'), session = `hub-practise-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'), exam = 'Do the Acme coding test and the voice interview; the links are in the email from Monday';
+  fs.mkdirSync(bin);
+  for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([['a', exam, 4, 'me/jobs'], ['b', 'Do the Globex voice interview', 5, 'me/jobs'], ['c', 'Pay the electricity bill', 6, null]].map(([id, action, n, project]) => ({ id, action, due: day(n), project, done: false, remindedAt: [] }))));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const rows = () => [...document.querySelectorAll('.coming .group > .row')], btns = r => [...r.querySelectorAll('.btn')], box = () => document.querySelector('.new textarea'); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  ab('open', `${base}#/threads`);
+  for (const [w, h] of [['390', '844'], ['1280', '800']]) for (const theme of ['dark', 'light']) {
+    const at = `${w} px, ${theme}`;
+    ab('set', 'viewport', w, h); page(`localStorage.setItem('hub.theme', '${theme}'); location.hash = '#/threads';`); ab('reload');
+    assert.deepEqual(page(`await until(() => rows().length === 3); const [r] = rows(), [d, p] = btns(r).map(b => b.getBoundingClientRect()), out = r.getBoundingClientRect();
+      return [getComputedStyle(document.documentElement).colorScheme, rows().map(r => btns(r).map(b => b.textContent)), btns(r).at(-1).getAttribute('aria-label'), p && d && p.top === d.top && d.right < p.left && p.right <= out.right, ${w} > 1000 || (p.height >= 44 && d.height >= 44), document.documentElement.scrollWidth <= innerWidth];`),
+    [theme, [['Do it', 'Practise first'], ['Do it'], ['Do it']], `Practise first: ${exam}`, true, true, true], at);
+    // typed, not sent, and with no project, so Auto picks ~/leetcode; Do it beside it still goes to the row's own project
+    assert.deepEqual(page(`btns(rows()[0])[1].click(); await until(() => box()); const out = [box().value, location.hash.split('?')[1]]; location.hash = '#/threads'; await until(() => rows().length === 3);
+      btns(rows()[0])[0].click(); await until(() => box()?.value === ${JSON.stringify(exam)}); return [...out, location.hash.split('?')[1], (await fetch('/api/threads').then(r => r.json())).length];`),
+    [`LeetCode mock test, like the real one: ${exam}. Ask me how long it is if you don't know, then start.`, 'new=', 'new=me%2Fjobs', 0], at);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
 test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
@@ -801,4 +854,198 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
       const y = scrollY, len = () => document.querySelector('.prose.live')?.textContent.length, was = len(); tap('Acme'); await wait(900);
       return [said(), scrollY === y, len() > was, document.documentElement.scrollHeight > 2 * innerHeight, document.querySelector('.stop').getBoundingClientRect().bottom <= innerHeight];`), ['Acme: did you apply?', true, true, true, true]);
   });
+});
+
+test('what the project’s list says about a job link shows after it in a reply and over a pasted one, and is looked up again after a turn', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-listed-')), session = `hub-listed-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), bare = path.join(T, 'bare'), file = path.join(jobs, '.hub', 'links.txt');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads'), path.dirname(file), bare]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const at = (co, n) => `https://jobs.${co}.example/careers/web-intern-${n}`;
+  const list = extra => ['# invented', `${at('acme', 11111)}\tApplied Dec 23 · APP-1220`, `${at('globex', 22222)}\tRejected Dec 20 · APP-0911`, `${at('initech', 44444)}\tApplied`, `${at('initech', 44444)}\tRejected`,
+    `${at('umbrella', 55555)}\t<img src=x onerror="window.hacked=1">`, ...extra].join('\n');
+  fs.writeFileSync(file, list([]));
+  // the agent of this test: it starts its reply, adds a line to the list and changes another (both longer), then ends
+  const say = text => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
+  fs.writeFileSync(path.join(T, 'after.txt'), list([`${at('hooli', 33333)}\tInterview Jan 8, bring the signed form · APP-1301`]).replace('Applied Dec 23 · APP-1220', 'Interview Jan 12, second round with the team · APP-1220'));
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '%s\\n' '${say(`Marked [Hooli](${at('hooli', 33333)}) as sent.`)}'
+printf '%s\\n' '${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: `Marked [Hooli](${at('hooli', 33333)}) as sent.` }] } })}'
+sleep 2.5
+cat '${path.join(T, 'after.txt')}' > '${file}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const row = (n, co, city, id) => `| ${n} | ${co} | ${city} | [Apply](${at(co.toLowerCase(), id)}) |`;
+  const text = `Five are worth a look. [Acme Web Intern](${at('acme', 11111)}?utm_source=list) is the closest match, and [their page](https://acme.example/about) has more.\n\n| # | Company | City | Link |\n|---|---|---|---|\n${[row(1, 'Acme', 'Leeds', 11111), row(2, 'Globex', 'York', 22222), row(3, 'Hooli', 'Porto', 33333), row(4, 'Initech', 'Ghent', 44444), row(5, 'Umbrella', 'Turin', 55555)].join('\n')}\n\n${Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the notes.`).join('\n\n')}`;
+  const sizes = [['phone', 390, 844], ['desktop', 1280, 800]];
+  for (const [k] of sizes) for (const [id, name, dir] of [[k, 'jobs', jobs], [`${k}-bare`, 'bare', bare]]) fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: `Internships ${id}`, project: { name, path: dir }, status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2,
+    turns: [{ id: 'u', role: 'user', text: 'Which ones should I apply to?' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'text', text }] }] }));
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\nbare\t${bare}\t-\t-\n`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); // HUB_SHOTS=<folder>: keep pictures for a report
+  // calls: what the app asked, counted by wrapping fetch; broken makes it fail like a hub without the route
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 200 && !f(); i++) await wait(20); return !!f(); };
+    if (!window.calls) { window.calls = []; const real = fetch; window.fetch = (u, o) => { if (!/\\/links$/.test(u)) return real(u, o); calls.push(JSON.parse(o.body).urls); return window.broken ? Promise.resolve(new Response('{"error":"Not found"}', { status: 404 })) : real(u, o); };
+      addEventListener('click', e => { if (e.target.closest?.('.prose a')) e.preventDefault(); }); }
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]'), type = s => { box().value = s; box().dispatchEvent(new Event('input')); }, says = () => { const e = document.querySelector('.says'); return e.hidden ? '' : e.textContent; };
+    const tags = () => [...document.querySelectorAll('.linktag')].map(e => e.previousElementSibling.textContent + ': ' + e.textContent), btn = s => [...document.querySelectorAll('button')].find(b => b.textContent === s && b.offsetParent); ${body} })()`).result;
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  const before = ['Acme Web Intern: Applied Dec 23 · APP-1220', 'Apply: Applied Dec 23 · APP-1220', 'Apply: Rejected Dec 20 · APP-0911', 'Apply: <img src=x onerror="window.hacked=1">'];
+  for (const [k, w, hgt] of sizes) await t.test(k, () => {
+    fs.writeFileSync(file, list([])); fs.utimesSync(file, new Date(), new Date(Date.now() - (k === 'phone' ? 60_000 : 30_000)));
+    ab('set', 'viewport', String(w), String(hgt)); ab('open', `${base}?${k}#/d/${self}/t/${k}`);
+    // each link the list knows, as text; one that isn't on it, two lines that disagree and an ordinary link get nothing. The page still opens on its last line
+    assert.deepEqual(page(`await until(() => tags().length); await wait(300); return [tags(), !!window.hacked, innerHeight + scrollY >= document.documentElement.scrollHeight - 2];`), [before, false, true], k);
+    // the table keeps its rows and cells, every tag is inside its own cell, and the page is no wider than the screen
+    assert.deepEqual(page(`const rows = [...document.querySelectorAll('.tbl tbody tr')], inside = [...document.querySelectorAll('td .linktag')].every(x => { const a = x.getBoundingClientRect(), b = x.closest('td').getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.bottom <= b.bottom; });
+      document.querySelector('.tbl').scrollIntoView({ block: 'center' }); await wait(200);
+      return [rows.length, rows.every(r => r.cells.length === 4), inside, document.documentElement.scrollWidth <= innerWidth, Math.max(...rows.map(r => r.offsetHeight)) <= 96];`), [5, true, true, true, true], k);
+    shot(`${k}-reply`);
+    // the tags aren't part of a row's or a job's name
+    assert.deepEqual(page(`btn('Pick rows').click(); await wait(100); document.querySelector('.tbl tbody tr').click(); btn('Skip').click(); btn('Pick rows').click(); const picked = box().value; type('');
+      document.querySelectorAll('.tbl a')[1].click(); const asked = document.querySelector('.jobbar .jn').textContent; localStorage.removeItem('hub.jobs'); type(''); return [picked, asked, tags().length];`), ['Skip: #1 Acme (Leeds)', 'Globex (York)', 4], k);
+    // pasted: the label is there within 300 ms and asked for once, however the link got into the box
+    const [ms, ...rest] = page(`await wait(300); calls.length = 0; const t0 = performance.now(); type('${at('globex', 22222)}?src=mail'); while (!says() && performance.now() - t0 < 3000) await wait(5);
+      const ms = performance.now() - t0, e = document.querySelector('.says').getBoundingClientRect(), b = document.querySelector('.job-words').getBoundingClientRect(); const out = [says(), e.bottom <= b.top, calls.length];
+      type(''); out.push(says()); type('${at('nowhere', 66666)}'); await until(says); out.push(says());
+      type('${at('initech', 44444)}'); await wait(500); out.push(says(), document.querySelector('.job-words').hidden);
+      calls.length = 0; const url = '${at('acme', 11111)}'; for (let i = 24; i <= url.length; i++) { type(url.slice(0, i)); await wait(30); } await until(says); await wait(300); out.push(says(), calls.length); return [ms, ...out];`);
+    assert.ok(ms < 300, `${k}: ${ms} ms`);
+    assert.deepEqual(rest, ['Rejected Dec 20 · APP-0911', true, 1, '', 'Not on this project’s list', '', false, 'Applied Dec 23 · APP-1220', 1], k);
+    shot(`${k}-pasted`);
+    // a turn that changes the list: nothing after its link while it runs, then every label is new, without moving a reader further up.
+    // On the phone the browser's own scroll anchoring is off, as in iPhone Safari
+    assert.deepEqual(page(`type(''); await wait(300); calls.length = 0; ${k === 'phone' ? `document.documentElement.style.overflowAnchor = 'none';` : ''}
+      type('Mark it'); document.querySelector('.send').click(); const link = () => [...document.querySelectorAll('.prose a')].find(a => a.textContent === 'Hooli'); await until(link); await wait(300);
+      const p = [...document.querySelectorAll('.prose p')].find(x => x.textContent === 'Line 9 of the notes.'); p.scrollIntoView({ block: 'center' }); await wait(150);
+      const y = p.getBoundingClientRect().top, tall = document.querySelector('.turn').offsetHeight, live = tags().some(x => x.startsWith('Hooli')); calls.length = 0;
+      await until(() => tags().some(x => x.startsWith('Hooli'))); await wait(300);
+      return [live, tags(), Math.abs(p.getBoundingClientRect().top - y) < 2, document.querySelector('.turn').offsetHeight > tall, y > 0 && y < innerHeight, calls.length];`),
+    [false, ['Acme Web Intern: Interview Jan 12, second round with the team · APP-1220', 'Apply: Interview Jan 12, second round with the team · APP-1220', 'Apply: Rejected Dec 20 · APP-0911', 'Apply: Interview Jan 8, bring the signed form · APP-1301', 'Apply: <img src=x onerror="window.hacked=1">', 'Hooli: Interview Jan 8, bring the signed form · APP-1301'], true, true, true, 1], k);
+    // a hub without the route: the labels go, and nothing else changes
+    assert.deepEqual(page(`window.broken = true; type('${at('acme', 11111)}'); await wait(600); const out = [says(), document.querySelector('.job-words').hidden, !!document.querySelector('.toast')]; window.broken = false; type(''); return out;`), ['', false, false], k);
+    // a project without the file looks as it always did
+    ab('open', `${base}?${k}-bare#/d/${self}/t/${k}-bare`);
+    assert.deepEqual(page(`await until(() => document.querySelector('.tbl a')); type('${at('acme', 11111)}'); await wait(700); const out = [tags(), says(), document.querySelector('.job-words').hidden]; type(''); return out;`), [[], '', false], k);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('a drafted answer in a quote has its own Copy, which takes clean text and nothing else, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-drafts-')), session = `hub-drafts-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  const one = 'I look after the **tool library** in our street: 140 tools, 60 neighbours and one very patient spreadsheet.\n\nLast spring I rewrote the booking page, and late returns fell by half. The code is [on our site](https://tools.example/code).';
+  const two = 'Because your team fixes things people use every day 🔧. I would like to learn how you decide what to repair first:\n\n- what breaks most often\n- what `annoys` people most';
+  const quote = s => s.split('\n').map(l => `> ${l}`.trimEnd()).join('\n');
+  const text = `Two answers, ready to paste. The second is short on purpose.\n\n**1. Tell us about something you built**\n\n${quote(one)}\n\n**2. Why this team?**\n\n${quote(two)}\n\nI left the salary question empty.\n\n> A short quote.\n\n1. First\n2. Second\n3. Third\n\n\`\`\`\nnpm test\n\`\`\``;
+  const clean = ['I look after the tool library in our street: 140 tools, 60 neighbours and one very patient spreadsheet.\n\nLast spring I rewrote the booking page, and late returns fell by half. The code is on our site (https://tools.example/code).',
+    'Because your team fixes things people use every day 🔧. I would like to learn how you decide what to repair first:\n\n- what breaks most often\n- what annoys people most'];
+  fs.writeFileSync(path.join(T, 'answers.md'), text);
+  const sizes = [['desktop', 1280, 800], ['phone', 'iPhone 14']]; // desktop first: once a touch screen, it stays one
+  for (const [k] of sizes) fs.writeFileSync(path.join(state, 'threads', `${k}.json`), JSON.stringify({ id: k, title: 'Application questions', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'Draft both answers' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'text', text }] }] }));
+  // a reply written over about 3 seconds: a draft, then lines under it
+  const say = x => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: x } } }), lines = 'A line under the draft.\n\n'.repeat(30);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+printf '%s\\n' '${say(`${quote(one)}\n\n${lines}`)}'
+sleep 3
+printf '%s\\n' '${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: `${quote(one)}\n\n${lines}` }] } })}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); // HUB_SHOTS=<folder>: keep pictures for a report
+  // copied: what reached the clipboard; window.refuse makes it fail
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 200 && !f(); i++) await wait(20); return !!f(); };
+    if (!window.copied) { window.copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async s => { if (window.refuse) throw new Error('refused'); copied.push(s); } } }); }
+    const btns = () => [...document.querySelectorAll('[aria-label="Copy this answer"]')], act = s => [...document.querySelectorAll('.turn .act')].find(b => b.textContent === s), mark = b => b.querySelector('use').getAttribute('href'); ${body} })()`).result;
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  // the browser says it has a mouse, as a real desktop does (without a window it says it has none); 'set device' then makes it a touch screen
+  ab('--args', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4', 'open', base);
+
+  await t.test('the plain text: paragraphs, marks, links, lists, emoji', () => {
+    const cases = [
+      ['> One\n> line two\n>\n> Two **bold** _soft_ `code` ~~gone~~', 'One\nline two\n\nTwo bold soft code gone'],
+      ['> # Title\n> Text\n>\n> ---\n>\n> > inner', 'Title\n\nText\n\ninner'],
+      ['> See [my page](https://a.example/x) or https://a.example/y or [a.example](https://a.example/) or <me@a.example>, [write](mailto:me@a.example)', 'See my page (https://a.example/x) or https://a.example/y or a.example or me@a.example, write (me@a.example)'],
+      ['> [**https://a.example/é**](https://a.example/é) [**bold**](https://a.example/)', 'https://a.example/é bold (https://a.example/)'],
+      ['> Intro\n> - one\n>   more\n>   - deep **er**\n> - two\n>\n> End', 'Intro\n\n- one\n  more\n  - deep er\n- two\n\nEnd'],
+      ['> - loose\n>\n> - items', '- loose\n- items'],
+      ['> Hi 👩‍👩‍👧 &amp; 5 &lt; 6 \\*real\\*', 'Hi 👩‍👩‍👧 & 5 < 6 *real*'],
+      ['> ```\n> a\n>   b\n> ```', 'a\n  b'],
+      ['> | A | B |\n> |---|---|\n> | 1 | [x](https://a.example) |', 'A\tB\n1\tx (https://a.example)'],
+    ];
+    const got = page(`const [{ marked }, { quoteText }] = await Promise.all([import('/vendor/marked.js'), import('/status.js')]);
+      return ${JSON.stringify(cases.map(c => c[0]))}.map(md => { const d = document.createElement('div'); d.innerHTML = marked.parse(md); return quoteText(d.firstElementChild); });`);
+    assert.deepEqual(got, cases.map(c => c[1]));
+    assert.deepEqual(textSize('Hi 👩‍👩‍👧, it’s é\n\n- ok'), { words: 4, chars: 18 }, 'an emoji family is one character, a list dash is no word');
+  });
+  await t.test('from 80 characters on, and only for a quote that stands alone', () => {
+    const long = 'x'.repeat(90);
+    fs.writeFileSync(path.join(T, 'rules.md'), `> ${'a'.repeat(79)}\n\n---\n\n> **${'b'.repeat(79)}**🔧\n\n- item\n\n  > ${long}\n\n> outer\n>\n> > ${long}\n`);
+    ab('open', `${base}?rules#/d/${self}/file?path=${encodeURIComponent(path.join(T, 'rules.md'))}`);
+    assert.deepEqual(page(`await until(() => btns().length); return [document.querySelectorAll('blockquote').length, btns().map(b => [b.parentElement.dataset.size, b.closest('blockquote').parentElement.className])];`),
+      [5, [['1 word · 80 characters', 'prose'], ['2 words · 97 characters', 'prose']]]);
+  });
+  for (const [k, w, hgt] of sizes) await t.test(k, () => {
+    if (hgt) ab('set', 'viewport', String(w), String(hgt)); else ab('set', 'device', w);
+    ab('open', `${base}?${k}#/d/${self}/t/${k}`);
+    // two buttons for two drafts; the short quote has none. Each row is under its text, big enough to tap, and says how long the copied text is
+    const size = clean.map(s => { const { words, chars } = textSize(s); return `${words} words · ${chars} characters`; });
+    assert.deepEqual(page(`await until(() => btns().length); await wait(300); const bars = btns().map(b => b.parentElement);
+      return [bars.map(b => b.dataset.size), btns().every(b => b.offsetWidth >= 40 && b.offsetHeight >= 40), bars.every(b => b.getBoundingClientRect().top >= b.previousElementSibling.getBoundingClientRect().bottom),
+        document.documentElement.scrollWidth <= innerWidth, innerWidth, btns().map(b => getComputedStyle(b).opacity).join()];`), [size, true, true, true, k === 'phone' ? 390 : 1280, k === 'phone' ? '1,1' : '0,0'], k);
+    page(`document.querySelector('.msg-user-wrap').scrollIntoView(); scrollBy(0, -120); await wait(300);`);
+    if (k === 'desktop') { ab('hover', '.prose > blockquote p'); assert.deepEqual(page(`await wait(300); return btns().map(b => getComputedStyle(b).opacity);`), ['1', '0'], 'shown while the mouse is over its quote'); }
+    shot(`drafts-${k}`);
+    // each copies only its own, the mark is a check for a moment, and a refused copy says so
+    assert.deepEqual(page(`copied.length = 0; const [a, b] = btns(); a.click(); await wait(50); const out = [mark(a), mark(b)]; b.click(); await wait(1700); out.push(mark(a), mark(b), [...copied]);
+      window.refuse = true; a.click(); await until(() => document.querySelector('.toast')); window.refuse = false; return [...out, document.querySelector('.toast').textContent, mark(a), copied.length];`),
+    ['#i-check', '#i-copy', '#i-copy', '#i-copy', clean, 'Couldn’t copy', '#i-copy', 2], k);
+    // the other two Copy buttons and Pick rows are as before
+    assert.deepEqual(page(`copied.length = 0; act('Copy').click(); document.querySelector('[aria-label="Copy code"]').click(); await wait(50); act('Pick rows').click(); await wait(100); const rows = document.querySelectorAll('.pickable').length; act('Pick rows').click(); return [copied.map(s => s.trim()), rows];`), [[text, 'npm test'], 3], k);
+    // in an open file: selecting across the row to comment on it doesn't pick up the count
+    ab('open', `${base}?${k}-file#/d/${self}/file?path=${encodeURIComponent(path.join(T, 'answers.md'))}`);
+    assert.deepEqual(page(`await until(() => btns().length === 2); const q = document.querySelector('.prose > blockquote'), s = getSelection(); s.setBaseAndExtent(q.firstElementChild, 0, q.nextElementSibling, 1); await until(() => document.querySelector('.cmt-fab')?.hidden === false);
+      const said = s.toString(), fab = document.querySelector('.cmt-fab'); fab.click(); await wait(200); return [/tool library/.test(said) && /Why this team/.test(said), /characters/.test(said), !!document.querySelector('.cmt-acts')];`), [true, false, true], k);
+  });
+  await t.test('while the reply is being written the row is there but not shown, and nothing moves when it ends', () => {
+    ab('set', 'device', 'iPhone 14'); ab('open', `${base}?live`);
+    assert.deepEqual(page(`document.documentElement.style.overflowAnchor = 'none'; // as in iPhone Safari
+      const { id } = await fetch('/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"start"}' }).then(r => r.json());
+      location.hash = '#/d/${self}/t/' + id; await until(() => document.querySelector('.prose.live .quote-bar')); await wait(500);
+      const p = () => document.querySelectorAll('.prose > p')[6], shown = () => getComputedStyle(btns()[0]).visibility; for (let y = scrollY; y > 0; y -= 200) { scrollTo(0, y - 200); await wait(20); } p().scrollIntoView({ block: 'center' }); await wait(200);
+      const at = p().getBoundingClientRect().top, y = scrollY, out = [shown(), !!document.querySelector('.prose.live')]; await until(() => document.querySelector('.turn.ended')); await wait(300);
+      return [...out, shown(), y > 0, scrollY === y, Math.abs(p().getBoundingClientRect().top - at) < 1];`), ['hidden', true, 'visible', true, true, true]);
+  });
+  await t.test('a copy is counted, a refused one isn’t', () => {
+    ab('open', `${base}?count#/d/${self}/t/phone`); page(`localStorage.setItem('hub.countTest', '1');`); ab('reload');
+    assert.equal(page(`const posts = [], real = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') posts.push(JSON.parse(o.body)); return real(u, o); };
+      await until(() => btns().length); await wait(500); btns()[0].click(); await wait(50); window.refuse = true; btns()[1].click(); await wait(50);
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); return posts[0]?.['copy-draft'];`), 1);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });

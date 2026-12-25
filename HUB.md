@@ -41,6 +41,8 @@ About `./bootstrap.sh`:
 - It installs `hub` and its hooks, the `$HOME` permission, the first project list and the app's dependencies.
 - On Windows, run it in Git Bash. It also installs Node, Claude Code, uv and Tailscale.
 - `tmux` is optional on Linux.
+- It updates the shared instructions for Claude (`~/.claude/CLAUDE.md`) and Codex (`~/.codex/AGENTS.md`). Lines you added there yourself stay, at the end of the file.
+- Those instructions tell both agents not to choose a skill by its skills.sh rank, install count or audit badge, and to install only from a GitHub `owner/repo` you named or already use.
 
 ### Commands
 
@@ -78,7 +80,7 @@ They work on Linux, macOS and Windows.
 In **Settings**. Each device, and each address you open the hub at, keeps its own choice.
 
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
-- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote and Vitrail each have a light and a dark version. Aero and Orrery come in one.
+- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail and Metro each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
@@ -90,9 +92,10 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 
 ### What you use
 
-- Settings shows how often you use each feature, as a number per day. It never records text, names, paths or times.
-- A switch turns it off, and **Clear** empties it. Counts are kept for 60 days and never leave the machine serving the app.
-- The night uses them to improve what you use and suggest removing the rest.
+- Settings shows how often you use each feature through the machine this app comes from, as a number per day. It never records text, names, paths or times.
+- A switch turns it off, and **Clear** empties it, both for that machine only. Counts are kept for 60 days.
+- The counts stay on your own machines, and the one that works at night reads them.
+- The night adds up every machine's counts to improve what you use and suggest removing the rest. It starts once 7 days have counts.
 
 ### Desktop layout
 
@@ -107,7 +110,7 @@ On the **Night** tab, pick the machine at the top, turn the night shift on, and 
 Each night it works through this list, one step at a time:
 
 1. Your tasks for tonight from **Up next**, then your **Repeating** tasks.
-2. Update dependencies and skills: the copies in this repo only. Nothing is installed on the machine.
+2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
 5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.
@@ -184,6 +187,8 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - When a night ends, the hub tries the merge without touching main. The report says so for each repo, for example `Merges cleanly · 146 tests pass` or `Clashes with main in app.css, app.js`. Yellow means there is something to look at.
 - For the hub repo it also runs the tests on the merged result, when there is time before you wake up.
+- If 1 to 3 tests fail, it runs them all once more. When everything passes the second time, the line says which test needed it, for example `Merges cleanly · 268 tests pass (1 needed a second try: Coming up…)`, and **Merge now** stays available.
+- If anything fails the second time, every test that failed in either run counts as a failure.
 
 ### Merge now
 
@@ -214,6 +219,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 
 ### Loose ends
@@ -309,6 +315,15 @@ A project can keep `.hub/status.txt`. Its first line shows under the project's n
 
 A project can keep `.hub/words.txt`: words or short phrases, separated by commas or new lines, at most 50. An Auto thread whose first message says one of them runs in that project.
 
+### Project links
+
+A project can keep `.hub/links.txt`: one link a line, then a tab, then a short label such as `Applied Dec 23 · APP-1220`. In that project's threads the Hub shows the label by itself, with no message to an agent:
+
+- as a small tag after a job link in a finished reply
+- above the two buttons when you paste a job link on its own. **Not on this project’s list** means only that: the list can be behind.
+
+The labels are looked up again when a turn ends. If two lines say different things about one job, nothing shows.
+
 ### Is it on GitHub?
 
 - Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
@@ -377,6 +392,15 @@ Turning notifications on through one hub covers all of them, even when that one 
 - The first time, it reads your old practice threads on that machine, fills in the list, and asks you what's wrong with it.
 - A problem you needed hints for comes back after 7 days, and 21 days after that if you needed hints again. Solve it alone and it's done.
 - "What next?" offers at most one of those before the next new problem. Say no and it won't ask again that day.
+- Ask for a **mock test** to practise under time: 2 problems in 45 minutes or 3 in 90, all given at once, with no hints and no word on whether your code is right. It tells you the time left whenever you write.
+- Write "done" when you finish; it can't message you when the time runs out. Then it runs your code, shows what breaks it, names one idea to review per problem and saves the score in `progress.md`.
+- It is practice only: it won't help with a question from a real test you are taking.
+- The hub never changes a `~/leetcode` you already have. To give it the newest rules, run these two lines in this repo's folder. They replace any changes you made to those two files; your progress list stays as it is.
+
+  ```
+  cp hub/templates/leetcode/CLAUDE.md ~/leetcode/CLAUDE.md
+  cp hub/templates/leetcode/CLAUDE.md ~/leetcode/AGENTS.md
+  ```
 - Anywhere else, typing LeetCode offers **Move it** to your practice thread or **Send here**.
 
 ### Model and effort
@@ -410,6 +434,8 @@ When Claude asks something, tap an option (several where it says Pick any) or wr
 ### Queue and stop
 
 - Messages sent during a turn wait and run after it. You can edit or remove them while they wait.
+- A waiting message whose account was removed goes out on Auto, and a note in the reply says so.
+- One that can't start stays first in line and you get a notification with the reason. To try again, send another message, or edit the waiting one.
 - While a turn runs and the input is empty, the send button is Stop.
 - Sending the exact same message twice within a minute asks first: **You just sent this. Send it again?**
 
@@ -467,11 +493,18 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
 - Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
 
+### Copy a drafted answer
+
+- When the agent writes something for you to paste elsewhere (a form answer, an email, a message), it puts each piece in its own quote. A quote of 80 characters or more has a small Copy button under it, with its length for forms that have a limit: `112 words · 684 characters`.
+- It copies that piece alone, as plain text: no `**` or `>`, an empty line between paragraphs, `- ` before every list item (numbered lists too), and a link's address in brackets after its text.
+- On a computer the button shows when the mouse is over the quote; on a phone it is always there. Quotes in an open Markdown file have it too.
+- **Copy** under the whole reply still takes everything, formatting marks included.
+
 ### Did you apply?
 
 - Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
 - Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
-- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?**
+- Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?** If the project keeps a list of links, what it says is above them (see Project links).
 - Links inside an open file don't ask; use Pick rows there.
 
 ### Tool calls
@@ -532,6 +565,10 @@ Agents know where your Windows folders are and can read a USB stick.
 ### Setup check
 
 Each machine on the Machines screen shows **Setup OK** in green, or **N setup problems** in yellow that opens to each one with its fix, plus **Fix with an agent**.
+
+One of the checks, **Skills**, looks through the skills installed on that machine (on WSL, the Windows side too) for known signs of the fake skills.sh skills that stole passwords in December 2026. If it finds one, it names the skill and its folder: don't use it, disconnect that machine from the internet, and read the page it links before deleting anything. "No known signs" is not a promise that a skill is harmless.
+
+Another, **agent-browser**, tells you when the Chrome that agents use to open websites is older than the current one, and so lacks the newest security fixes. It shows both versions. To update it, run `agent-browser install` on that machine; the check never installs anything itself. On Windows and Mac, Google can announce a version some days before that command offers it, so there the warning can stay for a while after you update.
 
 ### Leftover code maps
 

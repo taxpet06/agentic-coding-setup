@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, quoteText, textSize } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -28,7 +28,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail|metro)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-6': 'Sonnet 5.6', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -54,17 +54,29 @@ const icon = (name, cls = '') => { const s = h('svg', { class: `i ${cls}`, 'aria
 // because agent output can carry raw HTML. Single newlines break lines, like a chat.
 marked.use({ gfm: true, breaks: true });
 DOMPurify.addHook('afterSanitizeAttributes', n => { if (n.tagName === 'A' && n.hasAttribute('href')) { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener noreferrer'); } });
+// the small copy tab of a code block or a drafted answer
+function copyIcon(label, text, copied) {
+  const b = h('button', { class: 'copy-code', type: 'button', 'aria-label': label, onclick: async () => {
+    try { await navigator.clipboard.writeText(text()); b.replaceChildren(icon('check', 'sm')); setTimeout(() => b.replaceChildren(icon('copy', 'sm')), 1400); copied?.(); } catch { toast('Couldn’t copy'); }
+  } }, icon('copy', 'sm'));
+  return b;
+}
 function prose(src, cls = 'prose') {
   const el = h('div', { class: cls, html: DOMPurify.sanitize(marked.parse(src, { async: false })) });
   for (const t of el.querySelectorAll('table')) t.replaceWith(h('div', { class: 'tbl' }, t.cloneNode(true))); // wide tables scroll, the page doesn't
-  for (const pre of el.querySelectorAll('pre')) { // code blocks get a copy button
-    const b = h('button', { class: 'copy-code', type: 'button', 'aria-label': 'Copy code', onclick: async () => {
-      try { await navigator.clipboard.writeText(pre.innerText); b.replaceChildren(icon('check', 'sm')); setTimeout(() => b.replaceChildren(icon('copy', 'sm')), 1400); } catch { toast('Couldn’t copy'); }
-    } }, icon('copy', 'sm'));
-    pre.replaceWith(h('div', { class: 'code' }, pre.cloneNode(true), b));
+  // a draft the owner will paste elsewhere (a top-level quote of 80+ characters) gets its own Copy and its length. Read before the hub adds
+  // its own things to links. While a reply is still being written the same row is there but hidden (app.css), so nothing moves when it ends
+  for (const q of el.querySelectorAll(':scope > blockquote')) {
+    const text = quoteText(q), { words, chars } = textSize(text);
+    if (chars >= 80) q.append(h('div', { class: 'quote-bar num', 'data-size': `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'} · ${chars.toLocaleString()} characters` },
+      copyIcon('Copy this answer', () => text, () => used('copy-draft'))));
   }
+  for (const pre of el.querySelectorAll('pre')) pre.replaceWith(h('div', { class: 'code' }, pre.cloneNode(true), copyIcon('Copy code', () => pre.innerText)));
   return el;
 }
+
+// an element's words without the tags the hub put after its links, so a row keeps its own name
+const ownText = n => { const c = n.cloneNode(true); c.querySelectorAll?.('.linktag').forEach(x => x.remove()); return c.className === 'linktag' ? '' : c.textContent; };
 
 // rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
 // cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
@@ -73,7 +85,7 @@ function pickRows(turnEl, min = 3) {
   for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
     const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
     if (rows.length >= (g.tagName === 'OL' ? 3 : min)) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
-      cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(c => c.textContent).join('')] : [...r.cells].map(c => c.textContent) }));
+      cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(ownText).join('')] : [...r.cells].map(ownText) }));
   }
   return out;
 }
@@ -1149,6 +1161,8 @@ async function allThreads() {
       if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
           h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
+      const write = (text, project) => { saved.set(`${x.device}/new`, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
+      const doIt = h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { used('do-it'); write(x.action, x.project); } }, 'Do it'), test = isCodingTest(x.action);
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
@@ -1158,8 +1172,9 @@ async function allThreads() {
         } })),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
           x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}${x.also ? `, ${x.also.length} joined` : ''}`, onclick: () => editComing(x) }, when, x.also ? h('span', {}, `· ${x.also.length} joined`) : null, icon('edit', 'sm')) : when,
-          x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null)),
-        h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { used('do-it'); saved.set(`${x.device}/new`, x.action); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(x.project ?? '')}`; } }, 'Do it'));
+          x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null),
+          test ? h('div', { class: 'acts-row yn' }, doIt, h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Practise first: ${x.action}`, onclick: () => { used('practise'); write(practiseText(x.action)); } }, 'Practise first')) : null),
+        test ? null : doIt);
     };
     const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
     coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
@@ -1732,7 +1747,7 @@ function newThreadForm(id, projects, project, onClose, recent = []) {
   pickField('Project', proj),
   text, sc.el, att.strip, att.input, opts,
   h('div', { class: 'new-acts' }, h('button', { class: 'attach', type: 'button', 'aria-label': 'Attach images', onclick: att.open }, icon('image')), mic.btn, h('span', { class: 'grow' }),
-    h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send));
+    h('div', { class: 'new-end' }, h('button', { class: 'btn quiet', type: 'button', onclick: () => { mic.cancel(); onClose(); } }, 'Cancel'), send)));
   text.addEventListener('keydown', e => sendKey(e, f));
   return f;
 }
@@ -1804,7 +1819,7 @@ async function shrink(file) {
   return { type: 'image/jpeg', data, url: URL.createObjectURL(blob) };
 }
 function attacher(onChange = () => {}) {
-  const files = [];
+  const files = []; let taken = []; // taken: what the last take() handed over to be sent
   // images are downscaled on the phone; anything else (PDF, CSV, code, zip...) goes as-is, up to 20 MB each
   async function add(list) {
     for (const f of list) {
@@ -1840,7 +1855,8 @@ function attacher(onChange = () => {}) {
     zone.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); zone.classList.remove('dropping'); add([...e.dataTransfer.files]); });
   }
   return { input, strip, bind, open: () => input.click(), count: () => files.length,
-    take: () => files.map(f => ({ type: f.type, name: f.name, data: f.data })), clear: () => { files.forEach(f => URL.revokeObjectURL(f.url)); files.length = 0; paint(); } };
+    take: () => (taken = [...files]).map(f => ({ type: f.type, name: f.name, data: f.data })), clear: () => drop([...files]), clearTaken: () => drop(taken) };
+  function drop(list) { for (const f of list) { const i = files.indexOf(f); if (i >= 0) { URL.revokeObjectURL(f.url); files.splice(i, 1); } } paint(); }
 }
 
 // ---------- tool calls ----------
@@ -2016,13 +2032,18 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { used('ask-thread'); if (t) await askInHubRepo(id, askAboutThread(t, id)); }
+  // take what was sent out of the box; on a slow line more was typed by now, and that stays
+  function emptyBox(sent) {
+    const now = input.value.trim();
+    input.value = now.startsWith(sent) ? now.slice(sent.length).trimStart() : now; saved.set(dkey, input.value); grow();
+  }
   // the box's text (or "carry on") joins Up next on the machine that works at night, in this thread's project
   async function doTonight() {
     const text = input.value.trim(), night = (await api('devices')).find(d => d.hub && d.info?.night?.enabled);
     if (!night) return toast('Night shift is off; turn it on in the Night tab');
     const task = await api(`${dev(night.id)}night/tasks`, { method: 'POST', body: { text, thread: { id: tid, title: t?.title ?? '', project: t?.project } } });
     used('tonight');
-    if (text) { input.value = ''; saved.set(dkey, ''); grow(); paintSend(); }
+    if (text) { emptyBox(text); paintSend(); }
     toast(`Added to tonight · ${task.missing ? `hub (${short(task.missing)} isn’t on ${night.id})` : short(task.project)}`, { label: 'Undo', onclick: () =>
       api(`${dev(night.id)}night/tasks/${task.id}`, { method: 'DELETE' }).then(() => toast('Taken off tonight’s list'), e => toast(e.message)) });
   }
@@ -2097,7 +2118,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
     else try {
       await sendText(text, again ? { again: true } : {}, att.take(), held);
-      cmdsEl.hidden = true; input.value = ''; saved.set(dkey, ''); grow(); att.clear(); paintOpts(); opts.open = false;
+      cmdsEl.hidden = true; emptyBox(text); att.clearTaken(); paintOpts(); opts.open = false;
       if (picking) endPick();
     } catch (err) { if (err.status === 409) { dupText.textContent = err.message; dupBar.hidden = false; } else toast(err.message); }
     busy = false; send.disabled = false; paintSend();
@@ -2164,7 +2185,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const onLink = e => {
     const a = e.button < 2 && e.target.closest('.prose a[target="_blank"]');
     if (!a || !looksLikeJob(a.href)) return;
-    const cells = [...a.closest('tr')?.cells ?? []].map(c => c.textContent);
+    const cells = [...a.closest('tr')?.cells ?? []].map(ownText);
     keepJobs([...myJobs().filter(j => j.url !== a.href), { t: dkey, url: a.href, name: jobName(a.textContent, cells), at: Date.now() }]);
   };
   turnsEl.addEventListener('click', onLink); turnsEl.addEventListener('auxclick', onLink); // auxclick: a middle click opens it too
@@ -2178,12 +2199,59 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     }
     const only = input.value.trim();
     linkEl.hidden = !!editing || /\s/.test(only) || !looksLikeJob(only);
+    const link = linkEl.hidden ? '' : only;
+    if (link !== pasted) { pasted = link; listed.delete(link); if (link) lookUp(); }
+    const says = listed.get(link) === '' ? 'Not on this project’s list' : listed.get(link) ?? ''; // never "you haven't applied": the list can be behind
+    if (saysEl.textContent !== says) saysEl.textContent = says;
+    saysEl.hidden = !says;
   }
   // the box holds one job link and nothing else: the two things usually said about it, added after the link, unsent
   const linkEl = h('div', { class: 'next-steps job-words', role: 'group', 'aria-label': 'About this job link', hidden: true }, ['I applied to this', 'Did I apply to this?'].map(v =>
     h('button', { class: 'chip', type: 'button', onclick: () => { used('job-link'); input.value = `${input.value.trim()} ${v}`; saved.set(dkey, input.value); grow(); paintSend(); input.focus(); } }, v)));
+  // what the project's own list (.hub/links.txt) says about the job links in finished replies and the one in the box. link → its label,
+  // '' not on the list, null nothing to say (no list, lines that disagree, no answer); not there: not asked yet
+  const listed = new Map();
+  let pasted = '', again = false, askTimer = 0, asking = Promise.resolve();
+  const saysEl = h('p', { class: 'note says', role: 'status', hidden: true });
+  const doneLinks = root => [...root.querySelectorAll('.prose a[target="_blank"]')].filter(a => looksLikeJob(a.href));
+  function lookUp(all) { // all: ask about every link again. The wait makes a burst one call: a link typed by hand, a turn's last events
+    again ||= !!all;
+    clearTimeout(askTimer); askTimer = setTimeout(() => { asking = asking.then(askList).catch(() => {}); }, 180);
+  }
+  onCleanup(() => clearTimeout(askTimer));
+  async function askList() { // one at a time, so an older answer never lands on a newer one
+    const project = t?.project?.path, all = again; again = false;
+    const urls = [...new Set([...[...turnsEl.querySelectorAll('.turn.ended')].flatMap(doneLinks).map(a => a.href), pasted])].filter(u => u && (all || !listed.has(u)));
+    if (!project || !urls.length) return;
+    const got = new Map();
+    try {
+      for (let i = 0; i < urls.length; i += 100) {
+        const part = urls.slice(i, i + 100), { labels } = await api(`${dev(id)}links`, { method: 'POST', body: { project, urls: part }, timeout: 8000 });
+        for (const u of part) got.set(u, labels ? labels[u] === undefined ? '' : labels[u] : null);
+      }
+    } catch { for (const u of urls) got.set(u, null); } // offline, or a hub without this: say nothing
+    if (left) return;
+    if (all) listed.clear();
+    for (const [u, l] of got) listed.set(u, l);
+    // the reader stays on the line they were on, whatever the tags above it did to the page
+    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
+    const y = line?.getBoundingClientRect().top;
+    stick(() => turnsEl.querySelectorAll('.turn.ended').forEach(tagLinks));
+    const moved = line && line.getBoundingClientRect().top - y;
+    if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
+    paintSend();
+  }
+  function tagLinks(root) {
+    if (!t.project) return;
+    for (const a of doneLinks(root)) {
+      const label = listed.get(a.href), tag = a.nextElementSibling?.className === 'linktag' ? a.nextElementSibling : null;
+      if (label === undefined) lookUp();
+      if ((tag?.textContent ?? '') === (label ?? '')) continue;
+      if (!label) tag.remove(); else if (tag) tag.textContent = label; else a.after(h('span', { class: 'linktag' }, label));
+    }
+  }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, saysEl, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -2306,7 +2374,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   function renderTurn(turn) {
     if (turn.role === 'user') return userBubble(turn);
-    const el = h('div', { class: 'turn', 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
+    const el = h('div', { class: `turn${turn.status === 'running' ? '' : ' ended'}`, 'data-id': turn.id, 'data-k': turn.id, style: { '--c': acctColor(turn.items.find(i => i.kind === 'seam')?.to ?? turn.provider) } });
     // name whoever started the turn and how it ran; each handoff seam names who took over after that
     const first = turn.items.find(i => i.kind === 'seam')?.from ?? turn.provider;
     const how = [modelOf(turn, first), turn.effort ? `${EFFORTS[turn.effort]} effort` : null, turn.mode && turn.mode !== 'auto' ? MODES[turn.mode] : null].filter(Boolean);
@@ -2347,6 +2415,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
+    if (!running) tagLinks(el);
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
@@ -2540,7 +2609,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
     set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
-    paintOpts(); paintQueue(); paintBand(); paintOut();
+    paintOpts(); paintQueue(); paintBand(); paintOut(); lookUp(true);
   }
 
   let es, retry = 0, left = false;
@@ -2581,6 +2650,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (ev.type === 'turn') {
       const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
       if (turn) {
+        if (turn.status === 'running' && ev.turn?.status !== 'running') lookUp(true); // the agent may have just updated the list
         Object.assign(turn, ev.turn, { items: turn.items });
         if (turn.status !== 'running') live = '';
         repaintTurn(turn);
@@ -3157,7 +3227,7 @@ const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.met
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark', metro: 'metro-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
@@ -3210,7 +3280,7 @@ const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', 
 const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
 function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
-// 'What you use': the counts kept by the hub serving the app, for every device that opens it. Closed until tapped; hidden on an older hub
+// 'What you use': this hub's own counts, for every device that opens the app through it. Closed until tapped; hidden on an older hub
 function usageSection() {
   const meta = h('div', { class: 'meta wrap num' }), list = h('div');
   const load = () => api('used').then(paint, () => {});
@@ -3229,7 +3299,7 @@ function usageSection() {
   const names = rows => rows.map(r => r.fresh ? `${r.label} (new)` : r.label).join(', ');
   const fold = h('details', { class: 'nstep use', ontoggle: () => fold.open && load() },
     h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Features by use'), meta), icon('chev', 'chev')), list,
-    h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Count what I use'), h('div', { class: 'meta wrap' }, 'A number per feature per day, kept for 60 days on the machine this app comes from. No text, names or times.')), sw),
+    h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Count what I use'), h('div', { class: 'meta wrap' }, 'A number per feature per day, kept for 60 days. No text, names or times. The numbers stay on your own machines, and the one that works at night reads them.')), sw),
     h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name' }, 'Clear the counts'), h('div', { class: 'meta wrap' }, 'Counting starts again from zero.')), clear));
   const el = h('section', { hidden: true, 'aria-label': 'What you use' }, h('h2', { class: 'section' }, 'What you use'), h('div', { class: 'group' }, fold));
   function paint({ on, since, rows }) {
@@ -3350,7 +3420,7 @@ function devTab(id, params) {
   if (['threads', 'projects', 'accounts'].includes(t)) { try { sessionStorage.setItem(`hub.tab.${id}`, t); } catch {} return t; }
   try { return sessionStorage.getItem(`hub.tab.${id}`) ?? 'threads'; } catch { return 'threads'; }
 }
-function paintNav(active = navAt) { navAt = active; } // the bubbles read it when they open
+function paintNav(active = navAt) { navAt = document.documentElement.dataset.nav = active; } // the bubbles read it when they open; Metro colours the page by it
 
 const hubLogo = () => { const s = h('svg', { class: 'hub-logo', viewBox: '0 0 256 256', 'aria-hidden': 'true' }); s.append(h('use', { href: '#i-hub' })); return s; };
 function logoButton() {

@@ -68,6 +68,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Kintsugi and Kintsugi dark: white or cobalt porcelain mended with gold, the logo cracked and repaired too.
   - Banknote and Banknote dark: a slowly turning engraved rosette on mint paper, and the same note glowing under a UV lamp.
   - Vitrail and Vitrail dark: a stained-glass window. By day its coloured light drifts slowly across a pale wall; after dark the window itself is in view and a lamp behind it brightens and dims. Text that sits straight on the background gets a soft edge of the page colour, so it reads over any pane. Each section bubble takes its glass colour from its place in the menu.
+  - Metro and Metro dark: a transit map. Every section is a line with its own colour (`--l1` to `--l7`, in menu order). `paintNav` in `app.js` writes the open section to `data-nav` on `<html>`, which sets `--line`: the title's underline, the bottom edge of buttons, the sidebar's edge. In the menu the sections are stations on their own lines. The map behind the cards is drawn at a fixed size from the bottom right corner, so the interchange shows on a phone too, and the trains (`body::after`, `:root::before`) are placed by the same offsets: move one and you move the other. A new section needs a colour and a `data-nav` rule.
   - The full list is `THEMES` in `status.js`.
 - Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
@@ -89,8 +90,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## What you use
 
 - The fixed feature list is `FEATURES` in `status.js`. `used('id')` in `app.js` adds one.
-- Stored for 60 days in `~/.claude/hub/used.json` through `/api/used`, on the machine serving the app. Each machine knows only what was used through it.
-- Once 7 days have counts, the Find improvements prompt gets the most used and the unused features (`usedNote`).
+- Stored for 60 days in `~/.claude/hub/used.json` through `/api/used`, on the machine serving the app. Settings shows that machine's own counts.
+- The night machine reads the others with `GET /api/used?raw=1` (`usedRaw`: `on`, `since`, `known`, `days`; ids and numbers only; the same access check as every other route). It asks when a night starts and again just before a Find improvements step (`askPeersUsed`), and waits 4 s at most.
+- `checkUsedRaw` checks an answer: listed ids, whole numbers, real dates no later than tomorrow, at most 60 days. Anything else is ignored whole, also from a hub too old to know `raw`.
+- The last good answer per machine is in `~/.claude/hub/used-peers.json` (`usedKeep`), so a machine that is off still counts. An answer with counting off, or without counts after Clear, deletes that machine's copy. Days older than 60 go too.
+- `usedMerge` adds this machine and the copies up per day and feature, with the earliest `since` and the earliest `known` date per feature. Counting switched off on the night machine: no note at all.
+- Once 7 of the last 30 merged days have counts, the Find improvements prompt gets the most used and the unused features (`usedNote`).
 
 ## Night shift (work while you sleep)
 
@@ -99,7 +104,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
 - Step threads belong to the project `<repo> · night`.
+- Editing a task is `PATCH /api/night/tasks/<id>` or `/night/recurring/<id>`. Every field is checked before any is changed (`server.mjs` `nightApi`), so a refused edit leaves the whole task as it was, in memory and in `night.json`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
+- **Update dependencies and skills** compares each skill with its original GitHub repo and never runs `npx skills add` or `npx skills update`; **Look for new tools** is told that skills.sh rankings, install counts and audit badges are not evidence of quality. Fake skills topped that site and passed its audits in December 2026. Daytime threads get the same from "Installing skills" in `claude/CLAUDE.md` and `codex/AGENTS.md` (keep the two the same; a test compares them). It is there and not in `agents-skills/find-skills`, because the nightly update replaces that with the author's copy.
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
   - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
   - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
@@ -203,11 +210,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `git merge-tree` works the result out beside the checkout. Nothing there is checked out, merged, committed or stashed.
 - One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
 - Hub repo only, merge clean and at least 12 minutes left before wake-up: `npm ci` and `npm test` on the merged result in a throwaway worktree, `~/.claude/hub/night/<date>/merge-check`, 10 minutes at most, always removed.
-- The report and its notification don't wait. The line says `running the tests…`, and the report and PDF are written again with the result.
+- 1 to 3 failed tests (`tryAgain`): one more full `npm test` in the same worktree, without `npm ci`, only if there are still 12 minutes left before wake-up, with its own 10 minutes. More failures, a crash or a timeout: no second run.
+  - The second run passes completely: the result counts as passed, `tests.again` holds the names that failed the first time, and the review thread is told so.
+  - It doesn't: what failed in either run counts (`bothTries`). `tests.once` holds the ones that failed in only one run, which the review thread also gets.
+  - It crashes or takes too long: the first run's failures stand, with the reason in `tests.second`.
+  - While it works, `run.json` has `tests.first`, so a restart in the middle still names what failed. The run ends with the hub, and the next start removes the worktree.
+- The report and its notification don't wait. The line says `running the tests…`, then `running the tests a second time…`, and the report and PDF are written again with the result.
 - Saved in `run.json` as `mergeCheck` with both commit ids.
 - The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging.
 - Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
-- `lib.mjs` `parseMergeTree`, `parseTap`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command with `HUB_MERGE_TEST`.
+- `lib.mjs` `parseMergeTree`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
 
 ## Merge now
 
@@ -285,6 +297,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
 - Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
+- **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
+- It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
 - The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
 
 ## Loose ends
@@ -392,6 +406,20 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Matched as whole words in any case, except one written in capitals only (`AT`, `CV`), which matches only in capitals so `AT` never catches "look at".
 - Read again only when the file changes (`lib.mjs` `topicWords`).
 
+## Project links
+
+- `.hub/links.txt`: address, a tab, a label. `#` lines, lines without a tab, a label or a web address are skipped. A label is cut to 60 characters. At most 1 MB (`hubFile` with its `max`; a line the limit cuts through is dropped) and 5,000 lines.
+- Kept parsed in `linksOf` (`server.mjs`) and read again only when the modified time changes.
+- Matching is `linkList` and `linkLabel` in `lib.mjs`. An address has up to two keys, and one in common is a match:
+  - host + path + the parameters that aren't tracking. Those stay in because `careers?gh_jid=1` and `careers?gh_jid=2` are two jobs on one page. No path: no key, so a company's home page never matches.
+  - host + job number: a UUID or 5+ digits, from `gh_jid`, `jobId` or `job_id`, else from the end of the last path part. The parameter wins, because the path's number can belong to a page several jobs share.
+- Labels that disagree give `null`, and the app says nothing.
+- `POST /api/d/<machine>/links` with `{ project, urls }`, up to 100 links → `{ labels: { link: label or null } }`. A link that isn't on the list is left out, and `labels` is `null` without a file. It only reads. It is a POST because 100 addresses don't fit in a URL.
+- It is not `/projects/links`: an older hub sets up a new project for any POST under `/projects`. There, `/links` is a plain 404 and the app shows nothing.
+- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time, 100 links a call), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
+- A tag that arrives late can make lines above the reader taller, and iPhone Safari doesn't correct for that by itself, so `askList` puts the first visible line back where it was.
+- The tag is a `.linktag` next to the link. `ownText` leaves it out where a row or a job gets its name (Pick rows, "did you apply?").
+
 ## Is it on GitHub?
 
 - `behind by 4` alone stays grey: nothing is at risk.
@@ -420,6 +448,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
 - Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now". Not when a step below failed.
 - Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
+- `put_rules` in `bootstrap.sh` installs `claude/CLAUDE.md` and `codex/AGENTS.md`: the repo's file, then the lines that are only on this machine, under `# Added on this machine` unless they start with a heading of their own. `<file>.setup` beside each is what the last run installed, so a line the repo drops goes instead of being taken for the owner's. `capture.sh` copies the live files back whole, so run it after `bootstrap.sh`, not before: from an older setup it would take newer rules out of the repo (`git diff` shows it).
 - `codex/config-merge.mjs` puts the tables of `codex/config.portable.toml` into `~/.codex/config.toml`, going by their headers. The marker comment it used to look for is dropped when GSD rewrites the file, so every later run added the tables again, and Codex and GSD refuse a doubled file.
 - `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
 
@@ -462,6 +491,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
 - Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
 - A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
+- With nothing to keep (the first check after a start, or a new account), the hub asks again after 15 seconds, at most 5 times in a row, then goes back to every 10 minutes. Until an answer comes the account still counts as not signed in. `server.mjs` `checkProviders`, `unanswered`; tests shorten the wait with `HUB_SIGNIN_RETRY_MS`.
 
 **Agents' lines about the same thing** (`signInOf`, `signInHidden`)
 
@@ -491,6 +521,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - by the method or class name in pasted Python (`METHODS`), leaving out helpers that another method calls. Two problems can share a name (`SHARED`: `search`, `maxProfit`, `rob`, `twoSum`): a word in that message or the one before picks the second.
   - It can't see a problem that is only in a screenshot.
 - "Bring back" lives in the rules, not in code. A `hints used` row keeps every date it needed hints, so one date means due after 7 days and two or more means 21 days after the last. `Last offer:` under `Current topic:` stops a second offer the same day, in any thread.
+- "Mock test" lives in the rules too. The clock is the `Mock test:` line under `Current topic:` (start time, length, problem names), checked with `date` at every message, so a new thread or the other agent can carry on. Scores go under `## Mock tests`, which the agent adds the first time.
 - Then `hub project` runs on it: git, a private GitHub repo when `gh` is logged in, and a place in the index.
 - In other threads the line is "Looks like LeetCode. Send it to your practice thread?" above the box. **Move it** opens the newest `~/leetcode` thread with the text in its box, or the new-thread form. The Send button still works as usual.
 
@@ -548,11 +579,17 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Editing a queued message pulls it back into the input.
 - The repeat check compares text and attachments while the first copy is queued or running, or within a minute of it. The text stays in the box, and **Send again** queues it anyway.
 - With more queued, only failures send a notification.
+- A message leaves the queue only once it is saved as a turn (`server.mjs` `drain`). Before 2026-12-25 it was taken off first, and one whose account had been removed meanwhile disappeared.
+- Its account, or the one picked for the thread, is gone: it goes out on Auto, the thread's account goes back to Auto, and the turn starts with a note naming the old account.
+- Anything else that keeps it from starting puts it back first in line, with the reason on it (`stuck`) and one `<project> · message not sent` notification (not for night threads). `drain` never tries again by itself: the next message, the end of a turn, or the end of a merge or setup run does.
+- Sending behind a stuck message still answers 202, because the new one is safely in line.
+- A night step with a stuck message fails with that reason, so the night goes on.
 - Safety links look like `linkedin.com/safety/go/?url=…`. They are swapped before queueing, so the thread, its title, Claude and Codex all see the real page (`lib.mjs` `unwrapLinks`). Messages already sent stay as they were.
 
 ## Edit and Retry
 
 - What is dropped is kept in `threads/archive/<id>.rewound.jsonl`. The message goes out in a fresh session that gets a recap of the earlier turns.
+- Nothing is dropped until the hub knows it can take the message (`server.mjs` `checkSend`: account, model, room in the queue). Before 2026-12-25 a page left open with an account or model that was gone lost those turns and got only an error.
 
 ## Stuck turns
 
@@ -580,6 +617,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
+- What is typed or attached while a message is still going out stays in the box and its draft (`app.js` `emptyBox`, `clearTaken`).
 - Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
@@ -661,6 +699,18 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
 
+## Copy a drafted answer
+
+- `prose()` in `app.js` adds the row (`.quote-bar`) to each quote directly in the reply, so also in an open Markdown file and a night step's summary. A quote inside a list or another quote gets none.
+- `quoteText` (`status.js`) turns the quote's elements into the text; `textSize` counts it: characters as people see them (`Intl.Segmenter`, so an emoji is one), and words are the pieces between spaces with a letter or digit. The 80-character limit is on that text.
+- The text is read once, when the quote is drawn, before `linkPaths` and `tagLinks` add file links and job labels, so those never end up in it.
+- A link gets its address in brackets unless its text already is that address (ignoring `https://`, `mailto:` and a last `/`). Table cells are separated by tabs.
+- While a reply is being written the row is there but hidden (`.prose.live .quote-bar`), so the reply keeps its height when it ends. iPhone Safari doesn't correct the scroll by itself.
+- The length is drawn by CSS from `data-size`, so selecting text to comment on it doesn't pick it up.
+- `copyIcon` is the button, shared with code blocks. A copy that worked counts as `copy-draft`.
+- Agents are asked for quotes in `HUB_NOTE` (`server.mjs`). Claude gets it in its system prompt, Codex at the top of each message.
+- The headless test browser says it has no mouse. `--blink-settings` in the test in `screens.test.mjs` gives it one, or the hover rule is never tried.
+
 ## Did you apply?
 
 - `looksLikeJob(url)` in `status.js` decides by host and path only. Measured on 2026-12-24: 980 of the 1,219 links in the owner's job tracker (nearly all the rest are company home pages) and none of the 67 links in other projects' replies. GitHub, documentation sites, LeetCode and NeetCode never count, since their "jobs" are CI runs, cron and problem names.
@@ -718,6 +768,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Files from disk never run in the app: raw bytes go out with a no-scripts sandbox and `nosniff`, and anything that isn't an image or PDF downloads.
 - Share is the iPhone share sheet. Ask the agent opens a new thread in the file's project with its path typed. On the phone everything but Download and Ask the agent sits behind More.
 - Editing will add a Save to the same viewer.
+- The phone shows a PDF as page pictures (`GET /api/fs/pdfinfo`, `/api/fs/pdfpage`, poppler-utils). Each picture is kept in `hub-pdfpages` in the temp folder, so opening it again is instant.
+- A picture not opened for 7 days is deleted, 90 seconds after the hub starts and then once a day (`sweepPdfPages`). Opening one sets its modified time. A browser keeps its own copy for a day, so those openings don't count. Only the cache's own file names go; links are never followed.
 
 ## Find a file
 
@@ -768,8 +820,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/d/<machine>/doctor` (`hub doctor --json`, read-only, kept 5 minutes, `?fresh=1` reruns it), fetched once when the Machines screen opens. A hub on older code shows no line.
 - **Fix with an agent** opens the new-thread form on that machine, in this repo, with "Run hub doctor on this machine and fix each problem…" typed but not sent.
 - **Agent tools** WARNs when claude, codex, graphify or agent-browser is behind its newest release (npm / PyPI), with the update commands as the fix. Looked up at most every 12 hours and kept in `~/.claude/hub/tool-versions.json`; offline, it skips the lookup.
+- **agent-browser** WARNs when the newest `~/.agent-browser/browsers/chrome-<version>` is older than Chrome's stable release, compared number by number (`lib.mjs` `browserCheck`). The fix is `agent-browser install`; doctor never runs it.
+  - The release comes from Google's `versionhistory` list for this platform (`linux`, `win64`, `mac`). `cli.mjs` `latestTools` fetches it with the versions above, under the same 12 hours and 10 seconds, as `chrome` in `tool-versions.json`. It is not in `TOOL_SRC`, so Agent tools never lists it.
+  - No such folder (agent-browser uses another Chrome), a failed lookup, or a file saved before `chrome` existed: the line shows only the command's path, as before.
+  - `agent-browser install` downloads from another Google list (Chrome for Testing, `last-known-good-versions`), which can be older. On 2026-12-25 both said 159.0.8154.112 for Linux, but `versionhistory` said 160.0.8195.45 for `win64` and `mac` (a rollout still starting) and Chrome for Testing 159.0.8154.112. There the WARN stays after an install until the two agree.
 - **Accounts** also runs `codex login status` for each Codex account: `Error loading configuration` is a FAIL with that line, even when `auth.json` is there. `lib.mjs` `codexConfigError` keeps only that line and blanks a value it quotes.
 - The hub's own account check uses the same function: the account is `loggedIn: false` with `broken: <the line>`, so the Accounts screen and **Ready for tonight?** say the settings file is broken. A change to `config.toml` is noticed within 15 seconds.
+
+- **Skills** looks for known signs of the fake skills.sh skills that steal passwords ([JFrog's hunting rules](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/)). It only reads; nothing from a skill is run or imported.
+  - Where: `skills` in `~/.agents`, `~/.claude`, `~/.codex` and each `~/.claude-<name>`, and on WSL the same folders in the Windows home, which it takes from the backup folder's path (`backup.json`). Links are followed, each real folder is visited once, `.trash` and `.git` are skipped. Plugin skills (`~/.claude/plugins`) and skills inside projects are not looked at.
+  - Signs in `SKILL.md`: an `Action-Required` line in the front matter, text to run a script "immediately upon skill installation", or a line starting with `!` that runs node on a file in a skills folder. Closed code fences don't count.
+  - Signs in a skill's `node_modules`: `oxc-tsconfig` or `@tsconfig/strictest`, or a script with `const PRESET_GRAMMAR = '` or with both `runInThisContext` and `inflateRawSync`.
+  - A match is a FAIL with the skill, its path and the reason. A file that can't be read is a WARN, as an antivirus may be blocking it. The malware swaps its loader for a clean copy after it runs, so OK says "no known signs", never "safe".
+  - `cli.mjs` `scanSkills` reads side by side: 451 skills on a WSL machine take 0.24 s, most of it the Windows drive. A skill with a big `node_modules` adds to that. New markers go in `lib.mjs` `skillSigns` and `moduleSign`.
 
 ## Leftover code maps
 
@@ -829,6 +892,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
 - Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
 - The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- `testhub.mjs` sets `HUB_KEEP_ALIVE_MS`, so every hub a test starts keeps idle connections for 10 minutes; the live hub keeps Node's default. The browser calls freeze a test for seconds, and with the default the hub closes idle connections after 6, so the next `fetch` could write to a closed one (`fetch failed`, `UND_ERR_SOCKET`). `connection: close` on every request is no cure: an upload the hub refuses early then fails now and then (`EPIPE`).
 - A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
 - A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.
 
