@@ -389,6 +389,7 @@ export function mergeProjects(perDevice) {
       byKey.get(key).copies.push({ device, online: !!online && !stale, name: p.name, path: p.path, graph: p.graph });
       if (p.ci && !(byKey.get(key).ci?.failing >= p.ci.failing)) byKey.get(key).ci = p.ci; // one line per project however many machines report it
       if (p.status && !(byKey.get(key).status?.at >= p.status.at)) byKey.get(key).status = p.status; // the newest copy's status line
+      if (p.learn && (online || !byKey.get(key).learn)) byKey.get(key).learn = p.learn; // a Learning topic: a reachable copy's counts
     }
   for (const r of byKey.values()) { // named after a copy that's reachable, and reachable copies first
     r.copies.sort((a, b) => b.online - a.online);
@@ -1943,4 +1944,37 @@ export function leetcodeHistory(threads, names) {
     const by = [...seen.get(problem)].sort((a, b) => b[1] - a[1]);
     return { problem, at: by[0][1], threads: by.map(([id]) => id) };
   });
+}
+// ---- Learning: a topic is a project folder with .hub/learning.txt (its name, `icon:` line optional). The rest lives in the
+// folder itself so the project's graphify graph maps the learning too: path.md (the steps, as - [ ] / - [x]), cards.md
+// (flashcards, "- question :: answer"), and .hub/review.json (when each card is due) ----
+export function learnTopic(text) {
+  const lines = String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  const title = lines.find(l => !/^icon\s*:/i.test(l));
+  return title ? { title: title.slice(0, 80), icon: lines.find(l => /^icon\s*:/i.test(l))?.replace(/^icon\s*:\s*/i, '').slice(0, 8) || null } : null;
+}
+export function learnPath(text) {
+  const steps = [...String(text ?? '').matchAll(/^\s*[-*] \[([ xX])\] (.+)$/gm)].map(m => ({ done: m[1] !== ' ', text: m[2].trim() }));
+  return { done: steps.filter(s => s.done).length, total: steps.length, next: steps.find(s => !s.done)?.text ?? null };
+}
+export function learnCards(text) {
+  const out = [], seen = new Set();
+  let topic = null;
+  for (const l of String(text ?? '').split(/\r?\n/)) {
+    const hd = /^#{1,6}\s+(.+)/.exec(l);
+    if (hd) { topic = hd[1].trim(); continue; }
+    const m = /^\s*[-*]\s+(.+?)\s+::\s+(.+)$/.exec(l);
+    if (!m) continue;
+    const id = createHash('sha1').update(m[1].toLowerCase()).digest('hex').slice(0, 12); // the question, so editing an answer keeps its schedule
+    if (seen.has(id)) continue;
+    seen.add(id); out.push({ id, q: m[1], a: m[2].trim(), topic });
+  }
+  return out;
+}
+// Leitner boxes: a right answer moves a card up a box and it waits this many days; a miss sends it back to box 0, due tomorrow
+export const LEARN_DAYS = [1, 3, 7, 14, 30, 60];
+export const learnDue = (cards, sched, today) => cards.filter(c => !sched?.[c.id] || sched[c.id].due <= today);
+export function learnReview(sched, id, right, today) {
+  const box = right ? Math.min((sched?.[id]?.box ?? 0) + 1, LEARN_DAYS.length) : 0;
+  return { ...sched, [id]: { box, due: addDays(today, right ? LEARN_DAYS[box - 1] : 1) } };
 }

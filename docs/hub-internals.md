@@ -525,6 +525,20 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Then `hub project` runs on it: git, a private GitHub repo when `gh` is logged in, and a place in the index.
 - In other threads the line is "Looks like LeetCode. Send it to your practice thread?" above the box. **Move it** opens the newest `~/leetcode` thread with the text in its box, or the new-thread form. The Send button still works as usual.
 
+## Learning
+
+- A topic is an indexed project with `.hub/learning.txt`: the first line that isn't `#` is its name, `icon: <emoji>` optional (`lib.mjs` `learnTopic`).
+- The rest lives in the folder, not `.hub/`, so the project's graphify graph maps the learning with everything else in it:
+  - `path.md`: `- [ ] step` / `- [x] step` lines (`learnPath` → done, total, first unticked).
+  - `cards.md`: `- question :: answer` lines, grouped by the `#` heading above (`learnCards`). A card's id is a hash of its lowercased question, so editing an answer keeps its schedule; a repeated question counts once.
+  - `.hub/review.json`: `{ id: { box, due } }`. Leitner: right moves up a box and waits `LEARN_DAYS[box-1]` (1, 3, 7, 14, 30, 60), wrong goes to box 0 due tomorrow (`learnReview`). A card with no entry is due now (`learnDue`). Days are `zoneToday()`.
+- `GET /api/projects` adds `learn: { title, icon, steps, cards, due }` (`server.mjs` `learnOf`, files read fresh, 256 KB cap each). `mergeProjects` keeps a reachable copy's `learn`.
+- `GET /api/d/<m>/learn/cards?path=` → the due cards, shuffled. `POST /api/d/<m>/learn/review` `{ path, id, right }` → the card's new `{ box, due }`. Both refuse a path that isn't an indexed topic (`topicDir`).
+- `POST /api/d/<m>/learn` `{ title, icon?, path?, github? }` → `makeTopic`: copies `hub/templates/learning` without overwriting (`LEARNING.md`, `path.md`, `cards.md`), puts a line pointing at `@LEARNING.md` at the top of `CLAUDE.md` and `AGENTS.md` (made if missing), writes `.hub/learning.txt` if it has no name, then runs `hub project` (`--local` when `github` is false). No `path`: `~/learning/<slug>`; 409 if that is already a topic.
+- `app.js`: `learnScreen` (`#/learn`), `learnReview` (`#/learn/review`, `?d=&p=` for one topic), `learnStart` sends the first message through `sendOrWait` with the project. The folder picker becomes "New topic" with `?learn=1` (`browse`).
+- Learning is the 8th menu bubble; Metro gives it line `--l8`.
+- `LEARNING.md` tells the agent to read `.hub/status.txt`, `path.md` and the newest journal page first, ask the graph before re-explaining, and at the end of a turn tick steps, add 1 to 5 cards, update notes, journal and `.hub/status.txt`, then run `hub graph "$PWD"` in the background.
+
 ## Model and effort
 
 - Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model and gets `model_reasoning_effort`.

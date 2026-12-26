@@ -5099,3 +5099,35 @@ test('a night step whose message can’t start fails with the reason, instead of
   const end = await n.until(x => x.run?.status === 'reported');
   assert.deepEqual(end.run.steps.map(s => [s.status, s.summary]), [['failed', 'No room on the disk']]);
 });
+
+test('learning: a topic folder\'s marker, path, cards and their review schedule', async () => {
+  const { learnTopic, learnPath, learnCards, learnDue, learnReview, LEARN_DAYS } = await import('./lib.mjs');
+  assert.equal(learnTopic(null), null, 'no .hub/learning.txt: not a topic');
+  assert.equal(learnTopic('# only a comment\n\n'), null, 'no title: not a topic');
+  assert.deepEqual(learnTopic('# a comment\nElectronic music\nicon: 🎹\n'), { title: 'Electronic music', icon: '🎹' });
+  assert.deepEqual(learnTopic('Chess'), { title: 'Chess', icon: null });
+
+  assert.deepEqual(learnPath(''), { done: 0, total: 0, next: null });
+  assert.deepEqual(learnPath('# Path\n- [x] First sound\n* [X] Save a project\n- [ ] Make a pluck\n  - [ ] Shorten the decay\nnot a step\n- [ ] Drums'),
+    { done: 2, total: 5, next: 'Make a pluck' });
+
+  const cards = learnCards('# Vital\n- What does an LFO do? :: Moves a setting up and down on its own\nsome prose\n- broken line without answer\n- Q2 :: A2 :: still A2\n- What does an LFO do? :: duplicate kept once');
+  assert.equal(cards.length, 2, 'only "question :: answer" lines, each question once');
+  assert.deepEqual(cards.map(c => [c.q, c.a, c.topic]), [['What does an LFO do?', 'Moves a setting up and down on its own', 'Vital'], ['Q2', 'A2 :: still A2', 'Vital']]);
+  assert.match(cards[0].id, /^[0-9a-f]{12}$/);
+  assert.equal(learnCards('- What does an LFO do? :: other answer')[0].id, cards[0].id, 'the id follows the question, so editing an answer keeps the schedule');
+
+  const today = '2026-12-26';
+  assert.equal(learnDue(cards, {}, today).length, 2, 'new cards are due at once');
+  let sched = learnReview({}, cards[0].id, true, today);
+  assert.deepEqual(sched[cards[0].id], { box: 1, due: '2026-12-27' });
+  assert.deepEqual(learnDue(cards, sched, today).map(c => c.q), ['Q2'], 'a card you got is gone until it is due');
+  assert.equal(learnDue(cards, sched, '2026-12-27').length, 2, 'and back the day it is due');
+  sched = learnReview(sched, cards[0].id, true, '2026-12-27');
+  assert.deepEqual(sched[cards[0].id], { box: 2, due: '2026-12-30' }, 'each right answer waits longer');
+  sched = learnReview(sched, cards[0].id, false, '2026-12-30');
+  assert.deepEqual(sched[cards[0].id], { box: 0, due: '2026-12-31' }, 'a miss starts it over, tomorrow');
+  let s = {}; for (let i = 0; i < 10; i++) s = learnReview(s, 'x', true, today);
+  assert.equal(s.x.box, LEARN_DAYS.length, 'the box stops at the longest wait');
+  assert.equal(s.x.due, '2027-02-24');
+});

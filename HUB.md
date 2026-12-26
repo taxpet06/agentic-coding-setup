@@ -18,6 +18,7 @@ There are two ways in from your iPhone. Both use the same project list, code gra
 - [Accounts](#accounts)
 - [Threads](#threads)
 - [Projects and files](#projects-and-files)
+- [Learning](#learning)
 - [Keeping it healthy](#keeping-it-healthy)
 - [Backup](#backup-wsl-only)
 - [Safety rails](#safety-rails-deliberate)
@@ -559,6 +560,18 @@ Reports, charts and changed files show as cards in the chat. A copy stays with t
 ### Windows files on WSL
 
 Agents know where your Windows folders are and can read a USB stick.
+
+## Learning
+
+Menu → **Learning**. Each thing you're learning is a topic card: its name and emoji, where you stopped, the next step and a progress bar.
+
+- **Continue** (or tap the card) starts a new thread in that topic's folder. Each session is a fresh thread; what carries over is the topic's folder and its graph.
+- **Review N** quizzes you on that topic's flashcards. **Review N cards** at the top mixes every topic. Tap **Show answer**, then **Got it** or **Missed it**. A card you get waits 1, 3, 7, 14, 30, then 60 days; one you miss comes back tomorrow. On a keyboard: Space shows the answer, 1 is Missed it, 2 is Got it.
+- **Ask something** opens the new-thread form in that topic. **Notes** opens its folder in Files.
+- **Learn something new**: type what you want to learn and press **Start**. It makes `~/learning/<name>` (git, a private GitHub repo, a graph) and opens a thread that asks what you already know and plans the steps.
+- **Use that folder** makes a folder you already have a topic. Nothing in it is changed or removed; the topic's files are added next to yours, and the graph keeps covering everything in the folder.
+
+A topic folder holds `path.md` (the steps, ticked as you go), `cards.md` (flashcards), `notes/`, `journal/` and `LEARNING.md` (how the agent teaches and what it updates after each session). Edit them by hand any time.
 
 ## Keeping it healthy
 

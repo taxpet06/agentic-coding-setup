@@ -22,7 +22,7 @@ test('only listed features and sane counts are taken', () => {
 test('every feature in the list is counted somewhere in app.js, and app.js counts nothing else', () => {
   const app = fs.readFileSync(path.join(import.meta.dirname, 'public/app.js'), 'utf8');
   const calls = new Set([...app.matchAll(/\bused\('([^']+)'\)|\bcountSearch\([^,]+, '([^']+)'\)/g)].map(m => m[1] ?? m[2]));
-  const screens = ['machines', 'threads', 'projects', 'accounts', 'night', 'files', 'settings', 'memory', 'thread', 'file']; // route() names these by the page
+  const screens = ['machines', 'threads', 'projects', 'accounts', 'night', 'files', 'settings', 'learn', 'learn-review', 'memory', 'thread', 'file']; // route() names these by the page
   assert.deepEqual([...calls, ...screens].sort(), Object.keys(FEATURES).filter(k => !k.startsWith('theme:')).sort());
   assert.deepEqual(Object.keys(FEATURES).filter(k => k.startsWith('theme:')), Object.keys(THEMES).map(k => `theme:${k}`));
 });

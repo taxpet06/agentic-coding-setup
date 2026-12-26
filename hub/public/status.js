@@ -338,7 +338,7 @@ export const quoteText = el => blockTexts(el).join('\n\n');
 export const textSize = s => ({ words: s.match(/\S*[\p{L}\p{N}]\S*/gu)?.length ?? 0, chars: [...new Intl.Segmenter().segment(s)].length });
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
-  machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen',
+  machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen', learn: 'Learning screen', 'learn-review': 'Flashcard review',
   memory: 'What the hub remembers', thread: 'Opening a thread', file: 'Opening a file',
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',

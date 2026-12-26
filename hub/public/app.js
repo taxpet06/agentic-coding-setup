@@ -1309,6 +1309,116 @@ async function allProjects() {
   load(); every(15000, load);
 }
 
+// ---------- Learning: every project with .hub/learning.txt, as a topic card (server.mjs learnOf). A session is always a new thread
+// in the topic's folder; what it remembers is the folder itself (LEARNING.md, path.md, cards.md, notes, journal) and its graph ----------
+const learnStart = async (c, learn, text) => {
+  try {
+    const t = await sendOrWait(c.device, null, { text: text ?? (learn.steps.total ? 'Continue: pick up where I stopped.' : `I want to learn ${learn.title}. Ask me what I already know, then set up my learning path.`), project: c.name });
+    used('new-thread');
+    location.hash = t ? `#/d/${encodeURIComponent(c.device)}/t/${t.id}` : '#/threads';
+  } catch (e) { toast(e.message); }
+};
+async function learnScreen() {
+  let list = null, on = [], closed = false, busy = false;
+  onCleanup(() => { closed = true; });
+  const sub = h('p', { class: 'subtitle num' }, '');
+  const today = h('div', {}), rows = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  const what = h('input', { type: 'text', placeholder: 'What to learn next?', 'aria-label': 'What do you want to learn?', enterkeyhint: 'go' });
+  const make = h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Start');
+  const where = h('p', { class: 'list-note' });
+  const form = h('form', { class: 'learn-new', onsubmit: async e => {
+    e.preventDefault();
+    if (busy) return; if (!what.value.trim()) return what.focus();
+    const d = machine(); busy = true; make.disabled = true; make.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Setting up…');
+    try {
+      const r = await api(`${dev(d)}learn`, { method: 'POST', body: { title: what.value.trim() }, timeout: 0 });
+      await learnStart({ device: d, name: r.name }, { title: what.value.trim(), steps: { total: 0 } });
+    } catch (err) { toast(err.message); busy = false; make.disabled = false; make.replaceChildren(icon('plus', 'sm'), 'Start'); }
+  } }, what, make);
+  mount(h('main', { class: 'screen' }, bar({ mid: 'Learning' }), h('h1', { class: 'title' }, 'Learning'), sub, today, rows,
+    h('h2', { class: 'section' }, 'Learn something new'), form, where));
+  const machine = () => on.includes(navDev()) ? navDev() : on[0] ?? navDev();
+  const topics = () => list.filter(r => r.learn && r.copies.some(c => c.online)).map(r => ({ ...r, c: r.copies.find(c => c.online) }));
+  function paint() {
+    const ts = topics(), due = ts.reduce((n, r) => n + r.learn.due, 0);
+    sub.textContent = `${ts.length} ${ts.length === 1 ? 'topic' : 'topics'}${due ? ` · ${due} ${due === 1 ? 'card' : 'cards'} to review today` : ''}`;
+    today.replaceChildren(...(due ? [h('div', { class: 'group learn-today' }, h('a', { class: 'row', href: '#/learn/review' },
+      h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, icon('check', 'sm')),
+      h('div', { class: 'body' }, h('div', { class: 'name' }, `Review ${due} ${due === 1 ? 'card' : 'cards'}`),
+        h('div', { class: 'meta' }, ts.filter(r => r.learn.due).map(r => `${r.learn.title}: ${r.learn.due}`).join(' · '))), icon('chev', 'chev')))] : []));
+    rows.replaceChildren(ts.length ? h('div', { class: 'group' }, ts.map(r => {
+      const { learn: l, c } = r, s = l.steps, pct = s.total ? Math.round(100 * s.done / s.total) : 0;
+      const row = h('button', { class: 'row top learn-row', type: 'button', onclick: () => learnStart(c, l) },
+        h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, l.icon ?? l.title[0].toUpperCase()),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, l.title),
+          r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, since(r.status.at))) : null,
+          h('div', { class: 'meta wrap num' }, s.total ? `Step ${Math.min(s.done + 1, s.total)} of ${s.total}${s.next ? `: ${s.next}` : ' · all done'}` : 'No learning path yet. Tap to set one up.'),
+          s.total ? h('div', { class: 'track', role: 'progressbar', 'aria-label': `${s.done} of ${s.total} steps`, 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('div', { class: 'fill', style: { '--w': `${pct}%` } })) : null),
+        icon('chev', 'chev'));
+      const acts = [
+        h('button', { class: 'act', type: 'button', onclick: () => learnStart(c, l) }, icon('send', 'sm'), s.total ? 'Continue' : 'Start'),
+        l.due ? h('a', { class: 'act', href: `#/learn/review?d=${encodeURIComponent(c.device)}&p=${encodeURIComponent(c.path)}` }, icon('check', 'sm'), `Review ${l.due}`) : null,
+        h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}` }, icon('chat', 'sm'), 'Ask something'),
+        h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}/files?path=${encodeURIComponent(c.path)}` }, icon('folder', 'sm'), 'Notes')].filter(Boolean);
+      return h('div', {}, row, h('div', { class: 'row-acts' }, acts));
+    })) : h('div', { class: 'empty' }, h('p', { class: 'big' }, 'Nothing here yet'), h('p', {}, 'Type what you want to learn below. Each topic gets its own folder, notes and graph.')));
+    where.replaceChildren(`A new topic gets its own folder in ~/learning${on.length > 1 ? ` on ${machine()}` : ''}. Already have a folder? `,
+      h('a', { href: `#/d/${encodeURIComponent(machine())}/new-project?learn=1` }, 'Use that folder'), '.');
+  }
+  const same = sameAsLast();
+  async function load() {
+    try {
+      const [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
+      if (closed) return;
+      list = l; on = o;
+      if (!same([l, o])) paint();
+    } catch (e) { if (!closed && !list) rows.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+  }
+  load(); every(15000, load);
+}
+// flashcards due today: one topic (d, p), or every topic mixed. Show the answer, then say whether you knew it; the hub moves it
+// to its next date (lib.mjs learnReview)
+async function learnReview(params) {
+  let cards = null, i = 0, shown = false, right = 0, closed = false;
+  onCleanup(() => { closed = true; });
+  const box = h('div', { class: 'learn-review' }, h('div', { class: 'skel' }));
+  mount(h('main', { class: 'screen' }, bar({ back: { href: '#/learn', label: 'Learning' }, mid: 'Review' }), h('h1', { class: 'title' }, 'Review'), box));
+  const key = e => {
+    if (!cards?.[i] || e.target.closest('input, textarea')) return;
+    if (!shown && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); shown = true; paint(); }
+    else if (shown && (e.key === '1' || e.key === '2')) answer(e.key === '2');
+  };
+  addEventListener('keydown', key); onCleanup(() => removeEventListener('keydown', key));
+  async function answer(ok) {
+    const c = cards[i];
+    i++; shown = false; if (ok) right++; paint();
+    try { await api(`${dev(c.device)}learn/review`, { method: 'POST', body: { path: c.path, id: c.id, right: ok } }); }
+    catch (e) { toast(`Not saved: ${e.message}`); }
+  }
+  function paint() {
+    const c = cards[i];
+    if (!c) return box.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'big' }, cards.length ? 'Done for today' : 'Nothing to review'),
+      h('p', { class: 'num' }, cards.length ? `You knew ${right} of ${cards.length}. The ones you missed come back tomorrow.` : 'New cards show up here after your sessions.'),
+      h('a', { class: 'btn quiet', href: '#/learn' }, 'Back to Learning')));
+    box.replaceChildren(
+      h('p', { class: 'subtitle num' }, `${i + 1} of ${cards.length} · ${c.title}${c.topic ? ` · ${c.topic}` : ''}`),
+      h('div', { class: 'group learn-card' }, h('p', { class: 'q' }, c.q), shown ? h('p', { class: 'a' }, c.a) : null),
+      h('div', { class: 'learn-btns' }, shown
+        ? [h('button', { class: 'btn quiet', type: 'button', onclick: () => answer(false) }, 'Missed it'), h('button', { class: 'btn', type: 'button', onclick: () => answer(true) }, icon('check', 'sm'), 'Got it')]
+        : [h('button', { class: 'btn', type: 'button', onclick: () => { shown = true; paint(); } }, 'Show answer')]));
+  }
+  try {
+    const want = params.get('p'), [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
+    const ts = l.filter(r => r.learn?.due).map(r => ({ r, c: r.copies.find(c => o.includes(c.device) && (!want || (c.path === want && c.device === params.get('d')))) })).filter(x => x.c);
+    const got = await Promise.all(ts.map(({ r, c }) => api(`${dev(c.device)}learn/cards?path=${encodeURIComponent(c.path)}`)
+      .then(x => x.cards.map(k => ({ ...k, device: c.device, path: c.path, title: r.learn.title })), () => [])));
+    if (closed) return;
+    cards = got.flat();
+    for (let j = cards.length - 1; j > 0; j--) { const k = Math.floor(Math.random() * (j + 1)); [cards[j], cards[k]] = [cards[k], cards[j]]; } // topics mixed
+    paint();
+  } catch (e) { if (!closed) box.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
+}
+
 // ---------- a thread's state at a glance: working is the loudest thing on any screen ----------
 // running: spinner + "Working 01:23" (ticks every second) + what it's doing; needs you: yellow; failed: red
 const elapsedSince = new Map();
@@ -2758,12 +2868,12 @@ function starredFiles(id) {
 }
 function newProject(id, params) { return browse(id, params, 'project'); }
 function browse(id, params, mode) {
-  const files = mode === 'files';
+  const files = mode === 'files', learn = !files && params.has('learn'); // learn: the folder becomes a Learning topic
   const key = `hub.browse.${id}`;
   let cur = params.get('path') || (() => { try { return localStorage.getItem(key); } catch { return null; } })() || '', listing = null, hidden = false, busy = false;
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
   const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const sub = h('p', { class: 'subtitle' }, files ? `On ${id}. Read-only: open any file to view it.` : `On ${id}. Use a folder as it is, or make a new one inside it.`);
+  const sub = h('p', { class: 'subtitle' }, files ? `On ${id}. Read-only: open any file to view it.` : learn ? `On ${id}. The folder you're in becomes a learning topic; nothing in it is changed or removed.` : `On ${id}. Use a folder as it is, or make a new one inside it.`);
   const filter = h('input', { type: 'search', placeholder: 'Filter this folder', 'aria-label': 'Filter this folder', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => paint() });
   const mkRow = h('form', { class: 'mkdir', hidden: true, onsubmit: async e => {
     e.preventDefault();
@@ -2785,7 +2895,7 @@ function browse(id, params, mode) {
   const bar2 = files ? null : h('div', { class: 'composer fs-bar', role: 'region', 'aria-label': 'Project actions' }, h('div', { class: 'wrap' }, where, h('div', { class: 'fs-actions' }, ghRow, start)));
   const rest = files ? [starredFiles(id), recentFiles(id), crumbs, tools, h('div', { class: 'fs-filter' }, filter), list] : [];
   const finder = files ? fileFinder(id, params.get('find') ?? '', () => cur, rest) : null;
-  mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : 'New project' }),
+  mount(h('main', { class: `screen${files ? '' : ' has-composer'}` }, bar({ back: files ? null : learn ? { href: '#/learn', label: 'Learning' } : { href: `#/d/${encodeURIComponent(id)}?tab=projects`, label: 'Projects' }, mid: files ? 'Files' : learn ? 'New topic' : 'New project' }),
     h('h1', { class: 'title' }, files ? 'Files' : 'Pick a folder'), sub, ...(files ? [finder, ...rest] : [crumbs, tools, mkRow, list])), ...(bar2 ? [bar2] : []));
   if (bar2) { const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${bar2.offsetHeight}px`)); ro.observe(bar2); onCleanup(() => ro.disconnect()); }
 
@@ -2819,13 +2929,14 @@ function browse(id, params, mode) {
       listing.project ? h('span', { class: 'tag' }, 'already a project') : null].filter(Boolean));
     ghRow.hidden = !!listing.project || listing.git;
     start.disabled = drives;
-    start.textContent = listing.project ? 'Open this project' : listing.git ? 'Add this repo' : 'Start project here';
+    start.textContent = learn ? 'Learn here' : listing.project ? 'Open this project' : listing.git ? 'Add this repo' : 'Start project here';
   }
   async function setup() {
     if (busy || !listing) return;
-    if (listing.project) return void (location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(listing.project)}`);
+    if (listing.project && !learn) return void (location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(listing.project)}`);
     busy = true; start.disabled = true; start.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Setting up…');
     try {
+      if (learn) { await api(`${dev(id)}learn`, { method: 'POST', body: { path: listing.path, github: github.checked }, timeout: 0 }); toast('Added to Learning'); return void (location.hash = '#/learn'); }
       const r = await api(`${dev(id)}projects`, { method: 'POST', body: { path: listing.path, github: github.checked } });
       toast(r.steps.filter(x => !/^Building/.test(x)).at(-1) ?? 'Project ready');
       location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(r.name)}`;
@@ -3408,12 +3519,12 @@ async function memoryScreen() {
 }
 
 // ---------- navigation: the Hub logo (top bar on a phone, sidebar on desktop) opens every section as bubbles around it ----------
-const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder'], ['settings', 'Settings', 'tune']];
+const NAV = [['machines', 'Machines', 'machine'], ['threads', 'Threads', 'chat'], ['projects', 'Projects', 'repo'], ['accounts', 'Accounts', 'gauge'], ['night', 'Night', 'moon'], ['files', 'Files', 'folder'], ['settings', 'Settings', 'tune'], ['learn', 'Learning', 'book']];
 let navAt = 'machines';
 // the machine the sections point at: the one open, else the last one visited, else this one
 const navDev = () => at.dev ?? (() => { try { return localStorage.getItem('hub.dev'); } catch { return null; } })() ?? selfId();
 // Threads and Projects cover every machine; Accounts and Files are one machine's
-const navHref = (k, d) => k === 'threads' || k === 'projects' || k === 'settings' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : k === 'night' ? `#/d/${encodeURIComponent(d)}/night` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
+const navHref = (k, d) => k === 'threads' || k === 'projects' || k === 'settings' || k === 'learn' ? `#/${k}` : k === 'machines' || !d ? '#/' : k === 'files' ? `#/d/${encodeURIComponent(d)}/files` : k === 'night' ? `#/d/${encodeURIComponent(d)}/night` : `#/d/${encodeURIComponent(d)}?tab=${k}`;
 const devHref = (k, d) => k === 'threads' || k === 'projects' ? `#/d/${encodeURIComponent(d)}?tab=${k}` : navHref(k, d);
 function devTab(id, params) {
   const t = params.get('tab');
@@ -3660,8 +3771,8 @@ function route() {
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);
-  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' ? parts[0] : parts[0] === 'memory' ? 'settings' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
-  used(parts[0] === 'memory' ? 'memory' : parts[2] === 't' ? 'thread' : parts[2] === 'file' ? 'file' : navAt);
+  paintNav(!parts[0] ? 'machines' : parts[0] === 'threads' || parts[0] === 'projects' || parts[0] === 'settings' || parts[0] === 'learn' ? parts[0] : parts[2] === 'new-project' && params.has('learn') ? 'learn' : parts[0] === 'memory' ? 'settings' : parts[2] === 't' ? 'threads' : parts[2] === 'new-project' ? 'projects' : parts[2] === 'files' || parts[2] === 'file' ? 'files' : parts[2] === 'night' ? 'night' : devTab(parts[1], params));
+  used(parts[0] === 'learn' && parts[1] === 'review' ? 'learn-review' : parts[0] === 'memory' ? 'memory' : parts[2] === 't' ? 'thread' : parts[2] === 'file' ? 'file' : navAt);
   if (navAt === 'threads' && parts[2] !== 't' && sortMode() === 'history') used('history'); // it stays chosen, so opening the list with it is use too
   paintSide(!devicesCache || !sideAll);
   const slow = setTimeout(stillWaiting, 4000);
@@ -3674,6 +3785,8 @@ function route() {
   if (parts[0] === 'd' && parts[1]) return device(parts[1], params);
   if (parts[0] === 'threads') return allThreads();
   if (parts[0] === 'projects') return allProjects();
+  if (parts[0] === 'learn' && parts[1] === 'review') return learnReview(params);
+  if (parts[0] === 'learn') return learnScreen();
   if (parts[0] === 'settings') return settings();
   if (parts[0] === 'memory') return memoryScreen();
   return home();

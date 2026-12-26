@@ -538,9 +538,40 @@ function linksOf(dir) {
   return c.list;
 }
 const projectsWithCi = () => projects().map(p => {
-  const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path);
-  return ci || status ? { ...p, ...(ci && { ci }), ...(status && { status }) } : p;
+  const ci = ciCache.get(p.path)?.ci, status = statusOf(p.path), learn = learnOf(p.path);
+  return ci || status || learn ? { ...p, ...(ci && { ci }), ...(status && { status }), ...(learn && { learn }) } : p;
 });
+// ---- Learning (lib.mjs learnTopic): a project with .hub/learning.txt is a topic; its path, cards and their schedule are read fresh
+// each time (small files, only for topics) ----
+const LEARN_TEMPLATE = path.join(import.meta.dirname, 'templates', 'learning');
+const readText = (f, max = 256 << 10) => { try { const st = fs.statSync(f); return st.size > max ? null : fs.readFileSync(f, 'utf8'); } catch { return null; } };
+function learnOf(dir) {
+  const topic = lib.learnTopic(hubFile(dir, 'learning.txt')?.text);
+  if (!topic) return null;
+  const cards = lib.learnCards(readText(path.join(dir, 'cards.md')));
+  return { ...topic, steps: lib.learnPath(readText(path.join(dir, 'path.md'))), cards: cards.length, due: lib.learnDue(cards, readJSON(path.join(dir, '.hub', 'review.json'), {}), zoneToday()).length };
+}
+// only a project that is a topic: the path comes from the phone
+function topicDir(p) {
+  const dir = str(p, 4000), hit = dir && projects().find(x => x.path === dir);
+  if (!hit || !learnOf(hit.path)) throw new HttpError(404, 'That is not a learning topic here.');
+  return hit.path;
+}
+// make a folder a topic, never overwriting: the template's files where missing, CLAUDE.md and AGENTS.md pointed at LEARNING.md,
+// .hub/learning.txt; then `hub project` (git, a private GitHub repo unless github is false, the index, a graph)
+async function makeTopic(dir, title, icon, github) {
+  fs.mkdirSync(path.join(dir, '.hub'), { recursive: true });
+  fs.cpSync(LEARN_TEMPLATE, dir, { recursive: true, force: false });
+  const line = 'This folder is a learning topic in the Hub: follow the rules in @LEARNING.md before anything else.\n';
+  for (const n of ['CLAUDE.md', 'AGENTS.md']) {
+    const f = path.join(dir, n), had = readText(f, 1 << 20) ?? '';
+    if (!had.includes('@LEARNING.md')) fs.writeFileSync(f, had ? `${line}\n${had}` : line);
+  }
+  const marker = path.join(dir, '.hub', 'learning.txt');
+  if (!lib.learnTopic(readText(marker))) fs.writeFileSync(marker, `${title}\n${icon ? `icon: ${icon}\n` : ''}`);
+  const out = (await run(process.execPath, [HUB_CLI, 'project', dir, '--json', ...(github === false ? ['--local'] : [])], { timeout: 300_000 })).stdout.trim().split('\n').at(-1);
+  return JSON.parse(out);
+}
 // call before a push; the function it returns gives the reason that push failed (null: none was written)
 const FAILEDF = path.join(STATE, 'failed');
 function watchFailed(where) {
@@ -2738,6 +2769,32 @@ async function local(req, res, parts) {
       const out = (await run(process.execPath, [HUB_CLI, 'project', dir, '--json', ...(p.github === false ? ['--local'] : [])], { timeout: 300_000 })).stdout.trim().split('\n').at(-1);
       return json(res, 201, JSON.parse(out));
     } catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
+  }
+  if (a === 'learn' && b === 'cards' && m === 'GET') { // the cards due today in one topic, shuffled
+    const dir = topicDir(new URL(req.url, 'http://x').searchParams.get('path'));
+    const due = lib.learnDue(lib.learnCards(readText(path.join(dir, 'cards.md'))), readJSON(path.join(dir, '.hub', 'review.json'), {}), zoneToday());
+    for (let i = due.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [due[i], due[j]] = [due[j], due[i]]; }
+    return json(res, 200, { path: dir, cards: due });
+  }
+  if (a === 'learn' && b === 'review' && m === 'POST') {
+    const p = await body(req), dir = topicDir(p.path), id = str(p.id, 40);
+    if (!id || typeof p.right !== 'boolean' || !lib.learnCards(readText(path.join(dir, 'cards.md'))).some(c => c.id === id)) throw new HttpError(400, 'No such card.');
+    const f = path.join(dir, '.hub', 'review.json'), next = lib.learnReview(readJSON(f, {}), id, p.right, zoneToday());
+    writeJSON(f, next);
+    return json(res, 200, next[id]);
+  }
+  if (a === 'learn' && !b && m === 'POST') { // a new topic: a folder you picked, or ~/learning/<name>
+    const p = await body(req), title = str(p.title, 80)?.trim().replace(/\s+/g, ' '), icon = str(p.icon, 8)?.trim() || null;
+    if (!title && !p.path) throw new HttpError(400, 'What do you want to learn?');
+    let dir = str(p.path, 4000);
+    if (dir && (!path.isAbsolute(dir) || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())) throw new HttpError(400, 'Pick a folder first.');
+    if (!dir) {
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'topic';
+      dir = path.join(HOME, 'learning', slug);
+      if (fs.existsSync(path.join(dir, '.hub', 'learning.txt'))) throw new HttpError(409, `You already have a topic in ${dir}.`);
+    }
+    try { return json(res, 201, await makeTopic(path.resolve(dir), title || path.basename(dir), icon, p.github)); }
+    catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
   if (a === 'commands' && m === 'GET') return json(res, 200, commands());
   if (a === 'changes' && !b && m === 'GET') { // What's new: the app's commits since this device last looked

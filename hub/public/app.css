@@ -219,6 +219,20 @@ a.row:active, button.row:active { background: var(--press); }
 .acct .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .acct .fill { height: 100%; background: var(--c); width: var(--w, 0%); }
 .acct.out .fill { background: var(--bad); width: 100%; }
+/* Learning: a topic's tile (its emoji or first letter), its progress, and a flashcard */
+.learn-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--panel-2); color: var(--text); font-size: 21px; font-weight: 600; line-height: 1; }
+.learn-row .track { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
+.learn-row .fill { height: 100%; width: var(--w, 0%); background: var(--accent); border-radius: 2px; transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+.learn-today { margin-bottom: 16px; }
+.learn-new { display: flex; gap: 8px; }
+.learn-new input { flex: 1; min-width: 0; }
+.learn-card { padding: 22px 18px; min-height: 160px; }
+.learn-card .q { margin: 0; font-size: 19px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.learn-card .a { margin: 16px 0 0; padding-top: 16px; box-shadow: inset 0 1px 0 var(--seam); color: var(--text); font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; animation: learn-in 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.learn-btns { display: flex; gap: 10px; margin-top: 14px; }
+.learn-btns .btn { flex: 1; }
+@keyframes learn-in { from { opacity: 0; translate: 0 6px; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="full"]) .learn-card .a { animation: none; } :root:not([data-motion="full"]) .learn-row .fill { transition: none; } }
 
 /* ---------- controls ---------- */
 .btn {
@@ -2913,6 +2927,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --l5: #7a45c8;
   --l6: #0a9c9a;
   --l7: #d93a80;
+  --l8: #8a5a2b;
   --line: var(--l1);
   --hole: #ffffff;          /* a station: this inside, --ink round it */
   --ink: #12161c;
@@ -2930,6 +2945,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="metro"][data-nav="night"] { --line: var(--l5); }
 :root[data-theme="metro"][data-nav="files"] { --line: var(--l6); }
 :root[data-theme="metro"][data-nav="settings"] { --line: var(--l7); }
+:root[data-theme="metro"][data-nav="learn"] { --line: var(--l8); }
 /* the map keeps its size and hangs from the bottom right corner, so the interchange is on a phone too: 180px in, 260px up. It fades out
    before the top edge, which stays the plain page colour (index.html TOPS). One layer below the trains */
 :root[data-theme="metro"] body { background: var(--bg); }
@@ -2992,6 +3008,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="metro"] :is(.orbit-links path:nth-child(9), .orbit-node:nth-child(8)) { --c: var(--l5); --orbit-link: var(--l5); }
 :root[data-theme="metro"] :is(.orbit-links path:nth-child(11), .orbit-node:nth-child(9)) { --c: var(--l6); --orbit-link: var(--l6); }
 :root[data-theme="metro"] :is(.orbit-links path:nth-child(13), .orbit-node:nth-child(10)) { --c: var(--l7); --orbit-link: var(--l7); }
+:root[data-theme="metro"] :is(.orbit-links path:nth-child(15), .orbit-node:nth-child(11)) { --c: var(--l8); --orbit-link: var(--l8); }
 :root[data-theme="metro"] .orbit-node:nth-child(7) { --on-line: #12161c; } /* yellow line: dark icon */
 
 /* ---- Metro dark: the night map. The land goes to asphalt, the line colours light up, signs turn white with dark lettering. */
@@ -3028,6 +3045,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
   --l5: #a67cf5;
   --l6: #2cc4c0;
   --l7: #ff6ba9;
+  --l8: #d4a06a;
   --hole: #11151b;
   --ink: #ffffff;
   --logo-tile: url(#hub-metro-dark);
