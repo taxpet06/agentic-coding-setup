@@ -266,7 +266,8 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   const item = (id, action, from, settledBy = null) => ({ id, action, repo: null, due: null, from, settledBy, lines: [id] });
   night('2026-12-20', { steps: [step('a', 'Old step', 'Water the plants', 'Water the plants')] });
   night('2026-12-21', { steps: [step('a', 'One', 'Pick a colour'), step('b', 'Two', 'Pick a colour', 'Send the commits')], forYou: [item('a:0', 'Pick a colour', ['One', 'Two']), item('b:1', 'Send the commits', ['Two'], 'Three')] });
-  const end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: '2026-12-20', nights: 3, at: Date.now(), done: false, doneAt: null, settledBy: null, ...over });
+  const made = Date.now(); // one time for every row: they sort newest first, so a millisecond between two rows would swap them
+  const end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-12-18', last: '2026-12-20', nights: 3, at: made, done: false, doneAt: null, settledBy: null, ...over });
   fs.writeFileSync(path.join(state, 'loose.json'), JSON.stringify([end('l1', 'Pick a colour'), end('l2', 'Return the library books'), end('l3', 'Fix the fence', { nights: 1 }), end('l4', 'Old and ticked', { done: true, doneAt: Date.now() }), end('l5', 'Call the plumber', { settledBy: 'Four' })]));
   const joined = [['j1', 'Clean the oven and the hob'], ['j2', 'Clean the hob'], ['j3', 'The hob needs cleaning']].map(([id, action]) => end(id, action, { nights: 1, at: Date.now() - 9e5 }));
   const looseFile = path.join(state, 'loose.json');
