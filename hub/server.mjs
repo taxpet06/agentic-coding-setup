@@ -687,7 +687,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
     args = [...c.pre, ...(resumeId ? ['exec', 'resume', resumeId, ...img, '--json', '--skip-git-repo-check', ...cfg, '-'] : ['exec', ...img, '--json', '--skip-git-repo-check', ...cfg, '-'])];
   }
-  if (t.night) env = { ...env, ...nightTmpEnv(t.night) };
+  if (t.night) env = { ...env, ...nightTmpEnv(t.night), AGENT_BROWSER_SESSION: `night-${path.basename(cwd).replace(/[^\w-]/g, '_').slice(-40)}` }; // its own browser: another project's step may be using one too
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
     const job = running.get(t.id); if (job) Object.assign(job, { child, live: '' });
@@ -1602,7 +1602,7 @@ async function startStep(r, step, p) {
   if (step.kind === 'ideas') await askPeersUsed(); // its prompt says what gets used on every machine
   const old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
   if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
-  Object.assign(step, { status: 'running', startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
+  Object.assign(step, { status: 'running', on: p, startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
@@ -1615,7 +1615,7 @@ const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit']) delete step[k];
+  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1640,7 +1640,7 @@ async function finishStep(r, step) {
   step.status = turn?.status === 'done' ? 'done' : turn?.status === 'stopped' ? 'stopped' : 'failed';
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
-  step.spent = lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()));
+  step.spent = Object.fromEntries(Object.entries(lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()))).filter(([p]) => step.accounts.includes(p))); // the others were at work on other steps
   const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
@@ -1665,23 +1665,35 @@ async function finishStep(r, step) {
   if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
   saveRun(r);
 }
+// start every step that can run beside the ones at work (lib.nightPick), or end the night when nothing runs and nothing can
 async function nextStep(r, now) {
+  const working = () => r.steps.filter(s => s.status === 'running');
   const cutoff = r.wakeAt - 40 * MIN; // too close to wake-up to start something new
   if (r.blocked) { // Claude can't start: nothing until retryAt, and the night ends when no try fits before the cutoff
-    if (Math.max(now, r.blocked.retryAt) > cutoff) return finishNight(r, 'Wake-up time.');
+    if (!working().length && Math.max(now, r.blocked.retryAt) > cutoff) return finishNight(r, 'Wake-up time.');
     if (now < r.blocked.retryAt) return;
     if (!ready().length) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // no account to try with (the login check needs Claude too)
   }
   if (now > cutoff) return;
-  const accts = effectiveAccounts(), room = nightRooms(r, now);
-  let pick = lib.nightPick(r.steps, accts, now, room, cutoff);
   const queued = () => r.steps.some(s => s.status === 'queued');
-  // the list is done, or what's left waits for one account while another has room: another round of ideas, which queue their own work
-  if (!pick.step && (!queued() || Object.values(room).some(x => x.ok)) && r.rounds < 3 && builtinDue('ideas', lib.eveningOf(r.startAt, r.tz))) {
-    r.rounds++; r.steps.push({ id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' });
-    pick = lib.nightPick(r.steps, accts, now, room, cutoff);
+  let room, pick;
+  for (;;) {
+    if (r.stop) return; // tapped while a worktree was made: the next tick ends the night
+    const accts = effectiveAccounts(), busy = working().map(s => threads.get(s.threadId)?.turns.at(-1)?.provider ?? s.on); // a step may have moved to another account
+    room = nightRooms(r, now);
+    const next = () => lib.nightPick(r.steps, accts, now, room, cutoff, { home: HUB_DIR, busy });
+    pick = next();
+    // the list is done, or what's left waits while an account has room: another round of ideas, which queue their own work in the hub repo
+    if (!pick.step && !working().some(s => (s.repo ?? HUB_DIR) === HUB_DIR) && (!queued() || Object.keys(room).some(p => room[p].ok && !busy.includes(p))) && r.rounds < 3 && builtinDue('ideas', lib.eveningOf(r.startAt, r.tz))) {
+      r.rounds++; r.steps.push({ id: crypto.randomUUID(), kind: 'ideas', title: `${STEPS.ideas.title} (round ${r.rounds})`, status: 'queued' });
+      pick = next();
+    }
+    if (!pick.step) break;
+    r.waiting = null;
+    await startStep(r, pick.step, pick.p);
+    if (r.blocked) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // one try per pause, also beside a step that is still working
   }
-  if (pick.step) { r.waiting = null; return startStep(r, pick.step, pick.p); }
+  if (working().length) return;
   if (!queued()) return finishNight(r, 'Every step is done.');
   if (!pick.wait) return finishNight(r, Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
   if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
@@ -1984,11 +1996,13 @@ async function nightTick(now = Date.now()) {
     const r = tonight;
     if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
-      const step = r.steps.find(s => s.status === 'running');
-      if (step && !running.has(step.threadId) && (!threads.get(step.threadId)?.queue?.length || threads.get(step.threadId).queue[0].stuck)) await finishStep(r, step);
-      else if (step && (r.stop || now >= r.wakeAt - 15 * MIN)) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } return; }
-      if (r.steps.some(s => s.status === 'running')) return;
-      if (r.stop || now >= r.wakeAt - 15 * MIN) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');
+      const working = () => r.steps.filter(s => s.status === 'running'), over = r.stop || now >= r.wakeAt - 15 * MIN;
+      for (const step of working()) {
+        if (!running.has(step.threadId) && (!threads.get(step.threadId)?.queue?.length || threads.get(step.threadId).queue[0].stuck)) await finishStep(r, step);
+        else if (over) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } }
+      }
+      if (over && working().length) return;
+      if (over) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');
       return await nextStep(r, now);
     }
     const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone()), next = lib.nightNext(r, now, w, s.enabled, !!nightRun(w.key));
@@ -2054,9 +2068,9 @@ function stayAwake(on) {
 // powercfg is slow and the Night tab polls the check: ask Windows once every 5 minutes
 const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid, () => null), 5 * MIN);
 function nightBrief() {
-  const s = night.settings, r = tonight, step = r?.steps.find(x => x.status === 'running');
+  const s = night.settings, r = tonight, [step, ...more] = r?.steps.filter(x => x.status === 'running') ?? [];
   return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
-    step: step?.title ?? null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
+    step: step ? `${step.title}${more.length ? ` and ${more.length} more` : ''}` : null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
 // the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF, from a copy with smaller pictures

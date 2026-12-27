@@ -615,6 +615,15 @@ test('night shift: window, budget, spend, ideas', async () => {
   assert.deepEqual(nightPick(steps, {}, at2, rooms({}, at2), cut), { step: steps[0], p: 'personal' });
   assert.deepEqual(nightPick([{ status: 'queued', account: 'work' }], {}, at2, rooms({}, at2), cut), { step: null, wait: null }, 'an account not on this machine never runs it');
   assert.equal(nightPick([{ status: 'queued' }], {}, at2, rooms({}, at2), cut).p, 'personal', 'unpinned steps pick as before');
+  // side by side: one step per project and per account, so a long step never holds up the other projects
+  const lanes = [{ id: 'jobs', status: 'running', repo: '/jobs' }, { id: 'jobs2', status: 'queued', repo: '/jobs' }, { id: 'hub', status: 'queued' }, { id: 'hub2', status: 'queued', repo: '/hub' }, { id: 'music', status: 'queued', repo: '/music' }];
+  const beside = busy => nightPick(lanes, {}, at2, rooms({}, at2), cut, { home: '/hub', busy });
+  assert.deepEqual([beside(['personal']).step.id, beside(['personal']).p], ['hub', 'school'], 'the next project, on the account that is free');
+  lanes[2].status = 'running';
+  assert.deepEqual([beside(['personal', 'school']).step.id, beside(['personal', 'school']).p], ['music', 'codex'], 'no repo is the hub’s own; Codex takes the third');
+  assert.equal(beside(['personal', 'school', 'codex']).step, null, 'every account is working');
+  lanes[4].account = 'personal';
+  assert.deepEqual([beside(['personal', 'school', 'codex']).step.id, beside(['personal', 'school', 'codex']).p], ['music', 'personal'], 'a step tied to one account can’t be crowded out of it');
 
   assert.deepEqual(parseIdeas('[{"title":"  Retry  button ","why":"w","prompt":"p"},{"nope":1}]'), [{ title: 'Retry button', why: 'w', prompt: 'p' }]);
   assert.deepEqual(parseIdeas('not json'), []);
@@ -2817,6 +2826,42 @@ test('a night where Claude can’t start pauses, survives a restart, and ends wi
   assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
   assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
   assert.equal(v.run.why, 'Every step is done.');
+});
+
+// a night with tasks A and B in the hub repo and C in another one; each agent notes its account and browser session, then waits while T/hold exists
+async function twoProjects(t) {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process');
+  const n = await nightHub(t, { accounts: ['personal', 'school'], tasks: ['A', 'B', 'C'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), other = path.join(n.T, 'other');
+  for (const a of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) { fs.mkdirSync(other, { recursive: true }); assert.equal(spawnSync('git', ['-C', other, ...a]).status, 0); }
+  n.edit(n.file, v => { v.tasks[2].repo = other; });
+  fs.writeFileSync(path.join(n.T, 'hold'), '');
+  fs.writeFileSync(path.join(n.T, 'work.sh'), `echo "\${CLAUDE_CONFIG_DIR##*.claude-} $AGENT_BROWSER_SESSION" >> '${n.T}/who'\nwhile [ -f '${n.T}/hold' ]; do sleep 0.1; done\n`);
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  for (let i = 0; n.read('who').length < 2; i++) { assert.ok(i < 100, `only ${n.read('who').length} agent working`); await n.poke(); await settled(100); }
+  return { ...n, free: () => fs.rmSync(path.join(n.T, 'hold')), word: x => x.map(s => [s.title.at(-1), s.status]) };
+}
+test('a night works on two projects at once, on two accounts; one project’s steps still take turns', { skip: process.platform === 'win32' && 'sh fakes', timeout: 60_000 }, async t => {
+  const n = await twoProjects(t);
+  await n.poke(); await settled(500);
+  let v = await n.call('night');
+  assert.deepEqual(n.word(v.run.steps), [['A', 'running'], ['B', 'queued'], ['C', 'running']]);
+  assert.equal(v.brief.step, 'Task A and 1 more');
+  const who = n.read('who').map(l => l.split(' '));
+  assert.deepEqual(who.map(w => w[0]).sort(), ['personal', 'school'], 'each on its own account');
+  assert.ok(who[0][1] && who[1][1] && who[0][1] !== who[1][1], 'and each with its own browser');
+  n.free();
+  v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.word(v.run.steps), [['A', 'done'], ['B', 'done'], ['C', 'done']]);
+  assert.deepEqual(n.read('ran').sort(), ['WORD-A', 'WORD-B', 'WORD-C'], 'each once');
+  for (const s of v.run.steps) assert.deepEqual(Object.keys(s.spent), s.accounts, 'usage counts only the step’s own account');
+  assert.equal(v.run.why, 'Every step is done.');
+});
+test('Stop ends every step that is running', { skip: process.platform === 'win32' && 'sh fakes', timeout: 60_000 }, async t => {
+  const n = await twoProjects(t);
+  await n.call('night/stop', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.word(v.run.steps), [['A', 'stopped'], ['B', 'skipped'], ['C', 'stopped']]);
+  assert.equal(v.run.why, 'Stopped from the app.');
 });
 
 test('the night’s temporary folder: its path, and when the hub may use or delete it', async () => {

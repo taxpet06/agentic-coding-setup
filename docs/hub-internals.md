@@ -103,6 +103,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Night shift (work while you sleep)
 
 - Task order: Up next for tonight, Repeating, then the built-in steps.
+- **Side by side**: `lib.mjs` `nightPick` allows one step per repo (its steps share one worktree and branch) and one per account. `server.mjs` `nextStep` starts all that fit on each tick. Until December 27, 2026 it was one step in total, so one 2-hour step left the other accounts idle.
+  - A step tied to one account needs only room there, not an idle account. Otherwise the other steps could keep it out all night.
+  - Codex gets a step only when both Claude accounts are busy or out, so it takes a third project.
+  - Another round of ideas starts when the hub repo is free and an account is idle, even while another project's step runs.
+  - Each worktree's agents get their own `AGENT_BROWSER_SESSION`, so two steps never drive the same browser.
+  - A step's usage counts only the accounts it ran on.
 - **Remember what it learned** writes `~/.claude/hub/memory/notes.md`, turns it into `~/.claude/hub/memory/graphify-out/graph.json`, and merges that with each project's graph into `~/.claude/hub/memory/everything.json`.
 - The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.

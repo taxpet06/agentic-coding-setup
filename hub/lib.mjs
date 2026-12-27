@@ -468,12 +468,16 @@ export function nightRoom(a = {}, now, wakeAt, cap) {
 }
 // The next night step and its account. room: { account: nightRoom(...) } for this machine's accounts. A step with
 // .account runs only there; while that account has no room, later steps go first and it stays queued.
+// Steps run side by side: one per repo (they share its worktree; home: the repo of a step without one) and one per
+// account (busy: the accounts at work now), so the others don't sit idle behind a long step. A step with .account only
+// needs room there, or the rest could keep it out of its account all night.
 // → { step, p } to start one, else { wait }: when the first blocked step's account is back (null: none before cutoff).
-export function nightPick(steps, accounts, now, room, cutoff) {
-  const free = Object.keys(room).filter(p => room[p].ok);
+export function nightPick(steps, accounts, now, room, cutoff, { home, busy = [] } = {}) {
+  const free = Object.keys(room).filter(p => room[p].ok), idle = free.filter(p => !busy.includes(p));
+  const repoOf = s => s.repo ?? home, taken = new Set(steps.filter(x => x.status === 'running').map(repoOf));
   let wait = null;
   for (const s of steps.filter(x => x.status === 'queued')) {
-    const p = s.account ? (free.includes(s.account) ? s.account : null) : pickProvider(accounts, now, { installed: free });
+    const p = taken.has(repoOf(s)) ? null : s.account ? (free.includes(s.account) ? s.account : null) : pickProvider(accounts, now, { installed: idle });
     if (p) return { step: s, p };
     for (const u of (s.account ? [room[s.account]] : Object.values(room)).map(x => x?.until)) if (u && u <= cutoff && (wait == null || u < wait)) wait = u;
   }

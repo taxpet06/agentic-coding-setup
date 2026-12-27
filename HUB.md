@@ -108,7 +108,7 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 
 On the **Night** tab, pick the machine at the top, turn the night shift on, and set when you sleep and wake up and your time zone (automatic, or pick one). The machine with the green dot works at night. Switching it on for another machine moves it there.
 
-Each night it works through this list, one step at a time:
+Each night it works through this list, in this order. Steps in different projects run side by side, each on its own account, so a long one doesn't hold up the rest. Steps in the same project take turns:
 
 1. Your tasks for tonight from **Up next**, then your **Repeating** tasks.
 2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
@@ -155,7 +155,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Usage
 
-- Steps run on whichever account still has night budget.
+- Steps run on whichever account still has night budget and isn't busy with another step: your Claude accounts first, then Codex.
 - A usage window that refills before you wake up may be used to the end. Any other, the weekly window included, stops at the cap you set (50% by default).
 - When every account is capped, the night waits for the next reset.
 - The **Account** picker makes a task run on one account only, say the one that can read your Gmail.
