@@ -1,17 +1,17 @@
-# Graph Report - agentic-coding-setup  (2026-12-25)
+# Graph Report - agentic-coding-setup  (2026-12-27)
 
 ## Corpus Check
-- 733 files · ~2,054,473 words
+- 736 files · ~2,080,235 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 361 file(s) not represented in the graph (top: .xsd 234, .ttf 54, .csv 38)
 
 ## Summary
-- 9867 nodes · 18011 edges · 624 communities (484 shown, 140 thin omitted)
-- Extraction: 98% EXTRACTED · 2% INFERRED · 0% AMBIGUOUS · INFERRED: 445 edges (avg confidence: 0.89)
+- 9954 nodes · 18330 edges · 635 communities (493 shown, 142 thin omitted)
+- Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 502 edges (avg confidence: 0.89)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f444ba47`
+- Built from commit: `4ed93ea3`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -23,12 +23,12 @@
 - sys
 - server.mjs
 - os
-- BM25
-- render_png.py
+- search_stack
+- argparse
 - resumeSession
 - PDF Processing Advanced Reference
 - svglib.py
-- icon
+- since
 - stylometry.py
 - modern-screenshot.umd.js
 - json
@@ -49,8 +49,8 @@
 - False Friends: web idioms → native
 - skills/logo-designer/scripts/lineage-handoff.mjs
 - Responsive Design
-- .generate
-- html
+- _contrast_ratio
+- stepPrompt
 - initPageChat
 - What You Must Do When Invoked
 - Obsidian Flavored Markdown Skill
@@ -74,10 +74,10 @@
 - purify.js
 - EAS Update Insights
 - EAS Hosting
-- design_system.py
+- sys
 - Obsidian Bases Skill
 - Native Tabs
-- dayKey
+- 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/skill-creator/eval-viewer/generate_review.py
 - enableInlineEdit
 - PPTXSchemaValidator
 - animate.md
@@ -135,7 +135,7 @@
 - Visual Techniques & Optical Corrections
 - PPTXSchemaValidator
 - PPTXSchemaValidator
-- #t
+- server
 - Skill: React Compiler
 - actOnAgentTarget
 - createLiveBrowserDomHelpers
@@ -145,7 +145,7 @@
 - SVG Animations Skill
 - validate.yml
 - graphify reference: extra exports and benchmark
-- argparse
+- fileView
 - DOCXSchemaValidator
 - TestSearchCliOptions
 - 2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/pptx/scripts/clean.py
@@ -154,7 +154,7 @@
 - DesignSystemGenerator
 - Async functions
 - Installation
-- validate-package.py
+- .generate
 - C. Inflation and borrowed authority
 - 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/docx/scripts/office/helpers/pptx_theme.py
 - use
@@ -174,10 +174,10 @@
 - Expo Networking
 - Start with the reader
 - DOCXSchemaValidator
-- runTurn
+- log
 - nightApi
 - 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/pptx/scripts/office/helpers/pptx_theme.py
-- _select_palette_for_mode
+- PPTXSchemaValidator
 - 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/xlsx/scripts/office/helpers/pptx_theme.py
 - DOCXSchemaValidator
 - graphify reference: query, path, explain
@@ -191,17 +191,17 @@
 - Add an App Clip to an Expo App
 - Icons (SF Symbols)
 - The Toolkit
-- _filter_anti_patterns_for_mode
+- test_design_system_mode.py
 - hub/package.json
 - graphify reference: commit hook and native CLAUDE.md integration
 - Skill: Determine Library Size
 - body
-- read_rows
+- _check_provenance
 - Hub design
 - graphify reference: incremental update and cluster-only
 - Anatomy of a Skill
 - Night shift (work while you sleep)
-- presentation_board.py
+- format_ascii_box
 - verify-motion.mjs
 - typing
 - TestFixtureValidation
@@ -249,7 +249,7 @@
 - interface
 - interface
 - interface
-- ref_node_fs
+- test.mjs
 - clone
 - React Native Best Practices
 - snapshot-android.sh
@@ -371,7 +371,7 @@
 - Toolbars and headers
 - New Architecture
 - Skill: Profile React Performance
-- safe_slug
+- newThreadForm
 - Test-Driven Development
 - CLI reference (`scripts/image_gen.py`)
 - What every machine shares
@@ -611,35 +611,44 @@
 - upgrade-guide.md
 - hub-public-index-html.md
 - mcp.md
-- audit
+- link
 - 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/pptx/scripts/office/helpers/pptx_chart.py
 - 150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/xlsx/scripts/office/helpers/pptx_chart.py
 - 2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/pptx/scripts/office/helpers/pptx_chart.py
-- analyse
-- main
-- search.py
-- The Reference Library — Guide & Insights
+- 2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/xlsx/scripts/office/helpers/pptx_theme.py
+- DOCXSchemaValidator
+- format_markdown
+- _check_font_catalog
 - config-merge.mjs
-- hex_to_rgb
+- _TagCollector
 - TestMetricMath
-- generate_html
-- generate_html
+- Fake
+- 2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/xlsx/scripts/office/helpers/pptx_chart.py
+- validate
+- Ce
+- TestFormErrorHandling
+- mcp.mjs
+- status-summary.cjs
+- split_values
+- orbit
+- Learning topic
+- Accounts
+- cards.md
+- path.md
 
 ## God Nodes (most connected - your core abstractions)
-1. `h()` - 135 edges
-2. `local()` - 92 edges
-3. `thread()` - 80 edges
-4. `search()` - 78 edges
-5. `nightApi()` - 77 edges
-6. `icon()` - 67 edges
-7. `api()` - 66 edges
+1. `h()` - 142 edges
+2. `local()` - 103 edges
+3. `thread()` - 85 edges
+4. `nightApi()` - 78 edges
+5. `search()` - 78 edges
+6. `api()` - 71 edges
+7. `icon()` - 70 edges
 8. `DesignSystemGenerator` - 64 edges
-9. `dev()` - 58 edges
-10. `toast()` - 51 edges
+9. `dev()` - 62 edges
+10. `toast()` - 54 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Which account runs` --references--> `pickProvider()`  [INFERRED]
-  docs/hub-internals.md → hub/lib.mjs
 - `Threads tab` --references--> `folder()`  [INFERRED]
   docs/hub-internals.md → hub/public/app.js
 - `Did you apply?` --references--> `jobName()`  [INFERRED]
@@ -648,19 +657,21 @@
   docs/hub-internals.md → hub/public/status.js
 - `Report a problem with this screen` --references--> `reportText()`  [INFERRED]
   docs/hub-internals.md → hub/public/status.js
+- `Change summary` --references--> `settleCards()`  [INFERRED]
+  docs/hub-internals.md → hub/server.mjs
 
 ## Import Cycles
 - None detected.
 
-## Communities (624 total, 140 thin omitted)
+## Communities (635 total, 142 thin omitted)
 
 ### Community 0 - "re"
 Cohesion: 0.03
-Nodes (13): _counts_as_skill_md(), validate_skill(), _counts_as_skill_md(), validate_skill(), resolve(), shipped_invocations(), SkillScriptPathsTest, fmt() (+5 more)
+Nodes (18): inner_markup(), main(), recolor(), set_title(), square_wrap(), _counts_as_skill_md(), validate_skill(), _counts_as_skill_md() (+10 more)
 
 ### Community 1 - "zipfile"
 Cohesion: 0.04
-Nodes (29): main(), _merge_or_die(), _fail(), _has_tracked_changes(), main(), _fail(), _has_tracked_changes(), main() (+21 more)
+Nodes (18): _fail(), _has_tracked_changes(), main(), _fail(), _has_tracked_changes(), main(), _fail(), _has_tracked_changes() (+10 more)
 
 ### Community 2 - "live-browser.js"
 Cohesion: 0.03
@@ -668,27 +679,27 @@ Nodes (143): absolutizeUrls(), addManualContextText(), applyGlobalBarLabelState(
 
 ### Community 3 - "app.js"
 Cohesion: 0.04
-Nodes (88): ACCT, app, base(), checkCode(), cleanups, clock(), commandsCache, countdown() (+80 more)
+Nodes (85): ACCT, app, at, base(), checkCode(), cleanups, commandsCache, countable() (+77 more)
 
 ### Community 4 - "sys"
 Cohesion: 0.02
-Nodes (55): _contains_phrase(), _domain_keywords(), _exact_match_diagnostic(), _exact_row_identity(), _exact_stack_identifier(), _file_signature(), _get_bm25(), _legacy_successor_guidance() (+47 more)
+Nodes (47): BM25, _contains_phrase(), detect_domain(), _domain_keywords(), _exact_match_diagnostic(), _exact_row_identity(), _file_signature(), _get_bm25() (+39 more)
 
 ### Community 5 - "server.mjs"
 Cohesion: 0.02
-Nodes (179): Does it still merge?, What's new, authStatus(), ciSummary(), failedReason(), findFiles(), graphOnly(), mergeLine() (+171 more)
+Nodes (190): Does it still merge?, What's new, bothTries(), ciSummary(), failedReason(), findFiles(), graphOnly(), mergeLine() (+182 more)
 
 ### Community 6 - "os"
 Cohesion: 0.05
-Nodes (39): build_stats(), dist(), main(), pct(), opc_target(), rels_source_part(), rezip(), safe_extract() (+31 more)
+Nodes (40): opc_target(), rels_source_part(), rezip(), safe_extract(), opc_target(), rels_source_part(), rezip(), safe_extract() (+32 more)
 
-### Community 7 - "BM25"
-Cohesion: 0.12
-Nodes (5): BM25, _suggest_identities(), TestCjkProductSearchAliases, TestBm25CoreBehavior, TestTokenizer
-
-### Community 8 - "render_png.py"
+### Community 7 - "search_stack"
 Cohesion: 0.06
-Nodes (19): available_backends(), _chrome(), find_chrome(), main(), png_size(), _qlmanage(), _qlmanage_once(), render() (+11 more)
+Nodes (12): _exact_stack_identifier(), _legacy_successor_guidance(), search_stack(), _stack_query_requests_legacy(), _stack_row_filter(), _valid_max_results(), TestDiagnosticsContracts, _rows() (+4 more)
+
+### Community 8 - "argparse"
+Cohesion: 0.04
+Nodes (38): build_stats(), dist(), main(), pct(), main(), wrap(), main(), mock_html() (+30 more)
 
 ### Community 9 - "resumeSession"
 Cohesion: 0.06
@@ -699,24 +710,24 @@ Cohesion: 0.04
 Nodes (46): 1. For Large PDFs, 2. For Text Extraction, 3. For Image Extraction, 4. For Form Filling, 5. Memory Management, Advanced Command-Line Operations, Advanced Encryption, Advanced Image Conversion (+38 more)
 
 ### Community 11 - "svglib.py"
-Cohesion: 0.11
-Nodes (17): apply(), _arc_points(), bbox_of(), document_geometry(), element_counts(), _in_defs_helper(), iter_shapes(), walk() (+9 more)
+Cohesion: 0.06
+Nodes (43): 1. What's inside & where, 2. How to use it well, 3. Data-driven insights, 4. Curated lessons by technique (with example files), 5. Catalog schema & extending the library, Contents, The Reference Library — Guide & Insights, analyse() (+35 more)
 
-### Community 12 - "icon"
-Cohesion: 0.13
-Nodes (47): accountsPanel(), acctLabel(), load(), api(), askInHubRepo(), bootstrapFailed(), changesCard(), copyButton() (+39 more)
+### Community 12 - "since"
+Cohesion: 0.33
+Nodes (9): askInHubRepo(), bootstrapFailed(), bootstrapLine(), codeLine(), deviceRow(), paint(), setupLine(), stateClass() (+1 more)
 
 ### Community 13 - "stylometry.py"
-Cohesion: 0.15
+Cohesion: 0.16
 Nodes (15): clean_sample(), cosine(), english_fraction(), load_register(), main(), pick_exemplars(), pick_exemplars_stratified(), rate() (+7 more)
 
 ### Community 14 - "modern-screenshot.umd.js"
-Cohesion: 0.09
-Nodes (52): ae(), be(), bt(), Ce(), Ct(), de(), dt(), _e() (+44 more)
+Cohesion: 0.10
+Nodes (46): ae(), be(), bt(), Ct(), de(), dt(), _e(), er() (+38 more)
 
 ### Community 15 - "json"
 Cohesion: 0.03
-Nodes (63): b64_img(), build_page(), load_json(), main(), render_config_card(), render_expectations(), render_iteration(), render_quality() (+55 more)
+Nodes (49): read_package_file(), read_plugin(), require_match(), get_bounding_box_messages(), RectAndField, create_validation_image(), get_field_info(), get_full_annotation_field_id() (+41 more)
 
 ### Community 16 - "agents-skills/logo-designer/scripts/lineage-handoff.mjs"
 Cohesion: 0.11
@@ -727,8 +738,8 @@ Cohesion: 0.06
 Nodes (33): 1.0.0, 2.0.0, 2.10.0, 2.10.1, 2.10.2, 2.11.0, 2.11.1, 2.11.2 (+25 more)
 
 ### Community 18 - "status.js"
-Cohesion: 0.06
-Nodes (56): Merge now, Pick rows, Unread and the app badge, fileView(), askAgent(), drawRows(), handOver(), openNote() (+48 more)
+Cohesion: 0.07
+Nodes (38): Copy a drafted answer, Merge now, Unread and the app badge, copyIcon(), prose(), setBadge(), address(), BLANK_CELLS (+30 more)
 
 ### Community 19 - "init_skill.py"
 Cohesion: 0.16
@@ -786,13 +797,13 @@ Nodes (28): ACTIVE_SVG_ELEMENTS, ADAPTER_RECEIPT_KIND, ADAPTER_RECEIPT_VERSION, 
 Cohesion: 0.07
 Nodes (27): Assess Adaptation Challenge, Breakpoints: Content-Driven, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Detect Input Method, Not Just Screen Size, Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Patterns (+19 more)
 
-### Community 33 - ".generate"
-Cohesion: 0.06
-Nodes (9): DesignSystemGenerator, _palette_is_dark(), _pattern_is_landing(), _relative_luminance(), _resolve_dial(), TestDensityAndAppShellCoherence, TestEndToEndCoherence, TestLightResultOutputCoherence (+1 more)
+### Community 33 - "_contrast_ratio"
+Cohesion: 0.07
+Nodes (11): _contrast_ratio(), _derive_dark_palette(), _derive_light_palette(), _palette_is_dark(), _relative_luminance(), _select_palette_for_mode(), TestEndToEndCoherence, TestLuminance (+3 more)
 
-### Community 34 - "html"
-Cohesion: 0.38
-Nodes (8): compare_block(), concept_block(), img(), main(), refs_for_industry(), shelf_block(), tile(), svg_data_uri()
+### Community 34 - "stepPrompt"
+Cohesion: 0.08
+Nodes (45): For you, Loose ends, Morning report, One list, no repeats, Repeats in other words, canJoin(), doneNote(), forYouList() (+37 more)
 
 ### Community 35 - "initPageChat"
 Cohesion: 0.09
@@ -811,8 +822,8 @@ Cohesion: 0.11
 Nodes (18): 1.0 to 2.0 Migration Map, Contract checklist, Kotlin context and lifecycle, Kotlin mixed mode, Kotlin module, Kotlin properties, Kotlin records and enums, Kotlin shared objects (+10 more)
 
 ### Community 39 - "Project hub: phone → any machine → any project"
-Cohesion: 0.11
-Nodes (18): Accounts, Any number of accounts, Backup (WSL only), Commands, Contents, For agents and developers, One address (one Home Screen icon for every machine), Open-source alternatives (not installed) (+10 more)
+Cohesion: 0.14
+Nodes (14): Backup (WSL only), Commands, Contents, For agents and developers, Learning, One address (one Home Screen icon for every machine), Open-source alternatives (not installed), Project hub: phone → any machine → any project (+6 more)
 
 ### Community 40 - "os"
 Cohesion: 0.10
@@ -823,12 +834,12 @@ Cohesion: 0.05
 Nodes (36): Age Rating (Advisory), App Store Metadata, App Store Optimization (ASO), ASO Checklist, Async Configuration (External Localization), Basic Dynamic Config, Before Each Release, "Binary not found" (+28 more)
 
 ### Community 42 - "tempfile"
-Cohesion: 0.05
-Nodes (39): _inkscape(), _rsvg(), accept_changes(), _setup_libreoffice_macro(), _ensure_shim(), get_soffice_env(), _needs_shim(), run_soffice() (+31 more)
+Cohesion: 0.04
+Nodes (62): available_backends(), _chrome(), find_chrome(), _inkscape(), main(), png_size(), _qlmanage(), _qlmanage_once() (+54 more)
 
 ### Community 43 - "local"
-Cohesion: 0.04
-Nodes (101): No connection, Queue and stop, apiUsage(), checkUsed(), codexLimits(), codexSandbox(), etagOf(), fileVersions() (+93 more)
+Cohesion: 0.06
+Nodes (54): Learning, What the hub remembers, dropLine(), fileVersions(), learnCards(), learnDue(), learnPath(), learnTopic() (+46 more)
 
 ### Community 44 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/pptx/scripts/add_slide.py"
 Cohesion: 0.28
@@ -847,24 +858,24 @@ Cohesion: 0.10
 Nodes (43): Events, Kotlin events, abandonForeignSession(), abandonSupersededGo(), clearStoredManualApplyState(), discardOrphanedSession(), dismissToast(), fetchPendingCount() (+35 more)
 
 ### Community 49 - "fetch-codex-manual.mjs"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (32): buildOutline(), cacheFilePath(), defaultCacheDirCandidates(), envProxyHint(), execFileAsync, fetchCodexManual(), formatResult(), main() (+24 more)
 
 ### Community 50 - "lib.mjs"
-Cohesion: 0.02
-Nodes (185): Commands in a thread, Deadlines from a thread or from you, LeetCode practice, Loose ends, Review and merge, Routing, Slow network, Tool calls (+177 more)
+Cohesion: 0.03
+Nodes (141): Deadlines from a thread or from you, LeetCode practice, Project status line, Routing, What you use, When a sign-in ends, When Claude can't start, addDays() (+133 more)
 
 ### Community 52 - "marked.js"
 Cohesion: 0.04
-Nodes (42): s(), Global Functions, Date Arithmetic, Duration Type, Key Functions, be(), blockquote(), C() (+34 more)
+Nodes (44): Ve(), ae(), be(), blockquote(), blockTokens(), C(), De(), def() (+36 more)
 
 ### Community 53 - "Skill Creator"
 Cohesion: 0.06
 Nodes (34): Advanced: Blind comparison, Anatomy of a Skill, Capture Intent, Codex.ai-specific instructions, Communicating with the user, Cowork-Specific Instructions, Creating a skill, Description Optimization (+26 more)
 
 ### Community 54 - "cli.mjs"
-Cohesion: 0.05
-Nodes (87): Safety rails (deliberate), Stays awake, Windows files on WSL, backupDir(), hasThreads(), ITEMS, listBackups(), makeBackup() (+79 more)
+Cohesion: 0.04
+Nodes (101): Safety rails (deliberate), Setup check, Stays awake, Windows files on WSL, backupDir(), hasThreads(), ITEMS, listBackups() (+93 more)
 
 ### Community 55 - "purify.js"
 Cohesion: 0.06
@@ -878,9 +889,9 @@ Nodes (30): Caveats, Field reference, `npx --yes eas-cli@latest channel:insights
 Cohesion: 0.06
 Nodes (31): Authentication Middleware, Automate with EAS Workflows, Basic API Route, Calling API Routes from Client, Common Patterns, CORS Headers, Custom Domain, Database Options (+23 more)
 
-### Community 58 - "design_system.py"
+### Community 58 - "sys"
 Cohesion: 0.02
-Nodes (59): detect_domain(), ansi_ljust(), build_design_tokens(), _char_display_width(), _css_font_family(), _detect_page_type(), display_width(), _flatten_tokens() (+51 more)
+Nodes (42): build_design_tokens(), _css_font_family(), _detect_page_type(), _flatten_tokens(), format_page_override_md(), format_tokens_css(), format_tokens_dtcg(), generate_design_system() (+34 more)
 
 ### Community 59 - "Obsidian Bases Skill"
 Cohesion: 0.06
@@ -890,9 +901,9 @@ Nodes (32): Cards View, Common Formula Errors, Complete Examples, Custom Summary
 Cohesion: 0.06
 Nodes (30): After (Native Tabs), Basic Usage, Before (JS Tabs), Behavior Options, Bottom Accessory (SDK 55+), Common Issues, Conditional Tabs, Custom Web Layout (+22 more)
 
-### Community 61 - "dayKey"
-Cohesion: 0.21
-Nodes (18): Coming up, When a sign-in ends, addDays(), atClock(), dayKey(), pad2(), signInEnds(), signInHidden() (+10 more)
+### Community 61 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/skill-creator/eval-viewer/generate_review.py"
+Cohesion: 0.09
+Nodes (20): b64_img(), build_page(), load_json(), main(), render_config_card(), render_expectations(), render_iteration(), render_quality() (+12 more)
 
 ### Community 63 - "enableInlineEdit"
 Cohesion: 0.22
@@ -907,8 +918,8 @@ Cohesion: 0.07
 Nodes (25): Accessibility and control, Choose material by meaning, Find the job, Hover, Implement to the runtime, Set the motion thesis, Timing and easing, Verify (+17 more)
 
 ### Community 66 - "thread"
-Cohesion: 0.09
-Nodes (49): acctsOf(), allAccounts(), attacher(), add(), bind(), paint(), chosen(), countable() (+41 more)
+Cohesion: 0.08
+Nodes (63): Project links, editInNewForm(), locate(), openAsPdf(), ownText(), pickRows(), reportProblem(), size() (+55 more)
 
 ### Community 67 - "PDF Processing Guide"
 Cohesion: 0.07
@@ -927,8 +938,8 @@ Cohesion: 0.07
 Nodes (28): Add Watermark, Advanced Table Extraction, Basic PDF Creation, Command-Line Tools, Common Tasks, Create PDF with Multiple Pages, Extract Images, Extract Metadata (+20 more)
 
 ### Community 71 - "validate_data.py"
-Cohesion: 0.11
-Nodes (32): _catalog_date(), _check_app_interface_contract(), _check_catalog_contract(), _check_catalog_summary(), _check_color_contract(), _check_core_data_contract(), _check_file(), _check_font_catalog() (+24 more)
+Cohesion: 0.16
+Nodes (18): _check_app_interface_contract(), _check_chart_contract(), _check_color_contract(), _check_core_data_contract(), _check_icon_contract(), _check_landing_claims(), _check_motion_contract(), _check_react_contract() (+10 more)
 
 ### Community 72 - "Process"
 Cohesion: 0.07
@@ -978,10 +989,6 @@ Nodes (24): 1. make-webgpu-renderer.ts, 1. "X is not part of the THREE namespace
 Cohesion: 0.18
 Nodes (23): _alpha_counts(), _apply_alpha_to_image(), _apply_edge_feather(), _build_parser(), _channel_distance(), _clamp_channel(), _cleanup_spill(), _contract_alpha() (+15 more)
 
-### Community 87 - "BaseSchemaValidator"
-Cohesion: 0.06
-Nodes (14): _canonical_ids(), _check_chart_axis_references(), _check_stacked_label_positions(), _declared_axes(), _ext_lst_spans(), find_chart_problems(), _strip_ext_lst(), _undeclared_axes() (+6 more)
-
 ### Community 88 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/skill-creator/scripts/package_skill.py"
 Cohesion: 0.14
 Nodes (6): main(), package_skill(), should_exclude(), main(), package_skill(), should_exclude()
@@ -995,8 +1002,8 @@ Cohesion: 0.08
 Nodes (25): 1. Bundle Size Overhead, 2. Runtime Overhead, 3. Circular Dependencies, Common Pitfalls, Enforce with ESLint, Expo SDK 52+, Library-Specific Solutions, metro-serializer-esbuild (+17 more)
 
 ### Community 91 - "api"
-Cohesion: 0.12
-Nodes (39): acctShort(), at, field(), hereZone(), hhmm(), isCodex(), nightLine(), nightScreen() (+31 more)
+Cohesion: 0.10
+Nodes (61): ciActs(), field(), folder(), h(), hereZone(), hhmm(), hubLogo(), icon() (+53 more)
 
 ### Community 92 - "2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/pptx/scripts/add_slide.py"
 Cohesion: 0.28
@@ -1031,8 +1038,8 @@ Cohesion: 0.16
 Nodes (3): RedliningValidator, group(), text_of()
 
 ### Community 100 - "test_core_data_quality.py"
-Cohesion: 0.15
-Nodes (11): read_rows(), TestAccessibilityGuidance, TestChartsTypographyAndIcons, TestCurrentReactGuidance, TestSemanticColors, _check_chart_contract(), _check_typography_contract(), _configured_font_names() (+3 more)
+Cohesion: 0.19
+Nodes (5): read_rows(), TestAccessibilityGuidance, TestChartsTypographyAndIcons, TestCurrentReactGuidance, TestSemanticColors
 
 ### Community 101 - "Tailwind CSS Setup for Expo with react-native-css"
 Cohesion: 0.08
@@ -1088,7 +1095,7 @@ Nodes (23): Decision tree, Dependencies, Edit example (invariants), Environment,
 
 ### Community 114 - "paintSide"
 Cohesion: 0.09
-Nodes (61): acctColor(), acctTag(), paint(), search(), bootstrapLine(), browse(), go(), paint() (+53 more)
+Nodes (40): Overview, accountsPanel(), acctColor(), acctLabel(), acctShort(), acctsOf(), acctTag(), allAccounts() (+32 more)
 
 ### Community 115 - "PPTXSchemaValidator"
 Cohesion: 0.21
@@ -1103,16 +1110,16 @@ Cohesion: 0.09
 Nodes (22): 10. Gradients, light and shading, 11. Dimension, 12. Visibility devices, 13. Patterns, 14. Reviewing with fresh eyes (the dialectical approach), 1. Geometry, grids and the golden ratio, 2. Balance, 3. Optical corrections (+14 more)
 
 ### Community 118 - "PPTXSchemaValidator"
-Cohesion: 0.21
-Nodes (3): fatal_slide_errors(), is_schema_verdict(), PPTXSchemaValidator
+Cohesion: 0.13
+Nodes (4): find_chart_problems(), fatal_slide_errors(), is_schema_verdict(), PPTXSchemaValidator
 
 ### Community 119 - "PPTXSchemaValidator"
 Cohesion: 0.21
 Nodes (3): fatal_slide_errors(), is_schema_verdict(), PPTXSchemaValidator
 
-### Community 120 - "#t"
-Cohesion: 0.15
-Nodes (16): Ve(), ae(), blockTokens(), del(), #e(), infiniteLoopError(), inlineTokens(), lex() (+8 more)
+### Community 120 - "server"
+Cohesion: 0.09
+Nodes (34): Slow network, Tool calls, cleanQuestions(), commandMenu(), contextFor(), cut(), etagOf(), parseClaude() (+26 more)
 
 ### Community 121 - "Skill: React Compiler"
 Cohesion: 0.09
@@ -1131,8 +1138,8 @@ Cohesion: 0.19
 Nodes (17): createLiveBrowserSessionState(), clearHandled(), clearScrollY(), clearSession(), isHandled(), loadSession(), markHandled(), nextCheckpointRevision() (+9 more)
 
 ### Community 125 - "format_preview_html"
-Cohesion: 0.09
-Nodes (17): _button_outline_text_color(), _contrast_ratio(), resolve_preview_locale(), _attr(), _css_color(), _css_font(), format_preview_html(), _format_ratio() (+9 more)
+Cohesion: 0.10
+Nodes (14): _button_outline_text_color(), resolve_preview_locale(), _attr(), _css_color(), _css_font(), format_preview_html(), _format_ratio(), _google_fonts_href() (+6 more)
 
 ### Community 126 - "Migrate an Expo Module"
 Cohesion: 0.15
@@ -1150,9 +1157,9 @@ Nodes (17): runs-on, steps, jobs, check, name, on, pull_request, push (+9 more)
 Cohesion: 0.22
 Nodes (8): graphify reference: extra exports and benchmark, Step 6b - Wiki (only if --wiki flag), Step 7 - Neo4j export (only if --neo4j or --neo4j-push flag), Step 7a - FalkorDB export (only if --falkordb or --falkordb-push flag), Step 7b - SVG export (only if --svg flag), Step 7c - GraphML export (only if --graphml flag), Step 7d - MCP server (only if --mcp flag), Step 8 - Token reduction benchmark (only if total_words > 5000)
 
-### Community 130 - "argparse"
-Cohesion: 0.05
-Nodes (30): load_catalog(), main(), matches(), summary(), Regular Expression Functions, build_slide_list(), convert_to_images(), create_grid() (+22 more)
+### Community 130 - "fileView"
+Cohesion: 0.15
+Nodes (27): Pick rows, csvRows(), fileView(), askAgent(), diffView(), drawRows(), handOver(), load() (+19 more)
 
 ### Community 133 - "2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/pptx/scripts/clean.py"
 Cohesion: 0.26
@@ -1167,8 +1174,8 @@ Cohesion: 0.22
 Nodes (8): graphify reference: extra exports and benchmark, Step 6b - Wiki (only if --wiki flag), Step 7 - Neo4j export (only if --neo4j or --neo4j-push flag), Step 7a - FalkorDB export (only if --falkordb or --falkordb-push flag), Step 7b - SVG export (only if --svg flag), Step 7c - GraphML export (only if --graphml flag), Step 7d - MCP server (only if --mcp flag), Step 8 - Token reduction benchmark (only if total_words > 5000)
 
 ### Community 136 - "DesignSystemGenerator"
-Cohesion: 0.08
-Nodes (9): _collect_dial_conflicts(), _style_is_blur_heavy(), apply_decision_rules(), _object_without_duplicates(), parse_decision_rules(), _validate_action(), TestReasoningMatch, TestReasoningContract (+1 more)
+Cohesion: 0.11
+Nodes (4): DesignSystemGenerator, TestReasoningMatch, read_rows(), TestReasoningContract
 
 ### Community 137 - "Async functions"
 Cohesion: 0.25
@@ -1178,9 +1185,9 @@ Nodes (8): Async functions, Functions, Kotlin coroutines, Kotlin functions, Queu
 Cohesion: 0.25
 Nodes (8): Claude.ai and Claude Desktop, Claude Code, Codex, Cursor, GitHub CLI, Installation, Other agents, pi
 
-### Community 139 - "validate-package.py"
-Cohesion: 0.29
-Nodes (3): read_package_file(), read_plugin(), require_match()
+### Community 139 - ".generate"
+Cohesion: 0.11
+Nodes (7): _collect_dial_conflicts(), _is_negated_dark(), _pattern_is_landing(), _resolve_dial(), _strip_negated_dark(), _style_is_blur_heavy(), TestDensityAndAppShellCoherence
 
 ### Community 140 - "C. Inflation and borrowed authority"
 Cohesion: 0.25
@@ -1246,21 +1253,21 @@ Nodes (20): Offline Support, Offline Support & Request Cancellation, Request Can
 Cohesion: 0.33
 Nodes (6): How to edit, Start with the reader, Voice, What to protect, What to return, When the writing feels flat
 
-### Community 159 - "runTurn"
-Cohesion: 0.06
-Nodes (73): Repeats in other words, Thread names, accountChecks(), awakeCheck(), bedtimeCheck(), bedtimeDue(), cleanTitle(), diskCheck() (+65 more)
+### Community 159 - "log"
+Cohesion: 0.05
+Nodes (89): Night shift (work while you sleep), Queue and stop, Thread names, Which account runs, prepareProfile(), bedtimeDue(), claudeSlug(), cleanTitle() (+81 more)
 
 ### Community 160 - "nightApi"
 Cohesion: 0.07
-Nodes (55): For you, Morning report, Night shift (work while you sleep), Night tasks from a thread, One list, no repeats, Which nights, checkDays(), doneNote() (+47 more)
+Nodes (52): Commands in a thread, Night tasks from a thread, Which nights, accountChecks(), awakeCheck(), bedtimeCheck(), checkDays(), diskCheck() (+44 more)
 
 ### Community 161 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/pptx/scripts/office/helpers/pptx_theme.py"
 Cohesion: 0.29
 Nodes (11): part_text(), find_shared_master_themes(), _is_inert(), live_shared_master_themes(), _masters(), _notes_master_share_is_inert(), _rels_path(), _resolve() (+3 more)
 
-### Community 162 - "_select_palette_for_mode"
-Cohesion: 0.23
-Nodes (4): _derive_dark_palette(), _derive_light_palette(), _select_palette_for_mode(), TestPaletteSelection
+### Community 162 - "PPTXSchemaValidator"
+Cohesion: 0.21
+Nodes (3): fatal_slide_errors(), is_schema_verdict(), PPTXSchemaValidator
 
 ### Community 163 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/xlsx/scripts/office/helpers/pptx_theme.py"
 Cohesion: 0.29
@@ -1283,12 +1290,12 @@ Cohesion: 0.25
 Nodes (3): _chinese_script(), _infer_chinese_lang(), TestChineseScriptInference
 
 ### Community 171 - "Threads"
-Cohesion: 0.09
-Nodes (23): Approvals, Change summary, Commands in a thread, Dictation, Did you apply?, Edit and Retry, LeetCode practice, Model and effort (+15 more)
+Cohesion: 0.08
+Nodes (24): Approvals, Change summary, Commands in a thread, Copy a drafted answer, Dictation, Did you apply?, Edit and Retry, LeetCode practice (+16 more)
 
 ### Community 172 - "Hub internals"
 Cohesion: 0.03
-Nodes (70): Any number of accounts, Approvals, Are its GitHub runs failing?, Attachments, Backup (WSL only), Change summary, Commands, Dictation (+62 more)
+Nodes (69): Any number of accounts, Approvals, Are its GitHub runs failing?, Attachments, Backup (WSL only), Change summary, Commands, Dictation (+61 more)
 
 ### Community 173 - "Add an App Clip to an Expo App"
 Cohesion: 0.10
@@ -1301,6 +1308,10 @@ Nodes (20): Android: Material Icons, Animated Symbols, Animation Effects, Basic 
 ### Community 175 - "The Toolkit"
 Cohesion: 0.10
 Nodes (20): Animate complex properties, Assess What "Extraordinary" Means Here, For data-heavy interfaces, For functional UI, For performance-critical UI, For visual/marketing surfaces, Implement with Discipline, Interact with the device (+12 more)
+
+### Community 176 - "test_design_system_mode.py"
+Cohesion: 0.08
+Nodes (11): _filter_anti_patterns_for_mode(), hex_to_ansi(), _light_mode_search_query(), _query_wants_dark(), _resolve_color_mode(), _style_is_dark_primary(), _style_suits_light_mode(), TestAntiPatternGating (+3 more)
 
 ### Community 177 - "hub/package.json"
 Cohesion: 0.17
@@ -1318,9 +1329,9 @@ Nodes (21): After Adding, Before Adding Dependency, bundlephobia.com, Code Examp
 Cohesion: 0.17
 Nodes (11): description, label, body, attributes, id, type, validations, description (+3 more)
 
-### Community 181 - "read_rows"
-Cohesion: 0.16
-Nodes (6): read_rows(), split_values(), style_identities(), TestGeneratedCatalogContract, TestLandingAndStackContract, TestStyleIdentityContract
+### Community 181 - "_check_provenance"
+Cohesion: 0.18
+Nodes (8): TestLandingAndStackContract, _check_file(), _check_provenance(), _read_rows(), _valid_catalog_source_key(), _valid_confidence(), _valid_dataset_source_key(), _valid_provenance_source()
 
 ### Community 182 - "Hub design"
 Cohesion: 0.40
@@ -1338,17 +1349,17 @@ Nodes (18): Field descriptions and constraints, Full example, openai.yaml fields
 Cohesion: 0.10
 Nodes (21): Coming up, Deadlines from a thread or from you, Does it still merge?, For you, Loose ends, Merge now, Morning report, Night shift (work while you sleep) (+13 more)
 
-### Community 187 - "presentation_board.py"
-Cohesion: 0.27
-Nodes (5): main(), mock_html(), pick_mockups(), text_on(), uri()
+### Community 187 - "format_ascii_box"
+Cohesion: 0.23
+Nodes (7): ansi_ljust(), display_width(), format_ascii_box(), add_wrapped(), wrap_text(), section_header(), TestAnsiDisplayWidth
 
 ### Community 188 - "verify-motion.mjs"
 Cohesion: 0.12
 Nodes (14): assertLiteralMediaPath(), SELF_CONTAINED_FORMATS, selfContainedInput(), crop, dims, dir, ffprobe(), frame() (+6 more)
 
 ### Community 189 - "typing"
-Cohesion: 0.27
-Nodes (8): _canonical_ids(), _check_chart_axis_references(), _check_stacked_label_positions(), _declared_axes(), _ext_lst_spans(), find_chart_problems(), _strip_ext_lst(), _undeclared_axes()
+Cohesion: 0.31
+Nodes (7): _canonical_ids(), _check_chart_axis_references(), _check_stacked_label_positions(), _declared_axes(), _ext_lst_spans(), _strip_ext_lst(), _undeclared_axes()
 
 ### Community 191 - "graphify reference: incremental update and cluster-only"
 Cohesion: 0.50
@@ -1383,8 +1394,8 @@ Cohesion: 0.10
 Nodes (19): 1-D Dynamic Programming (0/12), 2-D Dynamic Programming (0/11), Advanced Graphs (0/6), Arrays & Hashing (0/9), Backtracking (0/9), Binary Search (0/7), Bit Manipulation (0/7), Graphs (0/13) (+11 more)
 
 ### Community 202 - "allThreads"
-Cohesion: 0.09
-Nodes (48): Overview, allProjects(), paint(), allThreads(), closeComing(), comingForm(), editComing(), load() (+40 more)
+Cohesion: 0.08
+Nodes (68): Coming up, allProjects(), load(), paint(), allThreads(), closeComing(), comingForm(), editComing() (+60 more)
 
 ### Community 204 - "Glossary"
 Cohesion: 0.11
@@ -1455,8 +1466,8 @@ Cohesion: 0.11
 Nodes (18): App-startup metrics, Commands Overview, Common Workflows, EAS Observe CLI, `eas observe:errors`, `eas observe:event`, `eas observe:events`, `eas observe:metrics` (+10 more)
 
 ### Community 222 - "bootstrap.sh"
-Cohesion: 0.33
-Nodes (10): copy_tree(), fail(), have(), launcher(), PATH, pinned_skill(), ps(), bootstrap.sh script (+2 more)
+Cohesion: 0.30
+Nodes (11): copy_tree(), fail(), have(), launcher(), PATH, pinned_skill(), ps(), put_rules() (+3 more)
 
 ### Community 223 - "Expo Simulators"
 Cohesion: 0.11
@@ -1502,9 +1513,9 @@ Nodes (6): interface, default_prompt, display_name, icon_large, icon_small, shor
 Cohesion: 0.29
 Nodes (6): interface, default_prompt, display_name, short_description, policy, allow_implicit_invocation
 
-### Community 235 - "ref_node_fs"
-Cohesion: 0.08
-Nodes (37): fs, isExpoDocsUrl(), isId(), statuses, summarize(), daysBefore(), usedAdd(), usedNote() (+29 more)
+### Community 235 - "test.mjs"
+Cohesion: 0.05
+Nodes (67): Review and merge, builtTitles(), decline(), DECLINED_MAX, declinedLive(), declinedNote(), DIFF_MAX, gitSync() (+59 more)
 
 ### Community 236 - "clone"
 Cohesion: 0.38
@@ -1895,8 +1906,8 @@ Cohesion: 0.14
 Nodes (13): 10. Outlines and boolean unions (production), 11. Validation, 1. File conventions, 2. Construction strategy: think in primitives, 3. Paths: writing clean geometry, 4. Negative space and compound shapes, 5. Strokes vs fills, 6. Type in SVG (+5 more)
 
 ### Community 354 - "Functions Reference"
-Cohesion: 0.15
-Nodes (11): Any Type Functions, Date Arithmetic, Date Functions & Fields, Duration Type, File Functions, Functions Reference, Link Functions, List Functions (+3 more)
+Cohesion: 0.14
+Nodes (12): Any Type Functions, Date Arithmetic, Date Functions & Fields, Duration Type, File Functions, Functions Reference, Link Functions, List Functions (+4 more)
 
 ### Community 355 - "Skill: Fast Native Modules"
 Cohesion: 0.14
@@ -1946,9 +1957,9 @@ Nodes (12): Common Migration Issues, Configuration, Documentation, Expo Go, Layo
 Cohesion: 0.15
 Nodes (13): 1. Connect React Native DevTools, 2. Record a Profiling Session, 3. Analyze Results, 4. Profile JavaScript CPU, Common Pitfalls, Interpreting Results, Prerequisites, Quick Command (+5 more)
 
-### Community 367 - "safe_slug"
-Cohesion: 0.27
-Nodes (3): safe_slug(), preview_destination(), TestPersistSlug
+### Community 367 - "newThreadForm"
+Cohesion: 0.20
+Nodes (15): attacher(), add(), bind(), drop(), paint(), chosen(), fillAccounts(), fillCodexModels() (+7 more)
 
 ### Community 368 - "Test-Driven Development"
 Cohesion: 0.15
@@ -1959,8 +1970,8 @@ Cohesion: 0.15
 Nodes (12): CLI notes, CLI reference (`scripts/image_gen.py`), Common recipes, Defaults, gpt-image-2 size and model guidance, Guardrails, Output handling, Quality, input fidelity, and masks (CLI fallback only) (+4 more)
 
 ### Community 370 - "What every machine shares"
-Cohesion: 0.15
-Nodes (13): Are its GitHub runs failing?, Is it on GitHub?, Notifications from any machine, Project status line, Project topic words, Projects tab, Same code, Same repos (+5 more)
+Cohesion: 0.14
+Nodes (14): Are its GitHub runs failing?, Is it on GitHub?, Notifications from any machine, Project links, Project status line, Project topic words, Projects tab, Same code (+6 more)
 
 ### Community 371 - "Expo Examples"
 Cohesion: 0.17
@@ -2339,8 +2350,8 @@ Cohesion: 0.29
 Nodes (7): 2.1 Avoid Barrel File Imports, 2.2 Conditional Module Loading, 2.3 Defer Non-Critical Third-Party Libraries, 2.4 Dynamic Imports for Heavy Components, 2.5 Prefer Statically Analyzable Paths, 2.6 Preload Based on User Intent, 2. Bundle Size Optimization
 
 ### Community 466 - "LeetCode practice"
-Cohesion: 0.29
-Nodes (6): Bring back, First time here, How to coach, Keep progress.md up to date, LeetCode practice, "What next?"
+Cohesion: 0.25
+Nodes (7): Bring back, First time here, How to coach, Keep progress.md up to date, LeetCode practice, Mock test, "What next?"
 
 ### Community 467 - "Unreleased — 2026-12-16"
 Cohesion: 0.29
@@ -2550,9 +2561,17 @@ Nodes (3): File-System Paths, Import Paths, Prefer Statically Analyzable Paths
 Cohesion: 0.50
 Nodes (3): Review Agent, Review the change, Write the result
 
-### Community 611 - "audit"
-Cohesion: 0.27
-Nodes (6): swap(), audit(), collect_colors(), normalize_color(), resolve_paint(), style_props()
+### Community 525 - "claude/CLAUDE.md"
+Cohesion: 0.50
+Nodes (3): graphify, Installing skills, stack-router
+
+### Community 528 - "codex/AGENTS.md"
+Cohesion: 0.50
+Nodes (3): graphify, Installing skills, stack-router
+
+### Community 611 - "link"
+Cohesion: 0.19
+Nodes (13): Global Functions, Date Arithmetic, Duration Type, Key Functions, code(), codespan(), html(), image() (+5 more)
 
 ### Community 612 - "150473cd-cad7-4be3-a095-721ee0b4650e_c2b27a8f-89d5-4d92-ad0c-18ca8a779c97/pptx/scripts/office/helpers/pptx_chart.py"
 Cohesion: 0.31
@@ -2566,49 +2585,77 @@ Nodes (8): _canonical_ids(), _check_chart_axis_references(), _check_stacked_labe
 Cohesion: 0.31
 Nodes (8): _canonical_ids(), _check_chart_axis_references(), _check_stacked_label_positions(), _declared_axes(), _ext_lst_spans(), find_chart_problems(), _strip_ext_lst(), _undeclared_axes()
 
-### Community 615 - "analyse"
-Cohesion: 0.31
-Nodes (8): 5. Catalog schema & extending the library, analyse(), embed(), main(), wrap(), aspect_class(), load_svg(), view_box()
-
-### Community 616 - "main"
-Cohesion: 0.36
-Nodes (5): inner_markup(), main(), recolor(), set_title(), square_wrap()
-
-### Community 617 - "search.py"
-Cohesion: 0.25
-Nodes (3): format_output(), _require_design_system(), validate_args()
-
-### Community 618 - "The Reference Library — Guide & Insights"
+### Community 615 - "2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/xlsx/scripts/office/helpers/pptx_theme.py"
 Cohesion: 0.29
-Nodes (6): 1. What's inside & where, 2. How to use it well, 3. Data-driven insights, 4. Curated lessons by technique (with example files), Contents, The Reference Library — Guide & Insights
+Nodes (11): part_text(), find_shared_master_themes(), _is_inert(), live_shared_master_themes(), _masters(), _notes_master_share_is_inert(), _rels_path(), _resolve() (+3 more)
+
+### Community 617 - "format_markdown"
+Cohesion: 0.18
+Nodes (4): format_markdown(), format_master_md(), _mode_support_labels(), TestLightResultOutputCoherence
+
+### Community 618 - "_check_font_catalog"
+Cohesion: 0.26
+Nodes (9): TestGeneratedCatalogContract, _catalog_date(), _check_catalog_contract(), _check_catalog_summary(), _check_font_catalog(), _check_phosphor_catalog(), _imported_weights(), _load_catalog_json() (+1 more)
 
 ### Community 619 - "config-merge.mjs"
 Cohesion: 0.33
 Nodes (5): drop, { lines, tables }, nameOf(), parse(), portable
 
-### Community 620 - "hex_to_rgb"
+### Community 620 - "_TagCollector"
+Cohesion: 0.17
+Nodes (3): _parse(), _TagCollector, TestPreviewStructure
+
+### Community 623 - "2dbaf3bb-1575-43fc-b691-4acd54e4cf71_f68d85b6-1bad-46b3-af5f-5528fd66040a/xlsx/scripts/office/helpers/pptx_chart.py"
+Cohesion: 0.31
+Nodes (8): _canonical_ids(), _check_chart_axis_references(), _check_stacked_label_positions(), _declared_axes(), _ext_lst_spans(), find_chart_problems(), _strip_ext_lst(), _undeclared_axes()
+
+### Community 624 - "validate"
+Cohesion: 0.25
+Nodes (5): _check_reasoning_contract(), _check_stack_freshness_contract(), main(), _valid_date(), validate()
+
+### Community 625 - "Ce"
 Cohesion: 0.33
-Nodes (5): contrast_ratio(), hex_to_rgb(), hue_family(), lightness(), relative_luminance()
+Nodes (7): Ce(), s(), Ee(), pt(), u(), Rt(), vt()
+
+### Community 628 - "status-summary.cjs"
+Cohesion: 0.47
+Nodes (5): fs, isExpoDocsUrl(), isId(), statuses, summarize()
+
+### Community 629 - "split_values"
+Cohesion: 0.47
+Nodes (3): split_values(), style_identities(), TestStyleIdentityContract
+
+### Community 630 - "orbit"
+Cohesion: 0.47
+Nodes (6): calm(), orbit(), close(), finish(), frame(), key()
+
+### Community 631 - "Learning topic"
+Cohesion: 0.33
+Nodes (5): End of every turn where he learned something, Files, How to teach, Learning topic, Start of a session
+
+### Community 632 - "Accounts"
+Cohesion: 0.40
+Nodes (5): Accounts, Any number of accounts, When a sign-in ends, When Codex can't start, Which account runs
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `PATH`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4948 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **140 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 4976 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **142 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Functions Reference` connect `Functions Reference` to `marked.js`, `argparse`?**
-  _High betweenness centrality (0.154) - this node is a cross-community bridge._
+- **Why does `Functions Reference` connect `Functions Reference` to `link`?**
+  _High betweenness centrality (0.175) - this node is a cross-community bridge._
 - **What connects `PATH` to the rest of the system?**
   _1 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `re` be split into smaller, more focused modules?**
-  _Cohesion score 0.03457903780068729 - nodes in this community are weakly interconnected._
-- **Why does `Regular Expression Functions` connect `argparse` to `Functions Reference`?**
-  _High betweenness centrality (0.154) - this node is a cross-community bridge._
+  _Cohesion score 0.03216531895777179 - nodes in this community are weakly interconnected._
+- **Why does `matches()` connect `argparse` to `Functions Reference`?**
+  _High betweenness centrality (0.172) - this node is a cross-community bridge._
 - **Should `zipfile` be split into smaller, more focused modules?**
-  _Cohesion score 0.037482900136798905 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.04214223002633889 - nodes in this community are weakly interconnected._
+- **Why does `Regular Expression Functions` connect `Functions Reference` to `argparse`?**
+  _High betweenness centrality (0.172) - this node is a cross-community bridge._
 - **Should `live-browser.js` be split into smaller, more focused modules?**
   _Cohesion score 0.028296753128967893 - nodes in this community are weakly interconnected._
-- **Should `app.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.035355948399426664 - nodes in this community are weakly interconnected._
