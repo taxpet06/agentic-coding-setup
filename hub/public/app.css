@@ -1057,6 +1057,8 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .mchip svg.i.xs { width: 11px; height: 11px; stroke-width: 2; }
 .list-note { color: var(--text-2); font-size: 15px; text-align: center; padding: 22px 16px; margin: 0; }
 .group > .list-note { padding: 18px 16px; }
+.list-note a { color: var(--link); text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.learn-new + .list-note { margin-top: 10px; } /* some themes put the note on a card of its own */
 .proj-foot { display: grid; gap: 8px; margin-top: 14px; }
 .proj-foot a.btn { text-decoration: none; }
 /* the thread title is the rename button */

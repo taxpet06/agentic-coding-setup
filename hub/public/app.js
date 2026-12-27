@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, quoteText, textSize } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, placeholders, quoteText, textSize } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -52,7 +52,7 @@ function h(tag, attrs, ...kids) {
 const icon = (name, cls = '') => { const s = h('svg', { class: `i ${cls}`, 'aria-hidden': 'true' }); s.append(h('use', { href: `#i-${name}` })); return s; };
 // Markdown: full GFM (tables, task lists, strikethrough, nested lists, quotes) via marked, then DOMPurify,
 // because agent output can carry raw HTML. Single newlines break lines, like a chat.
-marked.use({ gfm: true, breaks: true });
+marked.use({ gfm: true, breaks: true, renderer: { html: ({ text }) => placeholders(text) } });
 DOMPurify.addHook('afterSanitizeAttributes', n => { if (n.tagName === 'A' && n.hasAttribute('href')) { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener noreferrer'); } });
 // the small copy tab of a code block or a drafted answer
 function copyIcon(label, text, copied) {
@@ -642,11 +642,12 @@ async function device(id, params) {
 const hhmm = v => { const [hr, mi] = String(v).split(':').map(Number), d = new Date(); d.setHours(hr, mi, 0, 0); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 const timeOf = (ms, tz) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: tz || undefined });
 const hereZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-let zoneOpts = null; // every time zone the browser knows, with its offset now ("GMT-5"), built once
-const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? [hereZone()]).map(z => {
-  const off = new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'shortOffset' }).formatToParts().find(p => p.type === 'timeZoneName')?.value ?? '';
+const zoneOption = z => { // with its offset now ("GMT-5")
+  let off = ''; try { off = new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'shortOffset' }).formatToParts().find(p => p.type === 'timeZoneName').value; } catch {} // saved on a machine that knows a newer zone
   return { value: z, label: `${z.split('/').slice(1).join(' / ').replace(/_/g, ' ') || z} · ${off}`, group: z.includes('/') ? z.split('/')[0] : 'Other', find: `${z} ${off}` };
-});
+};
+let zoneOpts = null; // every time zone the browser knows (400+, 0.2 s on a phone), built once, when the list is first opened
+const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? [hereZone()]).map(zoneOption);
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
@@ -710,9 +711,9 @@ function nightScreen(id, params) {
         data.settings.cap = Number(e.target.value);
         api(`${dev(id)}night/settings`, { method: 'PUT', body: { cap: data.settings.cap } }).catch(err => { toast(err.message); load(true); });
       } });
-    const auto = '\u0000auto';
+    const auto = '\u0000auto', byItself = { value: auto, label: `Automatic · ${(s.tzAuto !== false && s.tz) || hereZone()}`, find: hereZone() };
     const zone = picker({ label: 'Time zone', placeholder: 'Search time zones', value: s.tzAuto !== false ? auto : s.tz,
-      options: [{ value: auto, label: `Automatic · ${(s.tzAuto !== false && s.tz) || hereZone()}`, find: hereZone() }, ...zoneOptions()],
+      options: [byItself, ...(s.tzAuto !== false ? [] : [zoneOption(s.tz)])], all: () => [byItself, ...zoneOptions()],
       onPick: v => setting(v === auto ? { tzAuto: true, tz: hereZone() } : { tzAuto: false, tz: v }) });
     const working = ['starting', 'working', 'waiting', 'blocked'].includes(b.state);
     return [h('h2', { class: 'section' }, 'Schedule'), h('div', { class: 'group' },
@@ -1311,12 +1312,16 @@ async function allProjects() {
 
 // ---------- Learning: every project with .hub/learning.txt, as a topic card (server.mjs learnOf). A session is always a new thread
 // in the topic's folder; what it remembers is the folder itself (LEARNING.md, path.md, cards.md, notes, journal) and its graph ----------
-const learnStart = async (c, learn, text) => {
+let learnBusy = false; // a second tap while the first is on its way would start a second agent
+const learnStart = async (c, learn, text) => { // → true once it's sent (or waiting to be)
+  if (learnBusy) return;
+  learnBusy = true;
   try {
     const t = await sendOrWait(c.device, null, { text: text ?? (learn.steps.total ? 'Continue: pick up where I stopped.' : `I want to learn ${learn.title}. Ask me what I already know, then set up my learning path.`), project: c.name });
     used('new-thread');
     location.hash = t ? `#/d/${encodeURIComponent(c.device)}/t/${t.id}` : '#/threads';
-  } catch (e) { toast(e.message); }
+    return true;
+  } catch (e) { toast(e.message); } finally { learnBusy = false; }
 };
 async function learnScreen() {
   let list = null, on = [], closed = false, busy = false;
@@ -1332,8 +1337,9 @@ async function learnScreen() {
     const d = machine(); busy = true; make.disabled = true; make.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Setting up…');
     try {
       const r = await api(`${dev(d)}learn`, { method: 'POST', body: { title: what.value.trim() }, timeout: 0 });
-      await learnStart({ device: d, name: r.name }, { title: what.value.trim(), steps: { total: 0 } });
-    } catch (err) { toast(err.message); busy = false; make.disabled = false; make.replaceChildren(icon('plus', 'sm'), 'Start'); }
+      if (!await learnStart({ device: d, name: r.name }, { title: what.value.trim(), steps: { total: 0 } })) { what.value = ''; load(); } // the topic is there: its row starts it
+    } catch (err) { toast(err.message); }
+    busy = false; make.disabled = false; make.replaceChildren(icon('plus', 'sm'), 'Start');
   } }, what, make);
   mount(h('main', { class: 'screen' }, bar({ mid: 'Learning' }), h('h1', { class: 'title' }, 'Learning'), sub, today, rows,
     h('h2', { class: 'section' }, 'Learn something new'), form, where));
@@ -1349,7 +1355,7 @@ async function learnScreen() {
     rows.replaceChildren(ts.length ? h('div', { class: 'group' }, ts.map(r => {
       const { learn: l, c } = r, s = l.steps, pct = s.total ? Math.round(100 * s.done / s.total) : 0;
       const row = h('button', { class: 'row top learn-row', type: 'button', onclick: () => learnStart(c, l) },
-        h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, l.icon ?? l.title[0].toUpperCase()),
+        h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, l.icon ?? [...l.title][0].toUpperCase()),
         h('div', { class: 'body' }, h('div', { class: 'name' }, l.title),
           r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, since(r.status.at))) : null,
           h('div', { class: 'meta wrap num' }, s.total ? `Step ${Math.min(s.done + 1, s.total)} of ${s.total}${s.next ? `: ${s.next}` : ' · all done'}` : 'No learning path yet. Tap to set one up.'),
@@ -1384,8 +1390,8 @@ async function learnReview(params) {
   const box = h('div', { class: 'learn-review' }, h('div', { class: 'skel' }));
   mount(h('main', { class: 'screen' }, bar({ back: { href: '#/learn', label: 'Learning' }, mid: 'Review' }), h('h1', { class: 'title' }, 'Review'), box));
   const key = e => {
-    if (!cards?.[i] || e.target.closest('input, textarea')) return;
-    if (!shown && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); shown = true; paint(); }
+    if (!cards?.[i] || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea')) return; // Ctrl+2 switches tabs
+    if (!shown && (e.key === ' ' || e.key === 'Enter') && !e.target.closest('a, button')) { e.preventDefault(); shown = true; paint(); } // on a link or button, the key is for that
     else if (shown && (e.key === '1' || e.key === '2')) answer(e.key === '2');
   };
   addEventListener('keydown', key); onCleanup(() => removeEventListener('keydown', key));
@@ -1410,9 +1416,11 @@ async function learnReview(params) {
   try {
     const want = params.get('p'), [l, o] = await Promise.all([api('all/projects'), onlineHubs()]);
     const ts = l.filter(r => r.learn?.due).map(r => ({ r, c: r.copies.find(c => o.includes(c.device) && (!want || (c.path === want && c.device === params.get('d')))) })).filter(x => x.c);
-    const got = await Promise.all(ts.map(({ r, c }) => api(`${dev(c.device)}learn/cards?path=${encodeURIComponent(c.path)}`)
-      .then(x => x.cards.map(k => ({ ...k, device: c.device, path: c.path, title: r.learn.title })), () => [])));
+    const errs = [], got = await Promise.all(ts.map(({ r, c }) => api(`${dev(c.device)}learn/cards?path=${encodeURIComponent(c.path)}`)
+      .then(x => x.cards.map(k => ({ ...k, device: c.device, path: c.path, title: r.learn.title })), e => { errs.push(e); return []; })));
     if (closed) return;
+    if (errs.length && !got.flat().length) throw errs[0]; // not "Nothing to review"
+    if (errs.length) toast(`Some cards didn’t load: ${errs[0].message}`);
     cards = got.flat();
     for (let j = cards.length - 1; j > 0; j--) { const k = Math.floor(Math.random() * (j + 1)); [cards[j], cards[k]] = [cards[k], cards[j]]; } // topics mixed
     paint();
@@ -1734,7 +1742,7 @@ function selectPicker(sel) {
 }
 // ---------- picker: a field that opens a list, searchable when long; every dropdown in the app uses it (projects, time zones, settings) ----------
 // options: [{ value, label, group?, find? (extra text to match), recent? (left out of search results) }]. Enter takes the first match.
-function picker({ label, options = [], value = '', onPick = () => {}, placeholder = 'Search' }) {
+function picker({ label, options = [], all, value = '', onPick = () => {}, placeholder = 'Search' }) { // all: () => the full list, asked when it first opens
   let cur = value, opts = options, onDoc = null;
   const shown = h('span', { class: 'pk-v' });
   const btn = h('button', { type: 'button', class: 'pk-btn', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': label }, shown, icon('chev', 'pk-ch'));
@@ -1760,6 +1768,7 @@ function picker({ label, options = [], value = '', onPick = () => {}, placeholde
     }).filter(Boolean) : [h('p', { class: 'pk-none' }, `Nothing matches “${q.value.trim()}”.`)]));
   };
   const open = () => {
+    if (all) { opts = all(); all = null; }
     // short lists skip the search box: focusing it would raise the phone keyboard over three options
     panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); q.value = ''; q.hidden = opts.length <= 8; fill();
     (q.hidden ? list.querySelector('[aria-selected="true"]') ?? list.querySelector('.pk-o') : q)?.focus();
@@ -2873,7 +2882,7 @@ function browse(id, params, mode) {
   let cur = params.get('path') || (() => { try { return localStorage.getItem(key); } catch { return null; } })() || '', listing = null, hidden = false, busy = false;
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder path' });
   const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const sub = h('p', { class: 'subtitle' }, files ? `On ${id}. Read-only: open any file to view it.` : learn ? `On ${id}. The folder you're in becomes a learning topic; nothing in it is changed or removed.` : `On ${id}. Use a folder as it is, or make a new one inside it.`);
+  const sub = h('p', { class: 'subtitle' }, files ? `On ${id}. Read-only: open any file to view it.` : learn ? `On ${id}. The folder you're in becomes a learning topic. Your files stay; CLAUDE.md and AGENTS.md get one line at the top.` : `On ${id}. Use a folder as it is, or make a new one inside it.`);
   const filter = h('input', { type: 'search', placeholder: 'Filter this folder', 'aria-label': 'Filter this folder', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', oninput: () => paint() });
   const mkRow = h('form', { class: 'mkdir', hidden: true, onsubmit: async e => {
     e.preventDefault();
@@ -2923,12 +2932,12 @@ function browse(id, params, mode) {
     list.replaceChildren(...[listing.parent ? h('div', { class: 'group up' }, h('button', { class: 'row', type: 'button', onclick: () => go(listing.parent) }, icon('back', 'sm'), h('div', { class: 'body' }, h('div', { class: 'name' }, 'Up one level')))) : null,
       all.length ? h('div', { class: 'group' }, all) : h('div', { class: 'empty' }, h('p', {}, f ? `Nothing here matches “${filter.value}”.` : files ? 'This folder is empty.' : listing.files ? `No folders here, ${listing.files} ${listing.files === 1 ? 'file' : 'files'}.` : 'This folder is empty.'))].filter(Boolean));
     if (files) return;
-    const drives = listing.path === 'drives';
+    const drives = listing.path === 'drives', whole = learn && listing.path === listing.home; // home: its CLAUDE.md would steer every project in it
     // long paths lose their start, not their end: rtl box, with the path itself isolated so its slashes stay put
-    where.replaceChildren(...[icon(listing.project ? 'graph' : 'folder', 'sm'), h('span', { class: 'p' }, h('bdi', {}, drives ? 'Pick a drive' : listing.path)),
+    where.replaceChildren(...[icon(listing.project ? 'graph' : 'folder', 'sm'), h('span', { class: 'p' }, h('bdi', {}, drives ? 'Pick a drive' : whole ? 'Pick a folder inside your home folder' : listing.path)),
       listing.project ? h('span', { class: 'tag' }, 'already a project') : null].filter(Boolean));
     ghRow.hidden = !!listing.project || listing.git;
-    start.disabled = drives;
+    start.disabled = drives || whole;
     start.textContent = learn ? 'Learn here' : listing.project ? 'Open this project' : listing.git ? 'Add this repo' : 'Start project here';
   }
   async function setup() {

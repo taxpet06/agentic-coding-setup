@@ -336,6 +336,10 @@ function blockTexts(el) {
   return out;
 }
 export const quoteText = el => blockTexts(el).join('\n\n');
+// raw HTML in Markdown: formatting tags stay, anything else in <angle brackets> is a word the writer meant ("in <project>"), so it
+// shows as text; the sanitizer would drop it without a trace. Not a sanitizer itself: its result still goes through one
+const FORMAT_TAG = /^(a|abbr|b|big|blockquote|br|center|cite|code|dd|del|details|div|dl|dt|em|figcaption|figure|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|picture|pre|q|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul|video|wbr)$/i;
+export const placeholders = html => html.replace(/<\/?([a-z][\w-]*)[^<>]*>/gi, (tag, name) => FORMAT_TAG.test(name) ? tag : tag.replace('<', '&lt;').replace('>', '&gt;'));
 // its length as people count it: an emoji is one character, and a lone dash isn't a word
 export const textSize = s => ({ words: s.match(/\S*[\p{L}\p{N}]\S*/gu)?.length ?? 0, chars: [...new Intl.Segmenter().segment(s)].length });
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored

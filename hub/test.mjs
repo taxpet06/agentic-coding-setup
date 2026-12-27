@@ -5131,3 +5131,37 @@ test('learning: a topic folder\'s marker, path, cards and their review schedule'
   assert.equal(s.x.box, LEARN_DAYS.length, 'the box stops at the longest wait');
   assert.equal(s.x.due, '2027-02-24');
 });
+
+test('learning: never the home folder, a second topic with a like name gets its own folder, a half-made one is finished', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-learn-')), home = path.join(T, 'home'), mine = path.join(home, 'mine');
+  fs.mkdirSync(mine, { recursive: true }); fs.writeFileSync(path.join(mine, 'CLAUDE.md'), 'My own rules\n');
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, USERPROFILE: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(home, '.claude', 'hub'), HUB_NTFY_TOPIC: '', PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const learn = body => fetch(`${base}learn`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github: false, ...body }) }).then(async r => [r.status, await r.json()]);
+
+  fs.symlinkSync(home, path.join(T, 'link'));
+  for (const p of [home, path.join(T, 'link')]) assert.match((await learn({ path: p }))[1].error, /whole home folder/);
+  assert.deepEqual(['CLAUDE.md', 'AGENTS.md', 'LEARNING.md', '.hub'].filter(f => fs.existsSync(path.join(home, f))), [], 'nothing was written into the home folder');
+
+  assert.equal((await learn({ path: mine }))[0], 201);
+  assert.match(fs.readFileSync(path.join(mine, 'CLAUDE.md'), 'utf8'), /@LEARNING\.md[\s\S]*My own rules/);
+
+  const dir = async title => path.basename((await learn({ title }))[1].path ?? '');
+  assert.deepEqual([await dir('C++'), await dir('C#'), await dir('Ιστορία'), await dir('Φυσική')], ['c', 'c-2', 'topic', 'topic-2']);
+  assert.equal((await learn({ title: 'c#' }))[0], 409, 'the same topic again');
+  const half = path.join(home, 'learning', 'chess', '.hub'); fs.mkdirSync(half, { recursive: true }); fs.writeFileSync(path.join(half, 'learning.txt'), 'Chess\n');
+  assert.equal(await dir('Chess'), 'chess', 'its setup stopped before it reached the project list');
+});
+
+test('a word in <angle brackets> stays readable in replies and reports; formatting tags work, code is left alone', async () => {
+  const { placeholders } = await import('./public/status.js'), { md } = await import('./lib.mjs');
+  assert.equal(placeholders('<project>'), '&lt;project&gt;');
+  assert.equal(placeholders('<absolute repo path or none>'), '&lt;absolute repo path or none&gt;');
+  for (const same of ['<b>', '</details>', '<br/>', '<img src="a.png">', '<!-- note -->', '1 < 2']) assert.equal(placeholders(same), same);
+  assert.equal(md.parse('Added to <project> on <b>dell</b> <!-- x --> `<date>`').trim(), '<p>Added to &lt;project&gt; on dell  <code>&lt;date&gt;</code></p>');
+  assert.doesNotMatch(md.parse('<div <img src=x onerror=alert(1)>\n\n<svg onload=alert(1)>\n\n<iframe src="javascript:alert(1)"></iframe>'), /<(img|svg|iframe|div)/i);
+});
