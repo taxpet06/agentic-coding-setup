@@ -116,7 +116,7 @@ claude plugin install ponytail@ponytail 2>&1 | tail -1
 claude plugin update ponytail@ponytail 2>&1 | tail -1
 
 step "GSD (skills, agents, hooks for Claude + Codex)"
-GSD_PKG=@opengsd/gsd-core@1.25.0   # pinned (was get-shit-done-cc@latest, archived) so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
+GSD_PKG=@opengsd/gsd-core@1.26.0   # pinned (was get-shit-done-cc@latest, archived) so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
 # first take out settings that older runs of this script added twice: GSD stops on a doubled file
 node "$R/codex/config-merge.mjs" repair ~/.codex/config.toml
 { have npx && npx -y --package="$GSD_PKG" -- gsd-core --claude --codex --global; } || fail GSD

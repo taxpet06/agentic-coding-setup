@@ -564,7 +564,7 @@ async function makeTopic(dir, title, icon, github) {
   fs.cpSync(LEARN_TEMPLATE, dir, { recursive: true, force: false });
   const line = 'This folder is a learning topic in the Hub: follow the rules in @LEARNING.md before anything else.\n';
   for (const n of ['CLAUDE.md', 'AGENTS.md']) {
-    const f = path.join(dir, n), had = readText(f, 1 << 20) ?? '';
+    const f = path.join(dir, n), had = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; // unreadable: stop, never write over it
     if (!had.includes('@LEARNING.md')) fs.writeFileSync(f, had ? `${line}\n${had}` : line);
   }
   const marker = path.join(dir, '.hub', 'learning.txt');
@@ -2788,10 +2788,17 @@ async function local(req, res, parts) {
     if (!title && !p.path) throw new HttpError(400, 'What do you want to learn?');
     let dir = str(p.path, 4000);
     if (dir && (!path.isAbsolute(dir) || !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())) throw new HttpError(400, 'Pick a folder first.');
+    if (dir && lib.sameDir(fs.realpathSync(dir), fs.realpathSync(HOME))) throw new HttpError(400, 'That is your whole home folder. Pick a folder inside it.'); // before writing: a CLAUDE.md there steers every project
     if (!dir) {
       const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'topic';
-      dir = path.join(HOME, 'learning', slug);
-      if (fs.existsSync(path.join(dir, '.hub', 'learning.txt'))) throw new HttpError(409, `You already have a topic in ${dir}.`);
+      for (let n = 1; ; n++) { // "C++" and "C#" are both c: the second one gets c-2
+        dir = path.join(HOME, 'learning', n > 1 ? `${slug}-${n}` : slug);
+        const had = lib.learnTopic(readText(path.join(dir, '.hub', 'learning.txt')));
+        if (!had) break;
+        if (had.title.toLowerCase() !== title.toLowerCase()) continue;
+        if (projects().some(x => x.path === dir)) throw new HttpError(409, `You already have a topic in ${dir}.`);
+        break; // its setup stopped half-way: finish it
+      }
     }
     try { return json(res, 201, await makeTopic(path.resolve(dir), title || path.basename(dir), icon, p.github)); }
     catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }

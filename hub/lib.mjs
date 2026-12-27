@@ -133,7 +133,7 @@ export function matchProject(text, projects) {
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
 export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine } from './public/status.js';
-import { sameLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
+import { placeholders, sameLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -1802,7 +1802,7 @@ export function testIntegrity(nameStatus, patch, max = 8) {
 
 // ---- documents: the morning report and any markdown file, as a light printable page that agent-browser prints to PDF ----
 export const SECRET_FILE = /([\\/]\.ssh[\\/])|([\\/](\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519|ecdsa)[^\\/]*|credentials\.json|\.credentials\.json|auth\.json|\.netrc|\.npmrc|\.pypirc)$)/i;
-export const md = new Marked({ gfm: true, breaks: true, renderer: { html: () => '' } }); // agent text: no raw HTML
+export const md = new Marked({ gfm: true, breaks: true, renderer: { html: ({ text }) => placeholders(text).replace(/<!--[\s\S]*?-->|<[^>]*>/g, '').replace(/</g, '&lt;') } }); // agent text: no raw HTML, but <project> stays readable
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const REPORT_CSS = `body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
 h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}

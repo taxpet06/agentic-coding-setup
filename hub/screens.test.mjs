@@ -57,6 +57,15 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
       const failed = await until(off); window.fetch = real;
       return !failed ? 'no error shown' : await until(() => !off()) ? 'back' : 'stuck';`), 'back');
   });
+  await t.test('Time zone: the 400 zones are worked out only when the list opens, and a picked one keeps its name after a reload', () => {
+    assert.deepEqual(page(`location.hash = '#/threads'; await wait(200); location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)};
+      const btn = () => document.querySelector('.pk-btn[aria-label="Time zone"]'); if (!await until(btn)) return 'no picker';
+      const before = [btn().textContent.startsWith('Automatic'), document.querySelectorAll('.pk-o').length]; btn().click(); const all = document.querySelectorAll('.pk-o').length > 300;
+      const q = btn().parentElement.querySelector('input'); q.value = 'bucharest'; q.dispatchEvent(new Event('input')); [...btn().parentElement.querySelectorAll('.pk-o')].find(o => /^Bucharest/.test(o.textContent)).click();
+      await until(() => /^Bucharest/.test(btn().textContent)); return [...before, all];`), [true, 0, true]);
+    ab('reload');
+    assert.match(page(`const btn = () => document.querySelector('.pk-btn[aria-label="Time zone"]'); await until(btn); return btn().textContent;`), /^Bucharest · GMT[+]/);
+  });
   await t.test('a repeating row’s nights: quick taps all count, focus stays, the last one can’t go, and the switch keeps them', async () => {
     const got = page(`location.hash = '#/threads'; await wait(200); location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)};
       const line = () => document.querySelector('[data-nights="research"]'), day = d => document.querySelector('[data-nights="research/' + d + '"]'), state = () => fetch('/api/night').then(r => r.json()), days = async () => (await state()).builtins.find(b => b.kind === 'research').days;
@@ -1046,6 +1055,57 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     assert.equal(page(`const posts = [], real = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') posts.push(JSON.parse(o.body)); return real(u, o); };
       await until(() => btns().length); await wait(500); btns()[0].click(); await wait(50); window.refuse = true; btns()[1].click(); await wait(50);
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); return posts[0]?.['copy-draft'];`), 1);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('Learning: one tap starts one session, a failed start or card load says so, the keyboard works, and the home folder can’t be picked', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-learning-')), session = `hub-learning-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const home = path.join(T, 'home'), topic = path.join(home, 'music'), state = path.join(T, 'state');
+  fs.mkdirSync(path.join(topic, '.hub'), { recursive: true }); fs.mkdirSync(state);
+  fs.writeFileSync(path.join(topic, '.hub', 'learning.txt'), '🎵 Music\n');
+  fs.writeFileSync(path.join(topic, 'cards.md'), '- One? :: 1\n- Two? :: 2\n- Three? :: 3\n');
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `music\t${topic}\t-\n`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, USERPROFILE: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 });
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // window.fake: { 'POST learn': () => answer or an Error }; everything else reaches the hub. No agent ever starts
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    window.posts ??= []; window.fake ??= {}; window.realFetch ??= window.fetch;
+    window.fetch = async (u, o) => { const k = (o?.method ?? 'GET') + ' ' + String(u).replace(/^.*\\/(?=(threads|learn|cards)(\\?|$))/, '').replace(/\\?.*/, ''), f = window.fake[k]; if (o?.method === 'POST') window.posts.push(k);
+      if (!f) return window.realFetch(u, o); await wait(150); const v = f(); return new Response(JSON.stringify(v instanceof Error ? { error: v.message } : v), { status: v instanceof Error ? 400 : 200, headers: { 'content-type': 'application/json' } }); };
+    const text = () => document.querySelector('#app main')?.innerText ?? '', btn = x => [...document.querySelectorAll('#app :is(button, a)')].find(b => b.textContent.trim() === x && b.offsetParent), key = (k, el = document.body, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+    ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  ab('open', `${base}#/learn`); ab('set', 'viewport', '390', '844');
+
+  await t.test('two quick taps on a topic send one message, and an emoji first letter is whole', () => {
+    assert.deepEqual(page(`await until(() => document.querySelector('.learn-row')); const row = document.querySelector('.learn-row'), letter = row.querySelector('.learn-ic').textContent;
+      fake['POST threads'] = () => new Error('test: refused'); posts.length = 0; row.click(); row.click(); await wait(500); const twice = posts.filter(p => p === 'POST threads').length;
+      row.click(); await wait(400); return [letter, twice, posts.filter(p => p === 'POST threads').length];`), ['🎵', 1, 2]);
+  });
+  await t.test('a new topic whose first message fails gives the form back', () => {
+    assert.deepEqual(page(`fake['POST learn'] = () => ({ name: 'learning/chess', path: '/x' }); const f = document.querySelector('.learn-new'), b = f.querySelector('button');
+      f.querySelector('input').value = 'Chess'; b.click(); await wait(50); const busy = [b.disabled, b.textContent]; await until(() => !b.disabled); return [...busy, b.disabled, b.textContent, document.querySelector('.toast')?.textContent];`), [true, 'Setting up…', false, 'Start', 'test: refused']);
+  });
+  await t.test('cards that can’t be loaded say so, not “Nothing to review”', () => {
+    assert.deepEqual(page(`fake['GET cards'] = () => new Error('test: no cards'); location.hash = '#/learn/review'; await until(() => /test: no cards|Nothing to review/.test(text())); delete fake['GET cards']; return [/test: no cards/.test(text()), /Nothing to review/.test(text())];`), [true, false]);
+  });
+  await t.test('review by keyboard: Enter on Back is Back’s own, Ctrl+2 answers nothing, Space and 2 do', () => {
+    assert.deepEqual(page(`location.hash = '#/learn'; await wait(500); location.hash = '#/learn/review'; await until(() => btn('Show answer')); const n = () => text().match(/(\\d) of 3/)?.[1];
+      const back = document.querySelector('#app a[href="#/learn"]'), free = key('Enter', back), hidden = !!btn('Show answer');
+      key(' '); const shown = !!btn('Got it'); key('2', document.body, { ctrlKey: true }); const still = n(); key('2'); return [free, hidden, shown, still, n()];`), [true, true, true, '1', '2']);
+  });
+  await t.test('“Learn here” is off in the home folder and on in a folder inside it', () => {
+    assert.deepEqual(page(`location.hash = '#/d/${self}/new-project?learn=1'; await until(() => btn('Learn here')); await until(() => document.querySelector('.here .p')?.textContent); const out = [btn('Learn here').disabled, document.querySelector('.here .p').textContent];
+      [...document.querySelectorAll('.row')].find(r => /^music/.test(r.innerText)).click(); await until(() => /music$/.test(document.querySelector('.here .p').textContent)); return [...out, btn('Learn here').disabled, document.documentElement.scrollWidth];`), [true, 'Pick a folder inside your home folder', false, 390]);
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
