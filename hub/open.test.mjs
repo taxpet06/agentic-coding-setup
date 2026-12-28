@@ -74,6 +74,11 @@ test('the app opens from its saved copy when the network doesn’t answer', { sk
     const r = await open(); t.diagnostic(`hanging network: ${r.ms} ms`);
     assert.equal(r.got, all(2)); assert.ok(r.ms < 4000, `took ${r.ms} ms`);
   });
+  await t.test('…and on the last section, without waiting for an answer about its machine', async () => {
+    const last = async hash => { await page(`localStorage.setItem('hub.last', '${hash}');`); const r = await open(); return [r.ms < 4000, r.got, ...await page(`return [location.hash, document.querySelector('#app h1').textContent];`)]; };
+    assert.deepEqual(await last('#/threads'), [true, all(2), '#/threads', 'Threads']);
+    assert.deepEqual(await last('#/d/a-machine/night'), [true, all(2), '#/d/a-machine/night', 'Night']);
+  });
   await t.test('…says what it waits for, keeps a sent message in the outbox, and clears the line when data arrives', async () => {
     assert.deepEqual(await page(`const real = AbortSignal.timeout; AbortSignal.timeout = () => real.call(AbortSignal, 300);
       location.hash = '#/d/a-machine/t/a-thread'; await until(() => document.querySelector('.composer textarea[aria-label="Message"]'));

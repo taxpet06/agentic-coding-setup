@@ -1,5 +1,5 @@
 // A small daily copy of the hub's own data (`hub backup`, `hub restore`), kept on the Windows side of a WSL machine, so a broken
-// or deleted WSL disk doesn't take it along. Attachments (uploads/), keys, accounts, logs and night folders stay out. See HUB.md → Backup.
+// or deleted WSL disk doesn't take it along, with a git bundle of each project that has no remote. Attachments (uploads/), keys, accounts, logs and night folders stay out. See HUB.md → Backup.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,6 +8,9 @@ import { HOME, alive, isWsl, winFolder, writeJSON } from './platform.mjs';
 
 const ITEMS = ['threads', 'memory/notes.md', 'night.json', 'upcoming.json', 'loose.json', 'shortcuts.json', 'projects.tsv'];
 const KEEP = 7;
+const BUNDLE_MAX = 50e6, BUNDLES_MS = 8 * 60_000; // the time is for all bundles together: the hub stops a daily backup after 15 minutes
+const LIST = 'projects/list.json', BUNDLE = /^projects\/\d+-[\w.-]*\.bundle$/, STAGE = /^backup\.(\d+)\.tmp$/;
+export const shQuote = s => `'${s.replace(/'/g, `'\\''`)}'`;
 const DAY = /^\d{4}-\d\d-\d\d$/, NAME = /^hub-(\d{4}-\d\d-\d\d)\.tar\.gz$/, TEMP = /^hub-\d{4}-\d\d-\d\d\.tar\.gz\.(\d+)\.tmp$/;
 const nameOf = day => `hub-${day}.tar.gz`;
 export const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -40,34 +43,64 @@ function tar(args, okCodes = [0]) {
 
 export const hasThreads = state => { try { return fs.readdirSync(path.join(state, 'threads')).some(f => f.endsWith('.json')); } catch { return false; } };
 
-// Makes today's backup and returns { day, size, kept }. null: no conversations, so an emptied hub never pushes out good backups.
-export function makeBackup(state, dir) {
+// One git bundle per project, every branch in it, plus the list of what is what, all in <stage>/projects. A project that can't be
+// packed is skipped with its reason and the rest go on. → { packed: [{ file, name, path }], skipped: [{ name, why, fix }] }
+function bundleProjects(projects, stage) {
+  const packed = [], skipped = [], end = Date.now() + BUNDLES_MS;
+  fs.mkdirSync(path.join(stage, 'projects'), { recursive: true, mode: 0o700 });
+  for (const { name, path: p, why, fix } of projects) {
+    const skip = (w, f) => skipped.push({ name, why: w, fix: f });
+    if (why) { skip(why, fix); continue; }
+    try {
+      const git = (...a) => spawnSync('git', ['-C', p, '--git-dir=.git', ...a], { windowsHide: true, maxBuffer: BUNDLE_MAX, timeout: Math.max(1, Math.min(120_000, end - Date.now())) });
+      const refs = git('for-each-ref', '--count=1');
+      if (refs.status === 0 && !refs.stdout.length) { skip('nothing in it was committed yet', `hub push ${shQuote(p)}`); continue; }
+      const r = git('bundle', 'create', '-', '--all'); // into memory: a huge project stops at the limit instead of filling the disk
+      const big = { ENOBUFS: 'it is over 50 MB', ETIMEDOUT: 'packing it took too long' }[r.error?.code];
+      if (big) { skip(big, `put it on a private GitHub repo: hub project ${shQuote(p)}`); continue; }
+      if (r.error || r.status !== 0) throw new Error(r.error?.message ?? String(r.stderr).split('\n').find(l => /^(fatal|error):/.test(l)) ?? `it stopped (${r.signal ?? r.status})`);
+      const file = `${packed.length + 1}-${path.basename(p).replace(/[^\w.-]+/g, '_').slice(0, 60)}.bundle`;
+      fs.writeFileSync(path.join(stage, 'projects', file), r.stdout);
+      packed.push({ file, name, path: p });
+    } catch (e) { skip(`git couldn’t pack it (${e.message})`, `git -C ${shQuote(p)} fsck shows what is damaged`); }
+  }
+  writeJSON(path.join(stage, LIST), packed);
+  return { packed, skipped };
+}
+
+// Makes today's backup and returns { day, size, kept, packed, skipped }. projects(): the ones with no remote (cli.mjs localProjects). null: no conversations, so an emptied hub never pushes out good backups.
+export function makeBackup(state, dir, projects = () => []) {
   if (!hasThreads(state)) return null;
   // not recursive: when the Windows drive isn't mounted this fails, instead of making a look-alike folder on the Linux disk
   try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  // a run that was killed leaves its temporary file behind
+  // a run that was killed leaves its temporary file and folder behind
+  for (const n of fs.readdirSync(state)) if (STAGE.test(n) && !alive(Number(n.match(STAGE)[1]))) fs.rmSync(path.join(state, n), { recursive: true, force: true });
   for (const n of fs.readdirSync(dir)) if (TEMP.test(n) && !alive(Number(n.match(TEMP)[1]))) fs.rmSync(path.join(dir, n), { force: true });
   const day = today(), file = path.join(dir, nameOf(day)), tmp = `${file}.${process.pid}.tmp`;
   const items = ITEMS.filter(i => fs.existsSync(path.join(state, i)));
+  const stage = path.join(state, `backup.${process.pid}.tmp`);
+  let done;
   try {
+    done = bundleProjects(projects(), stage);
+    if (done.packed.length) items.push('-C', stage, 'projects');
     // Exit 1: a file changed or went away while tar read it. The hub swaps in whole files (writeJSON), so tar still has a complete
     // one; the retries are for what other programs write in place (notes.md, projects.tsv).
     for (let i = 0; i < 3; i++) if (tar(['-czf', tmp, '--exclude=*.tmp', '-C', state, ...items], [0, 1]).status === 0) break;
     tar(['-tzf', tmp]);
     fs.renameSync(tmp, file);
-  } finally { fs.rmSync(tmp, { force: true }); }
+  } finally { for (const x of [tmp, stage]) fs.rmSync(x, { recursive: true, force: true }); }
   for (const { day: old } of listBackups(dir).slice(KEEP)) try { fs.rmSync(path.join(dir, nameOf(old))); } catch {} // tomorrow's run tries again
-  return { day, size: fs.statSync(file).size, kept: listBackups(dir).length };
+  return { day, size: fs.statSync(file).size, kept: listBackups(dir).length, ...done };
 }
 
-// Unpacks one day into a new folder `out`. Returns { threads, archived, damaged: [names], items }.
+// Unpacks one day into a new folder `out`. Returns { threads, archived, damaged: [names], items, projects: [{ name, path, bundle }] }.
 export function restoreBackup(dir, day, out) {
   if (!DAY.test(day ?? '')) throw new Error('usage: hub restore <date>, like 2026-01-31 (hub backup list shows the dates)');
   const file = path.join(dir, nameOf(day));
   if (!fs.existsSync(file)) throw new Error(`no backup for ${day} (hub backup list shows the dates)`);
   const names = tar(['-tzf', file]).stdout.split('\n').filter(Boolean), kinds = tar(['-tvzf', file]).stdout.split('\n').filter(Boolean);
   // only our own names, and only plain files and folders: no absolute or '..' paths, no links that lead elsewhere
-  const bad = names.find(n => n.split('/').includes('..') || !ITEMS.some(i => n === i || n.startsWith(`${i}/`))) ?? kinds.find(k => !/^[-d]/.test(k));
+  const bad = names.find(n => n.split('/').includes('..') || !(n === 'projects/' || n === LIST || BUNDLE.test(n) || ITEMS.some(i => n === i || n.startsWith(`${i}/`)))) ?? kinds.find(k => !/^[-d]/.test(k));
   if (bad) throw new Error(`${file} holds something a hub backup never does, so nothing was unpacked: ${bad}`);
   if (fs.existsSync(out)) throw new Error(`${out} already exists; move it away first, nothing was changed`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -78,5 +111,10 @@ export function restoreBackup(dir, day, out) {
     if (n.startsWith('threads/archive/')) r.archived++; else if (n.startsWith('threads/')) r.threads++;
     try { JSON.parse(fs.readFileSync(path.join(out, n), 'utf8')); } catch { r.damaged.push(n); }
   }
+  let list; try { list = JSON.parse(fs.readFileSync(path.join(out, LIST), 'utf8')); } catch {} // no projects, or damaged: the bundles still get their commands
+  r.projects = names.filter(n => BUNDLE.test(n)).map(n => {
+    const bundle = path.join(out, n), p = Array.isArray(list) ? list.find(x => x?.file === path.basename(n)) : null;
+    return { name: String(p?.name ?? path.basename(n)), path: String(p?.path ?? bundle.slice(0, -'.bundle'.length)), bundle };
+  });
   return r;
 }

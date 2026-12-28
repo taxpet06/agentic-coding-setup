@@ -75,13 +75,15 @@ They work on Linux, macOS and Windows.
 - Tap the Hub logo (top left on the phone, top of the sidebar on desktop, where hovering works too). Every section springs out around it as bubbles: Machines, Threads, Projects, Accounts, Night, Files, Settings.
 - Tap a bubble to go there.
 - Threads and Projects cover every machine at once. Accounts, Night and Files show the machine you opened last.
+- Opening Hub again brings back the section you were in last, with its machine and night report. After a thread or a file, that is the section you were in before it. Each device keeps its own.
+- If that machine is no longer on your tailnet, Hub opens on Machines.
 
 ### Themes and motion
 
 In **Settings**. Each device, and each address you open the hub at, keeps its own choice.
 
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
-- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro and Koi each have a light and a dark version. Aero and Orrery come in one.
+- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi and Calibre each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
@@ -114,9 +116,11 @@ Each night it works through this list, in this order. Steps in different project
 2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
-5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.
+5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which lines in **Coming up** and **Loose ends** are already done.
 6. Remember what it learned, in private notes that never go in a repo.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
+
+- After 30 days, finished night threads are archived so old night work no longer slows the thread lists.
 
 **Start now** runs a night shift until the next wake-up. **Stop** ends it and writes the report. Every step is also a normal thread, so you can watch it live.
 
@@ -174,7 +178,12 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - It's at the top of the Night tab: each step's summary, screenshots, changes and usage, plus a PDF. The last 30 days are under it.
 - Each finished step shows its result in one sentence under its title, or why it failed. Tap the row for the full summary.
-- The PDF starts with **In short**: what needs you, whether the night merges, then one line per step. Steps that didn't finish come first, in red. Tap a line to jump to that step's full part.
+- When a night had to choose while you were away, its step has a closed **Assumptions** fold with up to three short reasons. `None.` creates no fold.
+- A step may work for 2 hours. It is told when it has to be finished, and if it is still going then, it gets one last short turn of up to 10 minutes to write its ending. The report shows it in yellow as `Ran out of time: finished part of it`, with what it did, what it has for you and what is **Left to do**. If that last turn fails too, the step is shown as failed.
+- What is left carries on by itself: a repeating task starts from there the next time it runs, and a one-off task stays in **Up next** until it is finished (it says `ran out of time, carries on next`). Remove it there if you don't want the rest.
+- The latest unmerged report has a small **Try again** button on a failed step when its worktree is still free. It reuses that step's original thread, project, branch and worktree; it does not appear for an older, merged, private-copy or running report.
+- When a changed CSV, TSV, JSONL or Excel file has fewer records than before, the change card says how many rows disappeared. It is only a notice; the Hub does not undo the change.
+- The PDF starts with **In short**: what needs you, whether the night merges, then one line per step. Steps that didn't finish come first, in red (yellow when they ran out of time). Tap a line to jump to that step's full part.
 - The PDF and the screenshots need a browser on that machine. Run `agent-browser install --with-deps` once.
 
 ### Review and merge
@@ -206,6 +215,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
 - The tick box marks one done on every device.
+- Lines you can skip without losing anything, such as a tool to try, wait in a closed **Nice to do** list under the others, with the same buttons. They stay in that report and never join **Loose ends**. The PDF's first page only counts them; the lines come after it.
 - A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
   - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
   - **No** means the nights won't ask again. **Not now** still brings it back after two weeks.
@@ -222,13 +232,22 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
+- **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
+  - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
+  - **Undo** puts a line back, reminders included, and no later night sorts that line again.
+  - A line that names several jobs stays until every one is done. Sorted lines leave after 7 days, like ticked ones.
 
 ### Loose ends
 
-- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
+- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
+- With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
+  - Each card has **Done**, **Not now**, **Keep** and **Do it**. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
+  - **Keep** means you still need it: it goes to the back, and its 30 days start again.
+  - **Undo** takes back your last answer. If the hub can't save one, that card comes back and says why.
+  - **Stop** (or Escape) brings the list back. Next time it carries on with the ones you haven't answered. Do it opens a new thread, so it counts as a stop, and that line waits for you.
 - When a night ends, lines that ask for the same task are joined into one row that says `3 joined`. Tap it to see every wording. **Split** separates them for good.
-- **Check every project** also looks at up to 15 open lines a night, in turn. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
+- **Check every project** also looks at up to 15 open lines a night, in turn, starting with those about merging, pushing or committing. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
 
 ### Repeats in other words
 
@@ -238,6 +257,9 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Deadlines from a thread or from you
 
 - Ask any daytime thread to remind you, or let it note a real date it finds. The thread shows `Added to Coming up: …` with **Undo**.
+- Tell a daytime thread you finished something ("I submitted the Globex one") and it can tick that line off in **Coming up** or **Loose ends**, so the reminders stop. The thread shows `Ticked off: …` with **Undo**.
+  - It ticks a line only when you finished everything in it. A line that names three companies stays open after the first one.
+  - It only sees the lists on the machine the thread runs on. Claude sign-in lines still go by themselves.
 - On Threads, **Add a deadline** saves one yourself. Tap an item's date to change its text or date, or to remove it.
 - A date you set stays, even if a later night repeats the old one.
 
@@ -298,6 +320,7 @@ A search box and, when more than one machine is on, machine chips: **All machine
 - A project folder opens by itself while a thread in it works or needs you, and closes when that ends. Tap a folder to open or close it yourself, and it stays that way on this device.
 - Search matches titles, projects and machine names. From 3 characters it also searches what was said, and opening a match jumps to that message.
 - The night shift's own threads are hidden until you turn on the **Night** chip. One that needs you always shows.
+- The **pin** on a row keeps that thread in **Pinned** at the top of the tab, in the order you pinned, up to 8. It also stays in its usual place below. Tap the pin again to unpin it, or use **Pin thread** in the thread's **/** panel. Pins stay on the device you made them on.
 
 ### Thread names
 
@@ -328,6 +351,7 @@ The labels are looked up again when a turn ends. If two lines say different thin
 ### Is it on GitHub?
 
 - Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
+- A project with no GitHub address says `saved on this PC, not on GitHub` once everything in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
 
 ### Are its GitHub runs failing?
@@ -351,6 +375,8 @@ Every turn starts by updating its repo from GitHub. If that isn't possible, the 
 ### Notifications from any machine
 
 Turning notifications on through one hub covers all of them, even when that one is off.
+
+A reply that finishes while you're looking at its thread sends no notification. "Looking" means Hub is in front and you touched, typed, scrolled or moved the mouse in the last minute. A window left open while you're away still buzzes your phone. These always notify, also while you're looking: a failed turn, `done, not pushed`, `done, not saved`, "needs you", "Claude asks", a stuck or interrupted turn, reminders, sign-ins and the morning report.
 
 ## Accounts
 
@@ -455,7 +481,7 @@ A small dot marks a thread that finished or needs you since you last opened it. 
 
 ### Slow network
 
-On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds.
+On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last.
 
 ### No connection
 
@@ -472,7 +498,7 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 ### Commands in a thread
 
 - The **/** button, or typing `/`, opens a panel with quick actions and every skill and command that machine's Claude has. Picking one fills it in for you to add instructions.
-- **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight.
+- **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight, Pin thread.
 - **Fork** makes a new thread with the history so far. **Ask about this thread** opens a new one about it.
 - **Do it tonight** adds what you typed to **Up next**, or carries on with the thread if the box is empty.
 - You can also ask in your own words, "do this every Saturday night". If the night shift is off, or on for another machine, the agent says so and adds nothing.
@@ -492,7 +518,7 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 ### Pick rows
 
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
-- Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
+- Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them. Rows with job links also have Closed.
 
 ### Copy a drafted answer
 
@@ -506,7 +532,16 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
 - Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
 - Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?** If the project keeps a list of links, what it says is above them (see Project links).
-- Links inside an open file don't ask; use Pick rows there.
+- Links inside an open file don't ask. For a list of them, use Go through these.
+
+### Go through these
+
+- When the last reply or an open Markdown document has a table or list with 3 or more job links, **Go through these (12)** takes you through them in order. In a reply the button is under it; in a document it is at the top, next to Pick rows.
+- One bar shows `3 of 12`, the job's name, and **Open**, **I applied**, **Skip**, **Closed** and **Later**. Open opens the posting in a new tab. Each answer goes straight to the next job, and nothing is sent.
+- The arrow goes back one, so you can change an answer. The cross stops.
+- Jobs the project's list calls Applied, Rejected or Closed are left out, and so are rows you already tagged. Those labels now show in open documents too (see Project links).
+- At the end, or when you stop, it says how it went: `7 applied, 2 closed, 3 left`. **Send 9 marks** types one message with a line and the link for each job. You send it yourself.
+- Your answers are the same tags as in Pick rows (I applied is **Done**), kept on that device if you close the app. To change one later, use Pick rows. Tap the button again to do the rest.
 
 ### Tool calls
 
@@ -517,6 +552,7 @@ In Codex threads, a connector call (Notion, a calendar and so on) shows while it
 ### Change summary
 
 - Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
+- A project with no GitHub address is committed on this PC instead, and the card says **Saved on this PC, not on GitHub**. If that didn't work it says **Not committed**, with the reason.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
 - If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
 
@@ -566,7 +602,9 @@ Agents know where your Windows folders are and can read a USB stick.
 Menu → **Learning**. Each thing you're learning is a topic card: its name and emoji, where you stopped, the next step and a progress bar.
 
 - **Continue** (or tap the card) starts a new thread in that topic's folder. Each session is a fresh thread; what carries over is the topic's folder and its graph.
-- **Review N** quizzes you on that topic's flashcards. **Review N cards** at the top mixes every topic. Tap **Show answer**, then **Got it** or **Missed it**. A card you get waits 1, 3, 7, 14, 30, then 60 days; one you miss comes back tomorrow. On a keyboard: Space shows the answer, 1 is Missed it, 2 is Got it.
+- **Review N** quizzes you on that topic's flashcards. **Review N cards** at the top mixes every topic. Tap **Show answer**, then **Got it** or **Missed it**. A card you get waits 1, 3, 7, 14, 30, then 60 days; one you miss comes back tomorrow. On a keyboard: Space shows the answer, 1 is Missed it, 2 is Got it, U is Undo.
+  - Tapped the wrong one? **Undo** in the notice brings the card back with its answer showing, as if you hadn't answered. On a keyboard, U keeps going back, one card at a time, through this round.
+  - If an answer can't be saved (no signal), the notice says so and that card comes back at the end of the round.
 - **Ask something** opens the new-thread form in that topic. **Notes** opens its folder in Files.
 - **Learn something new**: type what you want to learn and press **Start**. It makes `~/learning/<name>` (a second topic with a like name, such as C# after C++, gets a number: `c-2`; git, a private GitHub repo, a graph) and opens a thread that asks what you already know and plans the steps.
 - **Use that folder** makes a folder you already have a topic. Your files stay as they are, except that `CLAUDE.md` and `AGENTS.md` get one line at the top; the topic's files are added next to yours, and the graph keeps covering everything in the folder. Your whole home folder can't be a topic: pick one inside it.
@@ -599,18 +637,20 @@ After an update, the top of Threads lists what changed, in plain words. **Got it
 
 Once a day the main hub packs its own data into the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.
 
-- **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, and the project list.
-- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs.
+- **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, the project list, and every project that has no GitHub address, with all its branches.
+- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores, and changes not committed yet.
+- **A project over 50 MB is left out.** `hub backup` and `hub doctor` name it, and any project git can't read, with a fix. Once a project is on GitHub, the normal push takes over and it leaves the backup.
+- **A deleted project** stays in the older backups for up to 7 days, and `hub doctor` says its folder is gone until the next rescan.
 - **What it survives**: a broken or deleted WSL disk. It does **not** survive this PC's drive dying, because the backup is on that same drive.
 - **By hand**: `hub backup` makes one now, `hub backup list` shows dates and sizes.
-- **To restore**: `hub restore <date>` unpacks one into a new folder, `~/.claude/hub-restored-<date>`, checks it and prints the steps for swapping it in. It never touches live data.
+- **To restore**: `hub restore <date>` unpacks one into a new folder, `~/.claude/hub-restored-<date>`, checks it and prints the steps for swapping it in. It never touches live data. For each project it prints the commands that make a new folder from the backup.
 - **After losing the WSL disk, restore soon.** A new hub with new conversations makes its own daily backups, and after 7 of them the old ones are gone.
 - **When it fails**: it tries again every hour, and `hub doctor` warns once the newest is over 3 days old.
 - Backups are never put in a repo or sent anywhere. Machines without WSL have none.
 
 ## Safety rails (deliberate)
 
-- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only.
+- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
 - A repo is skipped and reported if a commit would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json` or `*.sqlite`.
 - It never force-pushes. Real conflicts stop and are reported. A repo in the middle of a rebase or merge is left alone.
 - This repo is public, so new files outside its known folders are held back from the automatic commit.

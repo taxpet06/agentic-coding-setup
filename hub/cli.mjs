@@ -6,10 +6,10 @@
 //   hub project <folder> [--local] [--json]   make a folder a project: git, private GitHub repo, index, graph
 //   hub graph <folder>   build or refresh one project's graphify graph
 //   hub pull             fast-forward every repo that has an upstream
-//   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos
+//   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos; no remote at all: only commit
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
-//   hub backup [list]    copy the hub's conversations, notes and lists to the Windows side (WSL only); list: what is there
+//   hub backup [list]    copy the hub's conversations, notes, lists and local-only projects to the Windows side (WSL only); list: what is there
 //   hub restore <date>   unpack one day's backup into a new folder and say how to swap it in
 //   hub doctor           check this machine's setup (read-only): one line per check, with its fix
 //   hub leetcode-history NeetCode 150 problems in this machine's threads: problem, date last worked on, thread ids (read-only)
@@ -20,9 +20,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background } from './platform.mjs';
+import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background, writeJSON } from './platform.mjs';
 import { repoCheck, doctorReport, windowsCheckout, skillSigns, moduleSign, skillsCheck, strayInPublicRepo, pushOnly, toolsCheck, browserCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
-import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today } from './backup.mjs';
+import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today, shQuote } from './backup.mjs';
 
 const PATH0 = process.env.PATH; // what a terminal sees, for `hub doctor`
 widenPath();
@@ -108,16 +108,31 @@ async function pull() {
   }
 }
 
+// a project of its own with no remote at all → true; null: git can't read it. Never the hub repo, the home folder or a linked
+// worktree (.git is a file there). --git-dir: with a damaged .git, git would answer for a repo further up
+function localOnly(p) {
+  if (isHome(p) || sameDir(real(p), real(HUB_DIR)) || !fs.statSync(path.join(p, '.git'), { throwIfNoEntry: false })?.isDirectory()) return false;
+  const r = git(p, ['--git-dir=.git', 'remote']);
+  return r.ok ? !r.out : null;
+}
+// for a commit where git has no name and email of its own
+const ident = p => (git(p, ['config', 'user.email']).ok ? [] : ['-c', 'user.name=hub', '-c', 'user.email=hub@localhost']);
+
 async function pushOne(r) {
-  if (!fs.existsSync(r) || !git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) return; // no upstream: nothing to push to
-  // only auto-commit to your own repos; shared/org/third-party clones are pull-only
-  if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
+  if (!fs.existsSync(r)) return;
+  const local = localOnly(r) && indexed().some(([, p]) => sameDir(real(p), real(r))); // committed here, then done
+  if (!local) {
+    if (!git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) return; // no upstream: nothing to push to
+    // only auto-commit to your own repos; shared/org/third-party clones are pull-only
+    if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
+  }
   const inGit = f => fs.existsSync(path.resolve(r, git(r, ['rev-parse', '--git-path', f]).out));
   if (inGit('rebase-merge') || inGit('rebase-apply')) return fail(`${r}: mid-rebase, left alone`);
   if (inGit('MERGE_HEAD')) return fail(`${r}: mid-merge, left alone`); // committing now would save the conflict markers
+  if (local && !git(r, ['symbolic-ref', '-q', 'HEAD']).ok) return; // on no branch: a commit here is easy to lose
   const isHub = !path.relative(path.resolve(r), path.resolve(HUB_DIR));
   if (git(r, ['status', '--porcelain']).out) {
-    git(r, ['add', '-A']);
+    if (!git(r, ['add', '-A']).ok && local) { git(r, ['reset', '-q']); return fail(`${r}: couldn't read every file, so nothing was committed`); }
     if (isHub) { // public repo: new files outside the setup's folders stay unstaged, the rest still syncs
       const stray = () => strayInPublicRepo(git(r, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z']).out.split('\0').filter(Boolean));
       const held = stray();
@@ -129,8 +144,9 @@ async function pushOne(r) {
     }
     const secret = git(r, ['diff', '--cached', '--name-only', '-z']).out.split('\0').filter(f => SECRETS.test(f));
     if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
-    if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, ['commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
+    if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, [...(local ? ident(r) : []), 'commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
   }
+  if (local) return;
   if (!git(r, ['fetch', '-q'], 120_000).ok) return fail(`${r}: couldn't reach GitHub, will retry on the next push`);
   // nothing new on GitHub: straight to the push, a rebase here would replay local merges and their settled conflicts
   if (git(r, ['rev-list', '--count', 'HEAD..@{u}']).out !== '0') {
@@ -290,8 +306,7 @@ async function project(dir, { local = false } = {}) {
       git(p, ['add', '-A']);
       steps.push(`Kept ${secret.join(', ')} out of git (.gitignore)`);
     }
-    const ident = git(p, ['config', 'user.email']).ok ? [] : ['-c', 'user.name=hub', '-c', 'user.email=hub@localhost'];
-    if (!git(p, [...ident, 'commit', '-qm', 'Start project']).ok) throw new Error('first commit failed');
+    if (!git(p, [...ident(p), 'commit', '-qm', 'Start project']).ok) throw new Error('first commit failed');
     steps.push('Made the first commit');
   }
   const hasOrigin = git(p, ['remote', 'get-url', 'origin']).ok;
@@ -340,6 +355,13 @@ async function selftest() {
 }
 
 // ---------- backup ----------
+// the listed projects with no remote: [{ name, path, why?, fix? }]; why: it can't be packed
+const localProjects = () => indexed().flatMap(([name, p, origin]) => {
+  if (!fs.existsSync(p)) return origin === '-' ? [{ name, path: p, why: `its folder is gone (${p})`, fix: 'hub restore <date> with an older date gets it back; if you removed it yourself, run hub scan' }] : [];
+  const local = localOnly(p);
+  if (local === null) return origin === '-' ? [{ name, path: p, why: 'git can’t read it', fix: `git -C ${shQuote(p)} status shows what is wrong` }] : [];
+  return local ? [{ name, path: p }] : [];
+});
 const NO_BACKUP = 'Backup: not set up on this machine (it needs WSL on a Windows PC)';
 async function backup(arg) {
   if (arg && !['list', '--daily'].includes(arg)) throw new Error('usage: hub backup [list]');
@@ -350,8 +372,14 @@ async function backup(arg) {
     return console.log(all.length ? `${all.map(b => `${b.day}  ${sizeText(b.size)}`).join('\n')}\nin ${dir}` : `no backups yet in ${dir}`);
   }
   if (arg === '--daily' && listBackups(dir).some(b => b.day === today())) return; // the hub asks after every start
-  const r = makeBackup(H, dir);
-  console.log(r ? `Backup made: ${r.day}, ${sizeText(r.size)}, ${r.kept} kept in ${dir}. Attachments are not included.` : 'No conversations here, so there is nothing to back up.');
+  const r = makeBackup(H, dir, localProjects);
+  if (!r) return console.log('No conversations here, so there is nothing to back up.');
+  const f = path.join(H, 'backup.json');
+  let kept = {}; try { kept = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+  writeJSON(f, { ...kept, skipped: r.skipped }); // for hub doctor
+  console.log(`Backup made: ${r.day}, ${sizeText(r.size)}, ${r.kept} kept in ${dir}. Attachments are not included.`);
+  if (r.packed.length) console.log(`Projects without a GitHub address, packed too: ${r.packed.map(p => p.name).join(', ')}. Files that git ignores are not included.`);
+  for (const s of r.skipped) console.log(`Not in this backup: ${s.name}, because ${s.why}. Fix: ${s.fix}`);
 }
 async function restore(day) {
   const dir = await backupDir(H, { save: true });
@@ -362,14 +390,22 @@ async function restore(day) {
 Also there: ${r.items.filter(i => i !== 'threads').join(', ') || 'nothing else'}.
 Attachments (photos and files sent in conversations) are not in backups.
 Your live data was not touched.
-
+${r.projects.map(p => {
+    const to = shQuote(fs.existsSync(p.path) ? `${p.path}-restored-${day}` : p.path);
+    return `
+To get the project ${p.name} back as a folder:
+     git clone ${shQuote(p.bundle)} ${to}
+  Then bring in its other branches and drop the link to the backup file, so the hub saves it like before:
+     git -C ${to} fetch -qu origin 'refs/heads/*:refs/heads/*' && git -C ${to} remote remove origin
+`;
+  }).join('')}
 To use this copy instead of what the hub has now:
   1. Wait until no conversation is working, then stop the hub:
      hub app stop
   2. Move the current data aside (nothing is deleted):
      mkdir -p ${aside}/memory && cd ~/.claude/hub && for f in ${r.items.join(' ')}; do [ ! -e $f ] || mv $f ${aside}/$f; done
   3. Put the backup in its place:
-     mkdir -p ~/.claude/hub && cp -a ${from}/. ~/.claude/hub/
+     mkdir -p ~/.claude/hub && cd ${from} && cp -a --parents ${r.items.join(' ')} ~/.claude/hub/
   4. Start the hub again:
      hub app`);
   if (r.damaged.length) throw new Error(`\nWARNING: ${r.damaged.length} damaged in this backup, so look at another day too: ${r.damaged.join(', ')}`);
@@ -496,7 +532,9 @@ const DOCTOR = [
     catch (e) { return res('warn', `can't read the backup folder on the Windows side (${e.message.split('\n')[0]})`, 'run wsl --shutdown in Windows, open WSL again, then hub backup'); }
     if (!all.length) return hasThreads(H) ? res('warn', 'none yet', 'hub backup') : res(true, 'no conversations to back up yet');
     const days = Math.round((Date.parse(today()) - Date.parse(all[0].day)) / 86_400_000);
-    return res(days > 3 ? 'warn' : true, `${days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 ? `${days} days ago` : all[0].day}, ${sizeText(all[0].size)}, ${all.length} kept`, 'hub backup');
+    let skipped; try { skipped = JSON.parse(fs.readFileSync(path.join(H, 'backup.json'), 'utf8')).skipped; } catch {}
+    return [res(days > 3 ? 'warn' : true, `${days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 ? `${days} days ago` : all[0].day}, ${sizeText(all[0].size)}, ${all.length} kept`, 'hub backup'),
+      ...(skipped ?? []).map(s => res('warn', `the project ${s.name} is not in it, because ${s.why}`, s.fix))];
   }],
   ['Skills', async () => {
     // the Windows home, from the backup folder in it: that path is remembered, so Windows isn't asked every time

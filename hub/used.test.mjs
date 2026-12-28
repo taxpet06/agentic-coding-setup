@@ -155,7 +155,7 @@ test('using two features counts those two; switched off, or in a test browser th
     assert.deepEqual(x.days(), {});
   });
   await t.test('Star and the Projects screen: one each, in one request, with the theme once', () => {
-    page(`localStorage.setItem('hub.countTest', '1'); return 1;`); ab('open', `${x.base}?again`);
+    page(`localStorage.setItem('hub.countTest', '1'); return 1;`); ab('open', `${x.base}?again#/`); // the address says Machines: a plain one reopens the last section
     const posts = page(`await until(() => fetch('/api/version').then(r => r.ok)); await until(() => localStorage.getItem('hub.themeDay')); ${useTwo} const before = posts.length; await hide(); await hide(); return [before, posts];`);
     assert.equal(posts[0], 0, 'nothing leaves before a minute, or the app being hidden');
     assert.equal(posts[1].length, 1);

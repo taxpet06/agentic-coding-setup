@@ -23,8 +23,9 @@ export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', 
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
 // a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
-export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null } = {}) {
+export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false } = {}) {
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  if (noRemote) return { text: changed ? `${n(changed, 'file')} not committed, local only` : 'saved on this PC, not on GitHub', warn: true }; // its upstream can only be another local branch
   const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && 'local only'].filter(Boolean).join(', ');
   return { text, warn: !!(changed || ahead || !upstream) };
 }
@@ -49,6 +50,8 @@ export const dueOn = (days, evening) => !days?.length || days.includes(evening);
 export const nightsText = days => !days?.length || days.length === 7 ? 'Every night' : days.length === 1 ? `${DAY_NAMES[days[0]]}s` : WEEK.filter(d => days.includes(d)).map(d => DAY_NAMES[d].slice(0, 3)).join(', ');
 // 'Saturday night', or null when it runs on this evening
 export const nextNight = (days, evening) => dueOn(days, evening) ? null : `${DAY_NAMES[[1, 2, 3, 4, 5, 6].map(n => (evening + n) % 7).find(d => days.includes(d))]} night`;
+// a step stopped by the time limit that still wrote its ending: run.json has status 'failed' and ranOut
+export const RAN_OUT = 'Ran out of time: finished part of it';
 // steps nobody should merge without looking: why, or null
 export const stepsOff = steps => steps.some(s => s.commit?.error) ? 'a step’s changes couldn’t all be saved' : steps.some(s => s.commit?.integrity?.length) ? 'a step may have weakened the tests' : null;
 // The morning report's 'Merge now': may this night be merged without an agent looking at it? r: the run with its merge check as things
@@ -223,13 +226,13 @@ export function fileLabels(rows) {
   const again = twice(named), count = {};
   return named.map(l => again.has(l) && (count[l] = (count[l] ?? 0) + 1) > 1 ? `${l}, number ${count[l]}` : l);
 }
-// a tap on Done, Later or Skip with these rows selected: marks ({ label: verb }) after it. All of them marked so already: cleared
+// a tap on Done, Later, Skip or Closed with these rows selected: marks ({ label: verb }) after it. All of them marked so already: cleared
 export function markRows(marks, labels, verb) {
   const clear = labels.every(l => marks[l] === verb), out = { ...marks };
   for (const l of labels) if (clear) delete out[l]; else out[l] = verb;
   return out;
 }
-const MARKS = ['Done', 'Later', 'Skip'];
+const MARKS = ['Done', 'Later', 'Skip', 'Closed'];
 const nOf = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
 // the tray's count and its button
 export function trayWords(marks, comments) {
@@ -238,11 +241,20 @@ export function trayWords(marks, comments) {
   return { count: MARKS.map(m => [v.filter(x => x === m).length, m.toLowerCase()]).filter(([n]) => n).map(x => x.join(' ')).join(', '),
     send: `Send ${nOf(v.length, 'mark')}${comments ? ` and ${nOf(comments, 'comment')}` : ''}` };
 }
-// marks and comments as the one message the agent gets: a line per marked row, Done first
-export function markedText(file, marks, comments) {
-  const lines = MARKS.flatMap(m => Object.keys(marks).filter(l => marks[l] === m).map(l => pickedLine(m, [l])));
+// marks and comments as the one message the agent gets: a line per marked row, Done first. links: a job row's label → its link, said after it
+export function markedText(file, marks, comments, links = {}) {
+  const lines = MARKS.flatMap(m => Object.keys(marks).filter(l => marks[l] === m).map(l => pickedLine(m, [links[l] ? `${l} ${links[l]}` : l])));
   return [lines.length ? [`Rows I marked in ${file}:`, ...lines].join('\n') : '', commentsText(file, comments)].filter(Boolean).join('\n\n');
 }
+// 'Go through these': the rows ({ label, links }) with a job link, no tag yet, and nothing final about any of their links on the project's list
+export const jobsLeft = (rows, marks, says) => rows.filter(r => r.links.length && !marks[r.label] && !r.links.some(u => /^(applied|rejected|closed)\b/i.test(says(u) ?? '')));
+// what it says when he stops: "7 applied, 2 closed, 3 left"
+export function jobsSaid(rows, marks, left) {
+  const n = m => rows.filter(r => r.links.length && marks[r.label] === m).length;
+  return [[n('Done'), 'applied'], [n('Closed'), 'closed'], [n('Skip'), 'skipped'], [n('Later'), 'later'], [left, 'left']].filter(([x]) => x).map(x => x.join(' ')).join(', ');
+}
+// the labels he is going through and where he is, without the rows that are gone
+export const stillThere = ({ list, at }, keep) => ({ list: list.filter(keep), at: list.slice(0, at).filter(keep).length });
 // the project a file belongs to: the one it was opened for (the morning report passes its step's repo), else the innermost one holding it
 export const fileProject = (projects, file, repo) => (repo && projects.find(p => p.path === repo)) ||
   projects.filter(p => file.startsWith(p.path + (p.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
@@ -288,7 +300,9 @@ export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light:
   metro: ['Metro', 'A transit map with running trains, every section its own line'],
   'metro-dark': ['Metro dark', 'The same network on the night map'],
   koi: ['Koi', 'A garden pond, two koi circling under the lily pads'],
-  'koi-dark': ['Koi dark', 'The same pond by moonlight'] };
+  'koi-dark': ['Koi dark', 'The same pond by moonlight'],
+  calibre: ['Calibre', 'The inside of a mechanical watch, its gold wheels turning'],
+  'calibre-dark': ['Calibre dark', 'The same watch in blackened steel and rose gold'] };
 // one line of the night lists, whatever its case, spacing or end punctuation. An answer ({ action, also, repo }) and a line are
 // the same when they share a wording and don't name two different repos
 export const plainLine = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim();
@@ -298,6 +312,8 @@ export function sameLine(a, b) {
   const have = wordings(a);
   return wordings(b).some(w => have.includes(w));
 }
+// the order 'Sort them' goes through Loose ends: never kept first, then the one kept longest ago; among the rest the one no night has raised for longest
+export const sortOrder = list => [...list].sort((a, b) => (a.keptAt ?? 0) - (b.keptAt ?? 0) || a.last.localeCompare(b.last) || a.first.localeCompare(b.first));
 // does a plain yes or no settle this For you line? Only then does it get Yes and No buttons, so a doubt means no
 const ASKS = /^(?:decide whether to|decide if you want|say if i should|say whether i should)\s/i;
 const FACT = /\b(?:which|what|when|who|whose|whom|where|why|how)\b|\b(?:did|do|have|had|are|were|can|could|will) you\b|^(?:did|does|do|has|have|had|is|are|was|were)\b/i;
@@ -342,14 +358,26 @@ const FORMAT_TAG = /^(a|abbr|b|big|blockquote|br|center|cite|code|dd|del|details
 export const placeholders = html => html.replace(/<\/?([a-z][\w-]*)[^<>]*>/gi, (tag, name) => FORMAT_TAG.test(name) ? tag : tag.replace('<', '&lt;').replace('>', '&gt;'));
 // its length as people count it: an emoji is one character, and a lone dash isn't a word
 export const textSize = s => ({ words: s.match(/\S*[\p{L}\p{N}]\S*/gu)?.length ?? 0, chars: [...new Intl.Segmenter().segment(s)].length });
+// pinned threads: this browser's list of thread ids, first pinned first. pinIds reads what it saved (anything odd is dropped)
+export const PIN_MAX = 8;
+export function pinIds(raw) {
+  try { return [...new Set(JSON.parse(raw).filter(x => x && typeof x === 'string'))].slice(0, PIN_MAX); } catch { return []; }
+}
+// the list after a tap on Pin or Unpin. Full: the oldest pin with no thread in known (the ids listed now) gives up its place; null: none can
+export function pinToggle(pins, id, known) {
+  if (pins.includes(id)) return pins.filter(p => p !== id);
+  if (pins.length < PIN_MAX) return [...pins, id];
+  const gone = pins.find(p => !known.has(p));
+  return gone ? [...pins.filter(p => p !== gone), id] : null;
+}
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
   machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen', learn: 'Learning screen', 'learn-review': 'Flashcard review',
   memory: 'What the hub remembers', thread: 'Opening a thread', file: 'Opening a file',
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
-  'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,

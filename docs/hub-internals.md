@@ -49,8 +49,14 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Navigation
 
 - Accounts, Night and Files point at the open machine, or else the last one you opened.
+- The last section is localStorage `hub.last`, per device and per address the hub is opened at. `route` saves it, and `restoreScreen` puts it back before the first screen is drawn, only when the app opens without a `#` address. A reload, a notification or a link keeps its own address.
+- `sectionOf` in `app.js` decides what may be saved, and checks the saved value again on start: Machines, Threads, Projects, Settings, Learning, and a machine's Threads, Projects, Accounts, Night (with `key`) and Files. Anything else (a thread, a file, a form, a card review, Memory) leaves the section before it. A damaged value gives Machines.
+- No project is ever in a saved address: only the new-thread form carries one. Files reopens its folder from `hub.browse.<machine>`.
+- A night's preview (`/preview/<key>/`) shares the storage, so it neither reads nor writes `hub.last`.
+- `screens.test.mjs` checks what comes back and what doesn't, `open.test.mjs` the same without a network.
 - Tapping anywhere else, or Escape, closes the menu.
 - Drag a bubble and let go, and it springs back with a wobble.
+- The Machines cards are kept between updates (`home`, `keptList`): only the inside of a card is swapped, so keyboard focus and a tap survive a number that moves.
 - The logo is drawn to match the theme. While the menu is open the rest of the app dims.
 - The further you pull a bubble, the faster it springs back. The jelly wobble is played by the browser itself, not by JavaScript.
 - `hub/perf.test.mjs` opens and closes the menu in every theme at phone size on a 4x slower CPU and fails on a long frame gap.
@@ -72,6 +78,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Vitrail and Vitrail dark: a stained-glass window. By day its coloured light drifts slowly across a pale wall; after dark the window itself is in view and a lamp behind it brightens and dims. Text that sits straight on the background gets a soft edge of the page colour, so it reads over any pane. Each section bubble takes its glass colour from its place in the menu.
   - Metro and Metro dark: a transit map. Every section is a line with its own colour (`--l1` to `--l7`, in menu order). `paintNav` in `app.js` writes the open section to `data-nav` on `<html>`, which sets `--line`: the title's underline, the bottom edge of buttons, the sidebar's edge. In the menu the sections are stations on their own lines. The map behind the cards is drawn at a fixed size from the bottom right corner, so the interchange shows on a phone too, and the trains (`body::after`, `:root::before`) are placed by the same offsets: move one and you move the other. A new section needs a colour and a `data-nav` rule.
   - Koi and Koi dark: a garden pond from above, by sun and by moonlight. Three fixed layers: the tails (`:root::before`), the fish (`body::after`), then the surface with pads, ripples and light (`body::before`), so the koi pass under the pads. Both fish are in one drawing, on one circle, with their tail roots level with its middle: `rotate` swims them round and a small `skewX` sways them (more for the tails), so nothing is repainted. Keep the tail roots on that level if you redraw them, or the tails come loose. Cards are 90% opaque so a koi shows faintly under them. In the menu each section is a lily pad and the open one is a lotus.
+  - Calibre and Calibre dark: the inside of a mechanical watch, in bright steel and gold or blackened steel and rose gold. Four fixed layers, bottom up: the great wheel (`:root::before`), the second wheel (`#app::before`), the steel plate with openings cut in it, its bridges, jewels and screws (`body::before`), then the balance (`body::after`). Everything is placed from the bottom right corner in plate units (`--x`, `--y`, `--w`) times `--k`, so to resize the whole watch change `--k` only: the plate drawing and the wheels move together. The wheels have 60 and 30 teeth, so one step is 6° and -12° (`--tooth`); `cal-train` steps both by one tooth each `--beat` and repeats after 12, a whole number of spokes on both. The balance starts half a beat early, so it passes its middle as they step. Only `rotate` moves. In the menu each section is a gold wheel and the open one holds the ruby.
   - The full list is `THEMES` in `status.js`.
 - Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
@@ -109,16 +116,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Another round of ideas starts when the hub repo is free and an account is idle, even while another project's step runs.
   - Each worktree's agents get their own `AGENT_BROWSER_SESSION`, so two steps never drive the same browser.
   - A step's usage counts only the accounts it ran on.
+- No step starts in the last 40 minutes before wake-up. Once nothing runs any more either, the night ends right there (`nextStep`), so the report and the merge check don't wait for wake-up.
 - **Remember what it learned** writes `~/.claude/hub/memory/notes.md`, turns it into `~/.claude/hub/memory/graphify-out/graph.json`, and merges that with each project's graph into `~/.claude/hub/memory/everything.json`.
 - The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
 - Step threads belong to the project `<repo> · night`.
 - Editing a task is `PATCH /api/night/tasks/<id>` or `/night/recurring/<id>`. Every field is checked before any is changed (`server.mjs` `nightApi`), so a refused edit leaves the whole task as it was, in memory and in `night.json`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
+- Upkeep diffs each npm package before installing or bumping it and records what it inspected in `.night/upkeep.md`.
 - **Update dependencies and skills** compares each skill with its original GitHub repo and never runs `npx skills add` or `npx skills update`; **Look for new tools** is told that skills.sh rankings, install counts and audit badges are not evidence of quality. Fake skills topped that site and passed its audits in December 2026. Daytime threads get the same from "Installing skills" in `claude/CLAUDE.md` and `codex/AGENTS.md` (keep the two the same; a test compares them). It is there and not in `agents-skills/find-skills`, because the nightly update replaces that with the author's copy.
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
   - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
   - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
+  - After 30 days, finished night threads are moved to `threads/archive/` too, unless they are running, queued, waiting on the owner or were continued by hand. The thread list and report links then use the existing archived-thread screen; uploads are untouched.
   - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
@@ -198,8 +208,23 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Morning report
 
+- Night integrity checks include the same removed-row notice, so data loss is visible in the report without blocking or undoing the step.
+- A failed step in the latest unmerged report can be requeued with `POST /api/night/retry` using its existing `key` and `id`. The route keeps the first failure, requires the real hub and the existing worktree, and refuses archived, merged, switched-off, committed, missing or busy work.
+
+- **Time limit**: a turn is killed after `TURN_TIMEOUT` (120 minutes, `HUB_TURN_TIMEOUT_MIN`), in `runProvider`. `runTurn` then sets `turn.timedOut`; nothing matches the message text.
+  - `finishBy` puts the finish time in the step prompt, and again when another account carries the step on: 120 minutes from then, or 15 minutes before wake-up if that is earlier, since `nightTick` stops every step at that point. The time is in the night's zone.
+  - `finishStep` queues `WRAP_UP_TEXT` once in the same thread and session. `step.wrapUp` is saved before that, so a restart can't start a second one. The turn's own limit is 10 minutes, or `TURN_TIMEOUT` if shorter. It may run in the last 15 minutes before wake-up, but is stopped 2 minutes before it.
+  - No last turn after Stop (the thread's or the night's), less than 12 minutes before wake-up, or when no account the step may use has room. Then, and when the last turn fails or hangs, the step ends as failed with the last text it wrote.
+  - `lib.mjs` `leftFrom` reads `Left to do:` (up to 1,500 characters; the whole summary when the line is missing). The line stays in the summary. `Left to do: none` makes the step a normal finished one.
+- **Ran out of time** is `status: 'failed'` plus `ranOut: true`, so whatever only counts finished steps stays right without a change. What reads it:
+  - The app's row, the PDF's section and its first page show `status.js` `RAN_OUT` in the warning colour; in the PDF it is under **Didn't finish**. The counts ("3 of 5 steps done", the notification) leave it out.
+  - Its `Settled:` lines count, since it wrote them itself. The tidy-up model isn't offered it as a finished step, and the old loose ends it was given aren't marked as checked.
+  - **Merge now** treats it like any other step with commits: the tests and the merge check decide. Its **Keep** switch leaves it out.
+  - **Try again** shows only when it committed nothing, as for a failed step; otherwise the finished part is saved and the rest carries on.
+- **Carry on**: the left-over text is kept as `left` on the repeating or one-off task in `night.json`, and `leftNote` adds it to the next run's prompt as an agent's notes, not the owner's words. It goes when a run finishes or the owner rewrites the task. A run that failed or was never reached keeps the older one. A one-off task goes back to `queued`. Built-in steps get the last turn but carry nothing on.
 - Reports older than 30 days are deleted. An unmerged branch stays in its repo.
 - The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.
+- `stepPrompt` asks for an `Assumptions:` section after the required first sentence and before `For you:`. `lib.mjs` `parseAssumptions` keeps `step.summary` unchanged, saves up to three bullets in `step.assumptions`, and puts the display-only version in `step.summaryBody`; headings inside fenced code and malformed headings do not count. Old reports use `summary` as their body.
 - `server.mjs` `writeReport` puts **In short** on the first page: open For you items, merge lines, then the steps in groups (didn't finish; the owner's tasks and repeating ones; other steps with commits in the hub repo; the rest). Each links to `#step-N`. For you items the night already sorted come after the page break. Titles there are cut at 60 characters and a repo is only its folder name; the full titles head the sections.
 - Files: `~/.claude/hub/night/<date>/`, the PDF is `report.pdf`.
 - The PDF and the bug hunt's screenshots need agent-browser's Chrome.
@@ -272,6 +297,14 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
 - A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
 
+**Nice to do** (`[optional]` on a line, `optional: true` on the item)
+
+- `stepPrompt` says when a line is optional: nothing breaks or is lost if the owner never does it. Only the tag counts, never the wording, so reports from before it look as they did.
+- `taggedLine` reads the tag anywhere on the line. A line with a `(due …)` is never optional, even when tagged.
+- A line that several steps raised is optional only if all of them tagged it (`joinItem`, by the rules or by the model).
+- The app shows the open ones in a fold (`nice` in `forYou`, `app.js`), and its count drops with each tick or answer. The PDF has a count on the first page that links to the list after it, and it counts all of them. One that a later step settled goes under **Already sorted by the night** like any other.
+- `looseAdd` skips them. If an earlier night put the same line on Loose ends, that row is left as it was and still shows there (`looseShown`); `looseTwin` finds it, so a tick on either counts for both.
+
 **Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
 
 - `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
@@ -309,13 +342,37 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
 - It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
 - The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
+- **Open** means `upcomingOpen` (`lib.mjs`): not ticked and not sorted by a night. The reminders, the list and its **N more**, `openNote`, `mark_done`, joining repeats and the check below all go by it; `app.js` tests the same two fields.
+
+**Checking dated ones** (`upcomingToCheck`, `upcomingCheckNote`, `upcomingSettle`)
+
+- The `audit` step's prompt gets up to 15 open lines with their dates, the soonest first. Left out: ticked, removed and sorted ones, ones the owner brought back, and the hub's own sign-in lines. Their ids are kept on the step (`dueChecks`), apart from the Loose ends ones (`checks`), because the same words can be on both lists.
+- The rules are the ones for [Loose ends](#loose-ends) (`CHECK_RULES`), plus: a job counts only when the project's own tracker shows that exact job as applied, rejected or closed. Several jobs in one line, or a company with several openings, stay open unless every one is clear.
+- The step ends with `Settled: <exact text> [why: <evidence>]`. `settledFrom` takes the reason out first, up to 200 characters. It is shown as plain text.
+- `finishStep` passes those lines to `upcomingSettle` before Loose ends. Only the lines the step was given count, and only by their exact text or a joined wording. Similar words, another date or two possible lines change nothing. A matched line gets its date and `exact`, so it can't settle something that only sounds alike on Loose ends or in tonight's report.
+- As with Loose ends, a step that ran out of time but wrote its ending counts. A failed one doesn't.
+- Saved on the item: `settledBy` (the step's title), `settledAt`, `settledWhy`. `done` stays `false`, so an older hub shows the line as open.
+- **Undo** is the same `POST /api/upcoming/<id>` with `{ done: false }` (`upcomingTick`). It clears those three and sets `noSettle`, which keeps every later night off that line. The mark survives a join, a split and a moved date. Typing the same line again with **Add a deadline** does the same as Undo.
+- Each night's report follows: `sortReports` writes `sorted` in `run.json` (`{ <line>: step title or false }`), and `forYouOf` reads it, so the app and the PDF put the line under **Already sorted by the night**, and Undo takes it out again.
+- A line raised again is treated like a ticked one: it stays sorted, and takes the new date. `doneNote` lists sorted lines (the newest 30) so nights don't raise them. From a thread, a later date makes a new open line. An open line and a sorted one that sound alike are never folded into one when the list is read, which would hide the open one.
 
 ## Loose ends
 
 - Each row shows its age and how many nights raised it.
 - Stored in `~/.claude/hub/loose.json`. Night agents are told not to raise open ones again.
-- A line ending in `[tonight only]` stays in its own report.
+- A line tagged `[tonight only]` or `[optional]` stays in its own report.
 - `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
+
+**Sort them** (`startSort`, `sendAnswer`, `sortCard` in `forYou`, `app.js`)
+
+- Order: `sortOrder` in `status.js`. Lines never kept come first, then by the last night that raised them, then the first. Kept ones follow, longest ago first. The order is fixed at the start; a line that another device answers, or a join takes away, drops out of the count.
+- `sorting` on the Night screen holds the queue, the answers and the refusals, so a repaint draws the same card. Only the ids are kept, and what is open is worked out again each time.
+- An answer shows at once and is sent through the same line of requests as Yes and No (`answered`, `answering`), so a quick Undo can't overtake it. Done and Keep use `night/loose`, Not now `night/decline`, Yes and No `night/answer`. Undo sends the opposite.
+- A refused answer puts its card first again with the hub's words. A refused Undo leaves the answer and shows a toast. So does any refusal after Stop.
+- Keep is `POST /api/night/loose` with `{ id, keep }`. `looseKeep` sets `keptAt` and `at` (which the 30 days count from), and keeps the values from before in `keptWas`, so `keep: false` takes back the last one. A line that comes back two weeks after a tick loses `keptAt`.
+- Resuming: localStorage `hub.sort.<machine>` is when this device began, in the hub's time. Lines kept since then are left out until he reaches the end; the other answers leave the open list by themselves. Another device starts from the shared order.
+- The card's entrance is `.enter` with a negative delay, so a repaint in the middle doesn't start it again. A held Enter key answers one card only.
+- Counted as `sort-them`, once per start.
 
 **Joining repeats** (`tidyLoose`, after the night's own lines are in)
 
@@ -328,7 +385,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 **Checking old ones** (`looseToCheck`, `looseCheckNote`)
 
-- The `audit` step's prompt gets up to 15 open lines: never checked first, then the longest ago. Their ids are kept on the step (`checks`).
+- The `audit` step's prompt gets up to 15 open lines: those about merging, pushing or committing first (`GIT_JOB`, since git can prove them), then never checked first, then the longest ago. The git ones are looked at every night, so 15 of them open would leave no room for the rest. Their ids are kept on the step (`checks`).
 - The agent only reads, and settles a line with the usual `Settled: <exact text>` when it saw the evidence. Each line and its evidence goes in `.night/audit.md`.
 - `checkedAt` is saved on the lines only when the step finished, so a failed one looks at the same lines again.
 
@@ -359,6 +416,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/upcoming?v=2` answers `{ list, edit: true }`. An older hub sends the bare list, and the app then shows its items without the edit buttons.
 - `lib.mjs` `checkDeadline`, `upcomingPut`, `upcomingEdit`.
 
+**Ticking from a thread** (`mark_done` in `mcp.mjs`, `POST /api/mark-done`, `markDone` in `server.mjs`)
+
+- Daytime Claude and Codex threads only, with the same per-start token as `add_deadline`. Night steps don't get the tool and are refused.
+- Without an `id` it changes nothing. It returns up to 5 open lines (`found`: `id`, `list`, `text`, `due`, and `alsoWorded` for a joined one) that share a naming word with what the owner said (`doneMatches`). Naming words are the ones `similarAction` compares, minus common ones (`COMMON`), plus names of 2 or 3 letters written with a capital inside a sentence. The rarer the shared word, the higher the line.
+- Open means not ticked, not sorted by a night (on either list) and not answered with No. A Not now line counts, or it would come back after its two weeks.
+- An `id` is `coming:<id>` or `loose:<id>`, because the same words can be on both lists. The agent may only tick when the owner's words cover everything in the line. The hub can't check that, so the tool description and the reply both say it.
+- With an `id` it runs `tickListed`, the same function a tap runs on either list, so the line in each night's report follows. At most 5 ticks a turn.
+- The thread item is `{ kind: 'ticked', item, list, action, doneAt, added }`. A line that was already ticked says so and has no Undo.
+- **Undo** is `DELETE /api/threads/<id>/ticks/<line id>`. It takes back only the tick with that `doneAt`: report lines ticked at another time stay ticked, and an item ticked again since is refused.
+- The hub's own Claude sign-in lines, and saved lines it hides because of them, can't be ticked.
+- Limit: only the lists on the thread's own machine. When they are kept on another one, it finds nothing and says so.
+- The tool carries `_meta` `anthropic/alwaysLoad`. Claude Code otherwise shows only a tool's name until the agent searches for it, and the owner never asks for this one by name.
+
 ## Set it up
 
 - A tagged machine belongs to the tailnet rather than to the owner: its key no longer expires, and rules written for the owner's user no longer cover it.
@@ -378,6 +448,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The **Night** chip is remembered per device and shows how many night threads are working. It covers these lists, the desktop sidebar and search.
 - A night thread that needs you, or that you have open, always shows. A search ends with how many it left out.
 - The machine chip choice is remembered too.
+- **Pinned** is on the Threads tab only, not in the desktop sidebar or a machine's own page. A search hides it and shows its results alone.
+  - Only thread ids are kept, per device, as `hub.pins` (first pinned first, 8 at most). Nothing goes to a hub, and pins aren't shared between devices.
+  - The rows are drawn from the thread list already loaded, so a pin follows the machine chip and the Night chip like any other row (a night thread that needs you still shows).
+  - An id with no thread in the list isn't drawn: archived, deleted, or on a machine that is off. It isn't deleted from `hub.pins`, because the list can't tell those apart and a laptop that wakes up should have its pins back.
+  - A ninth pin takes the place of the oldest such missing id. With all 8 there it is refused with a notice.
+  - `status.js` `pinIds`, `pinToggle`; `app.js` `togglePin`, `pinButton`. Tests: `status.test.mjs` (the list itself), `screens.test.mjs` (reload, archive, Night and machine chips).
 - A project folder opens by itself while a thread in it works, needs you or is the open one (sidebar), and closes when that ends. `app.js` `folder`.
   - Only a tap, Enter or Space on the folder's line is remembered, per device, as `hub.fold.<repo>`: `1` open, `0` closed. That choice then wins over opening and closing by itself.
   - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.
@@ -387,6 +463,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Thread names
 
 - Enter saves a rename, Escape cancels.
+- While a rename is being saved, every list draws the new name (`app.js` `renamed`, `nameOf`), because one fetched or streamed meanwhile still has the old one. After the save, `statusRevision` moves, so an answer asked for before it is dropped.
 - Auto-naming spends a sliver of the account's 5-hour window.
 - A rename doesn't count as activity, and it survives editing the first message.
 - Auto-name asks Haiku on the same account (no tools, no hooks, 20-second limit) for a 2 to 5 word name and swaps it in on every open screen.
@@ -425,7 +502,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Labels that disagree give `null`, and the app says nothing.
 - `POST /api/d/<machine>/links` with `{ project, urls }`, up to 100 links → `{ labels: { link: label or null } }`. A link that isn't on the list is left out, and `labels` is `null` without a file. It only reads. It is a POST because 100 addresses don't fit in a URL.
 - It is not `/projects/links`: an older hub sets up a new project for any POST under `/projects`. There, `/links` is a plain 404 and the app shows nothing.
-- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time, 100 links a call), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
+- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time), `linkLabels` (the call itself, 100 links each, shared with the file viewer's `labelJobs`), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
 - A tag that arrives late can make lines above the reader taller, and iPhone Safari doesn't correct for that by itself, so `askList` puts the first visible line back where it was.
 - The tag is a `.linktag` next to the link. `ownText` leaves it out where a row or a job gets its name (Pick rows, "did you apply?").
 
@@ -433,6 +510,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. A repo with a remote but no upstream still says `local only`.
 - **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?
@@ -470,6 +548,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Hubs that were off catch up within 10 minutes of coming back.
 - The phone's subscription is shared with every other hub, with the keys it was made with.
 - Those keys only travel hub to hub. A browser asking for them is refused.
+- Only the plain `<project> · done` is ever skipped, and the hub decides that before sending. Never filter in `sw.js`: iOS expects every push to show something and can withdraw the permission.
+- The app's `seen` request carries `here`: page visible, `document.hasFocus()`, and input in the last 60 s (`ownerHere` in `app.js`, one passive listener, no timers). The installed iPhone/iPad app doesn't ask `hasFocus()`.
+- The `scroll` event doesn't count as input, because a streaming reply scrolls the page by itself. Wheel, touch and keys do. A mouse event without movement doesn't count either.
+- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart.
+- `ownerSaw`: a `here: true` that arrived after the turn ended skips the push. When the git push is done sooner, it waits for that request until 3 s after the turn's end. No request, an old app (no body) or a slow line: it notifies.
+- `agent.log` gets `no push, the owner was looking at the thread: <project> · done` for each skip, next to the `notify` lines of those sent.
 
 ## Which account runs
 
@@ -542,9 +626,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - `cards.md`: `- question :: answer` lines, grouped by the `#` heading above (`learnCards`). A card's id is a hash of its lowercased question, so editing an answer keeps its schedule; a repeated question counts once.
   - `.hub/review.json`: `{ id: { box, due } }`. Leitner: right moves up a box and waits `LEARN_DAYS[box-1]` (1, 3, 7, 14, 30, 60), wrong goes to box 0 due tomorrow (`learnReview`). A card with no entry is due now (`learnDue`). Days are `zoneToday()`.
 - `GET /api/projects` adds `learn: { title, icon, steps, cards, due }` (`server.mjs` `learnOf`, files read fresh, 256 KB cap each). `mergeProjects` keeps a reachable copy's `learn`.
-- `GET /api/d/<m>/learn/cards?path=` → the due cards, shuffled. `POST /api/d/<m>/learn/review` `{ path, id, right }` → the card's new `{ box, due }`. Both refuse a path that isn't an indexed topic (`topicDir`).
+- `GET /api/d/<m>/learn/cards?path=` → the due cards, shuffled. `POST /api/d/<m>/learn/review` `{ path, id, right }` → the card's new `{ box, due }` and `was`, its entry from before (null: it had none). `{ path, id, restore: <that entry or null> }` instead of `right` puts it back (Undo, `lib.mjs` `learnRestore`); 400 unless `box` is a whole number from 0 to `LEARN_DAYS.length` and `due` a real `YYYY-MM-DD` date, and only those two are kept. Both routes refuse a path that isn't an indexed topic (`topicDir`).
 - `POST /api/d/<m>/learn` `{ title, icon?, path?, github? }` → `makeTopic`: copies `hub/templates/learning` without overwriting (`LEARNING.md`, `path.md`, `cards.md`), puts a line pointing at `@LEARNING.md` at the top of `CLAUDE.md` and `AGENTS.md` (made if missing), writes `.hub/learning.txt` if it has no name, then runs `hub project` (`--local` when `github` is false). No `path`: `~/learning/<slug>`, or `<slug>-2`, `-3`… when another title already has it; 409 if this title is already an indexed topic there (a half-made one is finished). The home folder is refused before anything is written: a `CLAUDE.md` there would steer every project.
 - `app.js`: `learnScreen` (`#/learn`), `learnReview` (`#/learn/review`, `?d=&p=` for one topic), `learnStart` sends the first message through `sendOrWait` with the project. The folder picker becomes "New topic" with `?learn=1` (`browse`).
+- Undo in `learnReview`: a card's saves run one after another (`c.saving`), so an Undo never overtakes its answer. `c.was` is kept until the hub has put it back; if that fails, it is sent again before the card's next answer. An answer that fails moves its card to the end of the round without redrawing the card on screen, unless it was taken back meanwhile (`c.n`).
 - Learning is the 8th menu bubble; Metro gives it line `--l8`.
 - `LEARNING.md` tells the agent to read `.hub/status.txt`, `path.md` and the newest journal page first, ask the graph before re-explaining, and at the end of a turn tick steps, add 1 to 5 cards, update notes, journal and `.hub/status.txt`, then run `hub graph "$PWD"` in the background.
 
@@ -630,6 +715,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Opening a thread marks it read, and so does a reply finishing while it's on screen and the app is in front.
 - Read state lives on the thread's machine: `seenAt`, set by `POST /api/d/<machine>/threads/<id>/seen`, so phone and laptop agree.
 - The icon count covers every machine each time the app paints the Threads list. Each push sets it too, but only counts the sending machine's threads until the app next opens.
+- A narrow window (no sidebar) also sets it from every machine's threads after each `seen`, because a reply watched to its end sends no push to correct it.
 - iOS shows the number only on the Home Screen app, and only with notifications turned on for it.
 - `isUnread`, `unreadCount` in `status.js`.
 
@@ -638,6 +724,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A screen with no data after 4 seconds says **Waiting for `<machine>`…**.
 - The hub answers before it has looked at its sign-ins (a second or more). Turns and night steps wait for that first look (`server.mjs` `accountsKnown`).
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
+- The last section opens from the saved copy too, with no request first. The machine list is asked for behind it: a machine that isn't in it any more gives Machines, one that is only off stays open and says so.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
 - What is typed or attached while a message is still going out stays in the box and its draft (`app.js` `emptyBox`, `clearTaken`).
@@ -712,7 +799,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Pick rows
 
 - Needs 3+ rows. In a reply, only under the last finished one. In a file, a table of any length or a numbered list of 3+ items.
-- A bar above the box offers the four actions. Lines read like "Done: #9 Acme (Engineer), #13 Example Co", or "About #9 …: " for Ask, so several groups go in one message (`rowLabel`, `pickedLine` in `status.js`).
+- `pickRows` in `app.js` finds the rows. A bulleted list counts only when 3+ of its items have a job link.
+- A bar above the box offers Done, Later, Skip and Ask, and Closed when the rows have job links. Lines read like "Done: #9 Acme (Engineer), #13 Example Co", or "About #9 …: " for Ask, so several groups go in one message (`rowLabel`, `pickedLine` in `status.js`).
 - In files:
   - Tags are kept per file on that device, like comments. The same button on a tagged row takes its tag off.
   - Marks and comments share the tray and one button (`Send 6 marks and 1 comment`). It types a line per row into the thread the file came from, or a new thread in the file's project, and never sends it.
@@ -721,6 +809,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - A marked row that is no longer in the file is listed in the tray.
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
+- The tags, their store and the tray are one piece, `rowTags` in `app.js`, used by the file viewer and by a thread's last reply (which gets tags only from Go through these).
 
 ## Copy a drafted answer
 
@@ -744,18 +833,35 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The pasted-link buttons show only while the box holds one job link and nothing else.
 - Counted as `job-link` when an answer or a pasted-link button is used.
 
+## Go through these
+
+- `rowTags` in `app.js` holds the button, the bar, the tags and the tray, for a file and for a thread's last finished reply. An answer is a Pick rows tag: I applied is `Done`, and `Closed` was added for this. No other store: only the tags survive a reload, not the place in the list, and the button then starts with what is left.
+- The button needs one table or list with 3+ rows that have a link `looksLikeJob` accepts. Then every row on the page with such a link counts, also in shorter tables.
+- `jobsLeft` (`status.js`) leaves out tagged rows and those whose label starts with Applied, Rejected or Closed. With several job links in a row, any of them can rule it out, and Open and the message use the one that says Apply, else the first.
+- While he goes through them the list is fixed. Rows that vanish, and unanswered ones whose label arrives late, are dropped by `stillThere`, which keeps him on the row he was on. The source view, or a new turn in the thread, ends it; the tags stay.
+- A reply's tags are kept per thread (`<machine>/<thread>/marks`), not per reply. Ones that aren't in the last reply are listed in the tray, so a new reply never hides an unsent answer. Their links are looked up again in the replies on screen when the message is typed.
+- In a reply whose rows already have tags, Pick rows changes the tags. Otherwise it types a line, as before.
+- An answer also takes that link off the "did you apply?" list.
+- In a file the labels come from the list of the project the file belongs to (`fileProject`), through the same `POST /links` (`linkLabels`), and show after the links.
+- `markedText` puts the link after every tagged row that has a job link, whichever way it was tagged.
+- The button makes a reply's action row stay visible on a computer; otherwise it shows only under the mouse.
+- Counted as `go-through`, once per answer.
+
 ## Tool calls
 
 - The agent's latest to-do list shows as a plan card at the top of the turn.
 - A Codex connector call (`mcp_tool_call`) is one row from start to end: running, then its text or its error (`lib.mjs` `parseCodex`). It works like a shell command: `item.started` adds the row, `item.completed` closes it or adds it if the start was missed.
   - Codex 0.180+ sends progress (`item.updated`). The latest message shows on the running row and goes away when the call ends (`toolProgress` in `server.mjs`).
   - The call's arguments are never shown or saved in the thread, because they can hold private text.
-  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line or night task line is what shows.
+  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.mark_done`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line, ticked line or night task line is what shows.
   - A connector's error doesn't count as Codex's sandbox refusing the work. Only failed shell commands and the agent's own words do.
 
 ## Change summary
 
 - `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- With no remote at all, `pushState` adds `saved` to `push: 'local'`: true (all committed) reads **Saved on this PC, not on GitHub**, false reads **Not committed**, with `pushError`. The next `settleCards` in that repo settles the false ones too. Older apps ignore `saved` and show Local only.
+- Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. Rows are matched by their first cell (JSONL: `id`, or the whole line), so edited and moved rows don't count; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
+- Excel comparison reads worksheet XML and `xl/sharedStrings.xml` directly from the ZIP with Node's built-in zlib; no package is added. Only files already in the diff are opened, and binary history uses `git show` with a buffer.
 - Git runs with `core.quotepath=false`, so Greek file names read as they are. The secret guards read names with `-z`: git otherwise escapes and quotes such a name, and the pattern misses it.
 - The reason comes from `~/.claude/hub/failed`, saved on the card as `pushError`.
 - **Try again** is `POST /api/sync/push`. Once it works, every card of that repo turns to Pushed, on every open screen.
@@ -763,6 +869,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A repo that isn't in the index, or isn't the owner's to push, shows only the reason.
 - **After every turn**: `hub push <repo>` with the same allow-list and secret guard as the hooks, then a push notification to every phone subscribed on any hub ("<project> · done", first line of the answer).
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
+- **No remote at all**: `hub push` commits and stops (`cli.mjs` `localOnly`, `pushOne`): no fetch, no push, no remote made. The guards are the same: mid-rebase, mid-merge, `SECRETS`, a failing hook. Without a git email the commit is by `hub <hub@localhost>`.
+  - Left alone: a repo with any remote, one not in `projects.tsv`, a detached HEAD, a linked worktree (its `.git` is a file), the hub repo, the home folder.
 - **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
 - It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
 - It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
@@ -883,6 +991,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Without WSL, `hub doctor` says "not set up on this machine".
 - It runs shortly after the hub starts or when the day changes, and writes `hub-<date>.tar.gz`.
 - **In it**: `threads/` (archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `loose.json`, `shortcuts.json`, `projects.tsv`.
+- **Projects with no remote**: `projects/<n>-<name>.bundle` (`git bundle create --all`) and `projects/list.json` with `file`, `name` and `path`. No such project: no `projects/` in the archive.
+  - `cli.mjs` `localProjects` picks them, `backup.mjs` `bundleProjects` packs them in `~/.claude/hub/backup.<pid>.tmp`, removed at the end. One left by a killed run goes at the next backup.
+  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together, as the hub stops a daily backup after 15.
+  - Skipped ones (too big, too slow, no commits, damaged, folder gone) are kept as `skipped` in `backup.json`; `hub doctor` gives each its own Backup WARN.
+- **Restore** takes only the names above, `projects/<n>-<safe name>.bundle` and the list, and no links or `..`. The clone goes to the original path, or `<path>-restored-<date>` when that exists.
+  - The second printed command brings in the other branches and removes `origin`. A clone's `origin` is the bundle, and with a remote the hub would stop committing and packing the project.
+  - The swap-in step copies the hub's own files by name, so bundles never land in `~/.claude/hub`.
 - **Not in it**: `uploads/`, `push.json`, `accounts.json`.
 - A hub with no conversations makes none.
 - A failure writes one line a day to `hub app logs`.

@@ -225,3 +225,41 @@ test('yesNo: Yes and No only where a plain yes or no settles the line', async ()
     'Which company was it?', 'For that job, which answers did you give?', 'Did you send them with v2?', 'Was the last login you?', 'Can you check the invoice?', 'Red or blue?', 'Delete A? And B?', 'Read "What now?"', '', null,
   ]) assert.equal(yesNo(s), false, String(s));
 });
+
+test('Go through these: which rows are left, what the end says, rows that vanish, and the link in the message', async () => {
+  const { jobsLeft, jobsSaid, stillThere, trayWords, markedText } = await import('./public/status.js');
+  const rows = [['a', 'u1'], ['b', 'u2'], ['c'], ['d', 'u4', 'u5'], ['e', 'u6'], ['f', 'u7']].map(([label, ...links]) => ({ label, links }));
+  const list = { u2: 'Applied Dec 23 · APP-1', u5: 'closed', u6: 'Interview Jan 8', u7: 'Not applied yet' }, says = u => list[u];
+  const names = (marks, s = says) => jobsLeft(rows, marks, s).map(r => r.label);
+  assert.deepEqual(names({}), ['a', 'e', 'f'], 'no link, Applied, and Closed on its second link are left out');
+  assert.deepEqual(names({ a: 'Later' }), ['e', 'f'], 'any tag counts as answered');
+  assert.deepEqual(names({}, () => undefined), ['a', 'b', 'd', 'e', 'f'], 'no list: all with a link');
+  assert.equal(jobsSaid(rows, { a: 'Done', b: 'Done', d: 'Closed', c: 'Done' }, 3), '2 applied, 1 closed, 3 left', 'a row without a job link isn’t a job');
+  assert.equal(jobsSaid(rows, { a: 'Skip', e: 'Later' }, 0), '1 skipped, 1 later');
+  // the row he is on stays the row he is on when an earlier one goes; when it goes itself, the next one takes its place
+  assert.deepEqual(stillThere({ list: ['a', 'b', 'c', 'd'], at: 2 }, l => l !== 'a'), { list: ['b', 'c', 'd'], at: 1 });
+  assert.deepEqual(stillThere({ list: ['a', 'b', 'c', 'd'], at: 2 }, l => l !== 'c'), { list: ['a', 'b', 'd'], at: 2 });
+  assert.equal(trayWords({ a: 'Done', b: 'Closed' }, 0).count, '1 done, 1 closed');
+  assert.equal(markedText('q.md', { a: 'Closed', c: 'Done' }, [], { a: 'https://x.example/1' }), 'Rows I marked in q.md:\nDone: c\nClosed: a https://x.example/1');
+});
+
+test('Sort them: never kept first, then the one kept longest ago; among the rest the one no night has raised for longest', async () => {
+  const { sortOrder } = await import('./public/status.js'), line = (id, last, first, keptAt) => ({ id, last, first, ...(keptAt && { keptAt }) });
+  const l = [line('kept-late', '2026-01-01', '2026-01-01', 9), line('new', '2026-01-09', '2026-01-02'), line('kept-early', '2026-01-09', '2026-01-09', 4), line('old', '2026-01-03', '2026-01-02'), line('oldest', '2026-01-03', '2026-01-01')];
+  assert.deepEqual(sortOrder(l).map(x => x.id), ['oldest', 'old', 'new', 'kept-early', 'kept-late']); assert.equal(l[0].id, 'kept-late', 'the list itself stays as it was');
+});
+
+test('pinned threads: what the browser saved comes back in the order pinned, 8 at most, and a pin that is gone makes room', async () => {
+  const { PIN_MAX, pinIds, pinToggle } = await import('./public/status.js');
+  const tap = (saved, id, known) => { const next = pinToggle(pinIds(saved), id, known); return next && JSON.stringify(next); }; // one tap, as app.js stores it
+  let saved = '[]';
+  for (let i = 0; i < PIN_MAX; i++) saved = tap(saved, `t${i}`);
+  assert.deepEqual(pinIds(saved), ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7']);
+  const all = new Set([...pinIds(saved), 'new']);
+  assert.equal(tap(saved, 'new', all), null, 'a ninth is refused while all eight are there');
+  all.delete('t3'); all.delete('t5');
+  assert.deepEqual(pinIds(tap(saved, 'new', all)), ['t0', 't1', 't2', 't4', 't5', 't6', 't7', 'new'], 'one missing thread gives up its place, not both');
+  assert.deepEqual(pinIds(tap(tap(saved, 't1'), 't1')).at(-1), 't1', 'pinned again: last');
+  for (const bad of [null, '', 'x', '{}', 'null', '3']) assert.deepEqual(pinIds(bad), [], String(bad));
+  assert.deepEqual(pinIds('["a","a",1,null,"","b"]'), ['a', 'b']);
+});

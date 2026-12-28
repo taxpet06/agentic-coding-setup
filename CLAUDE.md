@@ -1,5 +1,7 @@
 # agentic-coding-setup
 
+Before changing `hub/server.mjs`, `hub/mcp.mjs`, `hub/approve.mjs`, the sync or the file viewer, read `SECURITY.md`.
+
 Public repo holding this user's Claude Code + Codex setup. If the user says "set everything up" (or similar):
 
 1. Read `README.md` and `mcp.md`.
