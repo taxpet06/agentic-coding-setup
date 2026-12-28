@@ -1921,7 +1921,6 @@ export function testIntegrity(nameStatus, patch, max = 8) {
 
 const DATA_EXTS = new Set(['.csv', '.tsv', '.jsonl', '.xlsx']);
 const DATA_CAP = 25 * 1024 * 1024;
-const idLike = value => /^[a-z][a-z0-9_]*-\d{2,}$/i.test(String(value ?? '').trim());
 const xmlText = text => String(text ?? '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
 
 function delimitedRecords(text, delimiter) {
@@ -1992,7 +1991,7 @@ function records(content, ext) {
   if (b.length > DATA_CAP) return null;
   if (ext === '.xlsx') return xlsxRecords(b);
   const text = b.toString('utf8');
-  if (ext === '.jsonl') return text.split(/\r?\n/).filter(Boolean).map(x => [x]);
+  if (ext === '.jsonl') return text.split(/\r?\n/).filter(Boolean).map(x => { let id; try { id = JSON.parse(x)?.id; } catch {} return [id ?? x]; });
   return delimitedRecords(text, ext === '.tsv' ? '\t' : ',');
 }
 
@@ -2003,23 +2002,11 @@ export function removedRecords(oldContent, newContent, extension) {
   try {
     const oldRows = records(oldContent, ext), newRows = newContent == null ? [] : records(newContent, ext);
     if (!oldRows || !newRows) return null;
-    const newIds = new Map(), newText = new Map();
-    for (const row of newRows) {
-      const key = row[0];
-      if (idLike(key)) newIds.set(key, (newIds.get(key) ?? 0) + 1);
-      else { const text = JSON.stringify(row); newText.set(text, (newText.get(text) ?? 0) + 1); }
-    }
+    // by first cell, as often as it's there: an edited or moved row is still there
+    const left = new Map();
+    for (const [key] of newRows) left.set(key, (left.get(key) ?? 0) + 1);
     let gone = 0;
-    for (const row of oldRows) {
-      const key = row[0];
-      if (idLike(key)) {
-        const count = newIds.get(key) ?? 0;
-        if (count) newIds.set(key, count - 1); else gone++;
-      } else {
-        const text = JSON.stringify(row), count = newText.get(text) ?? 0;
-        if (count) newText.set(text, count - 1); else gone++;
-      }
-    }
+    for (const [key] of oldRows) { const n = left.get(key) ?? 0; if (n) left.set(key, n - 1); else gone++; }
     return gone;
   } catch { return null; }
 }

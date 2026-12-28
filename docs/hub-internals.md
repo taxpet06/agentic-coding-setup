@@ -860,7 +860,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
 - With no remote at all, `pushState` adds `saved` to `push: 'local'`: true (all committed) reads **Saved on this PC, not on GitHub**, false reads **Not committed**, with `pushError`. The next `settleCards` in that repo settles the false ones too. Older apps ignore `saved` and show Local only.
-- Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. ID-like first cells preserve edited and moved rows; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
+- Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. Rows are matched by their first cell (JSONL: `id`, or the whole line), so edited and moved rows don't count; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
 - Excel comparison reads worksheet XML and `xl/sharedStrings.xml` directly from the ZIP with Node's built-in zlib; no package is added. Only files already in the diff are opened, and binary history uses `git show` with a buffer.
 - Git runs with `core.quotepath=false`, so Greek file names read as they are. The secret guards read names with `-z`: git otherwise escapes and quotes such a name, and the pattern misses it.
 - The reason comes from `~/.claude/hub/failed`, saved on the card as `pushError`.

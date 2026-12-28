@@ -36,6 +36,9 @@ test('removedRecords reports real removals, not edits, moves or equal-sized repl
   assert.equal(removedRecords('a\nb\nc\nd\ne\n', 'v\nw\nx\ny\nz\n', '.jsonl'), 5);
   assert.equal(removedRecords('a\tb\nc\td\n', 'c\td\n', '.tsv'), 1);
   assert.equal(removedRecords('a,b\nc,d\n', null, '.csv'), 2);
+  assert.equal(removedRecords('Company,Checked\nGlobex,1\nHooli,1\n', 'Company,Checked\nGlobex,2\nHooli,2\nInitech,2\n', '.csv'), 0); // no ids: edited is not removed
+  assert.equal(removedRecords('Company,Checked\nGlobex,1\nHooli,1\n', 'Company,Checked\nGlobex,2\n', '.csv'), 1);
+  assert.equal(removedRecords('{"id":1,"n":"a"}\n{"id":2}\n', '{"id":1,"n":"b"}\n', '.jsonl'), 1);
 });
 
 test('removedRecords reads a small xlsx and stays silent for a broken one', () => {
