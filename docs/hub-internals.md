@@ -118,6 +118,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Step threads belong to the project `<repo> · night`.
 - Editing a task is `PATCH /api/night/tasks/<id>` or `/night/recurring/<id>`. Every field is checked before any is changed (`server.mjs` `nightApi`), so a refused edit leaves the whole task as it was, in memory and in `night.json`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
+- Upkeep diffs each npm package before installing or bumping it and records what it inspected in `.night/upkeep.md`.
 - **Update dependencies and skills** compares each skill with its original GitHub repo and never runs `npx skills add` or `npx skills update`; **Look for new tools** is told that skills.sh rankings, install counts and audit badges are not evidence of quality. Fake skills topped that site and passed its audits in December 2026. Daytime threads get the same from "Installing skills" in `claude/CLAUDE.md` and `codex/AGENTS.md` (keep the two the same; a test compares them). It is there and not in `agents-skills/find-skills`, because the nightly update replaces that with the author's copy.
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
   - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
