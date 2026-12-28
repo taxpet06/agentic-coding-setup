@@ -208,6 +208,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - Reports older than 30 days are deleted. An unmerged branch stays in its repo.
 - The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.
+- `stepPrompt` asks for an `Assumptions:` section after the required first sentence and before `For you:`. `lib.mjs` `parseAssumptions` keeps `step.summary` unchanged, saves up to three bullets in `step.assumptions`, and puts the display-only version in `step.summaryBody`; headings inside fenced code and malformed headings do not count. Old reports use `summary` as their body.
 - `server.mjs` `writeReport` puts **In short** on the first page: open For you items, merge lines, then the steps in groups (didn't finish; the owner's tasks and repeating ones; other steps with commits in the hub repo; the rest). Each links to `#step-N`. For you items the night already sorted come after the page break. Titles there are cut at 60 characters and a repo is only its folder name; the full titles head the sections.
 - Files: `~/.claude/hub/night/<date>/`, the PDF is `report.pdf`.
 - The PDF and the bug hunt's screenshots need agent-browser's Chrome.

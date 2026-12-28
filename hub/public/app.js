@@ -941,7 +941,8 @@ function nightScreen(id, params) {
     const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}${keep && !keep.checked ? ' · left out' : ''}` : s.status === 'done' ? 'no code changes' : null;
     const said = ['done', 'failed', 'stopped'].includes(s.status) ? stepLine(s.summary) : ''; // finished: what came out of it, or why it failed
     const body = () => h('div', { class: 'nbody' },
-      s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
+      (s.assumptions ?? []).length ? h('details', { class: 'assumptions' }, h('summary', {}, 'Assumptions'), h('ul', {}, s.assumptions.map(x => h('li', {}, x)))) : null,
+      s.summary ? prose(s.summaryBody ?? s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
       s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
       (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
       (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}${s.repo ? `&repo=${encodeURIComponent(s.repo)}` : ''}&back=${encodeURIComponent(location.hash)}` },

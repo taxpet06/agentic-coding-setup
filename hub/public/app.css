@@ -1170,6 +1170,9 @@ details.nstep > summary:active { background: var(--press); }
 .nbody { padding: 0 14px 14px 35px; display: grid; gap: 10px; }
 .nbody .prose { font-size: 15px; }
 .nbody ul.hint { margin: 0; padding-left: 18px; }
+.nbody .assumptions { font-size: 14px; color: var(--text-2); }
+.nbody .assumptions summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--text); font-weight: 600; }
+.nbody .assumptions ul { margin: 0 0 0 18px; padding: 0 0 4px; }
 .nbody .act { justify-self: start; margin-left: -8px; text-decoration: none; }
 .sw.done { color: var(--ok); }
 .sw.failed { color: var(--bad); }

@@ -1523,6 +1523,7 @@ When a line only makes sense for tonight's branch (merge it, run something after
 When nothing breaks or is lost if the owner never does a line, such as trying a tool, a cosmetic choice, or a job opening with no date someone set (it already belongs in the job tracker and the apply list), end it with [optional]: it goes in a closed list in this report and isn't carried either. Money, security, a real deadline, a login, a wrong or unsent application, and anything that stops work are never optional. Join lines of one kind into one, and leave the section out when only optional lines would be padding.
 Any other line stays on the owner's list until it is done.
 When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
+After the required first sentence and before For you:, write Assumptions: followed by at most three short bullets for choices made because the owner was unavailable; write None. when there were no such choices.
 For you:
 - <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.noNote(declined()), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
 
@@ -1724,10 +1725,10 @@ async function finishStep(r, step) {
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = Object.fromEntries(Object.entries(lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()))).filter(([p]) => step.accounts.includes(p))); // the others were at work on other steps
   const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
-  const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text); // before the cut: the lists sit at the very end
+  const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text), parsed = lib.parseAssumptions(fy.text); // before the cut: the lists sit at the very end
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
-  step.summary = fy.text.slice(0, 8000); step.forYou = fy.items; step.settled = st.items;
+  step.summary = parsed.text.slice(0, 8000); step.summaryBody = parsed.body.slice(0, 8000); step.assumptions = parsed.assumptions; step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
   if (step.status === 'done' && (st.items.length || step.checks?.length)) looseTry(() => {
     const ends = lib.looseSettle(loose(), st.items, step.title);
@@ -2175,7 +2176,8 @@ async function writeReport(r) {
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
 ${s.commit?.error ? `<p class="warn">${esc(s.commit.error)}</p>` : ''}
 ${(s.commit?.integrity ?? []).map(x => `<p class="check">Check: ${esc(x.file)}: ${esc(x.what)}</p>`).join('')}
-<div class="md">${md.parse(s.summary || '_No summary._')}</div>
+${(s.assumptions ?? []).length ? `<div class="assumptions"><b>Assumptions</b><ul>${s.assumptions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+<div class="md">${md.parse((s.summaryBody ?? s.summary) || '_No summary._')}</div>
 ${(s.notes ?? []).length ? `<ul class="notes">${s.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
 ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f, n++)).join('')}
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}

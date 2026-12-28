@@ -733,6 +733,33 @@ export function settledFrom(summary) {
   }
   return items.length ? { text: text.join('\n').trim(), items } : { text: String(summary ?? ''), items };
 }
+// The night agent's short explanation of choices made while the owner slept. Keep the source text intact;
+// body is only for rendering it once outside the fold. Fences win over headings, and only the first three bullets count.
+const ASSUMPTIONS_HEADING = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?assumptions(?:\*\*|__)?\s*:\s*$/i;
+const ASSUMPTION_BULLET = /^\s*[-*+]\s+(.+?)\s*$/;
+export function parseAssumptions(summary) {
+  const text = String(summary ?? ''), lines = text.split('\n'), assumptions = [], remove = new Set();
+  let fenced = false, at = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], fence = /^\s*(```|~~~)/.exec(line);
+    if (fence) { fenced = !fenced; continue; }
+    if (!fenced && at < 0 && ASSUMPTIONS_HEADING.test(line)) at = i;
+  }
+  if (at < 0) return { text, body: text, assumptions };
+  remove.add(at);
+  let end = at + 1;
+  for (; end < lines.length; end++) {
+    const line = lines[end];
+    if (!line.trim()) { remove.add(end); continue; }
+    if (!assumptions.length && /^\s*none\.?\s*$/i.test(line)) { remove.add(end); break; }
+    const bullet = line.match(ASSUMPTION_BULLET);
+    if (!bullet) break;
+    if (assumptions.length < 3 && !/^none\.?$/i.test(bullet[1].trim())) assumptions.push(bullet[1].trim());
+    remove.add(end);
+  }
+  const body = lines.filter((_, i) => !remove.has(i)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return { text, body, assumptions };
+}
 // 'Coming up' (STATE/upcoming.json): For-you items with a due date, kept across nights until done.
 // Daytime threads and the owner add to it too (upcomingPut). [{id, action, due, repo, project, from, night, done, doneAt,
 // remindedAt}] and, only when they apply: thread {id, title} it came from, made (the thread line that created it), ownDue /

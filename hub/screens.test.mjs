@@ -84,7 +84,7 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   await t.test('Merge now asks first, names each project, goes away when a step is switched off, and shows the result', () => {
     assert.deepEqual(page(`const real = window.fetch, posts = [];
       const run = { key: '2026-01-02', branch: 'night/2026-01-02', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1', '/r/recipes': '/w/2' }, forYou: [],
-        steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: '## What I did\\n\\nThe <b>menu</b> in app.js opens faster now. It took 2 s before.' }], mergeCheck: { '/r/hub': { state: 'clean', commits: 28, tests: { pass: 146, fail: 0 } }, '/r/recipes': { state: 'clean', commits: 1 } } };
+        steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: '## What I did\\n\\nThe <b>menu</b> in app.js opens faster now. It took 2 s before.', summaryBody: '## What I did\\n\\nThe <b>menu</b> in app.js opens faster now. It took 2 s before.', assumptions: ['the existing menu pattern was the right fit'] }], mergeCheck: { '/r/hub': { state: 'clean', commits: 28, tests: { pass: 146, fail: 0 } }, '/r/recipes': { state: 'clean', commits: 1 } } };
       let merge = [{ path: '/r/hub', name: 'hub', push: true, text: 'Merges cleanly' }, { path: '/r/recipes', name: 'recipes', push: false, text: 'Merges cleanly' }];
       const reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
       window.fetch = async (u, o) => {
@@ -97,7 +97,8 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         if (!await until(() => btn('Merge now'))) return 'no button';
         const folded = document.querySelector('.nstep:not([open])'), out = [folded.querySelector('.nbody') === null];
         folded.querySelector('summary').click(); await until(() => folded.querySelector('.nbody')); out.push(folded.open && !!folded.querySelector('.nbody'));
-        run.steps[0].summary = '## What I did\\n\\nChanged during repaint.';
+        const assumptions = folded.querySelector('.assumptions'); out.push(!!assumptions && !assumptions.open); assumptions.querySelector('summary').click(); await until(() => assumptions.open); out.push(assumptions.open && assumptions.innerText.includes('existing menu pattern'));
+        run.steps[0].summary = '## What I did\\n\\nChanged during repaint.'; run.steps[0].summaryBody = run.steps[0].summary;
         await until(() => document.querySelector('.nstep[open] .said')?.textContent.includes('Changed during repaint.'));
         out.push(document.querySelector('.nstep[open]').open && !!document.querySelector('.nstep[open] .nbody'));
         const keep = () => document.querySelector('.switch[aria-label="Keep A step"]');
@@ -105,7 +106,7 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         btn('Merge now').click(); out.push([...document.querySelectorAll('[aria-label="Merge now"][role=group] .row .meta')].map(m => m.textContent).join(' / '), posts.length);
         btn('Merge and push').click(); await until(() => text().includes('Merged 28 commits and pushed'));
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
-      } finally { window.fetch = real; }`), [true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
+      } finally { window.fetch = real; }`), [true, true, true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
   });
   await t.test('What changed shows the two versions and nothing else', () => {
     const v = ['one', 'two'].map(x => { const f = path.join(state, `${x}.md`); fs.writeFileSync(f, `${x}\n`); return encodeURIComponent(f); });
