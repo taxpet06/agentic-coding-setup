@@ -357,6 +357,83 @@ test('Yes and No on a question: shown at once with focus kept, taken back by Und
   assert.deepEqual(tasks(), []);
 });
 
+test('Sort them: Loose ends one card at a time, every answer with its Undo, a refused one comes back, and stopping halfway carries on later', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sort-')), state = path.join(T, 'state'), home = path.join(T, 'home'), bin = path.join(T, 'bin'), base = `http://127.0.0.1:${port}/`, s = `hub-sort-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
+  for (const d of [home, bin, path.join(state, 'night', key)]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ recurring: [], tasks: [], settings: { enabled: true, tz: 'UTC', tzAuto: false } }));
+  fs.writeFileSync(path.join(state, 'night', key, 'run.json'), JSON.stringify({ key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou: [] }));
+  const end = (id, action, day, over) => ({ id, action, also: [], repo: null, first: `2026-12-${day}`, last: `2026-12-${day}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...over });
+  const looseFile = path.join(state, 'loose.json'), lines = [end('l7', 'Sweep the yard', '09', { keptAt: at }), end('l3', 'Merge the recipes branch', '12', { repo: '/r/recipes' }), end('l1', 'Return the library books', '10', { nights: 3 }), end('l5', 'Sort the photo album', '14'),
+    end('l2', 'Decide whether to repaint the shed', '11'), end('l4', 'Call the plumber about the tap', '13'), end('l6', 'Clean the oven', '15'), end('l10', 'Oil the door', '17'), end('l9', 'Paint the fence', '16'), end('l8', 'Fix the gate', '08', { settledBy: 'Four' })];
+  fs.writeFileSync(looseFile, JSON.stringify(lines));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // look(): the place, the text and the focused button of the card; tap(label): a real button of it
+  const page = body => ab('eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const fold = () => [...document.querySelectorAll('.foryou details')].at(-1), name = () => fold().querySelector('summary').innerText, card = () => document.querySelector('.sort');
+    const btns = () => [...card().querySelectorAll('.sort-b .btn')], focus = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.innerText;
+    const look = () => [card().querySelector('.num').innerText, card().querySelector('.q').innerText, focus()], tap = l => [...card().querySelectorAll('button')].find(b => b.innerText === l).click();
+    const start = async () => { await until(fold); if (!fold().open) { fold().querySelector('summary').click(); await until(() => fold().open); } const b = fold().querySelector('[data-line="sort:start"]'); b?.click(); return !!b; };
+    ${body} })()`).result;
+  const row = id => JSON.parse(fs.readFileSync(looseFile, 'utf8')).find(x => x.id === id), tasks = () => JSON.parse(fs.readFileSync(path.join(state, 'night.json'), 'utf8')).tasks.map(x => x.title);
+  const declined = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'night', 'declined.json'), 'utf8')); } catch { return []; } };
+  const saved = async (ok, what) => { for (let i = 0; !ok(); i++) { assert.ok(i < 80, `the hub never saved it: ${what}`); await new Promise(r => setTimeout(r, 50)); } };
+  const BOOKS = 'Return the library books', SHED = 'Decide whether to repaint the shed', MERGE = 'Merge the recipes branch', TAP = 'Call the plumber about the tap', ALBUM = 'Sort the photo album', OVEN = 'Clean the oven', FENCE = 'Paint the fence', DOOR = 'Oil the door', YARD = 'Sweep the yard';
+  ab('set', 'viewport', '390', '844'); ab('open', `${base}#/d/${encodeURIComponent(self)}/night`);
+
+  assert.deepEqual(page(`await until(fold); fold().querySelector('summary').click(); await until(() => fold().open); const b = fold().querySelector('[data-line="sort:start"]'), first = fold().children[1].contains(b), big = b.offsetHeight >= 44; b.click();
+    return [name(), first, big, fold().querySelectorAll('.row.top').length, look(), card().querySelector('.meta').innerText, btns().map(x => x.innerText)];`),
+    ['Loose ends (9)', true, true, 0, ['1 of 9', BOOKS, `Done: ${BOOKS}`], 'since Dec 10, raised 3 nights', ['Done', 'Not now', 'Keep', 'Do it']], 'oldest first, one card instead of the list');
+  // Done: the next card at once, before the hub has answered; Undo brings the card back
+  assert.deepEqual(page(`tap('Done'); return [look(), name(), btns().map(x => x.innerText), [...card().querySelectorAll('button')].every(x => x.offsetHeight >= 44 && x.offsetWidth >= 44), document.documentElement.scrollWidth <= innerWidth];`),
+    [['2 of 9', SHED, `Yes: ${SHED}`], 'Loose ends (8)', ['Yes', 'No', 'Not now', 'Done', 'Keep', 'Ask about it'], true, true]);
+  await saved(() => row('l1').done, 'Done');
+  assert.deepEqual(page(`tap('Undo'); return [look(), name()];`), [['1 of 9', BOOKS, `Done: ${BOOKS}`], 'Loose ends (9)']); await saved(() => !row('l1').done, 'Undo of Done');
+  page(`tap('Done');`); await saved(() => row('l1').done, 'Done again');
+  // the answers of a question, each with its Undo
+  for (const [label, is] of [['Yes', () => tasks()[0] === `Yes: ${SHED}`], ['No', () => declined()[0]?.no === true], ['Not now', () => declined()[0]?.until > Date.now() + 13 * 864e5]]) {
+    assert.deepEqual(page(`tap(${JSON.stringify(label)}); return look();`), ['3 of 9', MERGE, `Done: ${MERGE}`], label); await saved(is, label);
+    assert.deepEqual(page(`tap('Undo'); return look();`), ['2 of 9', SHED, `Yes: ${SHED}`], `Undo of ${label}`); await saved(() => !tasks().length && !declined().length, `Undo of ${label}`);
+  }
+  // Keep: still open, at the back, its 30 days start again; Undo puts both back
+  const was = row('l2').at;
+  assert.deepEqual(page(`tap('Keep'); return [look(), name(), card().querySelector('.meta').innerText];`), [['3 of 9', MERGE, `Done: ${MERGE}`], 'Loose ends (8)', 'since Dec 12, raised once · recipes'], 'a line with a project names it');
+  await saved(() => row('l2').keptAt > was, 'Keep'); assert.equal(row('l2').at, row('l2').keptAt); page(`tap('Undo');`); await saved(() => !row('l2').keptAt, 'Undo of Keep'); assert.equal(row('l2').at, was);
+  page(`tap('Keep');`); await saved(() => row('l2').keptAt, 'Keep again');
+  // refused: the card comes back with the hub's reason, also when he is one further by then
+  assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => { if (!/night\\/decline$/.test(u)) return real(u, o); await new Promise(r => setTimeout(r, 300)); return new Response('{"error":"test: the disk is full"}', { status: 500, headers: { 'content-type': 'application/json' } }); };
+    tap('Not now'); const out = [look()]; tap('Done'); out.push(look()); await until(() => card().querySelector('[role="alert"]')); window.fetch = real; return [...out, look(), card().querySelector('[role="alert"]').innerText, name()];`),
+    [['4 of 9', TAP, `Done: ${TAP}`], ['5 of 9', ALBUM, `Done: ${ALBUM}`], ['4 of 9', MERGE, `Done: ${MERGE}`], 'test: the disk is full', 'Loose ends (7)']);
+  await saved(() => row('l4').done, 'the one after it still counts'); assert.deepEqual([declined(), row('l3').done], [[], false]);
+  // an Undo the hub refuses: the answer stays, and he is told
+  assert.deepEqual(page(`tap('Done'); const real = window.fetch; window.fetch = async (u, o) => /night\\/loose$/.test(u) && /false/.test(o.body) ? new Response('{"error":"test: too late"}', { status: 409, headers: { 'content-type': 'application/json' } }) : real(u, o);
+    tap('Undo'); const out = [look()[1]]; await until(() => document.querySelector('.toast')); window.fetch = real; return [...out, look(), document.querySelector('.toast').innerText];`), [MERGE, ['5 of 9', ALBUM, `Done: ${ALBUM}`], 'test: too late']);
+  await saved(() => row('l3').done, 'Done on the third');
+  // a poll that brings news repaints the card in place, with focus where it was
+  fs.writeFileSync(looseFile, JSON.stringify(JSON.parse(fs.readFileSync(looseFile, 'utf8')).map(x => x.id === 'l5' ? { ...x, nights: 2 } : x)));
+  assert.deepEqual(page(`btns()[2].focus(); await until(() => /2 nights/.test(card().innerText)); return look();`), ['5 of 9', ALBUM, `Keep: ${ALBUM}`]);
+  // Escape stops: the list is back without the ones that are done. Later it carries on with the rest, and the one just kept isn't asked again
+  assert.deepEqual(page(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return [!!card(), [...fold().querySelectorAll('.row.top .name')].map(x => x.innerText).sort(), document.activeElement.dataset.line];`),
+    [false, [ALBUM, OVEN, SHED, 'Fix the gate', DOOR, FENCE, YARD].sort(), 'sort:start']);
+  ab('reload'); ab('set', 'media', 'reduced-motion');
+  assert.deepEqual(page(`await start(); return [look(), getComputedStyle(card().querySelector('.learn-card')).animationName];`), [['1 of 5', ALBUM, `Done: ${ALBUM}`], 'none'], 'no motion when the device asks for none');
+  // to the end: how it went, with Undo for the last one too
+  assert.deepEqual(page(`tap('Keep'); tap('Done'); tap('Not now'); tap('Done'); const last = look(); tap('Keep'); const end = () => [card().querySelector('[role="status"]').innerText, focus(), name()], out = [last, end()];
+    tap('Undo'); out.push(look()); tap('Keep'); out.push(end()); return out;`),
+    [['5 of 5', YARD, `Done: ${YARD}`], ['2 done, 2 kept, 1 put off', 'Close', 'Loose ends (3)'], ['5 of 5', YARD, `Done: ${YARD}`], ['2 done, 2 kept, 1 put off', 'Close', 'Loose ends (3)']]);
+  await saved(() => row('l7').keptAt > at && row('l5').keptAt && row('l6').done && row('l10').done && declined()[0]?.action === FENCE, 'the last five');
+  assert.deepEqual(page(`tap('Close'); return [!!card(), await start(), document.activeElement === fold().querySelector('summary'), fold().querySelectorAll('.row.top').length];`), [false, false, true, 4], 'under 5 open: only the list');
+});
+
 test('Pick rows in an open file: marks stay with the file, and go to the right project or thread as typed text', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pick-')), session = `hub-pick-${process.pid}`, base = `http://127.0.0.1:${port}/`;

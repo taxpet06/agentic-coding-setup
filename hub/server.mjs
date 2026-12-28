@@ -2409,8 +2409,14 @@ async function nightApi(req, res, [b, c]) {
     writeJSON(LOOSEF, lib.looseSplit(list, x));
     return json(res, 200, { count: x.joined.length });
   }
-  if (b === 'loose' && !c && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
+  if (b === 'loose' && !c && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it; or kept ('still needed')
     const p = await body(req);
+    if (typeof p.keep === 'boolean') {
+      const list = loose(), x = lib.upcomingFind(list, p.id);
+      if (!x) throw new HttpError(404, 'No such item.');
+      lib.looseKeep(x, p.keep); writeJSON(LOOSEF, list);
+      return json(res, 200, { keptAt: x.keptAt ?? null });
+    }
     if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
     const { x } = tickListed('loose', p.id, p.done);
     return json(res, 200, { done: x.done });

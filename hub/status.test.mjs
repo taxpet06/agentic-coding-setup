@@ -242,3 +242,9 @@ test('Go through these: which rows are left, what the end says, rows that vanish
   assert.equal(trayWords({ a: 'Done', b: 'Closed' }, 0).count, '1 done, 1 closed');
   assert.equal(markedText('q.md', { a: 'Closed', c: 'Done' }, [], { a: 'https://x.example/1' }), 'Rows I marked in q.md:\nDone: c\nClosed: a https://x.example/1');
 });
+
+test('Sort them: never kept first, then the one kept longest ago; among the rest the one no night has raised for longest', async () => {
+  const { sortOrder } = await import('./public/status.js'), line = (id, last, first, keptAt) => ({ id, last, first, ...(keptAt && { keptAt }) });
+  const l = [line('kept-late', '2026-01-01', '2026-01-01', 9), line('new', '2026-01-09', '2026-01-02'), line('kept-early', '2026-01-09', '2026-01-09', 4), line('old', '2026-01-03', '2026-01-02'), line('oldest', '2026-01-03', '2026-01-01')];
+  assert.deepEqual(sortOrder(l).map(x => x.id), ['oldest', 'old', 'new', 'kept-early', 'kept-late']); assert.equal(l[0].id, 'kept-late', 'the list itself stays as it was');
+});

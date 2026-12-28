@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, placeholders, quoteText, textSize } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -781,6 +781,9 @@ function nightScreen(id, params) {
   let picking = null, daysSaved = Promise.resolve(), daysSaving = 0; // picking: the row whose nights are open (a task's id or a built-in's kind); daysSaved: the last save, so quick taps arrive in order; daysSaving: how many are on their way
   let answered = Promise.resolve(), answering = 0; // the same for Yes and No on a question
   let asking = null; // the night whose Merge now question is open
+  // 'Sort them' on Loose ends: { queue: ids in order, answers: [{ x, kind, was }], why: id → what the hub said when it refused, at: when this card came, draw }
+  let sorting = null;
+  const toCard = () => content.querySelector('.sort .btn')?.focus({ preventScroll: true });
   const draft = `${id}/night`;
   // every change shows at once: repaint from what we know, then from what the hub says
   async function call(path, opts) { try { const r = await api(`${dev(id)}night${path}`, opts); await load(true); check(); return r ?? true; } catch (e) { toast(e.message); await load(true); return null; } }
@@ -965,8 +968,7 @@ function nightScreen(id, params) {
     const loose = (data.loose ?? []).map(x => ({ ...x, src: x, lines: [`loose:${x.id}`], from: [`since ${nightDay(x.first)}, raised ${x.nights === 1 ? 'once' : `${x.nights} nights`}`] }));
     if (!items.length && !loose.length) return [];
     const ticked = new Set((() => { try { return shared ? Object.keys(r.ticks ?? {}) : JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
-    const looseTicks = new Set(loose.filter(x => x.done).flatMap(x => x.lines));
-    const isTicked = x => x.lines.some(k => ticked.has(k) || looseTicks.has(k)), mark = (x, on) => { if (x.src) { x.src.done = on; looseTicks[on ? 'add' : 'delete'](x.lines[0]); return recount(); } x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
+    const isTicked = x => x.src ? !!x.src.done : x.lines.some(k => ticked.has(k)), mark = (x, on) => { if (x.src) { x.src.done = on; return recount(); } x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
     const tick = async (x, box) => {
       const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x) || !!yesOf(x)); };
       if (x.src) acted.add(x.id);
@@ -1041,12 +1043,85 @@ function nightScreen(id, params) {
       rows.set(x, el); return el;
     };
     const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);
-    const fold = (k, name, list) => { const d = h('details', { class: 'nstep', open: open.has(k), ontoggle: () => (d.open ? open.add(k) : open.delete(k)) },
-      h('summary', { class: 'row' }, h('div', { class: 'body' }, name), icon('chev', 'chev')), list.map(row)); return d; };
-    const ends = loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' });
-    function recount() { const n = ends.filter(x => !x.settledBy && !isTicked(x) && !isDeclined(x) && !yesOf(x)).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
+    const fold = (k, name, kids) => { const d = h('details', { class: 'nstep', open: open.has(k), ontoggle: () => (d.open ? open.add(k) : open.delete(k)) },
+      h('summary', { class: 'row' }, h('div', { class: 'body' }, name), icon('chev', 'chev')), kids); return d; };
+    const isOpen = x => !x.settledBy && !isTicked(x) && !isDeclined(x) && !yesOf(x);
+    const listEnds = () => loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' });
+    let ends = listEnds();
+    function recount() { const n = ends.filter(isOpen).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
     recount();
-    const groups = [todo.length ? todo.map(row) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted) : null, ends.length ? fold('loose', endsName, ends) : null].filter(Boolean);
+    // 'Sort them': Loose ends one card at a time instead of the list. An answer shows the next card at once and is sent after it; the ones the
+    // hub refuses come back first, with its reason. sorting outlives a repaint, so what is on screen is always worked out from it
+    let endsFold = null;
+    const roundKey = `hub.sort.${id}`; // when this device began going through them, in the hub's time: a line kept since then isn't asked again until he got to the end
+    const endsKids = () => sorting ? [sortCard()] : [loose.filter(isOpen).length >= 5 ? h('div', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'meta wrap' }, 'One at a time, the one you haven’t seen for longest first')),
+      h('button', { class: 'btn', type: 'button', 'data-line': 'sort:start', onclick: startSort }, 'Sort them')) : null, ...ends.map(row)].filter(Boolean);
+    function drawEnds() { ends = listEnds(); endsFold.replaceChildren(endsFold.firstChild, ...endsKids()); recount(); }
+    const sortLeft = () => { const said = new Set(sorting.answers.map(a => a.x.id)); return sorting.queue.map(k => loose.find(x => x.id === k)).filter(x => x && !said.has(x.id) && isOpen(x)); };
+    function startSort() {
+      const all = sortOrder(loose.filter(isOpen).map(x => x.src)), since = Number(store.get(roundKey, 0)), left = since ? all.filter(x => !(x.keptAt >= since)) : [];
+      if (!left.length) store.set(roundKey, data.now);
+      used('sort-them');
+      sorting = { queue: (left.length ? left : all).map(x => x.id), answers: [], why: new Map(), at: performance.now(), draw: drawEnds };
+      drawEnds(); toCard();
+    }
+    function stopSort() {
+      if (!sortLeft().length) store.set(roundKey, '');
+      sorting = null; drawEnds();
+      (endsFold.querySelector('[data-line="sort:start"]') ?? endsFold.firstChild).focus({ preventScroll: true });
+    }
+    // an answer on what this screen knows, or off it again
+    const putAnswer = ({ x, kind, was }, on) => {
+      const same = [x.src, (data.loose ?? []).find(y => y.id === x.id)].filter(Boolean); // a poll may have brought new copies since the card was drawn
+      if (kind === 'done') same.forEach(y => { y.done = on; });
+      else if (kind === 'keep') same.forEach(y => { y.keptAt = on ? data.now : was; });
+      else {
+        const k = kind === 'yes' ? 'yes' : 'declined', line = kind === 'later' ? { action: x.action } : { action: x.action, also: x.also, repo: x.repo, ...(kind === 'no' ? { no: true } : { status: 'queued' }) };
+        data[k] = [...(on ? [line] : []), ...(data[k] ?? []).filter(d => !sameLine(d, x))];
+      }
+    };
+    const SORT_CALL = { done: (x, on) => ['loose', { id: x.id, done: on }], keep: (x, on) => ['loose', { id: x.id, keep: on }], later: (x, on) => ['decline', { action: x.action, days: on ? 14 : 0 }],
+      yes: (x, on) => ['answer', { id: x.id, answer: on ? 'yes' : null }], no: (x, on) => ['answer', { id: x.id, answer: on ? 'no' : null }] };
+    function sendAnswer(a, on) { // on false: Undo
+      const s = sorting, { x, kind } = a, first = () => { s.queue = [x.id, ...s.queue.filter(k => k !== x.id)]; };
+      const show = () => { putAnswer(a, on); s.at = performance.now(); s.draw(); toCard(); };
+      if (on) { s.answers.push(a); s.why.delete(x.id); if (kind === 'later') used('not-now'); if (kind === 'yes' || kind === 'no') used('yes-no'); }
+      else { s.answers = s.answers.filter(b => b !== a); first(); }
+      show(); answering++; ticks++; // as in answer(): in the order they were tapped, and no poll in between paints the old state back
+      answered = answered.then(async () => {
+        const [to, body] = SORT_CALL[kind](x, on);
+        try { await api(`${dev(id)}night/${to}`, { method: 'POST', body }); }
+        catch (err) {
+          const there = s.answers.includes(a), again = s.answers.some(b => b.x.id === x.id); // he may have taken it back, or answered it anew, meanwhile
+          if (on ? there : !again) {
+            putAnswer(a, !on);
+            if (on) { s.answers = s.answers.filter(b => b !== a); s.why.set(x.id, err.message); first(); } else s.answers.push(a);
+            if (sorting === s) { const held = heldTick()?.startsWith('sort:'); s.at = performance.now(); s.draw(); if (held) toCard(); }
+          }
+          if (!on || sorting !== s || !content.isConnected) toast(err.message);
+        }
+        ticks++; shown = ''; if (!--answering) load();
+      });
+    }
+    function sortCard() {
+      const s = sorting, left = sortLeft(), x = left[0], last = s.answers.at(-1), n = k => s.answers.filter(a => a.kind === k).length;
+      const btn = (label, kind, onclick = () => sendAnswer({ x, kind, was: x.src.keptAt }, true)) => h('button', { class: 'btn quiet', type: 'button', 'data-line': `sort:${x.id}:${label}`, 'aria-label': `${label}: ${x.action}`, onclick }, label);
+      const asks = x && !!data.yes && yesNo(x.action), project = x?.repo && ((projects ?? []).find(p => p.path === x.repo)?.name ?? x.repo.split(/[\\/]/).pop());
+      const text = (...kids) => h('div', { class: 'learn-card enter', style: { 'animation-delay': `${Math.round(s.at - performance.now())}ms` } }, kids); // a repaint goes on where the card's entrance was
+      return h('div', { class: 'sort', role: 'group', 'aria-label': 'Loose ends, one at a time', onkeydown: e => {
+        if (e.key === 'Escape') { e.preventDefault(); stopSort(); } else if (e.key === 'Enter' && e.repeat) e.preventDefault(); // a held key answers one card, not all of them
+      } },
+        x ? [h('div', { class: 'num' }, `${s.answers.length + 1} of ${s.answers.length + left.length}`),
+          text(h('p', { class: 'q' }, x.action), h('div', { class: 'meta wrap' }, joinDots([x.from[0], project ? short(project) : null])), s.why.has(x.id) ? h('p', { class: 'hint bad', role: 'alert' }, s.why.get(x.id)) : null),
+          h('div', { class: 'sort-b' }, asks ? [btn('Yes', 'yes'), btn('No', 'no')] : btn('Done', 'done'), btn('Not now', 'later'), asks ? btn('Done', 'done') : null, btn('Keep', 'keep'), btn(asks ? 'Ask about it' : 'Do it', null, () => doIt(x)))]
+        : [text(h('p', { class: 'q' }, 'That was the last one'), h('div', { class: 'meta wrap num', role: 'status' }, [`${n('done')} done, ${n('keep')} kept, ${n('later')} put off`, n('yes') ? `${n('yes')} yes` : null, n('no') ? `${n('no')} no` : null].filter(Boolean).join(', '))),
+          h('div', { class: 'sort-b' }, h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:close', onclick: stopSort }, 'Close'))],
+        h('div', { class: 'sort-f' }, last ? [h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:undo', 'aria-label': `Undo: ${last.x.action}`, onclick: () => sendAnswer(last, false) }, 'Undo'),
+          h('div', { class: 'meta' }, `${{ done: 'Done', keep: 'Kept', later: 'Not now', yes: 'Yes', no: 'No' }[last.kind]}: ${last.x.action}`)] : null,
+          x ? h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:stop', onclick: stopSort }, 'Stop') : null));
+    }
+    const groups = [todo.length ? todo.map(row) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted.map(row)) : null, ends.length || sorting ? endsFold = fold('loose', endsName, endsKids()) : null].filter(Boolean);
+    if (sorting) sorting.draw = drawEnds;
     return groups.length ? [h('h2', { class: 'section' }, 'For you'), ...groups.map((g, i) => h('div', { class: `group foryou${i ? ' gap' : ''}` }, g))] : [];
   }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
@@ -1139,7 +1214,7 @@ function nightScreen(id, params) {
     const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
     paint();
     const at = k => content.querySelector(`.foryou [data-line="${CSS.escape(k)}"]`);
-    if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
+    if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) ?? (held.startsWith('sort:') ? content.querySelector('.sort .btn') : null) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
   }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {

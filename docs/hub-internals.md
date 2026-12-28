@@ -320,6 +320,17 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A line ending in `[tonight only]` stays in its own report.
 - `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
 
+**Sort them** (`startSort`, `sendAnswer`, `sortCard` in `forYou`, `app.js`)
+
+- Order: `sortOrder` in `status.js`. Lines never kept come first, then by the last night that raised them, then the first. Kept ones follow, longest ago first. The order is fixed at the start; a line that another device answers, or a join takes away, drops out of the count.
+- `sorting` on the Night screen holds the queue, the answers and the refusals, so a repaint draws the same card. Only the ids are kept, and what is open is worked out again each time.
+- An answer shows at once and is sent through the same line of requests as Yes and No (`answered`, `answering`), so a quick Undo can't overtake it. Done and Keep use `night/loose`, Not now `night/decline`, Yes and No `night/answer`. Undo sends the opposite.
+- A refused answer puts its card first again with the hub's words. A refused Undo leaves the answer and shows a toast. So does any refusal after Stop.
+- Keep is `POST /api/night/loose` with `{ id, keep }`. `looseKeep` sets `keptAt` and `at` (which the 30 days count from), and keeps the values from before in `keptWas`, so `keep: false` takes back the last one. A line that comes back two weeks after a tick loses `keptAt`.
+- Resuming: localStorage `hub.sort.<machine>` is when this device began, in the hub's time. Lines kept since then are left out until he reaches the end; the other answers leave the open list by themselves. Another device starts from the shared order.
+- The card's entrance is `.enter` with a negative delay, so a repaint in the middle doesn't start it again. A held Enter key answers one card only.
+- Counted as `sort-them`, once per start.
+
 **Joining repeats** (`tidyLoose`, after the night's own lines are in)
 
 - Goes the way of [Repeats in other words](#repeats-in-other-words): `repeatItems`, `repeatGroups` and `upcomingJoin` serve both lists. Only the question (`looseRepeatPrompt`, stricter because no shared date narrows it down) and how the joined row is built (`looseJoin`) are its own. One Haiku call, up to 60 seconds, since it reads the whole open list (12 to 35 seconds when tried).
@@ -331,7 +342,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 **Checking old ones** (`looseToCheck`, `looseCheckNote`)
 
-- The `audit` step's prompt gets up to 15 open lines: never checked first, then the longest ago. Their ids are kept on the step (`checks`).
+- The `audit` step's prompt gets up to 15 open lines: those about merging, pushing or committing first (`GIT_JOB`, since git can prove them), then never checked first, then the longest ago. The git ones are looked at every night, so 15 of them open would leave no room for the rest. Their ids are kept on the step (`checks`).
 - The agent only reads, and settles a line with the usual `Settled: <exact text>` when it saw the evidence. Each line and its evidence goes in `.night/audit.md`.
 - `checkedAt` is saved on the lines only when the step finished, so a failed one looks at the same lines again.
 

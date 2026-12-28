@@ -309,6 +309,8 @@ export function sameLine(a, b) {
   const have = wordings(a);
   return wordings(b).some(w => have.includes(w));
 }
+// the order 'Sort them' goes through Loose ends: never kept first, then the one kept longest ago; among the rest the one no night has raised for longest
+export const sortOrder = list => [...list].sort((a, b) => (a.keptAt ?? 0) - (b.keptAt ?? 0) || a.last.localeCompare(b.last) || a.first.localeCompare(b.first));
 // does a plain yes or no settle this For you line? Only then does it get Yes and No buttons, so a doubt means no
 const ASKS = /^(?:decide whether to|decide if you want|say if i should|say whether i should)\s/i;
 const FACT = /\b(?:which|what|when|who|whose|whom|where|why|how)\b|\b(?:did|do|have|had|are|were|can|could|will) you\b|^(?:did|does|do|has|have|had|is|are|was|were)\b/i;
@@ -360,7 +362,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,

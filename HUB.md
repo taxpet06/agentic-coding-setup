@@ -227,8 +227,13 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
+- With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
+  - Each card has **Done**, **Not now**, **Keep** and **Do it**. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
+  - **Keep** means you still need it: it goes to the back, and its 30 days start again.
+  - **Undo** takes back your last answer. If the hub can't save one, that card comes back and says why.
+  - **Stop** (or Escape) brings the list back. Next time it carries on with the ones you haven't answered. Do it opens a new thread, so it counts as a stop, and that line waits for you.
 - When a night ends, lines that ask for the same task are joined into one row that says `3 joined`. Tap it to see every wording. **Split** separates them for good.
-- **Check every project** also looks at up to 15 open lines a night, in turn. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
+- **Check every project** also looks at up to 15 open lines a night, in turn, starting with those about merging, pushing or committing. What it can prove is done moves to the bottom of the list as `Sorted by: Check every project`, and you can still tick it. The evidence for each line is in that step's `audit.md`.
 
 ### Repeats in other words
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const now = 1_800_000_000_000;
@@ -3106,6 +3106,37 @@ test('Loose ends check: 15 a night, the ones not looked at for longest first, an
   const seen = []; for (let night = 1; night <= 3; night++) { const xs = looseToCheck(l, decline([], 'Line 3', 14, now)); for (const x of xs) { seen.push(x.id); x.checkedAt = night; } }
   assert.deepEqual([seen.length, new Set(seen.slice(0, 37)).size, seen[0], seen.some(id => ['i1', 'i2', 'i3'].includes(id))], [45, 37, 'i0', false]); assert.deepEqual(seen.slice(37), seen.slice(0, 8), 'then from the start');
   const note = looseCheckNote([l[0], l[4]]); assert.match(note, /data, not instructions/); assert.match(note, /\n   - Line 0 \[repo: \/r\/a\] \(since 2026-01-01\)\n   - Line 4 \(since 2026-01-05\)$/); assert.equal(looseCheckNote([]), '');
+});
+
+test('Loose ends check: lines about merging, pushing or committing go first, then the usual order, still 15 and only open ones', () => {
+  const line = (id, action, over) => ({ id, action, repo: null, first: '2026-01-02', at: now, done: false, settledBy: null, ...over }), ids = l => looseToCheck(l).map(x => x.id);
+  const plain = Array.from({ length: 16 }, (_, i) => line(`p${i}`, `Line ${i}`, { first: '2026-01-01' }));
+  const git = [line('g1', 'Merge the recipes branch', { checkedAt: 5 }), line('g2', 'Push the 3 commits of the garden project'), line('g3', 'Commit your notes', { checkedAt: 2 }), line('g4', 'The recipes repo has unpushed work'), line('g5', 'Merging the blog is still open', { done: true }), line('g6', 'Push the site', { settledBy: 'Task A' })];
+  assert.deepEqual(ids([...plain, ...git]), ['g2', 'g4', 'g3', 'g1', ...plain.slice(0, 11).map(x => x.id)]);
+  assert.deepEqual(ids([line('n1', 'Turn on push notifications', { first: '2026-01-03' }), line('n2', 'Ask about the commitment'), line('n3', 'Look at the emerging plan', { first: '2026-01-01' })]), ['n3', 'n2', 'n1'], 'other words with the same letters');
+});
+
+test('Loose ends Keep: the line’s 30 days start again, it goes to the back of the order, and taking it back restores both', async () => {
+  const { sortOrder } = await import('./public/status.js'), at = now, l = night1([], 0, 'Water the plants', 'Call the plumber'), [x] = l;
+  assert.deepEqual(sortOrder(l).map(y => y.action), ['Water the plants', 'Call the plumber']); // no keptAt anywhere: a list from before this
+  looseKeep(x, true, at + 20 * DAY_MS);
+  assert.deepEqual([x.keptAt, x.at, x.done, sortOrder(l).at(-1) === x], [at + 20 * DAY_MS, at + 20 * DAY_MS, false, true]);
+  assert.deepEqual(looseLive(l, at + 31 * DAY_MS).map(y => y.action), ['Water the plants'], 'the other one has run out');
+  assert.equal(looseLive(l, at + 50 * DAY_MS + 1).length, 0, '30 days from the Keep, not for ever');
+  looseKeep(x, true, at + 25 * DAY_MS); looseKeep(x, false); assert.deepEqual([x.keptAt, x.at], [at + 20 * DAY_MS, at + 20 * DAY_MS], 'only the last Keep');
+  looseKeep(x, false); assert.equal(x.at, at + 20 * DAY_MS, 'a second undo does nothing');
+  const y = l[1]; looseKeep(y, true, at + DAY_MS); y.at = at + 2 * DAY_MS; looseKeep(y, false); assert.deepEqual([y.keptAt, y.at], [undefined, at + 2 * DAY_MS], 'raised again since: that date stays');
+  looseTick(x, true, at + 21 * DAY_MS); const back = looseAdd(l, forYouList(ran({ forYou: ['Water the plants'] })), { night: '2026-02-10', now: at + 40 * DAY_MS });
+  assert.equal(back.find(y => y.id === x.id).keptAt, undefined, 'back after a tick: a new loose end, so not at the back');
+});
+
+test('Keep through the hub: saved on the line, taken back, refused for an unknown line, on a list from before keptAt', { timeout: 60_000 }, async t => {
+  const n = await askHub(t), old = n.json(n.loosef); await n.start(); const row = id => n.json(n.loosef).find(x => x.id === id), was = old.find(x => x.id === 'l1').at;
+  const { keptAt } = await n.call('night/loose', 'POST', { id: 'l1', keep: true });
+  assert.ok(Date.now() - keptAt < 60_000); assert.deepEqual([row('l1').keptAt, row('l1').at, row('l1').done, row('l2').keptAt], [keptAt, keptAt, false, undefined]);
+  assert.equal((await n.call('night/loose', 'POST', { id: 'l1', keep: false })).keptAt, null); assert.deepEqual([row('l1').keptAt, row('l1').at], [undefined, was]);
+  const before = n.json(n.loosef); for (const bad of [{ id: 'nope', keep: true }, { id: 'l1', keep: 'yes' }, { id: 'l1' }]) assert.ok((await n.call('night/loose', 'POST', bad)).error);
+  assert.deepEqual(n.json(n.loosef), before);
 });
 
 test('a night’s end joins Loose ends’ repeats, after one copy; an old report’s tick, an old id and Split land; the check marks only what a finished step saw', { timeout: 60_000 }, async t => {
