@@ -2326,19 +2326,19 @@ const retrying = new Set(); // 'device\npath' of each Try again in flight, so a 
 function changesCard(it, device, repaint) {
   const n = it.files.length + (it.more ?? 0);
   const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), `Pushed${it.head ? ` ${it.head}` : ''}`],
-    unpushed: ['Not pushed'], local: ['Local only'] }[it.push] ?? [];
+    unpushed: ['Not pushed'], local: [it.saved ? 'Saved on this PC, not on GitHub' : it.saved === false ? 'Not committed' : 'Local only'] }[it.push] ?? [];
   const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
   const card = h('details', { class: 'changes', open: it.files.length <= 4 },
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
-      h('span', { class: `ps ${it.push}` }, push)),
+      h('span', { class: `ps ${it.push}${it.saved === false ? ' unpushed' : ''}` }, push)),
     it.removed?.map(x => h('p', { class: 'removed' }, `Removed ${x.count} rows from ${x.path}`)),
     h('div', { class: 'files' }, it.files.map(f => h('div', { class: 'f' },
       h('span', { class: 'p' }, h('span', { class: 'dir' }, dir(f.path)), base(f.path)),
       f.new ? h('span', { class: 'fresh' }, 'new') : null,
       h('span', { class: 'num c' }, f.add ? h('span', { class: 'plus' }, `+${f.add}`) : null, f.del ? h('span', { class: 'minus' }, ` −${f.del}`) : null))),
       it.more ? h('div', { class: 'f more' }, `${it.more} more`) : null));
-  if (it.push !== 'unpushed' || !(it.pushError || it.pushTo)) return card; // no reason and nothing to retry (or saved by an older hub): just "Not pushed"
+  if (!(it.pushError || it.pushTo)) return card; // no reason and nothing to retry (or saved by an older hub): just "Not pushed"
   const to = it.pushTo, k = `${device}\n${to?.path}`, busy = retrying.has(k);
   return h('div', { class: 'unpushed-card' }, card,
     it.pushError ? h('p', {}, pushWhy(it.pushError)) : null,

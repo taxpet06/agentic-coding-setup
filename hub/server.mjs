@@ -458,7 +458,9 @@ function projects() {
 const GIT_RO = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }; // status doesn't take the index lock or rewrite it
 async function syncOf(p) {
   const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
-  return out && { ...lib.gitSync(out.stdout), pushable: canPush(p) };
+  if (!out) return out;
+  const remote = p.origin ? 'origin' : await run('git', ['-C', p.path, 'remote'], { timeout: 5000 }).then(r => r.stdout.trim(), () => '?');
+  return { ...lib.gitSync(out.stdout), pushable: canPush(p), ...(!remote && { noRemote: true }) };
 }
 const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
@@ -589,13 +591,14 @@ function watchFailed(where) {
   return () => lib.failedReason(where, read(FAILEDF), from, read(`${FAILEDF}.seen`).subarray(seenFrom));
 }
 // after a push: where the repo stands now goes on its cards, `cards` (the turn that just ended) and every one still saying
-// "Not pushed" in any thread, saved and on every open screen
+// "Not pushed" (or not committed, in a local-only project) in any thread, saved and on every open screen
 async function settleCards(where, reason, ...cards) {
+  const unsafe = x => x.push === 'unpushed' || x.saved === false; // saved: only on local-only repos, is everything committed?
   const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
-  Object.assign(st, { pushError: st.push === 'unpushed' ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
+  Object.assign(st, { saved: st.saved, pushError: unsafe(st) ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
   for (const t of threads.values()) {
     if ((t.project?.path ?? HUB_DIR) !== where) continue;
-    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && i.push === 'unpushed')).map(i => [turn, i]));
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && unsafe(i))).map(i => [turn, i]));
     if (!hits.length) continue;
     for (const [, i] of hits) Object.assign(i, st);
     saveThread(t, true, false);
@@ -1026,7 +1029,7 @@ function startTurn(t, text, force, images = [], files = [], attach, clientId) {
         else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
       }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(st => notify({ title: `${proj} · ${verb}${st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : ''}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` })); // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(st => notify({ title: `${proj} · ${verb}${st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : st?.saved === false && st.pushError ? ', not saved' : ''}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` })); // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
       try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }
@@ -1101,9 +1104,10 @@ async function changesSince(cwd, base, before = new Set()) {
 }
 async function pushState(cwd) {
   const head = (await git(cwd, ['rev-parse', '--short', 'HEAD']).catch(() => '')).trim() || null;
+  const dirty = (await git(cwd, ['status', '--porcelain']).catch(() => 'x')).trim();
+  if (!(await git(cwd, ['remote']).catch(() => '?')).trim()) return { push: 'local', head, saved: !dirty }; // before the upstream: that can be another local branch
   const ahead = await git(cwd, ['rev-list', '--count', '@{u}..HEAD']).catch(() => null);
   if (ahead == null) return { push: 'local', head }; // no upstream, nothing to push to
-  const dirty = (await git(cwd, ['status', '--porcelain']).catch(() => 'x')).trim();
   return { push: Number(ahead) === 0 && !dirty ? 'pushed' : 'unpushed', head };
 }
 

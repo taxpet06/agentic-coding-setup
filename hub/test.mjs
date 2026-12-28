@@ -718,6 +718,8 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   const local = gitSync('## night/x\n?? y\n');
   assert.deepEqual(local, { changed: 1, ahead: 0, behind: 0, upstream: null });
   assert.deepEqual(syncLine(local), { text: '1 file not committed, local only', warn: true });
+  assert.deepEqual(syncLine({ ...gitSync('## idea...main [ahead 2]\n'), noRemote: true }), { text: 'saved on this PC, not on GitHub', warn: true }, 'a local upstream is not GitHub');
+  assert.equal(syncLine({ ...local, noRemote: true }).text, '1 file not committed, local only');
   assert.equal(gitSync('## main...origin/main [gone]\n').upstream, null);
   assert.equal(gitSync('## No commits yet on main\n').upstream, null);
 });
@@ -4462,7 +4464,7 @@ test('a hub killed during a push settles the change cards it left at "pending" w
   await n.start();
   const c = await result(cut);
   assert.deepEqual([c.push, c.pushTo], ['unpushed', { name: 'app', path: app }], 'Not pushed, with Try again');
-  assert.equal((await result(local)).push, 'local');
+  assert.deepEqual([(await result(local)).push, (await result(local)).saved], ['local', false], 'its push died with the hub, so nothing was committed');
   assert.deepEqual([card(onDisk(cut)).push, card(onDisk(local)).push, onDisk(cut).updatedAt], ['unpushed', 'local', at], 'saved, and the thread doesn’t move up the list');
   fs.writeFileSync(go, '');
   assert.equal((await n.call('sync/push', 'POST', { path: app })).error, null);
@@ -4692,6 +4694,132 @@ test('the main hub backs itself up once a day and logs a failure once; a private
   const at = fs.statSync(b.file(b.day)).mtimeMs;
   stop = await start(b.state); await new Promise(r => setTimeout(r, 2000)); await stop();
   assert.equal(fs.statSync(b.file(b.day)).mtimeMs, at, 'one a day');
+});
+
+// ---------- projects with no remote: committed after a turn, bundled into the backup ----------
+async function localBox(t) {
+  const b = await backupBox(t), { fs } = b;
+  for (const k of Object.keys(b.env)) if (k.startsWith('GIT_')) delete b.env[k];
+  Object.assign(b.env, { HUB_DIR: path.join(b.T, 'hubdir'), HUB_NTFY_TOPIC: '', HUB_PUSH_ONLY: 'example\\.com/me/', GIT_CONFIG_NOSYSTEM: '1' }); // and no git name or email anywhere
+  const rows = [], index = () => b.put(path.join(b.state, 'projects.tsv'), rows.map(r => `${r}\n`).join(''));
+  const git = (dir, ...a) => { const r = b.spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: b.env }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const commit = (dir, msg) => { git(dir, 'add', '-A'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', msg); };
+  const repo = (name, { list = true, origin = '-' } = {}) => {
+    const dir = path.join(b.home, name); fs.mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q', '-b', 'main'); b.put(path.join(dir, 'a.txt'), 'one\n'); commit(dir, 'base');
+    if (list) { rows.push([name, dir, origin, '-'].join('\t')); index(); }
+    return dir;
+  };
+  return { ...b, git, commit, repo, rows, index, head: d => git(d, 'rev-parse', 'HEAD'), dirty: d => git(d, 'status', '--porcelain'), change: d => b.put(path.join(d, 'new.txt'), 'two\n'),
+    failed: () => { try { return fs.readFileSync(path.join(b.state, 'failed'), 'utf8'); } catch { return ''; } } };
+}
+
+test('hub push: a listed project with no remote is committed on its branch and stays local; a secret or a half-done merge stops it', { skip: noTar }, async t => {
+  const b = await localBox(t), { git } = b, d = b.repo('Paper Boats/song notes');
+  git(d, 'checkout', '-q', '--track', '-b', 'draft', 'main'); // its upstream is another local branch
+  const base = b.head(d); b.change(d);
+  const r = b.hub('push', d); assert.deepEqual([r.code, r.err], [0, '']);
+  assert.deepEqual([b.dirty(d), git(d, 'remote'), git(d, 'branch', '--show-current'), git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'main')], ['', '', 'draft', base, base]);
+  assert.match(git(d, 'log', '-1', '--format=%s|%an|%ae'), /^auto-sync from .*\|hub\|hub@localhost$/);
+  const saved = b.head(d); b.hub('push', d); assert.equal(b.head(d), saved, 'nothing new, no empty commit');
+
+  b.put(path.join(d, '.env'), 'K=not-a-real-key\n'); b.hub('push', d);
+  assert.match(b.failed(), /song notes: secret-looking file would be committed \(\.env\); gitignore it/);
+  assert.deepEqual([b.head(d), b.dirty(d)], [saved, '?? .env']);
+  b.fs.rmSync(path.join(d, '.env'));
+
+  b.put(path.join(d, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n'); b.fs.chmodSync(path.join(d, '.git', 'hooks', 'pre-commit'), 0o755);
+  b.put(path.join(d, 'c.txt'), 'x\n'); b.hub('push', d);
+  assert.match(b.failed(), /song notes: commit failed/); assert.deepEqual([b.head(d), b.dirty(d)], [saved, '?? c.txt']);
+  b.fs.rmSync(path.join(d, '.git', 'hooks', 'pre-commit'));
+
+  b.put(path.join(d, '.git', 'MERGE_HEAD'), `${base}\n`); b.hub('push', d);
+  assert.match(b.failed(), /song notes: mid-merge, left alone/); assert.equal(b.head(d), saved);
+});
+
+test('hub push leaves alone: any other remote, an unlisted repo, a detached HEAD, a linked worktree, the hub repo, the home folder', { skip: noTar }, async t => {
+  const b = await localBox(t), { git } = b;
+  const foreign = b.repo('foreign', { origin: 'https://example.com/other/thing.git' }); git(foreign, 'remote', 'add', 'origin', 'https://example.com/other/thing.git');
+  const odd = b.repo('odd-remote'); git(odd, 'remote', 'add', 'upstream', 'https://example.com/other/thing.git'); // no origin: the index says "-"
+  const mine = b.repo('mine-no-upstream'); git(mine, 'remote', 'add', 'origin', 'https://example.com/me/x.git');
+  const unlisted = b.repo('unlisted', { list: false });
+  const loose = b.repo('loose'); git(loose, 'checkout', '-q', '--detach');
+  const tree = path.join(b.home, 'tree'); git(b.repo('main-copy'), 'worktree', 'add', '-q', tree, '-b', 'side'); b.rows.push(['tree', tree, '-', '-'].join('\t')); b.index();
+  const hubRepo = b.repo('hubrepo');
+  const all = [foreign, odd, mine, unlisted, loose, tree, hubRepo], heads = all.map(b.head); all.forEach(b.change);
+  b.env.HUB_DIR = hubRepo;
+  b.hub('push', ...all);
+  assert.deepEqual(all.map(b.head), heads); for (const d of all) assert.equal(b.dirty(d), '?? new.txt', d);
+  git(b.home, 'init', '-q', '-b', 'main'); b.rows.push(['home', b.home, '-', '-'].join('\t')); b.index(); b.hub('push', b.home);
+  assert.equal(b.spawnSync('git', ['-C', b.home, 'rev-parse', '-q', '--verify', 'HEAD'], { env: b.env }).status, 1, 'the home folder was committed');
+  assert.equal(b.failed(), '');
+});
+
+test('hub backup / restore: local-only projects come back as clones with every branch; a broken, gone or huge one is named and stops nothing', { skip: noTar, timeout: 180_000 }, async t => {
+  const b = await localBox(t), { fs, git } = b, crypto = await import('node:crypto');
+  const good = b.repo("Paper Boats/it's a song"), twin = b.repo("Other/it's a song"), broken = b.repo('broken'), headless = b.repo('headless'), gone = b.repo('gone'), huge = b.repo('huge'), empty = path.join(b.home, 'empty');
+  git(good, 'checkout', '-q', '-b', 'idea'); b.change(good); b.commit(good, 'an idea'); const idea = b.head(good); git(good, 'checkout', '-q', 'main');
+  b.put(path.join(good, 'b.txt'), 'last\n'); b.commit(good, 'last words');
+  b.put(path.join(good, '.gitignore'), 'big.wav\n'); b.commit(good, 'ignore'); b.put(path.join(good, 'big.wav'), 'x');
+  const online = b.repo('online', { origin: 'https://example.com/me/online.git' }); git(online, 'remote', 'add', 'origin', 'https://example.com/me/online.git');
+  fs.rmSync(path.join(broken, '.git', 'objects'), { recursive: true }); fs.mkdirSync(path.join(broken, '.git', 'objects'));
+  fs.rmSync(path.join(headless, '.git', 'HEAD')); fs.rmSync(gone, { recursive: true });
+  fs.writeFileSync(path.join(huge, 'noise.bin'), crypto.randomBytes(51e6)); b.commit(huge, 'noise');
+  fs.mkdirSync(empty); git(empty, 'init', '-q', '-b', 'main'); b.rows.push(['empty', empty, '-', '-'].join('\t')); b.index();
+  const dead = b.spawnSync(process.execPath, ['-e', '']).pid; b.put(path.join(b.state, `backup.${dead}.tmp`, 'projects', '1-x.bundle'), 'cut off');
+
+  let r = b.hub('backup'); assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /packed too: Paper Boats\/it's a song, Other\/it's a song\. /);
+  for (const [n, why] of [['broken', 'git couldn’t pack it'], ['headless', 'git can’t read it'], ['gone', 'its folder is gone'], ['huge', 'it is over 50 MB'], ['empty', 'nothing in it was committed yet']]) assert.match(r.out, new RegExp(`^Not in this backup: ${n}, because ${why}.*Fix: `, 'm'));
+  assert.doesNotMatch(r.out, /online/);
+  assert.deepEqual(fs.readdirSync(b.state).filter(f => /tmp$/.test(f)), [], 'the temporary folder is gone, a killed run’s too');
+  const lines = JSON.parse(b.hub('doctor', '--json').out).filter(c => c.label === 'Backup');
+  assert.deepEqual(lines.map(l => l.ok), [true, 'warn', 'warn', 'warn', 'warn', 'warn']);
+  assert.match(lines.find(l => /huge/.test(l.detail)).detail, /over 50 MB/); assert.match(lines.find(l => /huge/.test(l.detail)).fix, /hub project '.*huge'/);
+
+  // good is still there, so its copy goes beside it; the twin was deleted, so it goes back where it was
+  const twinHead = b.head(twin), goodHead = b.head(good); fs.rmSync(twin, { recursive: true });
+  r = b.hub('restore', b.day); assert.equal(r.code, 0, r.err);
+  const out = path.join(b.home, '.claude', `hub-restored-${b.day}`);
+  assert.deepEqual(fs.readdirSync(path.join(out, 'projects')).sort(), ['1-it_s_a_song.bundle', '2-it_s_a_song.bundle', 'list.json']);
+  assert.equal(fs.existsSync(twin), false, 'restore wrote a project by itself');
+  const cmds = r.out.split('\n').filter(l => /^ {5}git /.test(l)); assert.equal(cmds.length, 4);
+  for (const c of cmds) { const x = b.spawnSync('bash', ['-c', c], { env: b.env, encoding: 'utf8' }); assert.equal(x.status, 0, `${c}\n${x.stderr}`); }
+  const back = `${good}-restored-${b.day}`;
+  assert.deepEqual([b.head(back), git(back, 'rev-parse', 'idea'), git(back, 'remote'), b.dirty(back)], [goodHead, idea, '', '']);
+  assert.equal(b.head(twin), twinHead); assert.equal(fs.existsSync(path.join(back, 'big.wav')), false, 'ignored files are not in it');
+  // the printed swap-in steps leave the bundles out of the hub's own folder
+  for (const s of r.out.split('\n').filter(l => /^ {5}mkdir/.test(l))) { const x = b.spawnSync('bash', ['-c', s], { env: b.env, encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); }
+  assert.deepEqual([fs.existsSync(path.join(b.state, 'projects')), fs.existsSync(path.join(b.state, 'threads', 'a.json')), fs.existsSync(path.join(b.state, 'memory', 'notes.md'))], [false, true, true]);
+});
+
+test('hub restore: a backup from before projects were in it still works; odd names under projects/ are refused', { skip: noTar }, async t => {
+  const b = await localBox(t), { fs } = b, src = path.join(b.T, 'src');
+  b.put(path.join(src, 'threads', 'x.json'), '{}'); b.put(path.join(src, 'projects.tsv'), ''); fs.mkdirSync(b.dest);
+  const pack = (d, ...a) => { const r = b.spawnSync('tar', ['-czPf', b.file(d), '-C', src, ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  pack('2020-01-01', 'threads', 'projects.tsv');
+  const r = b.hub('restore', '2020-01-01'); assert.equal(r.code, 0, r.err); assert.match(r.out, /1 conversations/); assert.doesNotMatch(r.out, /git clone/);
+  b.put(path.join(src, 'projects', 'run.sh'), 'x'); b.put(path.join(src, 'projects', '1-a', 'x.bundle'), 'x'); b.put(path.join(src, 'projects', '1-a b.bundle'), 'x');
+  fs.symlinkSync('/etc/hostname', path.join(src, 'projects', '1-link.bundle'));
+  const odd = ['projects/run.sh', 'projects/1-a/x.bundle', 'projects/1-a b.bundle', 'projects/1-link.bundle', 'projects/../../src/threads'];
+  odd.forEach((n, i) => { pack(`2020-02-0${i + 1}`, n); const x = b.hub('restore', `2020-02-0${i + 1}`); assert.equal(x.code, 1, n); assert.match(x.err, /nothing was unpacked/); });
+});
+
+test('a local-only project’s card says saved, or why not, never pushed; the next good commit settles the old card', { timeout: 60_000, skip: noTar }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { main: true });
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const { spawnSync } = await import('node:child_process'), notes = path.join(n.T, 'notes'); fs.mkdirSync(notes);
+  for (const a of [['init', '-q', '-b', 'main'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', notes, ...a]).status, 0);
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `notes\t${notes}\t-\t-\n`);
+  const work = s => fs.writeFileSync(path.join(n.T, 'work.sh'), s), get = async id => (await n.call(`threads/${id}`)).turns.at(-1).items?.find(i => i.kind === 'changes');
+  const turn = async () => { const { id } = await n.call('threads', 'POST', { text: 'do it', project: 'notes' }); return { id, card: await until('settled', async () => { const c = await get(id); return c && c.push !== 'pending' && c; }) }; };
+  n.mode('ok'); await n.start();
+  work('echo K=x > .env\n'); const held = await turn();
+  assert.deepEqual([held.card.push, held.card.saved], ['local', false]); assert.match(held.card.pushError, /^secret-looking file/);
+  assert.equal((await n.call('sync'))[notes].noRemote, true);
+  work('rm .env; echo more >> new.txt\n'); const ok = await turn();
+  assert.deepEqual([ok.card.push, ok.card.saved, ok.card.pushError], ['local', true, undefined]);
+  const old = await get(held.id); assert.deepEqual([old.push, old.saved, old.pushError], ['local', true, undefined]);
 });
 
 // ---------- clientId: the app may send a message twice when it never got the first answer ----------

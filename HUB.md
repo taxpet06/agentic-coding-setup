@@ -351,6 +351,7 @@ The labels are looked up again when a turn ends. If two lines say different thin
 ### Is it on GitHub?
 
 - Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
+- A project with no GitHub address says `saved on this PC, not on GitHub` once everything in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
 
 ### Are its GitHub runs failing?
@@ -549,6 +550,7 @@ In Codex threads, a connector call (Notion, a calendar and so on) shows while it
 ### Change summary
 
 - Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
+- A project with no GitHub address is committed on this PC instead, and the card says **Saved on this PC, not on GitHub**. If that didn't work it says **Not committed**, with the reason.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
 - If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
 
@@ -633,18 +635,20 @@ After an update, the top of Threads lists what changed, in plain words. **Got it
 
 Once a day the main hub packs its own data into the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.
 
-- **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, and the project list.
-- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs.
+- **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, the project list, and every project that has no GitHub address, with all its branches.
+- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores, and changes not committed yet.
+- **A project over 50 MB is left out.** `hub backup` and `hub doctor` name it, and any project git can't read, with a fix. Once a project is on GitHub, the normal push takes over and it leaves the backup.
+- **A deleted project** stays in the older backups for up to 7 days, and `hub doctor` says its folder is gone until the next rescan.
 - **What it survives**: a broken or deleted WSL disk. It does **not** survive this PC's drive dying, because the backup is on that same drive.
 - **By hand**: `hub backup` makes one now, `hub backup list` shows dates and sizes.
-- **To restore**: `hub restore <date>` unpacks one into a new folder, `~/.claude/hub-restored-<date>`, checks it and prints the steps for swapping it in. It never touches live data.
+- **To restore**: `hub restore <date>` unpacks one into a new folder, `~/.claude/hub-restored-<date>`, checks it and prints the steps for swapping it in. It never touches live data. For each project it prints the commands that make a new folder from the backup.
 - **After losing the WSL disk, restore soon.** A new hub with new conversations makes its own daily backups, and after 7 of them the old ones are gone.
 - **When it fails**: it tries again every hour, and `hub doctor` warns once the newest is over 3 days old.
 - Backups are never put in a repo or sent anywhere. Machines without WSL have none.
 
 ## Safety rails (deliberate)
 
-- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only.
+- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
 - A repo is skipped and reported if a commit would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json` or `*.sqlite`.
 - It never force-pushes. Real conflicts stop and are reported. A repo in the middle of a rebase or merge is left alone.
 - This repo is public, so new files outside its known folders are held back from the automatic commit.

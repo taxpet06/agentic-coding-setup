@@ -510,6 +510,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. A repo with a remote but no upstream still says `local only`.
 - **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?
@@ -851,6 +852,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Change summary
 
 - `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- With no remote at all, `pushState` adds `saved` to `push: 'local'`: true (all committed) reads **Saved on this PC, not on GitHub**, false reads **Not committed**, with `pushError`. The next `settleCards` in that repo settles the false ones too. Older apps ignore `saved` and show Local only.
 - Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. ID-like first cells preserve edited and moved rows; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
 - Excel comparison reads worksheet XML and `xl/sharedStrings.xml` directly from the ZIP with Node's built-in zlib; no package is added. Only files already in the diff are opened, and binary history uses `git show` with a buffer.
 - Git runs with `core.quotepath=false`, so Greek file names read as they are. The secret guards read names with `-z`: git otherwise escapes and quotes such a name, and the pattern misses it.
@@ -860,6 +862,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A repo that isn't in the index, or isn't the owner's to push, shows only the reason.
 - **After every turn**: `hub push <repo>` with the same allow-list and secret guard as the hooks, then a push notification to every phone subscribed on any hub ("<project> · done", first line of the answer).
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
+- **No remote at all**: `hub push` commits and stops (`cli.mjs` `localOnly`, `pushOne`): no fetch, no push, no remote made. The guards are the same: mid-rebase, mid-merge, `SECRETS`, a failing hook. Without a git email the commit is by `hub <hub@localhost>`.
+  - Left alone: a repo with any remote, one not in `projects.tsv`, a detached HEAD, a linked worktree (its `.git` is a file), the hub repo, the home folder.
 - **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
 - It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
 - It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
@@ -980,6 +984,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Without WSL, `hub doctor` says "not set up on this machine".
 - It runs shortly after the hub starts or when the day changes, and writes `hub-<date>.tar.gz`.
 - **In it**: `threads/` (archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `loose.json`, `shortcuts.json`, `projects.tsv`.
+- **Projects with no remote**: `projects/<n>-<name>.bundle` (`git bundle create --all`) and `projects/list.json` with `file`, `name` and `path`. No such project: no `projects/` in the archive.
+  - `cli.mjs` `localProjects` picks them, `backup.mjs` `bundleProjects` packs them in `~/.claude/hub/backup.<pid>.tmp`, removed at the end. One left by a killed run goes at the next backup.
+  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together, as the hub stops a daily backup after 15.
+  - Skipped ones (too big, too slow, no commits, damaged, folder gone) are kept as `skipped` in `backup.json`; `hub doctor` gives each its own Backup WARN.
+- **Restore** takes only the names above, `projects/<n>-<safe name>.bundle` and the list, and no links or `..`. The clone goes to the original path, or `<path>-restored-<date>` when that exists.
+  - The second printed command brings in the other branches and removes `origin`. A clone's `origin` is the bundle, and with a remote the hub would stop committing and packing the project.
+  - The swap-in step copies the hub's own files by name, so bundles never land in `~/.claude/hub`.
 - **Not in it**: `uploads/`, `push.json`, `accounts.json`.
 - A hub with no conversations makes none.
 - A failure writes one line a day to `hub app logs`.

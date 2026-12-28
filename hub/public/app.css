@@ -435,6 +435,7 @@ details.changes .sum { flex: 1; min-width: 0; font-weight: 600; }
 .changes .ps { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12.5px; color: var(--text-2); }
 .changes .ps.pushed { color: var(--ok); }
 .changes .ps.unpushed { color: var(--warn); }
+.changes .ps.local { max-width: 9.5em; line-height: 1.3; text-align: right; } /* "Saved on this PC, not on GitHub" takes two lines, so the file count keeps one */
 .changes .removed { margin: 0; padding: 8px 12px 0 34px; color: var(--warn); font-size: 13px; }
 /* why it wasn't pushed, and what to do about it: outside the fold, so a closed card still says it */
 .unpushed-card { margin: 4px 0 14px; }
