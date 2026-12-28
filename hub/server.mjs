@@ -98,7 +98,7 @@ function memoryPrefs() {
   } catch { prefs.text = ''; prefs.mtime = 0; } // no notes.md yet, or unreadable: no preferences
   return prefs.text;
 }
-const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
+const memoryNote = () => (memoryPrefs() ? `\n\nHow the owner likes things done (from past conversations; a thread's own notes and the owner's latest message win if they disagree):\n${prefs.text}` : '') + `\n\nIf you remove, skip or shorten the owner's data for any reason, including safety, say what and why in your reply.` + (fs.existsSync(MEMORY_GRAPH) ? `\n\nThe owner's past preferences and decisions are in ${path.join(MEMORY, 'notes.md')}. Before asking them something they may have answered, run \`graphify query "<question>" --graph ${path.join(MEMORY, 'graphify-out', 'graph.json')}\`; use ${MEMORY_GRAPH} only for questions that also need project code.` : '');
 // threads with no project run in the hub repo, which is public and pushed after every turn (cli.mjs pushOne holds back stray new files too)
 const hubNote = (t, cwd) => (cwd === HUB_DIR && !t.night ? `${HUB_NOTE}\n\nThis folder is a public GitHub repo that is pushed after every turn: save the owner's own files (notes, documents, outputs) in a folder under their home directory instead, such as ~/hub-files/<topic>, unless the task is about this setup. Keep screenshots in ~/.claude/hub/uploads or the thread's own folder, never in this repo.` : HUB_NOTE) + memoryNote();
 fs.mkdirSync(path.join(THREADS, 'archive'), { recursive: true });
@@ -1063,6 +1063,7 @@ function askHaiku(c, p, prompt, { ms = 20_000, userSettings = false } = {}) {
 // ---------- git: what a turn changed, and whether it got pushed ----------
 // quotepath off: Greek file names come as they are, not as "\316\222…"
 const git = async (cwd, args) => (await run('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], { timeout: 15_000, maxBuffer: 16_000_000 })).stdout;
+const gitBuffer = async (cwd, args) => (await run('git', ['-C', cwd, '-c', 'core.quotepath=false', ...args], { timeout: 15_000, maxBuffer: 52_428_800, encoding: 'buffer' })).stdout;
 const gitHead = cwd => git(cwd, ['rev-parse', 'HEAD']).then(s => s.trim(), () => null);
 const untracked = cwd => git(cwd, ['ls-files', '--others', '--exclude-standard']).then(s => s.split('\n').filter(Boolean), () => []);
 const baseUntracked = new Map(); // turnId -> untracked files that were already there when it started
@@ -1073,13 +1074,26 @@ async function changesSince(cwd, base, before = new Set()) {
     const [a, d, ...rest] = l.split('\t');
     return { path: rest.join('\t'), add: a === '-' ? null : Number(a), del: d === '-' ? null : Number(d) };
   });
+  const removed = [];
+  for (const f of files) {
+    const ext = path.extname(f.path).toLowerCase();
+    if (!['.csv', '.tsv', '.jsonl', '.xlsx'].includes(ext)) continue;
+    const old = await gitBuffer(cwd, ['show', `${base}:${f.path}`]).catch(() => null);
+    if (!old || old.length > 25 * 1024 * 1024) continue;
+    const full = path.join(cwd, f.path), st = await fsp.stat(full).catch(() => null);
+    if (st?.isFile() && st.size > 25 * 1024 * 1024) continue;
+    const newer = st?.isFile() ? await fsp.readFile(full).catch(() => null) : null;
+    if (st?.isFile() && newer == null) continue;
+    const count = lib.removedRecords(old, newer, ext);
+    if (Number.isInteger(count) && count > 0) removed.push({ path: f.path, count });
+  }
   for (const f of await untracked(cwd)) {
     if (before.has(f)) continue;
     const full = path.join(cwd, f), st = await fsp.stat(full).catch(() => null);
     const text = st?.isFile() && st.size <= 2_000_000 ? await fsp.readFile(full, 'utf8').catch(() => null) : null; // a new video or data file isn't read just to count its lines
     files.push({ path: f, add: text == null ? null : text.split('\n').length - (text.endsWith('\n') ? 1 : 0), del: 0, new: true });
   }
-  return { files: files.slice(0, 200), more: Math.max(0, files.length - 200), add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0) };
+  return { files: files.slice(0, 200), more: Math.max(0, files.length - 200), add: files.reduce((n, f) => n + (f.add ?? 0), 0), del: files.reduce((n, f) => n + (f.del ?? 0), 0), ...(removed.length ? { removed } : {}) };
 }
 async function pushState(cwd) {
   const head = (await git(cwd, ['rev-parse', '--short', 'HEAD']).catch(() => '')).trim() || null;
@@ -1555,6 +1569,7 @@ async function commitStep(dir, title, base) {
   if (base) { // tests deleted, skipped or loosened to get green: flagged in the morning report
     const [ns, patch] = await Promise.all([['diff', '--name-status', `${base}..HEAD`], ['diff', '-U0', `${base}..HEAD`]].map(a => git(dir, a).catch(() => '')));
     const found = lib.testIntegrity(ns, patch.slice(0, 2_000_000));
+    for (const x of ch?.removed ?? []) found.push({ file: x.path, what: `Removed ${x.count} rows` });
     if (found.length) out.integrity = found;
   }
   return { ...out, commits: base ? Number((await git(dir, ['rev-list', '--count', `${base}..HEAD`]).catch(() => '0')).trim()) : 0, head: await gitHead(dir), ...(ch ? { files: ch.files.length, add: ch.add, del: ch.del } : {}) };

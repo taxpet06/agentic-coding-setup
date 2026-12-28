@@ -2285,6 +2285,7 @@ function changesCard(it, device, repaint) {
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
       h('span', { class: `ps ${it.push}` }, push)),
+    it.removed?.map(x => h('p', { class: 'removed' }, `Removed ${x.count} rows from ${x.path}`)),
     h('div', { class: 'files' }, it.files.map(f => h('div', { class: 'f' },
       h('span', { class: 'p' }, h('span', { class: 'dir' }, dir(f.path)), base(f.path)),
       f.new ? h('span', { class: 'fresh' }, 'new') : null,

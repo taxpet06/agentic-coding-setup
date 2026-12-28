@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 import { Marked } from './public/vendor/marked.js';
 
 // Accounts are discovered per machine (server.mjs discoverAccounts): every ~/.claude-<name> is a Claude account and
@@ -1831,6 +1832,111 @@ export function testIntegrity(nameStatus, patch, max = 8) {
   }
   for (const [f, [gone, added]] of asserts) if (gone && !added) add(f, `${gone} assertion${gone === 1 ? '' : 's'} removed, none added`);
   return [...found.values()].slice(0, max);
+}
+
+const DATA_EXTS = new Set(['.csv', '.tsv', '.jsonl', '.xlsx']);
+const DATA_CAP = 25 * 1024 * 1024;
+const idLike = value => /^[a-z][a-z0-9_]*-\d{2,}$/i.test(String(value ?? '').trim());
+const xmlText = text => String(text ?? '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+
+function delimitedRecords(text, delimiter) {
+  const rows = [], row = [];
+  let cell = '', quoted = false;
+  const pushCell = () => { row.push(cell); cell = ''; };
+  const pushRow = () => { pushCell(); if (row.some(x => x !== '')) rows.push([...row]); row.length = 0; };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"' && cell === '') quoted = true;
+    else if (c === delimiter) pushCell();
+    else if (c === '\n') pushRow();
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) pushRow();
+  return rows;
+}
+
+function zipFiles(input) {
+  const b = Buffer.from(input), end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0 || end + 22 > b.length) return null;
+  const count = b.readUInt16LE(end + 10), start = b.readUInt32LE(end + 16), out = new Map();
+  let p = start;
+  for (let i = 0; i < count; i++) {
+    if (b.readUInt32LE(p) !== 0x02014b50) return null;
+    const method = b.readUInt16LE(p + 10), csize = b.readUInt32LE(p + 20), usize = b.readUInt32LE(p + 24);
+    const nl = b.readUInt16LE(p + 28), el = b.readUInt16LE(p + 30), cl = b.readUInt16LE(p + 32), local = b.readUInt32LE(p + 42);
+    if (usize > 50 * 1024 * 1024 || local + 30 > b.length) return null;
+    const ln = b.readUInt16LE(local + 26), le = b.readUInt16LE(local + 28), data = b.subarray(local + 30 + ln + le, local + 30 + ln + le + csize);
+    const raw = method === 0 ? data : method === 8 ? zlib.inflateRawSync(data) : null;
+    if (!raw || raw.length !== usize) return null;
+    out.set(b.subarray(p + 46, p + 46 + nl).toString(), raw);
+    p += 46 + nl + el + cl;
+  }
+  return out;
+}
+
+function xlsxRecords(input) {
+  if (input.length > DATA_CAP) return null;
+  const files = zipFiles(input);
+  if (!files) return null;
+  const shared = [], ss = files.get('xl/sharedStrings.xml');
+  if (ss) for (const si of ss.toString().matchAll(/<si\b[\s\S]*?<\/si>/g)) shared.push([...si[0].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => xmlText(m[1])).join(''));
+  const rows = [];
+  for (const [name, xmlBuf] of files) {
+    if (!/^xl\/worksheets\/sheet\d+\.xml$/.test(name)) continue;
+    const xml = xmlBuf.toString();
+    for (const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      const cells = [];
+      for (const cm of rm[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
+        const attrs = cm[1], ref = /\br="([A-Z]+)\d+"/.exec(attrs), cell = ref ? ref[1].split('').reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1 : cells.length;
+        const type = /\bt="([^"]+)"/.exec(attrs)?.[1], body = cm[2], value = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? '';
+        cells[cell] = type === 's' ? (shared[Number(value)] ?? '') : type === 'inlineStr' ? [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(m => xmlText(m[1])).join('') : xmlText(value);
+      }
+      if (cells.some(x => x !== undefined && x !== '')) rows.push(cells.map(x => x ?? ''));
+    }
+  }
+  return rows;
+}
+
+function records(content, ext) {
+  if (content == null) return [];
+  const b = Buffer.isBuffer(content) ? content : Buffer.from(content);
+  if (b.length > DATA_CAP) return null;
+  if (ext === '.xlsx') return xlsxRecords(b);
+  const text = b.toString('utf8');
+  if (ext === '.jsonl') return text.split(/\r?\n/).filter(Boolean).map(x => [x]);
+  return delimitedRecords(text, ext === '.tsv' ? '\t' : ',');
+}
+
+// Returns null when the input is unsupported or unreadable, so callers never guess about data loss.
+export function removedRecords(oldContent, newContent, extension) {
+  const ext = String(extension ?? '').toLowerCase();
+  if (!DATA_EXTS.has(ext) || oldContent == null) return 0;
+  try {
+    const oldRows = records(oldContent, ext), newRows = newContent == null ? [] : records(newContent, ext);
+    if (!oldRows || !newRows) return null;
+    const newIds = new Map(), newText = new Map();
+    for (const row of newRows) {
+      const key = row[0];
+      if (idLike(key)) newIds.set(key, (newIds.get(key) ?? 0) + 1);
+      else { const text = JSON.stringify(row); newText.set(text, (newText.get(text) ?? 0) + 1); }
+    }
+    let gone = 0;
+    for (const row of oldRows) {
+      const key = row[0];
+      if (idLike(key)) {
+        const count = newIds.get(key) ?? 0;
+        if (count) newIds.set(key, count - 1); else gone++;
+      } else {
+        const text = JSON.stringify(row), count = newText.get(text) ?? 0;
+        if (count) newText.set(text, count - 1); else gone++;
+      }
+    }
+    return gone;
+  } catch { return null; }
 }
 
 // ---- documents: the morning report and any markdown file, as a light printable page that agent-browser prints to PDF ----

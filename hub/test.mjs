@@ -2,14 +2,48 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
 import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
+const { removedRecords } = await import('./lib.mjs');
+
 const now = 1_800_000_000_000;
 const all = ['personal', 'school', 'codex'];
+
+function tinyXlsx(rows) {
+  const shared = [...new Set(rows.flat())], xml = name => ({
+    'xl/sharedStrings.xml': `<sst>${shared.map(x => `<si><t>${x}</t></si>`).join('')}</sst>`,
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((x, j) => `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="s"><v>${shared.indexOf(x)}</v></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`
+  })[name];
+  const chunks = [], central = [];
+  for (const [name, text] of Object.entries({ 'xl/sharedStrings.xml': xml('xl/sharedStrings.xml'), 'xl/worksheets/sheet1.xml': xml('xl/worksheets/sheet1.xml') })) {
+    const n = Buffer.from(name), raw = Buffer.from(text), body = zlib.deflateRawSync(raw), offset = chunks.reduce((n, x) => n + x.length, 0);
+    const local = Buffer.alloc(30 + n.length); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8); local.writeUInt32LE(body.length, 18); local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(n.length, 26); n.copy(local, 30); chunks.push(local, body);
+    const c = Buffer.alloc(46 + n.length); c.writeUInt32LE(0x02014b50); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(offset, 42); n.copy(c, 46); central.push(c);
+  }
+  const start = chunks.reduce((n, x) => n + x.length, 0), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50); end.writeUInt16LE(2, 8); end.writeUInt16LE(2, 10); end.writeUInt32LE(central.reduce((n, x) => n + x.length, 0), 12); end.writeUInt32LE(start, 16);
+  return Buffer.concat([...chunks, ...central, end]);
+}
+
+test('removedRecords reports real removals, not edits, moves or equal-sized replacements', () => {
+  const old = 'id,name\nAPP-0001,A\nAPP-0002,B\nplain\n', moved = 'id,name\nplain\nAPP-0002,edited\nAPP-0001,A\nnew\n';
+  assert.equal(removedRecords(old, moved, '.csv'), 0);
+  assert.equal(removedRecords(old, 'id,name\nAPP-0001,A\nAPP-0002,B\n', '.csv'), 1);
+  assert.equal(removedRecords('a\nb\nc\nd\ne\n', 'v\nw\nx\ny\nz\n', '.jsonl'), 5);
+  assert.equal(removedRecords('a\tb\nc\td\n', 'c\td\n', '.tsv'), 1);
+  assert.equal(removedRecords('a,b\nc,d\n', null, '.csv'), 2);
+});
+
+test('removedRecords reads a small xlsx and stays silent for a broken one', () => {
+  const old = tinyXlsx([['APP-0001', 'Old'], ['APP-0002', 'Gone'], ['APP-0003', 'Keep']]);
+  const newer = tinyXlsx([['APP-0003', 'Keep'], ['APP-0001', 'Edited']]);
+  assert.equal(removedRecords(old, newer, '.xlsx'), 1);
+  assert.equal(removedRecords(Buffer.from('not an xlsx'), newer, '.xlsx'), null);
+});
 
 test('thread status has the same provider and state for summaries and detailed views', () => {
   const detail = { status: 'running', provider: 'codex', turns: [{provider:'personal', status:'running', items:[]}] };
@@ -5081,7 +5115,7 @@ say({ type: 'result', is_error: false, result: 'ok' });
 `);
   fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
   // the look at what a turn changed takes a second, so there is time to archive the thread meanwhile
-  fs.writeFileSync(path.join(n.bin, 'git'), `#!/bin/sh\ncase "$*" in *numstat*) touch "${f('looking')}"; sleep 1;; esac\nPATH=/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(n.bin, 'git'), `#!/bin/sh\ncase "$*" in *numstat*) touch "${f('looking')}"; sleep 1;; *show*) touch "${f('showing')}";; esac\nPATH=/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
   await n.start();
   const till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 200, `never: ${what}`); await settled(50); } };
   const snap = async id => { // the first event a page gets when it opens the thread
@@ -5098,6 +5132,7 @@ say({ type: 'result', is_error: false, result: 'ok' });
   await n.call(`threads/${one.id}/approvals/${one.item.id}`, 'POST', { allow: true });
   const card = await till('a card', async () => (await n.call(`threads/${one.id}`)).turns.at(-1).items.find(x => x.kind === 'changes'));
   assert.deepEqual(card.files.map(x => [x.path, x.add]), [['Μάθημα.md', 1]]);
+  assert.equal(fs.existsSync(f('showing')), false, 'a turn without data files does not call git show');
   assert.ok(!(await snap(one.id)).live, 'nothing left over once the reply is in');
 
   const two = await ask(); fs.rmSync(f('looking'), { force: true });
