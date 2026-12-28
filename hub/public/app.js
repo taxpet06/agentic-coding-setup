@@ -968,7 +968,7 @@ function nightScreen(id, params) {
     const loose = (data.loose ?? []).map(x => ({ ...x, src: x, lines: [`loose:${x.id}`], from: [`since ${nightDay(x.first)}, raised ${x.nights === 1 ? 'once' : `${x.nights} nights`}`] }));
     if (!items.length && !loose.length) return [];
     const ticked = new Set((() => { try { return shared ? Object.keys(r.ticks ?? {}) : JSON.parse(localStorage.getItem(tickKey)) ?? []; } catch { return []; } })());
-    const isTicked = x => x.src ? !!x.src.done : x.lines.some(k => ticked.has(k)), mark = (x, on) => { if (x.src) { x.src.done = on; return recount(); } x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); };
+    const isTicked = x => x.src ? !!x.src.done : x.lines.some(k => ticked.has(k)), mark = (x, on) => { if (x.src) x.src.done = on; else { x.lines.forEach(k => ticked.delete(k)); if (on) ticked.add(x.lines[0]); } recount(); };
     const tick = async (x, box) => {
       const on = box.checked, show = v => { mark(x, v); box.checked = v; box.closest('.row').classList.toggle('dim', v || isDeclined(x) || !!yesOf(x)); };
       if (x.src) acted.add(x.id);
@@ -992,7 +992,8 @@ function nightScreen(id, params) {
       if (days) used('not-now');
       if (x.src) acted.add(x.id);
       try {
-        data.declined = (await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } })).declined;
+        const { declined } = await api(`${dev(id)}night/decline`, { method: 'POST', body: { action: x.action, days } });
+        data.declined = [...declined.filter(d => sameLine(d, x)), ...(data.declined ?? []).filter(d => !sameLine(d, x))]; // only this line: a No tapped a moment ago may not be saved yet
         redraw(x);
       } catch (err) { toast(err.message); e.target.disabled = false; }
     };
@@ -1042,13 +1043,13 @@ function nightScreen(id, params) {
             : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')], spread ? splitBtn(x) : null)));
       rows.set(x, el); return el;
     };
-    const todo = items.filter(x => !x.settledBy), sorted = items.filter(x => x.settledBy);
+    const todo = items.filter(x => !x.settledBy && !x.optional), nice = items.filter(x => !x.settledBy && x.optional), sorted = items.filter(x => x.settledBy);
     const fold = (k, name, kids) => { const d = h('details', { class: 'nstep', open: open.has(k), ontoggle: () => (d.open ? open.add(k) : open.delete(k)) },
       h('summary', { class: 'row' }, h('div', { class: 'body' }, name), icon('chev', 'chev')), kids); return d; };
     const isOpen = x => !x.settledBy && !isTicked(x) && !isDeclined(x) && !yesOf(x);
-    const listEnds = () => loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' });
+    const listEnds = () => loose.filter(x => acted.has(x.id) || (!isTicked(x) && !isDeclined(x))).sort((a, b) => !!a.settledBy - !!b.settledBy), endsName = h('div', { class: 'name' }), niceName = h('div', { class: 'name' });
     let ends = listEnds();
-    function recount() { const n = ends.filter(isOpen).length; endsName.textContent = n ? `Loose ends (${n})` : 'Loose ends (all sorted)'; }
+    function recount() { for (const [el, name, xs] of [[endsName, 'Loose ends', ends], [niceName, 'Nice to do', nice]]) el.textContent = `${name} (${xs.filter(isOpen).length || 'all sorted'})`; }
     recount();
     // 'Sort them': Loose ends one card at a time instead of the list. An answer shows the next card at once and is sent after it; the ones the
     // hub refuses come back first, with its reason. sorting outlives a repaint, so what is on screen is always worked out from it
@@ -1120,7 +1121,7 @@ function nightScreen(id, params) {
           h('div', { class: 'meta' }, `${{ done: 'Done', keep: 'Kept', later: 'Not now', yes: 'Yes', no: 'No' }[last.kind]}: ${last.x.action}`)] : null,
           x ? h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:stop', onclick: stopSort }, 'Stop') : null));
     }
-    const groups = [todo.length ? todo.map(row) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted.map(row)) : null, ends.length || sorting ? endsFold = fold('loose', endsName, endsKids()) : null].filter(Boolean);
+    const groups = [todo.length ? todo.map(row) : null, nice.length ? fold('nice', niceName, nice.map(row)) : null, sorted.length ? fold('sorted', h('div', { class: 'name' }, `Already sorted by the night (${sorted.length})`), sorted.map(row)) : null, ends.length || sorting ? endsFold = fold('loose', endsName, endsKids()) : null].filter(Boolean);
     if (sorting) sorting.draw = drawEnds;
     return groups.length ? [h('h2', { class: 'section' }, 'For you'), ...groups.map((g, i) => h('div', { class: `group foryou${i ? ' gap' : ''}` }, g))] : [];
   }

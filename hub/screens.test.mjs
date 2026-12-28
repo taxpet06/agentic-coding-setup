@@ -311,6 +311,44 @@ test('the For you list: sorted lines folded away, ticks the same in every browse
   assert.deepEqual(page(a, `const r = boxes().map(x => x.checked); boxes()[0].click(); return [r, JSON.parse(localStorage.getItem('hub.forYou.2026-12-20')).sort(), document.querySelector('.foryou details')];`), [[false, true], ['a:0', 'a:1'], null]);
 });
 
+test('Nice to do: optional lines in a closed fold with the same buttons, its count right at once, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nice-')), base = `http://127.0.0.1:${port}/`, session = `hub-nice-${process.pid}`, at = Date.now() - 1e6;
+  const item = (i, action, over) => ({ id: `s:${i}`, action, repo: null, due: null, from: ['Look for new tools'], settledBy: null, lines: [`s:${i}`], ...over }), optional = true;
+  const night = (key, forYou) => { fs.mkdirSync(path.join(state, 'night', key), { recursive: true }); fs.writeFileSync(path.join(state, 'night', key, 'run.json'), JSON.stringify({ key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou })); };
+  night('2026-12-21', [item(0, 'Pay the electricity bill'), item(1, 'Try the new colour picker', { optional }), item(2, 'Paint the fence green?', { optional }), item(3, 'Read the long guide about garden ponds before spring', { optional }), item(4, 'Send the commits', { optional, settledBy: 'Three' })]);
+  night('2026-12-20', [item(0, 'Only a nice one', { optional })]); night('2026-12-19', [item(0, 'Optional: an old line')]);
+  fs.writeFileSync(path.join(state, 'loose.json'), '[]');
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id, url = `${base}#/d/${encodeURIComponent(self)}/night`;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const groups = () => [...document.querySelectorAll('.foryou')], nice = () => groups().map(g => g.querySelector('details')).find(d => /^Nice to do/.test(d?.innerText)), title = () => nice().querySelector('summary').innerText.trim();
+    const names = g => [...g.querySelectorAll('.row.top .name')].map(x => x.innerText), btn = l => nice().querySelector('[aria-label="' + l + '"]'); await until(() => groups().length); ${body} })()`).result;
+  ab('set', 'viewport', '390', '844'); ab('open', url);
+  assert.deepEqual(page(`const d = nice(), out = [names(groups()[0]), groups().map(g => g.querySelector('summary')?.innerText.trim() ?? null), d.open]; d.querySelector('summary').click(); await until(() => d.open); return [...out, names(d), [...d.querySelectorAll('.acts-row')].map(r => [...r.querySelectorAll('button')].map(x => x.innerText).join(' '))];`),
+    [['Pay the electricity bill'], [null, 'Nice to do (3)', 'Already sorted by the night (1)'], false, ['Try the new colour picker', 'Paint the fence green?', 'Read the long guide about garden ponds before spring'], ['Do it Not now', 'Yes No Not now', 'Do it Not now']]);
+  for (const [least, ...size] of [[36, 'viewport', '1280', '800'], [44, 'device', 'iPhone 14']]) { // the desktop first: once a touch screen, it stays one
+    ab('set', ...size);
+    assert.deepEqual(page(`await until(() => document.body.classList.contains('wide') === ${least === 36}); const h = [...nice().querySelectorAll('summary, .acts-row button, .check')].map(x => x.getBoundingClientRect().height); return [h.length, Math.min(...h) >= ${least}, document.documentElement.scrollWidth <= innerWidth];`), [11, true, true], size.join(' '));
+  }
+  assert.deepEqual(page(`const out = [], box = nice().querySelector('input'); box.click(); out.push(title()); box.click(); out.push(title()); box.click(); btn('No: Paint the fence green?').click(); out.push(title());
+    btn('Not now: Read the long guide about garden ponds before spring').click(); await until(() => /sorted/.test(title())); out.push(title(), nice().open); return out;`), ['Nice to do (2)', 'Nice to do (3)', 'Nice to do (1)', 'Nice to do (all sorted)', true]);
+  for (let i = 0; ; i++) { const r = JSON.parse(fs.readFileSync(path.join(state, 'night', '2026-12-21', 'run.json'), 'utf8')); if (r.ticks?.['s:1']) break; assert.ok(i < 60, 'the tick was never saved'); await new Promise(r => setTimeout(r, 50)); }
+  ab('reload'); assert.equal(page(`await until(nice); return title();`), 'Nice to do (all sorted)', 'kept by the hub');
+  // a night with nothing else, and one from before the tag
+  page(`location.hash += '?key=2026-12-20'; await until(() => /Only a nice one/.test(document.querySelector('.foryou')?.textContent));`);
+  assert.deepEqual(page(`return [groups().length, title(), nice().open];`), [1, 'Nice to do (1)', false]);
+  page(`location.hash = location.hash.replace('12-20', '12-19'); await until(() => /an old line/.test(document.querySelector('.foryou')?.textContent));`);
+  assert.deepEqual(page(`return [names(groups()[0]), !!nice()];`), [['Optional: an old line'], false]);
+});
+
 test('Yes and No on a question: shown at once with focus kept, taken back by Undo, rolled back when refused, seen by a second browser', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-yesno-')), base = `http://127.0.0.1:${port}/`, [a, b] = ['a', 'b'].map(x => `hub-yesno-${process.pid}-${x}`), at = Date.now() - 1e6, key = '2026-12-21';

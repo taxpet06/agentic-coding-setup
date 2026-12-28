@@ -206,6 +206,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
 - The tick box marks one done on every device.
+- Lines you can skip without losing anything, such as a tool to try, wait in a closed **Nice to do** list under the others, with the same buttons. They stay in that report and never join **Loose ends**. The PDF's first page only counts them; the lines come after it.
 - A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
   - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
   - **No** means the nights won't ask again. **Not now** still brings it back after two weeks.
@@ -225,7 +226,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Loose ends
 
-- For-you items without a date carry over too, in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
+- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
 - With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
   - Each card has **Done**, **Not now**, **Keep** and **Do it**. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.

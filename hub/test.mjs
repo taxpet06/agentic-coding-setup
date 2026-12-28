@@ -3011,6 +3011,27 @@ test('[tonight only]: taken off the line wherever it sits, kept on the item unle
   assert.deepEqual(looseAdd([], list, { night: '2026-01-01', now }).map(x => x.action), ['Run the setup script']);
 });
 
+test('[optional]: read anywhere on the line, never on a dated one, and only when every step that raised it says so', () => {
+  const read = l => forYouFrom(`Done.\nFor you:\n- ${l}`).items[0], opt = { action: 'Try the new tool', repo: null, optional: true };
+  for (const l of ['Try the new tool [optional]', '[Optional] Try the new tool', 'Try the new [OPTIONAL] tool', 'Try the new tool [optional] [repo: none]', 'Try the new tool [repo: none] [optional]']) assert.deepEqual(read(l), opt, l);
+  for (const l of ['Try it [optional] [tonight only] [repo: /r/a]', 'Try it [repo: /r/a] [tonight only] [optional]', 'Try it [tonight only] [repo: /r/a] [optional]']) assert.deepEqual(read(l), { action: 'Try it', repo: '/r/a', tonight: true, optional: true }, l);
+  assert.deepEqual(read('Pay the bill [optional] (due 2027-01-05) [repo: /r/a]'), { action: 'Pay the bill', repo: '/r/a', due: '2027-01-05' }, 'a due date wins');
+  assert.deepEqual(read('Pay the bill (due 2027-02-30) [optional]'), { action: 'Pay the bill', repo: null }, 'also one that isn’t a real day');
+  assert.deepEqual(read('Optional: try the new tool'), { action: 'Optional: try the new tool', repo: null }, 'only the tag counts, not the wording');
+
+  const line = (action, optional) => ({ action, ...(optional && { optional }) }), both = (a, b, reply) => forYouList(ran({ forYou: [line('Try the new colour picker', a)] }, { forYou: [line(reply ? 'Give that picker a go' : 'Try the new colour picker', b)] }), reply).map(x => !!x.optional);
+  assert.deepEqual([both(true, true), both(true, false), both(false, true), both(false, false)], [[true], [false], [false], [false]]);
+  const same = '{"same": [[1, 2]]}'; assert.deepEqual([both(true, true, same), both(true, false, same), both(false, true, same)], [[true], [false], [false]], 'joined by the model');
+});
+
+test('[optional] lines stay out of Loose ends, and one already there is left as it was', () => {
+  const items = forYouList(ran({ forYou: [{ action: 'Try the new colour picker', optional: true }, { action: 'Return the library books', optional: true }, 'Call the plumber'] }));
+  const had = night1([], 1, 'Return the library books'), l = looseAdd(had, items, { night: '2026-01-05', now: now + 5 * DAY_MS });
+  assert.deepEqual(l.map(x => x.action).sort(), ['Call the plumber', 'Return the library books']); assert.deepEqual(l.find(x => /books/.test(x.action)), had[0]);
+  assert.equal(looseTwin(items[1], l).id, had[0].id, 'a tick on either still reaches the other');
+  assert.deepEqual(looseFill([{ key: '2026-01-05', status: 'reported', startAt: now, endedAt: now, steps: [], forYou: items }], [], now).map(x => x.action), ['Call the plumber']);
+});
+
 test('Loose ends: undated items carry over, similar words are one item, different repos stay apart', () => {
   let l = night1([], 1, 'Help Sam resend the return email with smaller photos', 'Decide on a colour', { action: 'Pay the bill', due: '2026-02-01' }, { action: 'Update the packages', repo: '/r/a' }, { action: 'Update the packages', repo: '/r/b' });
   assert.equal(l.length, 4, 'the dated one lives in Coming up'); assert.equal(new Set(l.map(x => x.id)).size, 4, 'the same words in two repos have their own ids');
@@ -3411,6 +3432,29 @@ test('a night ends with one For you list, and its ticks and Coming up’s follow
   for (const bad of [tick('nope', true), tick(sent, 'yes'), tick(sent, true, '../../x'), tick(sent, true, '2020-01-01')]) assert.ok((await bad).error);
   await n.stop(); await n.start();
   assert.deepEqual((await ticked()).sort(), [sent.id, colour.id, bill.id].sort(), 'kept across a restart');
+});
+
+test('[optional] in a real night: asked for in the prompt, a count on the report’s first page, never in Loose ends', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), file = path.join(n.state, 'loose.json');
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-WORD-${w}`), lines.join('\\n')), books = { id: 'l1', action: 'Return the library books', also: [], repo: null, first: '2020-01-01', last: '2020-01-01', nights: 1, at: Date.now() - DAY_MS, done: false, doneAt: null, settledBy: null };
+  fs.writeFileSync(file, JSON.stringify([books]));
+  say('A', 'Looked.', 'For you:', '- Call the plumber', '- Try the new colour picker [optional] [repo: none]', '- Return the library books [optional]', '- Paint the fence [optional]'); say('B', 'Looked too.', 'For you:', '- Paint the fence');
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report);
+  assert.deepEqual(v.run.forYou.map(x => [x.action, !!x.optional]), [['Call the plumber', false], ['Try the new colour picker', true], ['Return the library books', true], ['Paint the fence', false]]);
+  assert.deepEqual(n.json(file).map(x => x.action).sort(), ['Call the plumber', 'Paint the fence', 'Return the library books']); assert.deepEqual(n.json(file).find(x => x.id === 'l1'), books, 'the one from an earlier night is untouched');
+  assert.deepEqual(v.loose.map(x => x.id), ['l1'], 'and still shown under Loose ends');
+  const html = fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8'), end = html.indexOf('</section>'), brief = html.slice(html.indexOf('<section class="brief">'), end), rest = html.slice(end);
+  assert.match(brief, /<h3>For you<\/h3><ul><li>Call the plumber.*<li>Paint the fence/); assert.match(brief, /<a href="#nice">Nice to do \(2\)<\/a>/); assert.doesNotMatch(brief, /colour picker|library books/);
+  assert.match(rest, /<section class="step" id="nice"><h3>Nice to do \(2\)<\/h3><ul><li>Try the new colour picker .*<li>Return the library books /);
+  const prompt = (await n.call(`threads/${v.run.steps[0].threadId}`)).turns[0].text, rule = prompt.split('\n').find(l => /\[optional\]/.test(l));
+  for (const said of [/end it with \[optional\]/, /nothing breaks or is lost if the owner never does/, /trying a tool, a cosmetic choice, or a job opening with no date someone set/, /Money, security, a real deadline, a login, a wrong or unsent application, and anything that stops work are never optional/, /Join lines of one kind into one/, /leave the section out when only optional lines would be padding/]) assert.match(rule ?? '', said);
+  assert.ok(prompt.indexOf('[optional]') < prompt.indexOf('\nFor you:\n'), 'said before the list it is about');
+
+  // a line saved before the tag existed: in the main list, and no fold
+  n.edit(n.run(), r => { for (const x of r.forYou) delete x.optional; });
+  await n.stop(); await n.start();
+  assert.deepEqual((await n.call('night')).run.forYou.map(x => 'optional' in x), [false, false, false, false]);
 });
 
 test('no usable answer from the model: the night still ends, with the list the rules made', { timeout: 60_000 }, async t => {

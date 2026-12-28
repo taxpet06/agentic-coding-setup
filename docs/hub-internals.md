@@ -275,6 +275,14 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
 - A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
 
+**Nice to do** (`[optional]` on a line, `optional: true` on the item)
+
+- `stepPrompt` says when a line is optional: nothing breaks or is lost if the owner never does it. Only the tag counts, never the wording, so reports from before it look as they did.
+- `taggedLine` reads the tag anywhere on the line. A line with a `(due …)` is never optional, even when tagged.
+- A line that several steps raised is optional only if all of them tagged it (`joinItem`, by the rules or by the model).
+- The app shows the open ones in a fold (`nice` in `forYou`, `app.js`), and its count drops with each tick or answer. The PDF has a count on the first page that links to the list after it, and it counts all of them. One that a later step settled goes under **Already sorted by the night** like any other.
+- `looseAdd` skips them. If an earlier night put the same line on Loose ends, that row is left as it was and still shows there (`looseShown`); `looseTwin` finds it, so a tick on either counts for both.
+
 **Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
 
 - `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
@@ -317,7 +325,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - Each row shows its age and how many nights raised it.
 - Stored in `~/.claude/hub/loose.json`. Night agents are told not to raise open ones again.
-- A line ending in `[tonight only]` stays in its own report.
+- A line tagged `[tonight only]` or `[optional]` stays in its own report.
 - `lib.mjs` `looseAdd`, `looseFill`, `looseNote`.
 
 **Sort them** (`startSort`, `sendAnswer`, `sortCard` in `forYou`, `app.js`)

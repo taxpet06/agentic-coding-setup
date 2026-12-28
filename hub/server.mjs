@@ -1481,7 +1481,9 @@ ${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in 
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon. The first sentence must say, on its own and with no heading or label before it, what is different for the owner now: the report's first page and its closed rows show only that sentence.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
-When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights. Any other line stays on the owner's list until it is done.
+When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights.
+When nothing breaks or is lost if the owner never does a line, such as trying a tool, a cosmetic choice, or a job opening with no date someone set (it already belongs in the job tracker and the apply list), end it with [optional]: it goes in a closed list in this report and isn't carried either. Money, security, a real deadline, a login, a wrong or unsent application, and anything that stops work are never optional. Join lines of one kind into one, and leave the section out when only optional lines would be padding.
+Any other line stays on the owner's list until it is done.
 When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
 For you:
 - <one plain-words action> (due YYYY-MM-DD, only for a real deadline) [repo: <absolute repo path or none>]]${[lib.signInNote(signIns(), me.id, r.tz), lib.declinedNote(declined(), r.tz), lib.noNote(declined()), lib.doneNote(upcoming().filter(notSignIn)), lib.openNote(upcoming().filter(notSignIn)), lib.looseNote(looseTry(loose, []).filter(notSignIn), declined()), lib.tonightNote(r.steps)].filter(Boolean).map(d => `\n\n${d}`).join('')}
@@ -2129,7 +2131,7 @@ ${(s.files ?? []).filter(f => f.image && fs.existsSync(f.stored)).map(f => img(f
 ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${esc(f.name)}${f.caption ? `, ${esc(f.caption)}` : ''}</p>`).join('')}
 </section>`).join('\n');
   const skipped = r.steps.filter(s => s.status === 'skipped');
-  const forYou = (lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(notSignIn), open = forYou.filter(x => !x.settledBy), sorted = forYou.filter(x => x.settledBy);
+  const forYou = (lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(notSignIn), open = forYou.filter(x => !x.settledBy && !x.optional), nice = forYou.filter(x => !x.settledBy && x.optional), sorted = forYou.filter(x => x.settledBy);
   const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
   const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
   // the first page: a line per step, each linked to its section
@@ -2146,9 +2148,11 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 <p class="meta">Usage spent: ${esc(spentLine(r.spent) || 'none measured')}</p>
 <section class="brief"><h2>In short</h2>
 ${open.length ? `<h3>For you</h3><ul>${open.map(forYouLi).join('')}</ul>` : ''}
+${nice.length ? `<p><a href="#nice">Nice to do (${nice.length})</a> <span class="meta">nothing is lost if you skip these; they are listed after this summary</span></p>` : ''}
 ${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
 ${groups}
 </section>
+${nice.length ? `<section class="step" id="nice"><h3>Nice to do (${nice.length})</h3><ul>${nice.map(forYouLi).join('')}</ul></section>` : ''}
 ${sorted.length ? `<section class="step"><h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul></section>` : ''}
 ${steps}
 ${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
@@ -2303,11 +2307,11 @@ function nightRow(k) {
   if (nightRows.get(k)?.at !== at) nightRows.set(k, { at, row: row(nightRun(k)) });
   return nightRows.get(k).row;
 }
-// what the Night tab lists under this night's own For you: everything not in it. One skipped under another wording is left out;
+// what the Night tab lists under this night's own For you: everything not in it (an optional line of it leaves the older one where it is). One skipped under another wording is left out;
 // the app hides the ticked and skipped ones itself, so a slip can be undone on the spot
 function looseShown(r) {
   return looseTry(() => {
-    const list = loose(), no = declined(), here = new Set((lib.forYouOf(r) ?? lib.forYouList(r.steps)).map(x => lib.looseTwin(x, list)));
+    const list = loose(), no = declined(), here = new Set((lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(x => !x.optional).map(x => lib.looseTwin(x, list)));
     return list.filter(x => !here.has(x) && notSignIn(x) && (no.some(d => lib.upcomingId(d.action) === lib.upcomingId(x.action)) || !lib.looseDeclined(x, no)));
   }, []);
 }

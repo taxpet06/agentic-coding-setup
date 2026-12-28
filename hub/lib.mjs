@@ -647,13 +647,15 @@ const DUE_TAG = /\s*\(due:?\s*(\d{4}-\d{2}-\d{2})\)/i;
 const realDay = d => { const t = Date.parse(`${d}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === d; };
 // ' [tonight only]' on a line that only makes sense for that night's branch (stepPrompt asks for it): shown in that report, never in Loose ends
 const TONIGHT_TAG = /\s*\[tonight only\]/i;
+// ' [optional]': nothing is lost if the owner never does it. Shown under 'Nice to do' in that report, never in Loose ends; a line with a date never is
+const OPTIONAL_TAG = /\s*\[optional\]/i;
 function taggedLine(l) {
-  const tonight = TONIGHT_TAG.test(l);
-  if (tonight) l = l.replace(TONIGHT_TAG, '').trim();
+  const tonight = TONIGHT_TAG.test(l), optional = OPTIONAL_TAG.test(l);
+  l = l.replace(TONIGHT_TAG, '').replace(OPTIONAL_TAG, '').trim();
   const d = l.match(DUE_TAG), due = d && realDay(d[1]) ? d[1] : null;
   if (d) l = l.slice(0, d.index) + l.slice(d.index + d[0].length);
   const m = l.match(/\s*\[repo:\s*([^\]]*)\]\s*$/i), repo = m?.[1].trim();
-  return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null, ...(due ? { due } : {}), ...(tonight && { tonight }) };
+  return { action: (m ? l.slice(0, m.index) : l).trim(), repo: repo && !/^none$/i.test(repo) ? repo : null, ...(due ? { due } : {}), ...(tonight && { tonight }), ...(optional && !d && { optional }) };
 }
 export function forYouFrom(summary) {
   const lines = String(summary ?? '').split('\n');
@@ -764,6 +766,7 @@ function joinItem(x, y) {
   if (y.action.length > x.action.length) x.action = y.action;
   x.repo ??= y.repo;
   if (!y.tonight) delete x.tonight; // one step meant it for longer than tonight
+  if (!y.optional) delete x.optional; // one step says it matters
   x.lines.push(...y.lines); x.keys.push(...y.keys);
   for (const s of y.by) if (!x.by.includes(s)) x.by.push(s);
 }
@@ -777,7 +780,7 @@ function settleHit(l, items) {
 function nightItems(steps) {
   const out = [];
   for (const s of steps ?? []) for (const [i, l] of (s.forYou ?? []).entries()) {
-    const x = { id: `${s.id}:${i}`, action: l.action, repo: l.repo ?? null, due: l.due ?? null, by: [s], keys: [upcomingId(l.action)], lines: [`${s.id}:${i}`], settledBy: null, ...(l.tonight && { tonight: true }) };
+    const x = { id: `${s.id}:${i}`, action: l.action, repo: l.repo ?? null, due: l.due ?? null, by: [s], keys: [upcomingId(l.action)], lines: [`${s.id}:${i}`], settledBy: null, ...(l.tonight && { tonight: true }), ...(l.optional && { optional: true }) };
     const have = out.find(y => joinable(x, y) && y.keys.includes(x.keys[0])) ?? out.find(y => joinable(x, y) && !y.by.includes(s) && similarAction(y.action, x.action));
     have ? joinItem(have, x) : out.push(x);
   }
@@ -859,7 +862,8 @@ export function looseLive(list, now = Date.now()) {
 }
 const looseExact = (x, list) => list.find(y => joinable(y, x) && keysOf(y).includes(upcomingId(x.action)));
 const looseAlike = (x, list) => list.find(y => joinable(y, x) && textsOf(y).some(t => similarAction(t, x.action)));
-// a For-you item's line in Loose ends; a dated one lives in Coming up, a tonight-only one nowhere else
+// a For-you item's line in Loose ends; a dated one lives in Coming up, a tonight-only one nowhere else. An optional one is never
+// added there, but an earlier night may have put the same line on it
 export const looseTwin = (x, list) => x.due || x.tonight ? null : looseExact(x, list) ?? looseAlike(x, list) ?? null;
 export const looseTicked = (x, now = Date.now()) => !!x?.done && now - x.doneAt < LOOSE_REOPEN_DAYS * DAY;
 export const looseTick = (x, done, now = Date.now()) => Object.assign(x, { done, doneAt: done ? now : null, at: now });
@@ -893,7 +897,7 @@ export function looseAdd(list, items, { night, ticks = {}, now = Date.now() }) {
     if (have.last !== night || !have.nights) have.nights++;
     Object.assign(have, { last: night, at: now, settledBy: null });
   };
-  for (const x of items ?? []) if (!x.due && !x.tonight) { const have = looseExact(x, out); have ? put(x, have) : left.push(x); }
+  for (const x of items ?? []) if (!x.due && !x.tonight && !x.optional) { const have = looseExact(x, out); have ? put(x, have) : left.push(x); }
   for (const x of left) put(x, looseAlike(x, out.filter(y => !mine.has(y))));
   return looseLive(out, now);
 }
@@ -1089,7 +1093,7 @@ export function looseJoin(list, groups, { declined = [], runs = [] } = {}) {
     const known = xs.find(x => x.repo), own = upcomingId(xs[0].action), nights = xs.flatMap(x => [x.first, x.last]).sort();
     const one = { ...xs[0], also: [...new Map(xs.flatMap(textsOf).map(t => [upcomingId(t), t])).entries()].filter(([k]) => k !== own).map(([, t]) => t), joined: xs.flatMap(x => x.joined ?? [x]),
       repo: known?.repo ?? null, first: nights[0], last: nights.at(-1), at: Math.max(...xs.map(x => x.at)), checkedAt: Math.min(...xs.map(x => x.checkedAt ?? 0)) };
-    const keys = keysOf(one), raised = r => r?.status === 'reported' && r.key >= one.first && (forYouOf(r) ?? forYouList(r.steps)).some(y => !y.due && !y.tonight && !y.settledBy && joinable(one, y) && keys.includes(upcomingId(y.action)));
+    const keys = keysOf(one), raised = r => r?.status === 'reported' && r.key >= one.first && (forYouOf(r) ?? forYouList(r.steps)).some(y => !y.due && !y.tonight && !y.optional && !y.settledBy && joinable(one, y) && keys.includes(upcomingId(y.action)));
     return { ...one, nights: Math.max(runs.filter(raised).length, ...xs.map(x => x.nights)) }; // a night deleted since can't be counted, so never fewer than one of them had
   });
   return out === open ? list : [...out, ...list.filter(x => !open.includes(x))];
