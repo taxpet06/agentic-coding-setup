@@ -248,3 +248,18 @@ test('Sort them: never kept first, then the one kept longest ago; among the rest
   const l = [line('kept-late', '2026-01-01', '2026-01-01', 9), line('new', '2026-01-09', '2026-01-02'), line('kept-early', '2026-01-09', '2026-01-09', 4), line('old', '2026-01-03', '2026-01-02'), line('oldest', '2026-01-03', '2026-01-01')];
   assert.deepEqual(sortOrder(l).map(x => x.id), ['oldest', 'old', 'new', 'kept-early', 'kept-late']); assert.equal(l[0].id, 'kept-late', 'the list itself stays as it was');
 });
+
+test('pinned threads: what the browser saved comes back in the order pinned, 8 at most, and a pin that is gone makes room', async () => {
+  const { PIN_MAX, pinIds, pinToggle } = await import('./public/status.js');
+  const tap = (saved, id, known) => { const next = pinToggle(pinIds(saved), id, known); return next && JSON.stringify(next); }; // one tap, as app.js stores it
+  let saved = '[]';
+  for (let i = 0; i < PIN_MAX; i++) saved = tap(saved, `t${i}`);
+  assert.deepEqual(pinIds(saved), ['t0', 't1', 't2', 't3', 't4', 't5', 't6', 't7']);
+  const all = new Set([...pinIds(saved), 'new']);
+  assert.equal(tap(saved, 'new', all), null, 'a ninth is refused while all eight are there');
+  all.delete('t3'); all.delete('t5');
+  assert.deepEqual(pinIds(tap(saved, 'new', all)), ['t0', 't1', 't2', 't4', 't5', 't6', 't7', 'new'], 'one missing thread gives up its place, not both');
+  assert.deepEqual(pinIds(tap(tap(saved, 't1'), 't1')).at(-1), 't1', 'pinned again: last');
+  for (const bad of [null, '', 'x', '{}', 'null', '3']) assert.deepEqual(pinIds(bad), [], String(bad));
+  assert.deepEqual(pinIds('["a","a",1,null,"","b"]'), ['a', 'b']);
+});

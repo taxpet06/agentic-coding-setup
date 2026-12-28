@@ -993,6 +993,9 @@ li > .mark-tag { position: absolute; right: 8px; top: 6px; margin: 0; }
 .list-tools .chip .st-badge { --run: var(--c, var(--live)); margin: 0; }
 .list-tools .chip[aria-pressed="true"] .st-badge { --run: currentColor; color: inherit; }
 .group + .group:has(> .night-more), .list-note + .group:has(> .night-more) { margin-top: 10px; }
+/* Threads tab: the pinned rows above the usual groups */
+.pins { margin-bottom: 14px; }
+.pins h2.section { margin: 0 4px 8px; }
 /* sidebar: the same, compact */
 .side-threads .list-tools { gap: 4px; margin: 0 4px 4px; }
 .side-threads .chip { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
@@ -1108,7 +1111,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .row-acts > .act { color: var(--text-2); font-size: 14px; }
 .row-acts > a.act { text-decoration: none; }
 /* starred files: a filled star; on a project row, a small chip per file */
-.star[aria-pressed="true"] svg.i, svg.i.star-ic { fill: currentColor; color: var(--accent); }
+.star[aria-pressed="true"] svg.i, .pin.is-pinned svg.i, svg.i.star-ic { fill: currentColor; color: var(--accent); }
 .row.dim svg.i.star-ic { color: var(--text-3); }
 .rf-open.gone:is(:hover, :active) { background: none; }
 .row-acts > a.act.starred { max-width: 100%; padding: 0 10px; border-radius: 999px; background: var(--panel-2); color: var(--text); }
@@ -1118,6 +1121,7 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .row .meta .warn, .side-t .m .warn { color: var(--warn); } /* No output for N min */
 .row .meta.bad { color: var(--bad); }
 .trow > .ren { width: 44px; height: 44px; margin-right: 6px; }
+.trow > .ren:has(+ .pin) { margin-right: 0; }
 .trow.is-run { background: color-mix(in srgb, var(--c, var(--live)) 10%, var(--panel)); }
 .trow > a.row.is-run { background: none; } /* the row's tint is on .trow, so the divider above shows across the whole row */
 .ren-field { width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; font-weight: 600; }

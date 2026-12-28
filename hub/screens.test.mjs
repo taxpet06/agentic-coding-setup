@@ -116,9 +116,9 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
   await t.test('a failed Night step shows Try again and changes to Retrying immediately', () => {
     assert.deepEqual(page(`const real = window.fetch, posts = [], reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
       const run = { key: '2026-01-03-2300', branch: 'night/2026-01-03-2300', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, steps: [{ id: 'bad', title: 'Broken step', status: 'failed', summary: 'It failed.' }] };
-      window.fetch = async (u, o) => { if (/night\/retry$/.test(u)) { posts.push(JSON.parse(o.body)); return reply({ id: 'bad' }); }
+      window.fetch = async (u, o) => { if (/night\\/retry$/.test(u)) { posts.push(JSON.parse(o.body)); return reply({ id: 'bad' }); }
         if (/night$/.test(u)) return reply({ settings: { enabled: false }, brief: { state: 'reported' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, retry: ['bad'], merge: [], included: [], preview: false, declined: [], yes: [], now: 1 }); return real(u, o); };
-      try { location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; const row = () => [...document.querySelectorAll('.nstep')].find(x => x.textContent.includes('Broken step')), btn = () => [...document.querySelectorAll('#app main button')].find(x => x.textContent === 'Try again');
+      try { location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; const row = () => [...document.querySelectorAll('.nstep')].find(x => x.textContent.includes('Broken step')), btn = () => [...document.querySelectorAll('#app main button')].find(x => ['Try again', 'Retrying…'].includes(x.textContent));
         if (!await until(row)) return 'no row'; row().querySelector('summary').click(); if (!await until(btn)) return 'no button'; btn().click(); return [btn().textContent, posts];
       } finally { window.fetch = real; }`), ['Retrying…', [{ key: '2026-01-03-2300', id: 'bad' }]]);
   });
@@ -583,6 +583,70 @@ END
     ['Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)', 3, true, '2 picked', true, 'Rows I marked in queue.csv:\nSkip: #1 Acme Rail (Intern)\nDone: #1 Acme Rail (Intern), #3 Initech (QA Intern)', 0]);
     assert.equal((await call(`threads/${id}`)).turns.filter(x => x.role === 'user').length, 1);
   });
+});
+
+test('Pinned threads: kept after a reload, 8 at most, gone when archived, and the Night and machine chips still decide', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pins-')), session = `hub-pins-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  fs.mkdirSync(path.join(state, 'threads'));
+  const names = ['Recruiting tracker', 'LeetCode: two pointers', 'Learning: how DNS works', 'Fix the camera jitter', 'College bills', 'Trip to Oslo', 'Resume wording', 'Garden plan', 'Bike repair', 'Night · Tidy the docs'];
+  names.forEach((title, i) => { const at = Date.now() - (i + 1) * 600_000; fs.writeFileSync(path.join(state, 'threads', `p${i}.json`), JSON.stringify({ id: `p${i}`, title, status: 'idle', provider: 'personal', ...(i === 9 && { night: '2026-12-20' }),
+    project: { name: i < 2 ? 'me/jobs' : `me/project-${i}`, path: `/tmp/p${i}` }, queue: [], sessions: {}, createdAt: at, updatedAt: at, turns: [{ id: 'u', role: 'user', text: 'hi' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: at, items: [] }] })); });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`));
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const ids = s => [...document.querySelectorAll('#app main ' + s + ' a.row')].map(a => a.getAttribute('href').split('/').pop()), pins = () => ids('.pins'), below = () => ids('.pins ~ .group'), saved = () => JSON.parse(localStorage.getItem('hub.pins'));
+    const pin = (id, where = '.group') => [...document.querySelectorAll('#app main ' + where + ' .trow')].filter(r => r.querySelector('a').getAttribute('href').endsWith('/t/' + id)).at(-1).querySelector('.pin');
+    const chip = s => [...document.querySelectorAll('#app main .chip')].find(b => b.textContent.startsWith(s)), said = () => document.querySelector('.toast')?.textContent; ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  ab('open', `${base}#/threads`); ab('set', 'viewport', '390', '844');
+
+  await t.test('pin order, the usual groups unchanged, a 44 px button, nothing wider than the phone', () => {
+    assert.deepEqual(page(`await until(() => ids('.group').length); const before = ids('.group'), none = !document.querySelector('.pins');
+      pin('p2').click(); pin('p0').click(); const b = pin('p0').getBoundingClientRect();
+      return [none, pins(), String(below()) === String(before), saved(), pin('p0', '.pins').getAttribute('aria-label'), pin('p3').getAttribute('aria-label'), b.width >= 44 && b.height >= 44, document.documentElement.scrollWidth];`),
+    [true, ['p2', 'p0'], true, ['p2', 'p0'], 'Unpin “Recruiting tracker”', 'Pin “Fix the camera jitter”', true, 390]);
+  });
+  await t.test('still there after a reload; a search shows its results alone', () => {
+    ab('reload');
+    assert.deepEqual(page(`await until(() => pins().length); const out = [pins()]; const q = document.querySelector('.toolbar input'); q.value = 'bike'; q.dispatchEvent(new Event('input'));
+      out.push(ids('.group'), !!document.querySelector('.pins')); q.value = ''; q.dispatchEvent(new Event('input')); return [...out, pins()];`), [['p2', 'p0'], ['p8'], false, ['p2', 'p0']]);
+  });
+  await t.test('a ninth is refused; an archived thread leaves at the next load and its place can be used', async () => {
+    assert.deepEqual(page(`for (const i of [3, 4, 5, 6, 7, 1]) pin('p' + i).click(); pin('p8').click(); await until(() => /already/.test(said())); return [pins(), said()];`),
+      [['p2', 'p0', 'p3', 'p4', 'p5', 'p6', 'p7', 'p1'], '8 threads are pinned already. Unpin one first']);
+    assert.equal((await fetch(`${base}api/threads/p3`, { method: 'DELETE' })).status, 200);
+    assert.deepEqual(page(`await until(() => !pins().includes('p3')); const left = pins(); pin('p8').click(); await until(() => pins().includes('p8')); return [left, pins(), saved().length];`),
+      [['p2', 'p0', 'p4', 'p5', 'p6', 'p7', 'p1'], ['p2', 'p0', 'p4', 'p5', 'p6', 'p7', 'p1', 'p8'], 8]);
+  });
+  await t.test('Unpin with the keyboard keeps the focus in the list', () => {
+    assert.deepEqual(page(`const b = pin('p4', '.pins'); b.focus(); b.click(); await wait(100); return [pins().includes('p4'), document.activeElement.matches('.trow > .pin')];`), [false, true]);
+  });
+  await t.test('the thread’s quick actions pin and unpin it', () => {
+    assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/p4`)}; const act = s => [...document.querySelectorAll('.cmds .chip')].find(b => b.textContent === s), open = async () => { document.querySelector('[aria-label="Commands"].attach').click(); await until(() => act('Fork thread')); };
+      await until(() => document.querySelector('.turn')); await open(); act('Pin thread').click(); const out = [saved().at(-1)]; await wait(200); await open(); out.push(!!act('Pin thread')); act('Unpin thread').click(); return [...out, saved().includes('p4')];`), ['p4', false, false]);
+  });
+  await t.test('a pinned night thread waits for the Night chip unless it needs you; the machine chip filters pins too', () => {
+    // a second machine, and a night thread there that needs an answer
+    assert.deepEqual(page(`localStorage.setItem('hub.pins', '["p9","far","asks","p0"]'); const real = window.fetch, reply = x => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => { const r = await real(u, o); if (/api\\/devices/.test(u)) return reply([...await r.json(), { id: 'laptop', online: true, hub: true, self: false }]); if (!/all\\/threads$/.test(u)) return r;
+        const l = await r.json(), p0 = l.find(x => x.id === 'p0'); return reply([...l, { ...p0, id: 'far', title: 'On the laptop', device: 'laptop' }, { ...p0, id: 'asks', title: 'Night · Asks', night: '2026-12-20', waiting: 'question', device: 'laptop' }]); };
+      location.hash = '#/projects'; await wait(300); location.hash = '#/threads'; await until(() => pins().includes('far') && chip('laptop')); const out = [pins()];
+      chip('Night').click(); out.push(pins()); chip('laptop').click(); out.push(pins()); chip('Night').click(); chip(${JSON.stringify(self)}).click(); out.push(pins()); chip('All machines').click(); return [...out, pins()];`),
+    [['far', 'asks', 'p0'], ['p9', 'far', 'asks', 'p0'], ['far', 'asks'], ['p0'], ['far', 'asks', 'p0']]);
+  });
+  if (process.env.HUB_SHOTS) for (const [k, w, h, theme] of [['phone-dark', 390, 844, 'dark'], ['phone-sumi', 390, 844, 'sumi'], ['small-dorfic', 320, 568, 'dorfic'], ['desktop-riso', 1280, 800, 'riso-dark']]) {
+    ab('set', 'viewport', String(w), String(h)); page(`localStorage.setItem('hub.pins', '["p0","p1","p2"]'); localStorage.setItem('hub.theme', '${theme}'); location.hash = '#/threads'; return 1;`); ab('reload');
+    page(`await until(() => pins().length); await wait(600); return 1;`); shot(`pins-${k}`);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
 test('Coming up: add, change the date, remove with Undo, Undo in a thread, and no edit buttons on an older hub', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {

@@ -312,6 +312,7 @@ A search box and, when more than one machine is on, machine chips: **All machine
 - A project folder opens by itself while a thread in it works or needs you, and closes when that ends. Tap a folder to open or close it yourself, and it stays that way on this device.
 - Search matches titles, projects and machine names. From 3 characters it also searches what was said, and opening a match jumps to that message.
 - The night shift's own threads are hidden until you turn on the **Night** chip. One that needs you always shows.
+- The **pin** on a row keeps that thread in **Pinned** at the top of the tab, in the order you pinned, up to 8. It also stays in its usual place below. Tap the pin again to unpin it, or use **Pin thread** in the thread's **/** panel. Pins stay on the device you made them on.
 
 ### Thread names
 
@@ -486,7 +487,7 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 ### Commands in a thread
 
 - The **/** button, or typing `/`, opens a panel with quick actions and every skill and command that machine's Claude has. Picking one fills it in for you to add instructions.
-- **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight.
+- **Quick actions**: Compact, Context, Usage, Review, Fork thread, Ask about this thread, Do it tonight, Pin thread.
 - **Fork** makes a new thread with the history so far. **Ask about this thread** opens a new one about it.
 - **Do it tonight** adds what you typed to **Up next**, or carries on with the thread if the box is empty.
 - You can also ask in your own words, "do this every Saturday night". If the night shift is off, or on for another machine, the agent says so and adds nothing.

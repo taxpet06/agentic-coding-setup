@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -936,7 +936,7 @@ function nightScreen(id, params) {
       h('h3', { class: 'sub' }, 'Built in'), h('div', { class: 'group' }, built),
       h('p', { class: 'hint gap' }, 'These run after your tasks for tonight, on the nights you choose. Switch one off to skip it until you switch it back on.')];
   }
-  function stepRow(s, tz, keep, canRetry) { // keep: the Keep switch for a step that made code changes
+  function stepRow(s, tz, keep, retryKey) { // keep: the Keep switch for a step that made code changes; retryKey: the night to try a failed step of again
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
     const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}${keep && !keep.checked ? ' · left out' : ''}` : s.status === 'done' ? 'no code changes' : null;
     const said = ['done', 'failed', 'stopped'].includes(s.status) ? stepLine(s.summary) : ''; // finished: what came out of it, or why it failed
@@ -950,9 +950,9 @@ function nightScreen(id, params) {
         f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
       s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
       s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null,
-      canRetry ? h('button', { class: 'btn quiet sm', type: 'button', disabled: retrying.has(s.id), onclick: async e => {
+      retryKey ? h('button', { class: 'btn quiet sm', type: 'button', disabled: retrying.has(s.id), onclick: async e => {
         e.stopPropagation(); retrying.add(s.id); paint();
-        try { await api(`${dev(id)}night/retry`, { method: 'POST', body: { key: r.key, id: s.id } }); }
+        try { await api(`${dev(id)}night/retry`, { method: 'POST', body: { key: retryKey, id: s.id } }); }
         catch (err) { retrying.delete(s.id); toast(err.message); paint(); }
       } }, retrying.has(s.id) ? 'Retrying…' : 'Try again') : null);
     const eager = open.has(s.id) || s.status === 'running';
@@ -1202,7 +1202,7 @@ function nightScreen(id, params) {
       ...(reviewBtn ? [nowOff, nowBox] : []),
       spentOn.length ? h('div', { class: 'group gap' }, spentOn.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
-      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s), !alone && (data.retry ?? []).includes(s.id))))];
+      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s), !alone && (data.retry ?? []).includes(s.id) && r.key)))];
   }
   function paint() {
     if (!data) return;
@@ -1297,6 +1297,8 @@ async function allThreads() {
   const tb = toolbar('Search threads', on, () => search());
   countSearch(tb.q, 'search');
   onShowNight(() => search(0));
+  const onPins = () => list && paint();
+  addEventListener('pins', onPins); onCleanup(() => removeEventListener('pins', onPins));
   const plus = navIcon('plus', 'New thread', async () => { const m = tb.machine() || navDev() || (await api('devices')).find(d => d.self).id; location.hash = `#/d/${encodeURIComponent(m)}?new`; });
   const waitEl = h('section', { class: 'out-list', hidden: true, 'aria-label': 'Not sent yet' });
   const coming = h('section', { class: 'coming', hidden: true, 'aria-label': 'Coming up' });
@@ -1396,16 +1398,21 @@ async function allThreads() {
     setBadge(list); paintOutbox(waitEl, null, list);
     const running = mine.filter(t => t.status === 'running').length, waiting = mine.filter(t => t.waiting).length;
     sub.textContent = [m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`, waiting ? `${waiting} need${waiting === 1 ? 's' : ''} you` : null, running ? `${running} working` : 'none working'].filter(Boolean).join(' · ');
+    const pins = pinned();
     draw(keep => {
       const group = (key, rows) => setKids(keep(key, 0, () => h('div', { class: 'group' })), rows);
-      const row = (t, f = false) => keptRow(keep, t.device, t, [f, many], () => threadRow(t.device, t, f, true, many));
+      const row = (t, f = false) => keptRow(keep, t.device, t, [f, many, pins.includes(t.id)], () => threadRow(t.device, t, f, true, many));
+      const top = pins.map(id => mine.find(t => t.id === id)).filter(t => t && !nightHidden(t)); // also in its usual place below, so its key differs
       return !mine.length ? [h('div', { class: 'empty' }, h('p', { class: 'big' }, m ? `No threads on ${m}` : 'No threads yet'),
         h('p', {}, 'Name a project in plain words, like “fix the camera jitter in battlefield”, and the hub finds the repo.'),
         h('button', { class: 'btn', style: { 'margin-top': '10px' }, onclick: () => plus.click() }, icon('plus', 'sm'), 'New thread'))]
       : s ? [hits.length || !inMsgs?.length ? (hits.length ? group('group', hits.map(t => row(t))) : h('p', { class: 'list-note' }, noMatch(tb.q.value.trim(), night))) : null,
         ...(inMsgs?.length ? [h('h2', { class: 'section' }, 'In messages'), group('messages', inMsgs.map(x => keep(`message/${x.device}/${x.thread.id}/${x.turnId}`, [rowSig(x.thread), ago(x.thread.updatedAt), x.snippet, s], () => msgRow(x, s))))] : []),
         night ? group('night', [nightRow(keep, night, hits.length || inMsgs?.length, 'row night-more')]) : null].filter(Boolean)
-      : [keptToggle(keep, mine, paint), group('group', sortedThreads(keep, mine, row))];
+      : [keptToggle(keep, mine, paint),
+        ...(top.length ? [setKids(keep('pins', 0, () => h('section', { class: 'pins', 'aria-label': 'Pinned' })), [keep('pins-title', 0, () => h('h2', { class: 'section' }, 'Pinned')),
+          group('pins-group', top.map(t => keptRow((k, ...a) => keep(`pin/${k}`, ...a), t.device, t, [many], () => threadRow(t.device, t, false, true, many))))])] : []),
+        group('group', sortedThreads(keep, mine, row))];
     });
     refreshElapsed();
   }
@@ -1752,6 +1759,15 @@ const setShowNight = on => { store.set('hub.showNight', on ? '1' : '0'); dispatc
 const onShowNight = f => { addEventListener('shownight', f); onCleanup(() => removeEventListener('shownight', f)); };
 const quietNight = t => !!t.night && !t.waiting && t.id !== at.tid;
 const nightHidden = t => quietNight(t) && !showNight();
+// pinned threads: ids only, on this device. An id with no thread in the list (archived, or its machine is off) isn't drawn
+const pinned = () => pinIds(store.get('hub.pins', '[]'));
+async function togglePin(id) {
+  const now = pinned(), full = now.length >= PIN_MAX && !now.includes(id);
+  const next = pinToggle(now, id, full && new Set((await api('all/threads')).map(t => t.id)));
+  if (!next) return toast(`${PIN_MAX} threads are pinned already. Unpin one first`);
+  store.set('hub.pins', JSON.stringify(next)); dispatchEvent(new Event('pins'));
+  toast(next.includes(id) ? 'Pinned to the top of Threads' : 'Unpinned');
+}
 const keepFocus = e => e.preventDefault(); // on mousedown: a click must not take focus from a title being renamed, which would close it
 function nightChip(working) {
   return h('button', { type: 'button', class: 'chip', 'aria-pressed': String(showNight()), 'aria-label': `Night threads${working.length ? `, ${working.length} working` : ''}`, title: 'Night-shift threads',
@@ -1819,7 +1835,15 @@ function threadRow(id, t, inFolder = false, where = false, machine = where) {
       h('div', { class: 'meta num' }, ...joinDots([t.quiet ? h('span', { class: 'warn' }, `No output for ${t.quiet} min`) : null, machine ? onMachine(id) : null, inFolder ? null : projTag(t.project?.name), acctTag(t.provider), live ? null : ago(t.updatedAt)]))),
     where ? null : icon('chev', 'chev'));
   // the all-machines list: a pencil renames the thread right here
-  return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name)) : link;
+  return where ? h('div', { class: `trow${stateClass(t)}`, style: { '--c': acctColor(t.provider) } }, link, renameButton(t, id, name), pinButton(t)) : link;
+}
+function pinButton(t) {
+  const on = pinned().includes(t.id), label = on ? 'Unpin' : 'Pin';
+  return h('button', { class: `ren pin${on ? ' is-pinned' : ''}`, type: 'button', 'aria-label': `${label} “${nameOf(t)}”`, title: label, onclick: async e => {
+    const had = document.activeElement === e.currentTarget;
+    try { await togglePin(t.id); } catch (err) { toast(err.message); }
+    if (had && document.activeElement === document.body) document.querySelector('.trow > .pin')?.focus({ preventScroll: true }); // its row left Pinned
+  } }, icon('pin', 'sm'));
 }
 // a hit inside a thread's messages: title, machine, and the words around it (the matched words in full text colour)
 function msgRow(x, q) {
@@ -2414,7 +2438,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const codex = t?.provider === 'codex';
     const hits = list.filter(c => c.name.toLowerCase().includes(q) && !(codex && c.kind === 'builtin')).sort((a, b) => b.name.startsWith(q) - a.name.startsWith(q)).slice(0, 60);
     cmdsEl.replaceChildren(
-      ...(q ? [] : [h('div', { class: 'chips' }, QUICK.filter(([label]) => label !== 'Save as notes' || showNextSteps(t)).map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Report a problem with this screen': 'A new thread in the hub repo, with this screen, theme, window size, browser and recent errors already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project', 'Save as notes': 'A dated notes folder with a plain summary, the exact numbers and every file you attached here' }[label],
+      ...(q ? [] : [h('div', { class: 'chips' }, [...QUICK.filter(([label]) => label !== 'Save as notes' || showNextSteps(t)), [pinned().includes(tid) ? 'Unpin thread' : 'Pin thread', null]].map(([label, cmd, claudeOnly]) => h('button', { class: 'chip', type: 'button', disabled: claudeOnly && codex, title: claudeOnly && codex ? 'Claude only' : cmd ?? { 'Fork thread': 'A new thread with this conversation so far', 'Ask about this thread': 'A new thread in the hub repo, with this thread’s id and record already typed', 'Report a problem with this screen': 'A new thread in the hub repo, with this screen, theme, window size, browser and recent errors already typed', 'Do it tonight': 'Add what’s typed (or “carry on”) to tonight’s Up next, in this project', 'Pin thread': 'Keep it at the top of the Threads tab, on this device', 'Save as notes': 'A dated notes folder with a plain summary, the exact numbers and every file you attached here' }[label],
         onclick: async () => {
           closeCmds(); used('quick-actions');
           try {
@@ -2422,6 +2446,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
             else if (label === 'Ask about this thread') await askAbout();
             else if (label === 'Report a problem with this screen') await reportProblem();
             else if (label === 'Do it tonight') await doTonight();
+            else if (/^(P|Unp)in thread$/.test(label)) await togglePin(tid);
             else if (label === 'Save as notes') { used('save-notes'); await sendText(saveNotesText(tid)); }
             else { const f = await api(`${dev(id)}threads/${tid}/fork`, { method: 'POST' }); used('fork'); location.hash = `#/d/${encodeURIComponent(id)}/t/${f.id}`; toast('Forked into a new thread'); }
           } catch (e) { toast(e.message); }

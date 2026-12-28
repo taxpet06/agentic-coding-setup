@@ -419,6 +419,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The **Night** chip is remembered per device and shows how many night threads are working. It covers these lists, the desktop sidebar and search.
 - A night thread that needs you, or that you have open, always shows. A search ends with how many it left out.
 - The machine chip choice is remembered too.
+- **Pinned** is on the Threads tab only, not in the desktop sidebar or a machine's own page. A search hides it and shows its results alone.
+  - Only thread ids are kept, per device, as `hub.pins` (first pinned first, 8 at most). Nothing goes to a hub, and pins aren't shared between devices.
+  - The rows are drawn from the thread list already loaded, so a pin follows the machine chip and the Night chip like any other row (a night thread that needs you still shows).
+  - An id with no thread in the list isn't drawn: archived, deleted, or on a machine that is off. It isn't deleted from `hub.pins`, because the list can't tell those apart and a laptop that wakes up should have its pins back.
+  - A ninth pin takes the place of the oldest such missing id. With all 8 there it is refused with a notice.
+  - `status.js` `pinIds`, `pinToggle`; `app.js` `togglePin`, `pinButton`. Tests: `status.test.mjs` (the list itself), `screens.test.mjs` (reload, archive, Night and machine chips).
 - A project folder opens by itself while a thread in it works, needs you or is the open one (sidebar), and closes when that ends. `app.js` `folder`.
   - Only a tap, Enter or Space on the folder's line is remembered, per device, as `hub.fold.<repo>`: `1` open, `0` closed. That choice then wins over opening and closing by itself.
   - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.

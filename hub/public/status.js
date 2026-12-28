@@ -355,6 +355,18 @@ const FORMAT_TAG = /^(a|abbr|b|big|blockquote|br|center|cite|code|dd|del|details
 export const placeholders = html => html.replace(/<\/?([a-z][\w-]*)[^<>]*>/gi, (tag, name) => FORMAT_TAG.test(name) ? tag : tag.replace('<', '&lt;').replace('>', '&gt;'));
 // its length as people count it: an emoji is one character, and a lone dash isn't a word
 export const textSize = s => ({ words: s.match(/\S*[\p{L}\p{N}]\S*/gu)?.length ?? 0, chars: [...new Intl.Segmenter().segment(s)].length });
+// pinned threads: this browser's list of thread ids, first pinned first. pinIds reads what it saved (anything odd is dropped)
+export const PIN_MAX = 8;
+export function pinIds(raw) {
+  try { return [...new Set(JSON.parse(raw).filter(x => x && typeof x === 'string'))].slice(0, PIN_MAX); } catch { return []; }
+}
+// the list after a tap on Pin or Unpin. Full: the oldest pin with no thread in known (the ids listed now) gives up its place; null: none can
+export function pinToggle(pins, id, known) {
+  if (pins.includes(id)) return pins.filter(p => p !== id);
+  if (pins.length < PIN_MAX) return [...pins, id];
+  const gone = pins.find(p => !known.has(p));
+  return gone ? [...pins.filter(p => p !== gone), id] : null;
+}
 // what 'What you use' counts: every id the app may send (app.js used(), server.mjs /api/used), with its label. Nothing outside this list is ever stored
 export const FEATURES = {
   machines: 'Machines screen', threads: 'Threads screen', projects: 'Projects screen', accounts: 'Accounts screen', night: 'Night screen', files: 'Files screen', settings: 'Settings screen', learn: 'Learning screen', 'learn-review': 'Flashcard review',
