@@ -324,7 +324,7 @@ function setKids(parent, kids) {
 function keptList(root) {
   let was = new Map();
   return draw => {
-    const f = document.activeElement, now = new Map(), stops = n => [n, ...n.querySelectorAll('a, button')];
+    const f = document.activeElement, now = new Map(), stops = n => [n, ...n.querySelectorAll('a, button, summary')];
     let held = root.contains(f) ? f : null;
     while (held && held !== root && !held.keepKey) held = held.parentElement;
     const at = held ? stops(held).indexOf(f) : -1;
@@ -396,7 +396,7 @@ async function home() {
   let watching = false, closed = false;
   onCleanup(() => { closed = true; });
   const setup = new Map(), setupOpen = new Set(); // hub doctor per machine: asked once per visit, not on every poll
-  const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
+  const list = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' })), cards = h('div', { class: 'group' }), draw = keptList(cards);
   const others = h('div');
   const sub = h('p', { class: 'subtitle num' }, 'Looking for machines on your tailnet…');
   const refresh = navIcon('refresh', 'Refresh', () => load(true));
@@ -410,10 +410,15 @@ async function home() {
         api(`${dev(d.id)}doctor`).then(r => { setup.set(d.id, r); if (!closed && devicesCache) paint(devicesCache); }).catch(() => {});
       }
       const behind = behindHubs(hubs.filter(d => d.hub).map(d => ({ id: d.id, code: d.info?.code })));
-      list.replaceChildren(h('div', { class: 'group' }, hubs.map(d => {
-        const failed = d.hub && d.info?.setup?.state === 'failed' ? bootstrapFailed(d.id, d.info.setup, setupOpen) : null;
-        return d.hub && (setup.get(d.id) || failed) ? h('div', { class: 'mcard' }, deviceRow(d, behind.has(d.id)), failed, setup.get(d.id) ? setupLine(d.id, setup.get(d.id), setupOpen) : null) : deviceRow(d, behind.has(d.id));
-      })));
+      draw(keep => hubs.map(d => {
+        const kept = (key, el) => keep(`${key}/${d.id}`, el.outerHTML, () => el);
+        // the row stays the same element and only its inside is swapped: a usage number that moves mustn't drop keyboard focus or a tap
+        const fresh = deviceRow(d, behind.has(d.id)), row = keep(`row/${d.id}`, 0, () => fresh);
+        if (row !== fresh && row.outerHTML !== fresh.outerHTML) { row.className = fresh.className; row.replaceChildren(...fresh.childNodes); }
+        const under = !d.hub ? [] : [d.info?.setup?.state === 'failed' ? kept('failed', bootstrapFailed(d.id, d.info.setup, setupOpen)) : null, setup.get(d.id) ? kept('setup', setupLine(d.id, setup.get(d.id), setupOpen)) : null].filter(Boolean);
+        return under.length ? setKids(keep(`card/${d.id}`, 0, () => h('div', { class: 'mcard' })), [row, ...under]) : row;
+      }));
+      if (cards.parentNode !== list) list.replaceChildren(cards); // the first time, or after an error
       const rest = ds.filter(d => !d.hub && !d.lastInfo);
       others.replaceChildren(h('p', { class: 'hint foot' }, 'To add a machine, run ', h('code', {}, 'hub app'), ' on it.',
         rest.length ? ` ${rest.length} other ${rest.length === 1 ? 'device' : 'devices'} on your tailnet ${rest.length === 1 ? 'isn’t' : 'aren’t'} running it.` : ''));
@@ -1208,18 +1213,20 @@ async function allThreads() {
     refreshElapsed();
   }
   const same = sameAsLast();
+  const newest = () => (wide.matches && sideAll) || list; // the sidebar's live copy; on a phone there is none
   async function load() {
+    const revision = statusRevision;
     try {
       const [l, o] = await Promise.all([api('all/threads'), onlineHubs()]);
       if (closed) return;
-      list = l; on = o;
-      if (!same([l, o])) { tb.paintChips(o); paint(); }
+      list = revision === statusRevision || !list ? l : newest(); on = o; // a change or a rename meanwhile is newer than this answer
+      if (!same([list, o])) { tb.paintChips(o); paint(); }
       if (!(loads++ % 12)) loadComing();
     } catch (e) { if (!closed && !list) content.replaceChildren(h('div', { class: 'error' }, `Couldn't reach the hub: ${e.message}`)); }
   }
   load(); every(5000, () => renaming() || load());
   // desktop: the sidebar's live streams update these rows at once (a thread read on another device loses its dot), between the 5 s polls
-  onMachineStatus(null, () => { if (list && sideAll && !renaming()) { list = sideAll; paint(); } });
+  onMachineStatus(null, () => { if (list && !renaming()) { list = newest(); paint(); } });
 }
 // a project's GitHub Actions runs keep failing (lib.ciSummary, from its hub): the red line opens the newest failed run,
 // and Fix with an agent opens a new thread in that project with the ask typed in
@@ -1471,7 +1478,9 @@ function stateBadge(t, mark = true, device) {
 const leadMark = t => h('span', { class: `lead ${stateOf(t)}`, title: STATE_WORD[stateOf(t)] }, stateIcon(stateOf(t)));
 // unread reply (or an agent waiting on the owner): a dot in the accent before the title; its label puts "unread" in the row's name for screen readers
 // (one inline span with the title: titles are 2-line clamps, where a separate dot would become its own column)
-const titled = t => isUnread(t) ? h('span', {}, h('span', { class: 'unread', role: 'img', 'aria-label': 'unread' }), t.title) : t.title;
+const renamed = new Map(); // thread id -> its new name while that is being saved: lists fetched or streamed meanwhile still carry the old one
+const nameOf = t => renamed.get(t.id) ?? t.title;
+const titled = t => isUnread(t) ? h('span', {}, h('span', { class: 'unread', role: 'img', 'aria-label': 'unread' }), nameOf(t)) : nameOf(t);
 // the Home Screen icon's number: every machine's unread threads (iOS shows it only for a Home Screen app with notifications on)
 const setBadge = list => { const n = unreadCount(list); if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); };
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
@@ -1538,7 +1547,7 @@ const nightRow = (keep, n, more, cls) => keep('night-more', [showNight(), n, !!m
   icon('moon', 'sm'), showNight() ? 'Hide night threads' : `${n} ${more ? 'more ' : ''}in night threads`));
 const noMatch = (q, night) => `No ${night ? 'daytime ' : ''}thread matches “${q}”.`;
 // everything a thread's row draws (the relative time as its text, so "5m" still moves): add to it when a row shows something new
-const rowSig = t => [t.title, isUnread(t), stateOf(t), t.status, !!t.waiting, t.quiet, t.project?.name, t.provider, acctShort(t.provider), acctColor(t.provider), t.status === 'running' || t.waiting ? t.startedAt : ago(t.updatedAt)];
+const rowSig = t => [nameOf(t), isUnread(t), stateOf(t), t.status, !!t.waiting, t.quiet, t.project?.name, t.provider, acctShort(t.provider), acctColor(t.provider), t.status === 'running' || t.waiting ? t.startedAt : ago(t.updatedAt)];
 function keptRow(keep, device, t, more, build) { // more: what this list's rows also depend on
   const el = keep(`${device}/${t.id}`, [rowSig(t), more], build);
   el.thread = t; // a kept row was built from an older copy; renaming edits the current one
@@ -1614,12 +1623,18 @@ function renameButton(t, device, nameEl) {
     const finish = async save => {
       if (done) return; done = true;
       const title = f.value.trim().replace(/\s+/g, ' ');
+      t = row.thread ?? t; // lists may have been fetched again while it was being typed
       f.replaceWith(nameEl);
       if (!save || !title || title === t.title) return;
       row.keepSig = null; // edited by hand: the next paint draws it afresh
-      const was = t.title; t.title = nameEl.textContent = title;
-      try { await api(`${dev(device)}threads/${t.id}`, { method: 'PATCH', body: { title } }); toast('Renamed'); }
-      catch (err) { t.title = nameEl.textContent = was; toast(err.message); }
+      renamed.set(t.id, title); nameEl.textContent = title;
+      try {
+        await api(`${dev(device)}threads/${t.id}`, { method: 'PATCH', body: { title } }); toast('Renamed');
+        for (const x of [t, row.thread, ...(sideAll ?? []), ...Object.values(sideThreads).flat()]) if (x?.id === t.id) x.title = title;
+        statusRevision++; // a list asked for before this still has the old name: its answer is dropped
+      } catch (err) { nameEl.textContent = t.title; toast(err.message); }
+      if (renamed.get(t.id) === title) renamed.delete(t.id); // not a newer rename's
+      paintSide(false); machineStatus.dispatchEvent(new CustomEvent('status', { detail: { id: null } })); // null: only the lists of every machine
     };
     f.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); finish(true); } else if (ev.key === 'Escape') finish(false); });
     f.addEventListener('blur', () => finish(true));
@@ -2108,7 +2123,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       f.replaceWith(titleBtn);
       if (!save || !name || name === t.title) return;
       titleEl.textContent = name;
-      try { t = { ...t, ...(await api(`${dev(id)}threads/${tid}`, { method: 'PATCH', body: { title: name } })), turns: t.turns }; } catch (e) { titleEl.textContent = t.title; toast(e.message); }
+      try { const r = await api(`${dev(id)}threads/${tid}`, { method: 'PATCH', body: { title: name } }); t = { ...t, ...r, turns: t.turns }; } catch (e) { titleEl.textContent = t.title; toast(e.message); }
     };
     f.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') finish(false); });
     f.addEventListener('blur', () => finish(true));

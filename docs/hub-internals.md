@@ -51,6 +51,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Accounts, Night and Files point at the open machine, or else the last one you opened.
 - Tapping anywhere else, or Escape, closes the menu.
 - Drag a bubble and let go, and it springs back with a wobble.
+- The Machines cards are kept between updates (`home`, `keptList`): only the inside of a card is swapped, so keyboard focus and a tap survive a number that moves.
 - The logo is drawn to match the theme. While the menu is open the rest of the app dims.
 - The further you pull a bubble, the faster it springs back. The jelly wobble is played by the browser itself, not by JavaScript.
 - `hub/perf.test.mjs` opens and closes the menu in every theme at phone size on a 4x slower CPU and fails on a long frame gap.
@@ -110,6 +111,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Another round of ideas starts when the hub repo is free and an account is idle, even while another project's step runs.
   - Each worktree's agents get their own `AGENT_BROWSER_SESSION`, so two steps never drive the same browser.
   - A step's usage counts only the accounts it ran on.
+- No step starts in the last 40 minutes before wake-up. Once nothing runs any more either, the night ends right there (`nextStep`), so the report and the merge check don't wait for wake-up.
 - **Remember what it learned** writes `~/.claude/hub/memory/notes.md`, turns it into `~/.claude/hub/memory/graphify-out/graph.json`, and merges that with each project's graph into `~/.claude/hub/memory/everything.json`.
 - The merge leaves out the home-folder row of `projects.tsv` (mostly plugin code) and any graph over 50 MB, so queries stay fast and land on the notes. `.night/memory.md` names what was left out.
 - Every Claude and Codex thread is told to ask the notes graph before asking the owner again, and the merged one only for questions that also need project code.
@@ -388,6 +390,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Thread names
 
 - Enter saves a rename, Escape cancels.
+- While a rename is being saved, every list draws the new name (`app.js` `renamed`, `nameOf`), because one fetched or streamed meanwhile still has the old one. After the save, `statusRevision` moves, so an answer asked for before it is dropped.
 - Auto-naming spends a sliver of the account's 5-hour window.
 - A rename doesn't count as activity, and it survives editing the first message.
 - Auto-name asks Haiku on the same account (no tools, no hooks, 20-second limit) for a 2 to 5 word name and swaps it in on every open screen.

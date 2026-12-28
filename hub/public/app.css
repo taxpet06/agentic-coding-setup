@@ -3134,7 +3134,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="koi"] main:not(.has-composer) :is(.subtitle, h2.section, h3.sub, .hint, .list-note, .empty, .crumbs, .act, label.check) { text-shadow: 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg), 0 0 6px var(--bg), 0 0 9px var(--bg); }
 :root[data-theme="koi"] main:not(.has-composer) .group :is(.hint, .list-note, .empty, .act) { text-shadow: none; } /* on a card it is already plain */
 :root[data-theme="koi"] main:not(.has-composer) :is(.empty, p.list-note, p.hint):not(.group *) { background: var(--float); border-radius: var(--r-row); text-shadow: none; }
-:root[data-theme="koi"] main:not(.has-composer) p.hint:not(.group *) { background: var(--plate); box-shadow: 0 0 0 5px var(--plate); border-radius: 5px; }
+:root[data-theme="koi"] main:not(.has-composer) p.hint:not(.group *) { background: var(--plate); box-shadow: 0 0 0 5px var(--plate); border-radius: 5px; width: fit-content; }
 
 /* surfaces: pale wet stone, thin enough for a koi to show through */
 :root[data-theme="koi"] { --float: rgba(251, 254, 253, 0.9); --plate: rgba(226, 244, 242, 0.84); }
@@ -3284,7 +3284,7 @@ body:not(.wide) .bar .navbtn .lbl { display: none; } /* phone: logo + back chevr
 :root[data-theme="calibre"] main:not(.has-composer) :is(.subtitle, h2.section, h3.sub, .hint, .list-note, .empty, .crumbs, .act, label.check) { text-shadow: 0 0 2px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg), 0 0 6px var(--bg), 0 0 9px var(--bg); }
 :root[data-theme="calibre"] main:not(.has-composer) .group :is(.hint, .list-note, .empty, .act) { text-shadow: none; } /* on a card it is already plain */
 :root[data-theme="calibre"] main:not(.has-composer) :is(.empty, p.list-note, p.hint):not(.group *) { background: var(--float); border-radius: var(--r-row); text-shadow: none; }
-:root[data-theme="calibre"] main:not(.has-composer) p.hint:not(.group *) { background: var(--plate); box-shadow: 0 0 0 5px var(--plate); border-radius: 5px; }
+:root[data-theme="calibre"] main:not(.has-composer) p.hint:not(.group *) { background: var(--plate); box-shadow: 0 0 0 5px var(--plate); border-radius: 5px; width: fit-content; }
 /* a dial's minute track under the title: sixty divisions, the quarters marked */
 :root[data-theme="calibre"] h1.title:not(.file-title) { padding-bottom: 24px; background: var(--track) left bottom 5px / 241px 9px no-repeat; }
 :root[data-theme="calibre"] { --track: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='241' height='9'%3E%3Cpath d='M0 2.5H241M0 6.5H241M0.5 0V9M4.5 2.5V6.5M8.5 2.5V6.5M12.5 2.5V6.5M16.5 2.5V6.5M20.5 0V9M24.5 2.5V6.5M28.5 2.5V6.5M32.5 2.5V6.5M36.5 2.5V6.5M40.5 0V9M44.5 2.5V6.5M48.5 2.5V6.5M52.5 2.5V6.5M56.5 2.5V6.5M60.5 0V9M64.5 2.5V6.5M68.5 2.5V6.5M72.5 2.5V6.5M76.5 2.5V6.5M80.5 0V9M84.5 2.5V6.5M88.5 2.5V6.5M92.5 2.5V6.5M96.5 2.5V6.5M100.5 0V9M104.5 2.5V6.5M108.5 2.5V6.5M112.5 2.5V6.5M116.5 2.5V6.5M120.5 0V9M124.5 2.5V6.5M128.5 2.5V6.5M132.5 2.5V6.5M136.5 2.5V6.5M140.5 0V9M144.5 2.5V6.5M148.5 2.5V6.5M152.5 2.5V6.5M156.5 2.5V6.5M160.5 0V9M164.5 2.5V6.5M168.5 2.5V6.5M172.5 2.5V6.5M176.5 2.5V6.5M180.5 0V9M184.5 2.5V6.5M188.5 2.5V6.5M192.5 2.5V6.5M196.5 2.5V6.5M200.5 0V9M204.5 2.5V6.5M208.5 2.5V6.5M212.5 2.5V6.5M216.5 2.5V6.5M220.5 0V9M224.5 2.5V6.5M228.5 2.5V6.5M232.5 2.5V6.5M236.5 2.5V6.5M240.5 0V9' stroke='%237d899b' stroke-width='1'/%3E%3Cpath d='M0 0V9M60.5 0V9M120.5 0V9M180.5 0V9M240 0V9' stroke='%23c98a1e' stroke-width='2'/%3E%3C/svg%3E"); }

@@ -15,7 +15,7 @@ const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }
 const N = 220;
 
 test('a changed thread redraws only its own row, and the focused row keeps focus',
-  { skip: !hasBrowser && 'agent-browser is not installed, so the row check is skipped (npm i -g agent-browser && agent-browser install)', timeout: 120_000 }, async t => {
+  { skip: !hasBrowser && 'agent-browser is not installed, so the row check is skipped (npm i -g agent-browser && agent-browser install)', timeout: 150_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-rows-')); // never ~/.claude/hub
   fs.mkdirSync(path.join(state, 'threads'));
@@ -110,6 +110,35 @@ test('a changed thread redraws only its own row, and the focused row keeps focus
     check(document.activeElement === m, 'the machine screen dropped keyboard focus when another thread changed');
     return bad;`);
   failures.push(...works);
+  // a rename on a slow line: the old name never comes back, whatever is fetched or streamed while the new one is being saved
+  const SLOW = `const real = window.fetch, slow = (test, ms) => { window.fetch = async (u, o) => { const hit = test(String(u), o); if (hit === 'late') { const r = await real(u, o); await sleep(ms); return r; } if (hit) await sleep(ms); return real(u, o); }; };
+    const rename = async (list, id, name, meanwhile) => { // → the names its row showed from Enter on
+      link(list, id).parentElement.querySelector('.ren').click();
+      const f = document.querySelector('.ren-field'); f.value = name; await meanwhile?.(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const seen = new Set(), end = performance.now() + 2600; while (performance.now() < end) { seen.add(link(list, id)?.textContent.includes(name) ?? 'no row'); await sleep(15); }
+      window.fetch = real; return [...seen]; };`;
+  for (const [i, list] of ['sidebar', 'Threads screen'].entries()) {
+    const id = `t${12 + i}`, others = [`t${32 + i}`, `t${34 + i}`];
+    const seen = page(`${SLOW} location.hash = '#/threads'; await until(() => link('Threads screen', '${id}'), 'the Threads screen');
+      slow((u, o) => o?.method === 'PATCH', 900);
+      return rename('${list}', '${id}', 'Slow new name ${i}', async () => { await call('${others[0]}'); await sleep(200); setTimeout(() => call('${others[1]}'), 400); });`);
+    if (seen.join() !== 'true') failures.push(`${list}: the old name flashed back while a rename was being saved`);
+  }
+  // on a phone there is no live stream there: a list asked for before the rename and answered after it must not win
+  ab('set', 'viewport', '390', '844'); ab('reload');
+  const phone = page(`${SLOW} await until(() => link('Threads screen', 't14'), 'the phone list'); await call('t36'); let asked = false; // (an answer equal to the last one isn't drawn)
+    slow(u => /all\\/threads/.test(u) && (asked = true) && 'late', 700); await until(() => asked, 'a poll');
+    return rename('Threads screen', 't14', 'Phone new name');`);
+  if (phone.join() !== 'true') failures.push('phone: the old name flashed back from a list asked for before the rename');
+  ab('set', 'viewport', '1280', '800');
+
+  // Machines: a number that moves redraws the inside of a card, never the card you're on
+  const machines = page(`location.hash = '#/'; const card = () => document.querySelector('#app main a.machine'); await until(card, 'the machine card'); await sleep(500);
+    const el = card(), real = window.fetch; el.focus();
+    window.fetch = async (u, o) => { const r = await real(u, o); if (!/\\/devices/.test(String(u))) return r; const ds = await r.json(); for (const d of ds) if (d.info) d.info.projects = 4321; return new Response(JSON.stringify(ds), { headers: { 'content-type': 'application/json' } }); };
+    document.querySelector('[aria-label="Refresh"]').click(); await until(() => /4321 projects/.test(card()?.textContent), 'the new number'); window.fetch = real;
+    return [document.activeElement === el, el.isConnected];`);
+  if (machines.join() !== 'true,true') failures.push('Machines: the card lost keyboard focus when a number on it changed');
   assert.equal(failures.length, 0, failures.join('\n'));
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });

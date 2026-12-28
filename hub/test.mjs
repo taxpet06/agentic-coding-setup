@@ -2845,7 +2845,7 @@ test('a night works on two projects at once, on two accounts; one project’s st
   await n.poke(); await settled(500);
   let v = await n.call('night');
   assert.deepEqual(n.word(v.run.steps), [['A', 'running'], ['B', 'queued'], ['C', 'running']]);
-  assert.equal(v.brief.step, 'Task A and 1 more');
+  assert.equal(v.brief.step, 'Task A + 1 more');
   const who = n.read('who').map(l => l.split(' '));
   assert.deepEqual(who.map(w => w[0]).sort(), ['personal', 'school'], 'each on its own account');
   assert.ok(who[0][1] && who[1][1] && who[0][1] !== who[1][1], 'and each with its own browser');
@@ -3417,6 +3417,19 @@ test('a pause with no try left before the cutoff ends the night with the real re
   await n.call('night/start', 'POST');
   const v = await n.until(x => x.run?.status === 'reported');
   assert.match(v.run.why, /^Claude couldn’t start: /);
+});
+
+test('when it is too late to start anything and nothing runs, the night ends instead of saying Starting until wake-up', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { tasks: ['B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), key = '2026-01-02', now = Date.now();
+  fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true });
+  fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, startAt: now - 3 * 3_600_000, wakeAt: now + 35 * 60_000, tz: 'UTC', cap: 100, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: {}, status: 'running', // steps start until 40 minutes before wake-up
+    steps: [{ id: 'a', kind: 'task', title: 'Task A', status: 'done', endedAt: now - 60_000 }, { id: 'b', kind: 'task', taskId: 't-B', title: 'Task B', prompt: 'Do WORD-B', status: 'queued' }] }));
+  n.mode('ok'); await n.start();
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.equal(v.run.why, 'Wake-up time.');
+  assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'skipped']);
+  assert.deepEqual([n.json(n.file).tasks[0].status, n.read('ran')], ['queued', []], 'the task waits for the next night');
 });
 
 test('the report’s PDF gets smaller pictures, all pages, and a full-size print when shrinking fails', { timeout: 90_000 }, async t => {

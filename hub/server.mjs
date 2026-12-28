@@ -373,10 +373,11 @@ const waitingOnOwner = turn => (turn?.items ?? []).some(i => (i.kind === 'approv
 const quietOf = t => lib.quietFor(t.turns.at(-1), Date.now(), waitingOnOwner(t.turns.at(-1)));
 const summary = t => {
   const last = t.turns.at(-1);
-  const lastText = t.turns.flatMap(x => (x.items ?? []).filter(i => i.kind === 'text')).at(-1)?.text ?? '';
+  let lastText; // from the end: every change in any thread draws up all of them, and a long one has hundreds of items
+  for (let i = t.turns.length; i-- && lastText === undefined;) lastText = t.turns[i].items?.findLast(x => x.kind === 'text')?.text;
   // repo: clones of one remote on different machines group together in the app
   return { id: t.id, clientId: t.clientId, title: t.title, project: t.project, repo: lib.repoKey(t.project?.origin), auto: t.auto, status: t.status, provider: t.provider, providerChoice: t.providerChoice ?? null, model: t.model ?? null, effort: t.effort ?? null, mode: t.mode ?? null, routing: t.routing ?? null, notes: t.notes ?? null, codexModel: t.codexModel ?? null, queued: t.queue?.length ?? 0, waiting: (last?.items ?? []).filter(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending').length, updatedAt: t.updatedAt,
-    createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: lastText.slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
+    createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: (lastText ?? '').slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
 // live: the reply being written right now, which is no item yet
@@ -1674,7 +1675,7 @@ async function nextStep(r, now) {
     if (now < r.blocked.retryAt) return;
     if (!ready().length) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // no account to try with (the login check needs Claude too)
   }
-  if (now > cutoff) return;
+  if (now > cutoff) return working().length ? undefined : finishNight(r, 'Wake-up time.'); // nothing can start any more: don't sit idle until wake-up
   const queued = () => r.steps.some(s => s.status === 'queued');
   let room, pick;
   for (;;) {
@@ -2070,7 +2071,7 @@ const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid,
 function nightBrief() {
   const s = night.settings, r = tonight, [step, ...more] = r?.steps.filter(x => x.status === 'running') ?? [];
   return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
-    step: step ? `${step.title}${more.length ? ` and ${more.length} more` : ''}` : null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
+    step: step ? `${lib.titleOf(step.title, 60)}${more.length ? ` + ${more.length} more` : ''}` : null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
 // the morning report as a document: light, printable, every screenshot inline; agent-browser prints it to PDF, from a copy with smaller pictures
