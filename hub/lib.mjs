@@ -931,6 +931,21 @@ const ownNames = u => [u.id, upcomingId(u.action)].filter(Boolean), namesOf = u 
 const splitApart = (a, b) => [[a, b], [b, a]].some(([x, y]) => wordings(x).some(w => w.split?.some(id => wordings(y).some(z => z.id === id))));
 const lookAlike = (u, x) => joinable(u, x) && !splitApart(u, x) && wordings(u).some(w => wordings(x).some(z => similarAction(w.action, z.action)));
 export const upcomingFind = (list, id) => list.find(u => u.id === id) ?? list.find(u => wordings(u).some(w => w.id === id));
+// words that don't say WHICH task was finished (mark_done), on top of FILLER
+const COMMON = new Set(`apply applied applying application applications internship internships intern interns summer software engineer engineering company companies
+  deadline submit submitted send sent paid done finished complete completed book booked sign signed decide decided check form forms email emails online first soon open show shows close
+  task tasks night should could they what which where because after before once until only every some more need want like today tomorrow yesterday week month year last next date time
+  the and for you new old one two all any not has had was are can its our out see say ask add jan feb mar apr may jun jul aug sep oct nov dec`.split(/\s+/));
+// the words that name a task: sigWords, and a 2 or 3 letter name written with a capital inside a sentence
+const namingWords = s => [...sigWords(s), ...(s.match(/(?<=[^.?!:\s] )\p{Lu}[\p{L}\d]{1,2}(?![\p{L}\d])/gu) ?? []).map(w => w.toLowerCase())].filter(w => !COMMON.has(w) && !['ai', 'us', 'uk', 'eu', 'cv', 'pdf'].includes(w));
+// the up to 5 items that "I did this" may mean: they share a naming word with it, in any of their wordings. A word few of them have counts for more
+export function doneMatches(items, text) {
+  const said = new Set(String(text ?? '').toLowerCase().match(/[\p{L}\d]+/gu)), hits = items.map(x => ({ x, words: new Set(wordings(x).flatMap(w => namingWords(w.action)).filter(w => said.has(w))) }));
+  const score = h => [...h.words].reduce((n, w) => n + 1 / hits.filter(o => o.words.has(w)).length, 0);
+  return hits.filter(h => h.words.size).sort((a, b) => score(b) - score(a)).slice(0, 5).map(h => h.x);
+}
+// every wording an item answers to besides the one it shows: a joined one's originals
+export const otherWordings = x => [...new Set(wordings(x).map(w => w.action))].filter(a => a !== x.action);
 // a dated item's Coming up twin, found the way upcomingAdd put it there: its exact text first, then similar words on the same day
 export function upcomingTwin(x, list) {
   if (!x?.due) return null;

@@ -503,6 +503,41 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
     location.hash = '#/threads'; await until(() => rows().length); return [rows(), !!btn('Add a deadline'), document.querySelectorAll('.up-meta button').length];`), [['From an older hub in 3 days'], false, 0]);
 });
 
+test('a Ticked off line and its Undo in a thread, on a phone and a desktop, in a light and a dark theme', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-ticked-')), session = `hub-ticked-${process.pid}`, base = `http://127.0.0.1:${port}/`, file = path.join(state, 'upcoming.json');
+  const job = 'Apply to Globex’s summer internship in Leeds, with the cover letter and the signed form', due = new Date(Date.now() + 5 * 86_400_000).toLocaleDateString('en-CA'), at = Date.now() - 1000;
+  const looks = [['phone', 390, 844], ['desktop', 1280, 800]].flatMap(([k, w, h]) => ['light', 'dark'].map(theme => [`${k}-${theme}`, w, h, theme]));
+  fs.mkdirSync(path.join(state, 'threads'));
+  for (const [k] of looks) fs.writeFileSync(path.join(state, 'threads', `${k}.json`), JSON.stringify({ id: k, title: 'Globex cover letter', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'I submitted the Globex one. Add it to my notes too.' },
+    { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'tool', id: 't1', name: 'mcp__hub__mark_done', detail: '' }, { kind: 'tool', id: 't2', name: 'hub.mark_done', detail: '' }, { kind: 'text', text: 'It’s in your notes, with today’s date.' },
+      { kind: 'ticked', id: `m-${k}`, item: k, list: 'coming', action: job, doneAt: at, added: true }, { kind: 'ticked', id: `n-${k}`, item: 'other', list: 'loose', action: 'Ask Globex about the start date', added: false }] }] }));
+  fs.writeFileSync(file, JSON.stringify(looks.map(([k]) => ({ id: k, action: `${job} (${k})`, ownText: true, due, done: true, doneAt: at, remindedAt: [] }))));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); // HUB_SHOTS=<folder>: keep pictures for a report
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const line = i => document.querySelectorAll('.dl-line')[i], undo = i => line(i).querySelector('button'); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  ab('open', `${base}#/threads`);
+  for (const [k, w, h, theme] of looks) {
+    ab('set', 'viewport', String(w), String(h)); page(`localStorage.setItem('hub.theme', '${theme}'); return 1;`); ab('open', `${base}?${k}#/d/${self}/t/${k}`);
+    assert.deepEqual(page(`await until(() => line(1) && undo(0)); await wait(400); const b = undo(0).getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + 2);
+      return [line(0).textContent, line(1).textContent, !!undo(1), undo(0).getAttribute('aria-label'), b.height >= 44 && b.width >= 44, hit === undo(0), document.documentElement.scrollWidth <= innerWidth, document.body.innerText.includes('mark_done')];`),
+    [`Ticked off: ${job}Undo`, 'Already ticked off: Ask Globex about the start date', false, `Undo: ${job}`, true, true, true, false], k);
+    shot(`ticked-${k}`);
+    assert.equal(page(`undo(0).click(); await until(() => !undo(0)); return line(0).textContent;`), `Open again: ${job}`, k);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).find(x => x.id === k).done, false, k);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('a night task from a thread: the line opens the Night tab, Undo takes it off and brings back the one it replaced, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nighttask-')), session = `hub-nighttask-${process.pid}`, base = `http://127.0.0.1:${port}/`;

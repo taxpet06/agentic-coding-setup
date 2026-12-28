@@ -2090,7 +2090,7 @@ function changesCard(it, device, repaint) {
       } }, busy ? 'Pushing…' : 'Try again'),
       fixPush(device, to, it.pushError, 'btn quiet sm')) : null);
 }
-const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline', 'mcp__hub__add_night_task', 'hub.add_night_task']); // drawn as labels, the plan card, question cards, file cards, deadline and night task lines // drawn as the skill labels and the plan card instead
+const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__attach_file', 'hub.attach_file', 'mcp__hub__add_deadline', 'hub.add_deadline', 'mcp__hub__mark_done', 'hub.mark_done', 'mcp__hub__add_night_task', 'hub.add_night_task']); // drawn as labels, the plan card, question cards, file cards, deadline, ticked and night task lines // drawn as the skill labels and the plan card instead
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
@@ -2534,6 +2534,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       else if (it.kind === 'changes') el.append(changesCard(it, id, () => repaintTurn(turn)));
       else if (it.kind === 'file') el.append(fileCard(it));
       else if (it.kind === 'deadline') el.append(deadlineLine(it));
+      else if (it.kind === 'ticked') el.append(tickedLine(it));
       else if (it.kind === 'nighttask') el.append(nightTaskLine(it));
       else if (it.kind === 'note' && it.sandbox) el.append(sandboxCard(it));
       else if (it.kind === 'note') el.append(it.tone === 'error' ? h('div', {}, h('span', { class: 'stamp bad' }, 'Failed'), h('div', { class: 'note bad' }, it.text)) : h('p', { class: 'note' }, it.text));
@@ -2584,7 +2585,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const imgUrl = n => `/api/${dev(id)}threads/${tid}/images/${n}`;
   // a file kept with this thread opens in the file viewer; Back comes here
   const viewHref = (stored, from, extra = '') => `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(stored)}&from=${encodeURIComponent(from ?? '')}${extra}&back=${encodeURIComponent(location.hash)}`;
-  // the agent put a date in Coming up, or a task on the night list; Undo takes off only what this very line added
+  // the agent put a date in Coming up, ticked an item off, or put a task on the night list; Undo takes back only what this very line did
   function undoLine(it, said, name, list, draw) {
     return h('p', { class: 'note dl-line' }, said,
       it.added && !it.undone ? h('button', { class: 'act', type: 'button', 'aria-label': `Undo: ${name}`, onclick: async e => {
@@ -2595,6 +2596,10 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   function deadlineLine(it) {
     const say = it.undone ? 'Removed from Coming up' : it.added ? 'Added to Coming up' : 'Already in Coming up';
     return undoLine(it, h('span', {}, `${say}: ${it.action}, due ${dueDay(it.due, new Date().toLocaleDateString('en-CA'))}`), it.action, 'deadlines', deadlineLine);
+  }
+  function tickedLine(it) {
+    const say = it.undone ? 'Open again' : it.added ? 'Ticked off' : 'Already ticked off';
+    return undoLine(it, h('span', {}, `${say}: ${it.action}`), it.action, 'ticks', tickedLine);
   }
   function nightTaskLine(it) {
     const say = it.undone ? 'Taken off the night shift' : it.added ? 'Added to the night shift' : 'Already on the night shift';

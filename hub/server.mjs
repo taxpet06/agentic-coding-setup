@@ -41,12 +41,12 @@ const NIGHT_DENY = ['mcp__claude_ai_Higgsfield', ...Object.entries({
 const TURN_TIMEOUT = Number(process.env.HUB_TURN_TIMEOUT_MIN || 120) * 60_000;
 const VERSION = 2; // 2: shared push subscriptions (no relay between v2 hubs), /api/all/*
 const UPLOADS = path.join(STATE, 'uploads');
-const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach, /api/deadline and /api/night-task(s)
+const APPROVAL_TOKEN = crypto.randomBytes(24).toString('hex'); // lets mcp.mjs, spawned by our own agent turns, reach /api/approvals, /api/attach, /api/deadline, /api/mark-done and /api/night-task(s)
 const MCP = path.join(import.meta.dirname, 'mcp.mjs');
 // HUB_URL: this process's own private port (turnPort, below), not the shared 7787: a leftover hub holding 7787 has another
 // token, so approvals and attachments would be refused as "Not a hub turn"
 let turnPort = 0; // set once turnServer is listening
-const DAY_TOOLS = t => t.night ? '' : ',add_deadline,night_tasks,add_night_task'; // a night step lists its deadlines under 'For you' and leaves ideas in .night/ideas.json
+const DAY_TOOLS = t => t.night ? '' : ',add_deadline,mark_done,night_tasks,add_night_task'; // a night step lists its deadlines under 'For you', settles old lines with 'Settled:' and leaves ideas in .night/ideas.json
 const hubEnv = (t, turn, tools) => ({ HUB_URL: `http://127.0.0.1:${turnPort || PORT}`, HUB_TOKEN: APPROVAL_TOKEN, HUB_THREAD: t.id, HUB_TURN: turn.id, HUB_TOOLS: tools + DAY_TOOLS(t) });
 // Claude only: Codex has no TodoWrite, and the plan card draws nothing else
 const PLAN_NOTE = 'On a job with several steps, keep a to-do list with the TodoWrite tool and update it as each step finishes: the Hub shows it as a live plan.';
@@ -1124,6 +1124,35 @@ async function addDeadline(req, res) {
   if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
   if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
   return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
+}
+// mark_done: a daytime thread looks up what the owner says is finished (no id), then ticks it (id: 'coming:<id>' or 'loose:<id>',
+// since the same words can be on both lists), with a line and Undo in the chat. shortcut: this machine's lists only; ask the
+// other hubs once the owner's lists really live on two machines
+async function markDone(req, res) {
+  if (!fromOurTurn(req)) return json(res, 403, { error: 'Not a hub turn.' });
+  const p = await body(req); await accountsKnown; // notSignIn needs them
+  const t = threads.get(p.thread), turn = t?.turns.find(x => x.id === p.turn), no = error => json(res, 200, { error });
+  if (!t || turn?.status !== 'running') return no('that turn is no longer running');
+  if (t.night) return no('a night step can’t tick the owner’s lists; it ends its summary with "Settled:" lines instead');
+  const text = str(p.text, 4000)?.trim();
+  if (!text) return no('say in "text" what the owner finished, in up to 4000 characters');
+  if (p.id == null || p.id === '') {
+    const noes = declined().filter(d => d.no), open = [...upcoming().filter(x => !x.done).map(x => ({ ...x, list: 'coming' })),
+      ...loose().filter(x => !x.done && !x.settledBy && !lib.looseDeclined(x, noes)).map(x => ({ ...x, list: 'loose' }))].filter(notSignIn);
+    const found = lib.doneMatches(open, text).map(x => { const also = lib.otherWordings(x); return { id: `${x.list}:${x.id}`, list: x.list === 'coming' ? 'Coming up' : 'Loose ends', text: x.action, ...(also.length && { alsoWorded: also }), ...(x.due && { due: x.due }) }; });
+    return json(res, 200, { found, note: found.length ? 'Nothing is ticked yet. Call again with the id of an item only if the owner’s own words cover EVERYTHING in it. A line naming several companies, or "do A and B", stays open when only one part is done: then tick nothing and tell the owner what is left.'
+      : `Nothing was ticked: no open line on ${me.id} fits. Lists kept on another machine aren’t looked at.` });
+  }
+  const [, list, id] = String(p.id).match(/^(coming|loose):(.+)$/) ?? [];
+  if (!id) return no('that isn’t an id from this tool; call it without an id first');
+  const x = lib.upcomingFind(list === 'coming' ? upcoming() : loose(), id);
+  if (id.startsWith('signin-') || (x && !notSignIn(x))) return no('the hub keeps its Claude sign-in lines itself; one goes once the owner has signed in again');
+  if (!x || x.removed) return no('that one is no longer on the list');
+  const mine = turn.items.filter(i => i.kind === 'ticked'), added = !x.done;
+  if (added && mine.filter(i => i.added).length >= 5) return no('that is 5 in this turn already; tell the owner about the rest');
+  const doneAt = added ? tickListed(list, id, true).x.doneAt : x.doneAt;
+  if (added || !mine.some(i => i.item === x.id && i.list === list)) addItem(t, turn, { kind: 'ticked', id: crypto.randomUUID(), item: x.id, list, action: x.action, doneAt, added });
+  return json(res, 200, { said: added ? `Ticked off: ${x.action}. The owner sees it in the chat, with Undo.` : `Already ticked off, so nothing changed: ${x.action}` });
 }
 // the other machine the night shift is on for
 const nightElsewhere = async () => (await devices()).find(d => !d.self && d.hub && d.info?.night?.enabled)?.id;
@@ -2293,6 +2322,20 @@ function lineOf(key, id) {
   const also = [...new Set([...(end ? [end.action, ...(end.also ?? [])] : []), ...twins.map(y => y.action)])].filter(a => a !== x.action), repo = x.repo ?? end?.repo;
   return { line: { action: x.action, ...(also.length && { also }), ...(repo && { repo }) }, by: key ? { from: x.from, night: key } : twins[0] ?? { night: x.last }, end: end?.id };
 }
+// a Coming up ('coming') or Loose ends ('loose') item done or not, and its line in each night's report that raised it.
+// only: the doneAt of the one tick to take back, so a report line ticked at another time stays ticked
+function tickListed(which, id, done, only) {
+  const coming = which === 'coming', list = coming ? upcoming() : loose(), x = lib.upcomingFind(list, id), now = Date.now(); // an old id too: a screen from before the join
+  if (!x) throw new HttpError(404, 'No such item.');
+  coming ? Object.assign(x, { done, doneAt: done ? now : null, removed: undefined }) : lib.looseTick(x, done, now);
+  writeJSON(coming ? UPCOMINGF : LOOSEF, list);
+  for (const k of nightKeys()) {
+    const r = runOf(k), at = y => y.lines.map(l => r.ticks?.[l]).find(Boolean);
+    const twins = (lib.forYouOf(r) ?? []).filter(y => (coming ? lib.upcomingTwin : lib.looseTwin)(y, list) === x && (done ? !at(y) : !only || at(y) === only));
+    if (twins.length) { for (const y of twins) lib.tickItem(r, y, done, now); saveRun(r); }
+  }
+  return { list, x };
+}
 async function nightApi(req, res, [b, c]) {
   const m = req.method;
   if (!b && m === 'GET') {
@@ -2369,13 +2412,7 @@ async function nightApi(req, res, [b, c]) {
   if (b === 'loose' && !c && m === 'POST') { // a Loose ends item done (or not), and its line in each night's report that raised it
     const p = await body(req);
     if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = loose(), x = lib.upcomingFind(list, p.id); // an old id too: a screen from before the join
-    if (!x) throw new HttpError(404, 'No such item.');
-    lib.looseTick(x, p.done); writeJSON(LOOSEF, list);
-    for (const k of nightKeys()) {
-      const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.looseTwin(y, list) === x);
-      if (twins.length) { for (const y of twins) lib.tickItem(r, y, p.done); saveRun(r); }
-    }
+    const { x } = tickListed('loose', p.id, p.done);
     return json(res, 200, { done: x.done });
   }
   if (b === 'tasks' && !c && m === 'POST') {
@@ -2882,14 +2919,7 @@ async function local(req, res, parts) {
   if (a === 'upcoming' && b && !c && m === 'POST') { // the tick: done on every device at once
     const done = (await body(req)).done;
     if (typeof done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
-    const list = upcoming(), x = lib.upcomingFind(list, b); // an old id too: a screen from before the join
-    if (!x) throw new HttpError(404, 'No such item.');
-    Object.assign(x, { done, doneAt: done ? Date.now() : null, removed: undefined }); writeJSON(UPCOMINGF, list);
-    for (const k of nightKeys()) { // and its line in each night's report that raised it
-      const r = runOf(k), twins = (lib.forYouOf(r) ?? []).filter(y => lib.upcomingTwin(y, list) === x);
-      if (twins.length) { for (const y of twins) lib.tickItem(r, y, done); saveRun(r); }
-    }
-    return json(res, 200, list);
+    return json(res, 200, tickListed('coming', b, done).list);
   }
   // the Memory screen: notes.md by section, each line's source thread when it's still here; DELETE drops one line, nothing else
   if (a === 'memory' && !b && m === 'GET') {
@@ -3021,6 +3051,18 @@ async function local(req, res, parts) {
     let list = upcoming(), x = list.find(y => y.made === item.id || y.also?.some(w => w.made === item.id));
     if (x?.also) { list = lib.upcomingSplit(list, x); x = list.find(y => y.made === item.id); } // shortcut: the other repeats come apart too; the owner took one of them back
     if (x) { lib.upcomingRemove(x); writeJSON(UPCOMINGF, list); }
+    item.undone = true; saveThread(t, false, false);
+    emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
+    return json(res, 200, item);
+  }
+  if (t && c === 'ticks' && parts[3] && m === 'DELETE') { // Undo on a 'Ticked off' line: only the tick that very line made
+    const turn = t.turns.find(x => x.items?.some(i => i.kind === 'ticked' && i.id === parts[3])), item = turn?.items.find(i => i.id === parts[3]);
+    if (!item?.added) throw new HttpError(404, 'Nothing to undo here.');
+    if (item.undone) return json(res, 200, item); // a second device
+    const x = lib.upcomingFind(item.list === 'coming' ? upcoming() : loose(), item.item);
+    if (!x || x.removed) throw new HttpError(404, 'That one is no longer on the list.');
+    if (x.done && x.doneAt !== item.doneAt) throw new HttpError(409, 'It was ticked again since, so it stays done.');
+    if (x.done) tickListed(item.list, x.id, false, item.doneAt);
     item.undone = true; saveThread(t, false, false);
     emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item });
     return json(res, 200, item);
@@ -3165,6 +3207,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/api/approvals' && req.method === 'POST') return await askApproval(req, res); // our own turns, by token
     if (req.url === '/api/deadline' && req.method === 'POST') return await addDeadline(req, res);
+    if (req.url === '/api/mark-done' && req.method === 'POST') return await markDone(req, res);
     if ((req.url === '/api/night-tasks' || req.url === '/api/night-task') && req.method === 'POST') return await nightTool(req, res, req.url === '/api/night-task');
     if (req.url === '/api/attach' && req.method === 'POST') return await attachFile(req, res);
     if (!(await authorized(req))) return json(res, 403, { error: 'Only the tailnet owner can use this hub.' });

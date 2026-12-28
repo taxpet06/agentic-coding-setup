@@ -238,6 +238,9 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Deadlines from a thread or from you
 
 - Ask any daytime thread to remind you, or let it note a real date it finds. The thread shows `Added to Coming up: …` with **Undo**.
+- Tell a daytime thread you finished something ("I submitted the Globex one") and it can tick that line off in **Coming up** or **Loose ends**, so the reminders stop. The thread shows `Ticked off: …` with **Undo**.
+  - It ticks a line only when you finished everything in it. A line that names three companies stays open after the first one.
+  - It only sees the lists on the machine the thread runs on. Claude sign-in lines still go by themselves.
 - On Threads, **Add a deadline** saves one yourself. Tap an item's date to change its text or date, or to remove it.
 - A date you set stays, even if a later night repeats the old one.
 

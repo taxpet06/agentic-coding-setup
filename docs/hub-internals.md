@@ -362,6 +362,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/upcoming?v=2` answers `{ list, edit: true }`. An older hub sends the bare list, and the app then shows its items without the edit buttons.
 - `lib.mjs` `checkDeadline`, `upcomingPut`, `upcomingEdit`.
 
+**Ticking from a thread** (`mark_done` in `mcp.mjs`, `POST /api/mark-done`, `markDone` in `server.mjs`)
+
+- Daytime Claude and Codex threads only, with the same per-start token as `add_deadline`. Night steps don't get the tool and are refused.
+- Without an `id` it changes nothing. It returns up to 5 open lines (`found`: `id`, `list`, `text`, `due`, and `alsoWorded` for a joined one) that share a naming word with what the owner said (`doneMatches`). Naming words are the ones `similarAction` compares, minus common ones (`COMMON`), plus names of 2 or 3 letters written with a capital inside a sentence. The rarer the shared word, the higher the line.
+- Open means not ticked, not sorted by a night and not answered with No. A Not now line counts, or it would come back after its two weeks.
+- An `id` is `coming:<id>` or `loose:<id>`, because the same words can be on both lists. The agent may only tick when the owner's words cover everything in the line. The hub can't check that, so the tool description and the reply both say it.
+- With an `id` it runs `tickListed`, the same function a tap runs on either list, so the line in each night's report follows. At most 5 ticks a turn.
+- The thread item is `{ kind: 'ticked', item, list, action, doneAt, added }`. A line that was already ticked says so and has no Undo.
+- **Undo** is `DELETE /api/threads/<id>/ticks/<line id>`. It takes back only the tick with that `doneAt`: report lines ticked at another time stay ticked, and an item ticked again since is refused.
+- The hub's own Claude sign-in lines, and saved lines it hides because of them, can't be ticked.
+- Limit: only the lists on the thread's own machine. When they are kept on another one, it finds nothing and says so.
+- The tool carries `_meta` `anthropic/alwaysLoad`. Claude Code otherwise shows only a tool's name until the agent searches for it, and the owner never asks for this one by name.
+
 ## Set it up
 
 - A tagged machine belongs to the tailnet rather than to the owner: its key no longer expires, and rules written for the owner's user no longer cover it.
@@ -754,7 +767,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A Codex connector call (`mcp_tool_call`) is one row from start to end: running, then its text or its error (`lib.mjs` `parseCodex`). It works like a shell command: `item.started` adds the row, `item.completed` closes it or adds it if the start was missed.
   - Codex 0.180+ sends progress (`item.updated`). The latest message shows on the running row and goes away when the call ends (`toolProgress` in `server.mjs`).
   - The call's arguments are never shown or saved in the thread, because they can hold private text.
-  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line or night task line is what shows.
+  - The hub's own tools (`hub.attach_file`, `hub.add_deadline`, `hub.mark_done`, `hub.add_night_task`) get a row in the record but not on screen (`HIDDEN` in `app.js`): the file card, deadline line, ticked line or night task line is what shows.
   - A connector's error doesn't count as Codex's sandbox refusing the work. Only failed shell commands and the agent's own words do.
 
 ## Change summary
