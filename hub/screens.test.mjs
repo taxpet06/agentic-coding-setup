@@ -1491,3 +1491,61 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
+
+test('the app reopens on the last section: never on a thread, a file, a form, a review or a machine that is gone', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-last-')), session = `hub-last-${process.pid}`, base = `http://127.0.0.1:${port}/`, at = Date.now();
+  fs.mkdirSync(path.join(state, 'threads')); fs.mkdirSync(path.join(state, 'night', '2026-12-20'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'threads', 'p0.json'), JSON.stringify({ id: 'p0', title: 'A thread', status: 'idle', provider: 'personal', project: { name: 'me/jobs', path: '/tmp/p0' }, queue: [], sessions: {}, createdAt: at, updatedAt: at,
+    turns: [{ id: 'u', role: 'user', text: 'hi' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: at, items: [] }] }));
+  fs.writeFileSync(path.join(state, 'night', '2026-12-20', 'run.json'), JSON.stringify({ key: '2026-12-20', branch: 'night/2026-12-20', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: {}, forYou: [], steps: [{ id: 'a', title: 'Old step', status: 'done', summary: 'Done.' }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const title = () => document.querySelector('#app h1')?.textContent, last = () => localStorage.getItem('hub.last'); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const d = `#/d/${encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(x => x.self).id)}`;
+  const visit = hash => page(`location.hash = ${JSON.stringify(hash)}; await wait(400); return last();`);
+  // the Home Screen icon: the plain address, in a page that starts over
+  const reopen = () => { ab('open', 'about:blank'); ab('open', base); return page(`await until(() => window.hubStarted); return [location.hash, title()];`); };
+  ab('open', base); ab('set', 'viewport', '390', '844');
+
+  await t.test('every section comes back, with its machine and night report', () => {
+    for (const [hash, name, back = hash] of [['#/threads', 'Threads'], ['#/projects', 'Projects'], ['#/settings', 'Settings'], ['#/learn', 'Learning'], [`${d}?tab=accounts`, 'Accounts'], [`${d}?tab=projects`, 'Projects'],
+      [d, 'Projects', `${d}?tab=projects`], [`${d}/night`, 'Night'], [`${d}/night?key=2026-12-20`, 'Night shift']]) {
+      assert.equal(visit(hash), back); assert.deepEqual(reopen(), [back, name]);
+    }
+    assert.equal(page(`return await until(() => /Old step/.test(document.querySelector('#app main').innerText));`), true, 'the earlier report itself');
+    assert.equal(visit(`${d}/files`), `${d}/files`);
+    const [hash, name] = reopen(); assert.ok(hash.startsWith(`${d}/files`)); assert.equal(name, 'Files');
+    assert.equal(visit('#/'), '#/'); assert.deepEqual(reopen(), ['', 'Machines']);
+  });
+  await t.test('a thread, a file, a form, a review and Memory leave the section before them; a reload keeps the open page', () => {
+    visit('#/threads');
+    for (const hash of [`${d}/t/p0`, `${d}/file?path=${encodeURIComponent(path.join(state, 'threads', 'p0.json'))}`, `${d}?new`, `${d}?new=jobs`, `${d}/new-project`, '#/learn/review', '#/memory']) assert.equal(visit(hash), '#/threads', hash);
+    visit(`${d}/t/p0`); ab('reload');
+    assert.deepEqual(page(`await until(() => document.querySelector('.turn')); return [location.hash, last()];`), [`${d}/t/p0`, '#/threads']);
+    assert.deepEqual(reopen(), ['#/threads', 'Threads']);
+  });
+  await t.test('an address in the link wins over the last section', () => {
+    ab('open', 'about:blank'); ab('open', `${base}#/projects`);
+    assert.deepEqual(page(`await until(() => window.hubStarted); return [location.hash, title()];`), ['#/projects', 'Projects']);
+  });
+  await t.test('a saved address that may not be reopened, or is damaged, gives Machines', () => {
+    for (const bad of [`${d}/t/p0`, `${d}/file?path=/etc/hosts`, `${d}?new=jobs`, `${d}/new-project`, '#/learn/review', '#/nowhere', '#/d/%', 'junk']) {
+      page(`localStorage.setItem('hub.last', ${JSON.stringify(bad)});`); assert.deepEqual(reopen(), ['', 'Machines'], bad);
+    }
+  });
+  await t.test('a machine that is gone gives Machines, and is forgotten', () => {
+    for (const gone of ['#/d/sold-laptop/night', '#/d/sold-laptop?tab=accounts']) {
+      page(`localStorage.setItem('hub.last', ${JSON.stringify(gone)});`); reopen();
+      assert.deepEqual(page(`await until(() => title() === 'Machines'); return [location.hash, title(), last()];`), ['#/', 'Machines', '#/']);
+    }
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});

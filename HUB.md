@@ -75,6 +75,8 @@ They work on Linux, macOS and Windows.
 - Tap the Hub logo (top left on the phone, top of the sidebar on desktop, where hovering works too). Every section springs out around it as bubbles: Machines, Threads, Projects, Accounts, Night, Files, Settings.
 - Tap a bubble to go there.
 - Threads and Projects cover every machine at once. Accounts, Night and Files show the machine you opened last.
+- Opening Hub again brings back the section you were in last, with its machine and night report. After a thread or a file, that is the section you were in before it. Each device keeps its own.
+- If that machine is no longer on your tailnet, Hub opens on Machines.
 
 ### Themes and motion
 
@@ -470,7 +472,7 @@ A small dot marks a thread that finished or needs you since you last opened it. 
 
 ### Slow network
 
-On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds.
+On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last.
 
 ### No connection
 

@@ -49,6 +49,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Navigation
 
 - Accounts, Night and Files point at the open machine, or else the last one you opened.
+- The last section is localStorage `hub.last`, per device and per address the hub is opened at. `route` saves it, and `restoreScreen` puts it back before the first screen is drawn, only when the app opens without a `#` address. A reload, a notification or a link keeps its own address.
+- `sectionOf` in `app.js` decides what may be saved, and checks the saved value again on start: Machines, Threads, Projects, Settings, Learning, and a machine's Threads, Projects, Accounts, Night (with `key`) and Files. Anything else (a thread, a file, a form, a card review, Memory) leaves the section before it. A damaged value gives Machines.
+- No project is ever in a saved address: only the new-thread form carries one. Files reopens its folder from `hub.browse.<machine>`.
+- A night's preview (`/preview/<key>/`) shares the storage, so it neither reads nor writes `hub.last`.
+- `screens.test.mjs` checks what comes back and what doesn't, `open.test.mjs` the same without a network.
 - Tapping anywhere else, or Escape, closes the menu.
 - Drag a bubble and let go, and it springs back with a wobble.
 - The Machines cards are kept between updates (`home`, `keptList`): only the inside of a card is swapped, so keyboard focus and a tap survive a number that moves.
@@ -687,6 +692,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - A screen with no data after 4 seconds says **Waiting for `<machine>`…**.
 - The hub answers before it has looked at its sign-ins (a second or more). Turns and night steps wait for that first look (`server.mjs` `accountsKnown`).
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
+- The last section opens from the saved copy too, with no request first. The machine list is asked for behind it: a machine that isn't in it any more gives Machines, one that is only off stays open and says so.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
 - Agent state itself is never saved.
 - What is typed or attached while a message is still going out stays in the box and its draft (`app.js` `emptyBox`, `clearTaken`).

@@ -4032,13 +4032,34 @@ function stillWaiting() {
   if (band?.textContent === 'Loading…') band.textContent = text;
 }
 let lastScreen = null; // the screen before Settings, which Settings' Report a problem describes
+const splitHash = hash => { const [path, query] = hash.replace(/^#/, '').split('?'); return [path.split('/').filter(Boolean).map(decodeURIComponent), new URLSearchParams(query ?? '')]; };
+// the address to come back to when the app opens without one: a section, with its machine and night report. null for what is only passing through
+// (a thread, a file, a form, a review). No project is ever in it, and Files keeps its own folder (hub.browse.<machine>)
+function sectionOf(hash) {
+  const [[a, id, page, more], params] = splitHash(hash);
+  if (!a) return '#/';
+  if (a !== 'd') return ['threads', 'projects', 'settings', 'learn'].includes(a) && !id ? `#/${a}` : null;
+  if (!id || more) return null;
+  const d = `#/d/${encodeURIComponent(id)}`, key = params.get('key');
+  if (page === 'night') return `${d}/night${key ? `?key=${encodeURIComponent(key)}` : ''}`;
+  if (page === 'files') return `${d}/files`;
+  return page || params.has('new') ? null : `${d}?tab=${devTab(id, params)}`;
+}
+// on start, before the first screen is drawn: nothing here waits for the network
+function restoreScreen() {
+  if (location.hash || previewKey) return;
+  let was = null; try { was = sectionOf(store.get('hub.last', '')); } catch {} // a damaged one: the usual first screen
+  if (!was || was === '#/') return;
+  history.replaceState(null, '', was);
+  const id = splitHash(was)[0][1]; // a machine that is gone from the list (one that is only off stays in it) is found out behind the open screen
+  if (id) api('devices').then(ds => { if (at.dev === id && !ds.some(d => d.id === id)) location.replace('#/'); }).catch(() => {});
+}
 function route() {
   if (!/^#\/(settings|memory)/.test(location.hash)) lastScreen = location.hash;
   for (const f of cleanups) f();
   cleanups = [];
-  const [path, query] = location.hash.replace(/^#/, '').split('?');
-  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
-  const params = new URLSearchParams(query ?? '');
+  const [parts, params] = splitHash(location.hash), section = !previewKey && sectionOf(location.hash);
+  if (section) store.set('hub.last', section);
   scrollTo(0, 0);
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
@@ -4076,6 +4097,7 @@ if (previewKey) {
   document.body.prepend(bn);
   new ResizeObserver(() => document.documentElement.style.setProperty('--pv', `${bn.offsetHeight}px`)).observe(bn);
 } else if (pushable) navigator.serviceWorker.register('sw.js').catch(() => {});
+restoreScreen();
 route();
 kickOutbox();
 window.hubStarted = true; // the first screen is drawn: index.html's start-up safety net stands down
