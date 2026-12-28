@@ -939,20 +939,26 @@ function nightScreen(id, params) {
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
     const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}${keep && !keep.checked ? ' · left out' : ''}` : s.status === 'done' ? 'no code changes' : null;
     const said = ['done', 'failed', 'stopped'].includes(s.status) ? stepLine(s.summary) : ''; // finished: what came out of it, or why it failed
-    const d = h('details', { class: 'nstep', open: open.has(s.id), ontoggle: () => (d.open ? open.add(s.id) : open.delete(s.id)) },
+    const body = () => h('div', { class: 'nbody' },
+      s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
+      s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
+      (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
+      (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}${s.repo ? `&repo=${encodeURIComponent(s.repo)}` : ''}&back=${encodeURIComponent(location.hash)}` },
+        f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
+        f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
+      s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
+      s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null);
+    const eager = open.has(s.id) || s.status === 'running';
+    if (eager) open.add(s.id);
+    const d = h('details', { class: 'nstep', open: eager, ontoggle: () => {
+      if (d.open) { open.add(s.id); if (!d.querySelector('.nbody')) d.append(body()); }
+      else open.delete(s.id);
+    } },
       h('summary', { class: `row${keep && !keep.checked ? ' dim' : ''}` }, h('span', { class: `dot ${stepDot(s.status)}` }),
         h('div', { class: 'body' }, h('div', { class: 'name' }, s.title), said ? h('div', { class: 'meta snip said' }, said) : null,
           h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.status}` }, STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctShort(s.waitingFor)}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
         keep, icon('chev', 'chev')),
-      h('div', { class: 'nbody' },
-        s.summary ? prose(s.summary) : h('p', { class: 'hint' }, s.status === 'running' ? 'Working on it. The thread shows it live.' : 'No summary.'),
-        s.commit?.error ? h('p', { class: 'hint bad' }, s.commit.error) : null,
-        (s.notes ?? []).length ? h('ul', { class: 'hint' }, s.notes.map(n => h('li', {}, n))) : null,
-        (s.files ?? []).length ? h('div', { class: 'shots' }, s.files.map(f => h('a', { href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(f.stored)}${s.repo ? `&repo=${encodeURIComponent(s.repo)}` : ''}&back=${encodeURIComponent(location.hash)}` },
-          f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
-          f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
-        s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
-        s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null));
+      eager ? body() : null);
     return d;
   }
   // what the steps said only the owner can do: Do it fills in a new thread (never sends); the hub keeps the ticks, so every

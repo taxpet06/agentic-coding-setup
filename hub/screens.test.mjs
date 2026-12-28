@@ -95,12 +95,17 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-02`)};
         const btn = x => [...document.querySelectorAll('#app main .btn')].find(b => b.textContent === x && b.offsetParent), text = () => document.querySelector('#app main').innerText;
         if (!await until(() => btn('Merge now'))) return 'no button';
-        const keep = () => document.querySelector('.switch[aria-label="Keep A step"]'), out = [document.querySelector('.nstep:not([open]) .said').textContent];
+        const folded = document.querySelector('.nstep:not([open])'), out = [folded.querySelector('.nbody') === null];
+        folded.querySelector('summary').click(); await until(() => folded.querySelector('.nbody')); out.push(folded.open && !!folded.querySelector('.nbody'));
+        run.steps[0].summary = '## What I did\\n\\nChanged during repaint.';
+        await until(() => document.querySelector('.nstep[open] .said')?.textContent.includes('Changed during repaint.'));
+        out.push(document.querySelector('.nstep[open]').open && !!document.querySelector('.nstep[open] .nbody'));
+        const keep = () => document.querySelector('.switch[aria-label="Keep A step"]');
         keep().click(); out.push(!!btn('Merge now'), text().includes('Merge now is off: 1 step is switched off')); keep().click();
         btn('Merge now').click(); out.push([...document.querySelectorAll('[aria-label="Merge now"][role=group] .row .meta')].map(m => m.textContent).join(' / '), posts.length);
         btn('Merge and push').click(); await until(() => text().includes('Merged 28 commits and pushed'));
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
-      } finally { window.fetch = real; }`), ['The <b>menu</b> in app.js opens faster now.', false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
+      } finally { window.fetch = real; }`), [true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
   });
   await t.test('What changed shows the two versions and nothing else', () => {
     const v = ['one', 'two'].map(x => { const f = path.join(state, `${x}.md`); fs.writeFileSync(f, `${x}\n`); return encodeURIComponent(f); });
@@ -535,7 +540,7 @@ END
       return [x.textContent.endsWith('now…'), Math.round(x.offsetHeight / lh), document.documentElement.scrollWidth <= 390];`), [true, 2, true]);
   });
   await t.test('opened from the morning report: rows of every table are picked by tap or key, links and heights stay as they were', () => {
-    assert.deepEqual(page(`await until(() => document.querySelector('.nstep')); document.querySelector('.nstep').open = true; document.querySelector('.shots a').click(); await until(() => btn('Pick rows'));
+    assert.deepEqual(page(`await until(() => document.querySelector('.nstep')); document.querySelector('.nstep').open = true; await until(() => document.querySelector('.shots a')); document.querySelector('.shots a').click(); await until(() => btn('Pick rows'));
       const before = rows().length; btn('Pick rows').click(); const h = document.querySelector('.viewer').offsetHeight, bar = document.querySelector('.composer').offsetHeight, off = chip('Done').disabled;
       document.querySelector('.viewer a').addEventListener('click', e => e.preventDefault()); document.querySelector('.viewer a').click(); const link = rows()[0].getAttribute('aria-selected');
       rows()[0].click(); rows()[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
