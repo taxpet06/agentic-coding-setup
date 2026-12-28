@@ -407,6 +407,14 @@ function publishStatus() {
     send(res, `data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
   }
 }
+async function archiveThread(t) {
+  if (threads.get(t.id) !== t) return false;
+  threads.delete(t.id);
+  clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); // a pending save would write the file back after the move
+  await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
+  publishStatus();
+  return true;
+}
 // what a ?delta=1 stream was last sent (res.sent): thread id -> its summary, minus the clock that always moves
 const summaryKeys = list => new Map(list.map(t => [t.id, JSON.stringify({ ...t, serverNow: 0 })]));
 // A sleeping phone keeps its connection but stops reading, and everything sent to it waits in this process. Past the limit the
@@ -1614,9 +1622,11 @@ const KEEP_DAYS = 30;
 async function pruneNights(current) {
   if (!MAIN_HUB) return; // a copy's run.json points at the real worktrees and branches
   for (const f of await fsp.readdir(os.tmpdir()).catch(() => [])) if (f.startsWith('hub-night-')) await dropNightTmp(f.slice('hub-night-'.length)); // a night a crash cut off, or one continued by hand
-  for (const k of nightKeys().filter(k => k !== current && k !== tonight?.key)) {
+  const keys = new Set([...nightKeys(), ...[...threads.values()].map(t => t.night).filter(Boolean)]);
+  for (const k of keys) if (k !== current && k !== tonight?.key) {
     if (merging) return; // it still has notes to copy; the next round is in 6 hours
-    const r = nightRun(k), old = Date.now() - (r?.startAt ?? 0) > KEEP_DAYS * 86_400_000;
+    const r = nightRun(k), now = Date.now(), age = KEEP_DAYS * 86_400_000;
+    const old = r ? now - (r.startAt ?? 0) > age : [...threads.values()].some(t => t.night === k && now - (t.updatedAt ?? 0) > age);
     for (const [repo, dir] of Object.entries(r?.trees ?? {})) {
       if (!fs.existsSync(dir)) continue;
       const merged = (await git(repo, ['branch', '--merged', 'HEAD', '--list', r.branch]).catch(() => '')).trim();
@@ -1624,7 +1634,16 @@ async function pruneNights(current) {
       await git(repo, ['worktree', 'remove', '--force', dir]).catch(() => {});
       if (merged) await git(repo, ['branch', '-D', r.branch]).catch(() => {});
     }
-    if (old) { await fsp.rm(path.join(NIGHT, k), { recursive: true, force: true }); log(`night shift ${k}: older than ${KEEP_DAYS} days, deleted`); }
+    if (old) {
+      const ended = r?.endedAt ?? Date.parse(/^\d{4}-\d{2}-\d{2}-\d{4}$/.test(k)
+        ? `${k.slice(0, 10)}T${k.slice(11, 13)}:${k.slice(13)}:00Z` : `${k}T23:59:59.999Z`);
+      for (const t of [...threads.values()]) {
+        if (t.night !== k || running.has(t.id) || t.queue?.length || waitingOnOwner(t.turns.at(-1)) || now - (t.updatedAt ?? 0) <= age) continue;
+        if (t.turns.some(x => x.role === 'user' && x.at > ended)) continue;
+        await archiveThread(t);
+      }
+      await fsp.rm(path.join(NIGHT, k), { recursive: true, force: true }); log(`night shift ${k}: older than ${KEEP_DAYS} days, deleted`);
+    }
   }
 }
 async function startStep(r, step, p) {
@@ -3045,9 +3064,7 @@ async function local(req, res, parts) {
   }
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
-    threads.delete(t.id); clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); // a pending save would write the file back after the move
-    publishStatus();
-    await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
+    await archiveThread(t);
     return json(res, 200, { ok: true });
   }
   if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device

@@ -122,6 +122,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
   - `runProvider` makes it (mode 0700) when it is missing, so a night thread carried on by hand gets it again.
   - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
+  - After 30 days, finished night threads are moved to `threads/archive/` too, unless they are running, queued, waiting on the owner or were continued by hand. The thread list and report links then use the existing archived-thread screen; uploads are untouched.
   - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.

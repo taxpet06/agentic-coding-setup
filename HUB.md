@@ -118,6 +118,8 @@ Each night it works through this list, in this order. Steps in different project
 6. Remember what it learned, in private notes that never go in a repo.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
 
+- After 30 days, finished night threads are archived so old night work no longer slows the thread lists.
+
 **Start now** runs a night shift until the next wake-up. **Stop** ends it and writes the report. Every step is also a normal thread, so you can watch it live.
 
 ### Up next and Repeating

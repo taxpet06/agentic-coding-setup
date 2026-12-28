@@ -5113,6 +5113,52 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual([sum.waiting, sum.lastStatus, kept.turns.at(-1).items.find(x => x.kind === 'approval').status], [0, 'interrupted', 'expired']);
 });
 
+test('pruning archives only old, finished night threads and shrinks the live thread payload', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, { main: true }), dir = path.join(n.state, 'threads'), archive = path.join(dir, 'archive');
+  const now = Date.now(), old = now - 31 * 86_400_000, ended = old + 86_400_000, key = '2020-01-01';
+  fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true });
+  fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, status: 'reported', startAt: old, endedAt: ended, trees: {}, steps: [] }));
+  fs.rmSync(path.join(n.state, 'night', key), { recursive: true }); // the records must still be found by t.night
+  const record = (id, extra = {}) => ({ id, title: id, project: null, turns: [], queue: [], status: 'idle', createdAt: old, updatedAt: old, night: key, ...extra });
+  const userTurn = at => ({ role: 'user', text: 'continued', at });
+  const keep = [
+    record('recent', { updatedAt: now }),
+    record('queued', { queue: [{ id: 'q', text: 'later' }] }),
+    record('waiting', { updatedAt: now, turns: [{ items: [{ kind: 'question', status: 'pending' }] }] }),
+    record('continued', { updatedAt: now - 86_400_000, turns: [userTurn(now - 86_400_000)] }),
+    record('daytime', { night: undefined, updatedAt: old }),
+  ];
+  for (const x of keep) fs.writeFileSync(path.join(dir, `${x.id}.json`), JSON.stringify(x));
+  for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(dir, `old-${i}.json`), JSON.stringify(record(`old-${i}`)));
+  await n.start();
+  const snapshot = async () => { const at = performance.now(), r = await fetch(`${n.base()}events`), reader = r.body.getReader(), chunk = (await reader.read()).value; await reader.cancel(); return { bytes: chunk.byteLength, ms: performance.now() - at }; };
+  const first = await n.call('all/threads');
+  const before = Buffer.byteLength(JSON.stringify(first));
+  const statusBefore = await snapshot();
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'sleep 3\n'); n.mode('ok'); await n.call('threads/old-0/messages', 'POST', { text: 'keep running' });
+  let runningSeen = false; for (let i = 0; i < 100; i++) { if ((runningSeen = (await n.call('threads/old-0')).status === 'running')) break; await settled(20); }
+  const started = Date.now(); await n.call('night/start', 'POST');
+  for (let i = 0; i < 100; i++) {
+    if (fs.existsSync(path.join(archive, 'old-999.json'))) break;
+    await settled(50);
+  }
+  const after = await n.call('all/threads');
+  const afterBytes = Buffer.byteLength(JSON.stringify(after));
+  const statusAfter = await snapshot();
+  assert.equal(runningSeen, true);
+  assert.equal(after.some(x => x.id === 'old-0'), true);
+  assert.ok(fs.existsSync(path.join(archive, 'old-1.json')));
+  assert.deepEqual(['recent', 'queued', 'waiting', 'continued', 'daytime'].map(id => after.some(x => x.id === id)), [true, true, true, true, true]);
+  assert.ok(afterBytes < before / 2, `${before} bytes before, ${afterBytes} after`);
+  console.log(`night prune benchmark: /api/all/threads ${before} -> ${afterBytes} bytes; status snapshot ${statusBefore.bytes}/${statusBefore.ms.toFixed(1)}ms -> ${statusAfter.bytes}/${statusAfter.ms.toFixed(1)}ms; start/prune ${Date.now() - started} ms`);
+  assert.equal(fs.existsSync(path.join(n.state, 'uploads')), false, 'pruning never creates or removes uploads');
+
+  const copy = await nightHub(t, { main: false }), cdir = path.join(copy.state, 'threads');
+  fs.mkdirSync(path.join(cdir, 'archive'), { recursive: true }); fs.writeFileSync(path.join(cdir, 'copy.json'), JSON.stringify(record('copy')));
+  await copy.start(); await copy.call('night/start', 'POST'); await settled(200);
+  assert.deepEqual([fs.existsSync(path.join(cdir, 'copy.json')), fs.existsSync(path.join(cdir, 'archive', 'copy.json'))], [true, false]);
+});
+
 test('a message and a night that start before the hub has looked at its sign-ins wait for that, instead of finding no account', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
   const fs = await import('node:fs'), slow = async main => {
     const n = await nightHub(t, { main, tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } }), f = path.join(n.bin, 'claude');
