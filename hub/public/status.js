@@ -49,6 +49,8 @@ export const dueOn = (days, evening) => !days?.length || days.includes(evening);
 export const nightsText = days => !days?.length || days.length === 7 ? 'Every night' : days.length === 1 ? `${DAY_NAMES[days[0]]}s` : WEEK.filter(d => days.includes(d)).map(d => DAY_NAMES[d].slice(0, 3)).join(', ');
 // 'Saturday night', or null when it runs on this evening
 export const nextNight = (days, evening) => dueOn(days, evening) ? null : `${DAY_NAMES[[1, 2, 3, 4, 5, 6].map(n => (evening + n) % 7).find(d => days.includes(d))]} night`;
+// a step stopped by the time limit that still wrote its ending: run.json has status 'failed' and ranOut
+export const RAN_OUT = 'Ran out of time: finished part of it';
 // steps nobody should merge without looking: why, or null
 export const stepsOff = steps => steps.some(s => s.commit?.error) ? 'a step’s changes couldn’t all be saved' : steps.some(s => s.commit?.integrity?.length) ? 'a step may have weakened the tests' : null;
 // The morning report's 'Merge now': may this night be merged without an agent looking at it? r: the run with its merge check as things

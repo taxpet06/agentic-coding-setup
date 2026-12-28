@@ -702,7 +702,9 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const job = running.get(t.id); if (job) Object.assign(job, { child, live: '' });
     child.stdin.on('error', () => {}); child.stdin.end(prompt);
     let final = null, limited = false, errText = '', stderr = '', sessionId = null;
-    const timer = setTimeout(() => { errText = `Stopped after ${TURN_TIMEOUT / 60_000} minutes`; killTree(child); }, TURN_TIMEOUT);
+    const limit = nightStepOf(t)?.wrapUp ? Math.min(WRAP_UP, TURN_TIMEOUT) : TURN_TIMEOUT;
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; errText = `Stopped after ${limit / 60_000} minutes`; killTree(child); }, limit);
     readline.createInterface({ input: child.stdout }).on('line', line => {
       turn.lastOutputAt = Date.now(); // in memory; the summary reads it (quietOf)
       if (turn.quietFlagged) { turn.quietFlagged = false; publishStatus(); } // the quiet spell is over: clear the warning now
@@ -738,7 +740,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
       const text = final?.text ?? errText ?? '';
       const ok = final ? final.ok : code === 0 && !errText;
       limited ||= !!final?.limited || (!ok && lib.LIMIT_RE.test(`${text}\n${stderr}`));
-      resolve({ ok, limited, text: ok ? text : (text || stderr.trim().split('\n').slice(-3).join('\n') || `exited with code ${code}`), sessionId,
+      resolve({ ok, limited, timedOut: timedOut && !ok, text: ok ? text : (text || stderr.trim().split('\n').slice(-3).join('\n') || `exited with code ${code}`), sessionId,
         noSession: !ok && /no conversation found|session not found/i.test(`${text}\n${stderr}`) });
     });
   });
@@ -810,12 +812,13 @@ async function runTurn(t, turn, force) {
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
       + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
+    const nightStep = tried.length ? nightStepOf(t) : null, newTime = nightStep && !nightStep.wrapUp ? `\n\n[You took over from an account that ran out. ${finishBy(tonight)} This replaces any earlier finish time.]` : ''; // the limit counts from now again
     const slash = family !== 'codex' && userTurn.text.startsWith('/'); // a command only runs as the first thing in the prompt
     const imgs = family === 'codex' ? images : [];
-    let res = await runProvider(p, t, turn, slash ? userText + (carry ? `\n\n${carry}` : '') : hint + carry + userText, cwd, resumeId, imgs);
+    let res = await runProvider(p, t, turn, slash ? userText + (carry ? `\n\n${carry}` : '') : hint + carry + userText + newTime, cwd, resumeId, imgs);
     if (res.noSession && resumeId) { // transcript file went missing: start a fresh session with the whole history
       t.sessions[family] = null;
-      res = await runProvider(p, t, turn, hint + lib.contextFor(transcript, 0, intro) + userText, cwd, null, imgs);
+      res = await runProvider(p, t, turn, hint + lib.contextFor(transcript, 0, intro) + userText + newTime, cwd, null, imgs);
     }
     if (job.stopped) { if (t.sessions[family]) t.sessions[family].seen = t.turns.length; turn.status = 'stopped'; return; } // the session saw this request even if cut short
     if (res.limited) {
@@ -826,6 +829,7 @@ async function runTurn(t, turn, force) {
     }
     if (t.sessions[family]) t.sessions[family].seen = t.turns.length; // it has now seen everything through this turn
     turn.status = res.ok ? 'done' : 'failed';
+    if (res.timedOut) turn.timedOut = true; // finishStep gives a night step one last short turn
     if (!res.ok) addItem(t, turn, { kind: 'note', tone: 'error', text: res.text });
     else if (res.text && !turn.items.some(i => i.kind === 'text')) addItem(t, turn, { kind: 'text', text: res.text });
     // Codex's sandbox refused the work: say so in one line, with a one-tap retry in Bypass (never at night: nobody to approve it)
@@ -1451,7 +1455,7 @@ function retryableNightStep(r, step) {
   if (!MAIN_HUB || !ours(r) || r.status !== 'reported' || nightKeys()[0] !== r.key || tonight?.status === 'running') return 'This night is no longer the latest finished report.';
   if (r.landed || r.mergeRun || merging || pushing || pulling || installing || applying || mergeJob) return 'This night is already merged or busy.';
   if (!step || step.status !== 'failed') return 'That step is already queued, running, switched off, or finished.';
-  if (step.commit?.commits) return 'That step already committed its finished work.';
+  if (step.commit?.commits) return step.ranOut ? 'That step’s finished part is already saved; what is left carries on the next night.' : 'That step already committed its finished work.';
   if (step.switchedOff || step.archived || step.committed) return 'That step is already queued, running, switched off, or finished.';
   const dir = r.trees?.[step.repo ?? HUB_DIR];
   if (!dir || !fs.existsSync(dir)) return 'That step’s worktree is missing.';
@@ -1509,12 +1513,24 @@ Write .night/memory.md: what you added, changed and dropped in notes.md (no secr
   ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. docs/hub-internals.md is only for checking how a specific feature works: read just its section, never the whole file. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}${usedNote()}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
+// A step cut off by the time limit gets one last short turn to write its ending (finishStep). It may run into the 15 minutes
+// before wake-up, when every other step is stopped, but ends 2 minutes before it.
+const BEFORE_WAKE = 15 * MIN, WRAP_UP = 10 * MIN, WRAP_UP_MARGIN = 2 * MIN;
+const nightStepOf = t => t.night && tonight?.key === t.night && tonight.status === 'running' ? tonight.steps.find(s => s.threadId === t.id && s.status === 'running') : undefined; // undefined: a daytime thread, or a night one carried on by hand
+const finishBy = r => `This step must be finished by ${zClock(Math.min(Date.now() + TURN_TIMEOUT, r.wakeAt - BEFORE_WAKE), r.tz)}: the hub stops it then. Save your work in finished pieces as you go, and stop starting new work about 15 minutes before that, so there is time to write the ending.`;
+const WRAP_UP_TEXT = `Time is up: this step reached its time limit and was stopped, maybe halfway through a command. This is its one last turn, ${WRAP_UP / MIN} minutes at most.
+Start nothing new. Look at what is there (git status, the files you were changing), finish or undo anything half-written so the files are in a consistent state, and stop anything you left running.
+Then write the normal ending for the morning report, as the first message describes: the first sentence says what is different for the owner now, then Assumptions:, For you: and any Settled: lines, for the part that is really done.
+End with a line \`Left to do:\` and, in at most 1,500 characters, what remains, exact enough for the next run to carry on from it. Write \`Left to do: none\` only when everything asked for is finished and checked.`;
+// the repeating or one-off task a step came from. Its .left: what a run that ran out of time said was left to do
+const jobOf = step => step.recurringId ? night.recurring.find(x => x.id === step.recurringId) : step.taskId ? night.tasks.find(x => x.id === step.taskId) : undefined;
 function stepPrompt(r, step, dir, repo) {
   const prev = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'shots')).find(d => fs.existsSync(d));
   const seen = nightKeys().filter(k => k !== r.key).map(k => path.join(NIGHT, k, 'research.md')).filter(f => fs.existsSync(f)).slice(0, 7);
-  const body = STEPS[step.kind]?.prompt(prev, seen, step) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.`;
+  const body = STEPS[step.kind]?.prompt(prev, seen, step) ?? `${step.prompt || step.title}${step.why ? `\n\nWhy: ${step.why}` : ''}\n\nBuild it in this worktree and test it. Follow DESIGN.md for anything visual, and attach a screenshot of any visible change.${lib.leftNote(jobOf(step)?.left)}`;
   return `[Night shift on ${me.id}. The owner is asleep until ${zClock(r.wakeAt, r.tz)}: nobody can answer a question or approve anything, so decide, note what you assumed, and keep going. Skip anything that needs a person.
 You are in ${dir}, a git worktree of ${repo} on the branch ${r.branch}. Work only here: don't push, don't switch branches, and don't edit ${repo} itself (the live copy).${lib.includedNote(r.included?.[repo])} The hub commits what you leave here after this step; the owner reviews and merges the branch in the morning. Never commit a secret.
+${finishBy(r)}
 ${MAIN_HUB ? 'Temporary clones and scratch files go in $TMPDIR, not straight in /tmp: the hub deletes that folder when the night ends.\n' : ''}Files for the morning report go in ${dir}/.night/ (never committed). Attach every screenshot or document the owner should see with the hub attach_file tool, with a one-line caption.
 Finish with a short summary in plain words for the morning report: what you did, what changed and why it helps, and what the owner should check. No jargon. The first sentence must say, on its own and with no heading or label before it, what is different for the owner now: the report's first page and its closed rows show only that sentence.
 If something needs the owner, or an action outside the night branch (pushing, paying, a deadline, logging in, deciding), end the summary with this section, up to 5 lines; leave it out when there is nothing. Not "review the branch": the report already offers that.
@@ -1687,7 +1703,7 @@ async function startStep(r, step, p) {
   if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
   Object.assign(step, { status: 'running', on: p, startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
-  if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: 'Your account ran out partway; another one has room now. Carry on where you left off.', provider: p }); return saveRun(r); }
+  if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: `Your account ran out partway; another one has room now. Carry on where you left off. ${finishBy(r)}`, provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
   step.threadId = t.id;
   if (step.kind === 'audit') step.checks = looseTry(() => lib.looseToCheck(loose().filter(notSignIn), declined()).map(x => x.id), []); // the old lines it looks at; finishStep marks them
@@ -1698,7 +1714,7 @@ const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit']) delete step[k];
+  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1706,11 +1722,19 @@ function requeue(r, step) {
 async function finishStep(r, step) {
   const t = threads.get(step.threadId), stuck = t?.queue?.[0]?.stuck, turn = stuck ? undefined : t?.turns.filter(x => x.role === 'assistant').at(-1); // stuck: its message couldn't start, so the last turn isn't this step's
   const items = turn?.items ?? [];
-  // every account ran out mid-step: back in the queue, and the same thread carries on once one has room
-  if (turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
+  // stopped by the time limit: one last short turn in the same thread to write the ending. Saved first, so a restart can't start a second one
+  if (turn?.timedOut && !step.wrapUp && !r.stop && Date.now() < r.wakeAt - WRAP_UP - WRAP_UP_MARGIN) {
+    const room = nightReady().filter(p => !step.account || p === step.account);
+    if (room.length) {
+      step.wrapUp = Date.now(); saveRun(r);
+      return enqueue(t, { text: WRAP_UP_TEXT, provider: room.includes(turn.provider) ? turn.provider : undefined });
+    }
+  }
+  // every account ran out mid-step: back in the queue, and the same thread carries on once one has room (never a last turn: the work before it is over)
+  if (!step.wrapUp && turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
   // Claude couldn't start, the same way twice in a row (or again on the try after a pause): put it back and pause, or one
   // broken file burns the whole list. r.stalled: the step before this one, when it never got going either.
-  const err = lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
+  const err = step.wrapUp ? null : lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
   if (same) {
     for (const s of [step, !r.blocked && r.steps.find(x => x.id === r.stalled.id)]) if (s) requeue(r, s);
     r.blocked = { error: err, since: r.blocked?.since ?? Date.now(), retryAt: Date.now() + RETRY_MIN * MIN }; r.stalled = null;
@@ -1726,13 +1750,20 @@ async function finishStep(r, step) {
   step.spent = Object.fromEntries(Object.entries(lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()))).filter(([p]) => step.accounts.includes(p))); // the others were at work on other steps
   const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text), parsed = lib.parseAssumptions(fy.text); // before the cut: the lists sit at the very end
-  const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  const job = jobOf(step), task = step.taskId && job;
+  if (step.wrapUp && step.status === 'done') { // the last turn wrote an ending: finished only if it says nothing is left
+    const left = lib.leftFrom(said) ?? parsed.body.slice(0, lib.LEFT_MAX);
+    if (left) Object.assign(step, { status: 'failed', ranOut: true }); // failed: nothing may count it as done; ranOut: how it is shown
+    if (job && left) job.left = left;
+  }
+  if (job && step.status === 'done') delete job.left;
   if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
   step.summary = parsed.text.slice(0, 8000); step.summaryBody = parsed.body.slice(0, 8000); step.assumptions = parsed.assumptions; step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
-  if (step.status === 'done' && (st.items.length || step.checks?.length)) looseTry(() => {
+  if ((step.status === 'done' || step.ranOut) && (st.items.length || step.checks?.length)) looseTry(() => {
     const ends = lib.looseSettle(loose(), st.items, step.title);
-    for (const id of step.checks ?? []) { const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
+    if (step.status === 'done') for (const id of step.checks ?? []) { // one that ran out of time may not have looked at them all
+      const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
     writeJSON(LOOSEF, ends);
   });
   // raised again after the owner ticked it: Coming up or Loose ends keeps the tick, so the report starts with it too
@@ -1745,7 +1776,8 @@ async function finishStep(r, step) {
     importIdeas(r, dir);
     if (step.kind === 'research' && fs.existsSync(path.join(dir, '.night', 'research.md'))) fs.copyFileSync(path.join(dir, '.night', 'research.md'), path.join(NIGHT, r.key, 'research.md'));
   }
-  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); saveNight(); }
+  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' && !step.ranOut ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); } // out of time: stays in Up next, and carries on the next night
+  if (job) saveNight();
   saveRun(r);
 }
 // start every step that can run beside the ones at work (lib.nightPick), or end the night when nothing runs and nothing can
@@ -2079,10 +2111,10 @@ async function nightTick(now = Date.now()) {
     const r = tonight;
     if (r && !ours(r)) return nightSay(`${r.key} was started by the hub in ${r.state ?? MAIN_STATE}, not this one (${STATE}); leaving it alone`);
     if (r?.status === 'running') {
-      const working = () => r.steps.filter(s => s.status === 'running'), over = r.stop || now >= r.wakeAt - 15 * MIN;
+      const working = () => r.steps.filter(s => s.status === 'running'), over = r.stop || now >= r.wakeAt - BEFORE_WAKE;
       for (const step of working()) {
         if (!running.has(step.threadId) && (!threads.get(step.threadId)?.queue?.length || threads.get(step.threadId).queue[0].stuck)) await finishStep(r, step);
-        else if (over) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } }
+        else if (over && (!step.wrapUp || r.stop || now >= r.wakeAt - WRAP_UP_MARGIN)) { const job = running.get(step.threadId); if (job) { job.stopped = true; if (job.child) killTree(job.child); } }
       }
       if (over && working().length) return;
       if (over) return await finishNight(r, r.stop ? 'Stopped from the app.' : 'Wake-up time.');
@@ -2170,8 +2202,8 @@ async function writeReport(r) {
   const img = (f, i) => { const name = `${i}-${f.name}`; fs.copyFileSync(f.stored, path.join(shots, name)); return `<figure><img src="shots/${esc(encodeURIComponent(name))}"><figcaption>${esc(f.caption ?? f.name)}</figcaption></figure>`; };
   let n = 0;
   const ran = r.steps.filter(s => s.status !== 'skipped');
-  const steps = ran.map((s, i) => `<section class="step ${s.status}" id="step-${i + 1}">
-<h2>${esc(s.title)} <span class="st">${esc(s.status)}</span></h2>
+  const steps = ran.map((s, i) => `<section class="step ${s.ranOut ? 'ranout' : s.status}" id="step-${i + 1}">
+<h2>${esc(s.title)} <span class="st">${esc(s.ranOut ? lib.RAN_OUT : s.status)}</span></h2>
 <p class="meta">${[when(s.startedAt) && `${when(s.startedAt)} to ${when(s.endedAt)}`, mins(s), (s.accounts ?? []).map(labelOf).join(', '), s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} changed (+${s.commit.add ?? 0} −${s.commit.del ?? 0}) in ${s.commit.commits} commit${s.commit.commits === 1 ? '' : 's'}` : 'no code changes'].filter(Boolean).map(esc).join(' · ')}</p>
 ${s.spent ? `<p class="meta">Usage: ${esc(spentLine(s.spent) || 'too little to measure')}</p>` : ''}
 ${s.commit?.error ? `<p class="warn">${esc(s.commit.error)}</p>` : ''}
@@ -2188,7 +2220,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
   const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
   // the first page: a line per step, each linked to its section
   const group = s => s.status !== 'done' ? 0 : s.kind === 'recurring' || s.source === 'you' ? 1 : (s.repo ?? HUB_DIR) === HUB_DIR && s.commit?.commits ? 2 : 3;
-  const briefLi = (s, i) => { const line = lib.stepLine(s.summary); return `<li><a href="#step-${i + 1}">${esc(line || s.title)}</a>${line ? ` <span class="meta">${esc(short(s.title))}</span>` : ''}</li>`; };
+  const briefLi = (s, i) => { const line = lib.stepLine(s.summary); return `<li${s.ranOut ? ' class="ranout"' : ''}><a href="#step-${i + 1}">${esc(line || s.title)}</a>${line ? ` <span class="meta">${esc(short(s.title))}${s.ranOut ? ' (ran out of time)' : ''}</span>` : ''}</li>`; };
   const groups = ['Didn’t finish', 'Your tasks and repeating tasks', 'Hub changes', 'Checks and notes'].map((name, g) => {
     const li = ran.map((s, i) => group(s) === g ? briefLi(s, i) : '').join('');
     return li && `<div${g ? '' : ' class="bad"'}><h3>${name}</h3><ul>${li}</ul></div>`;
@@ -2495,7 +2527,7 @@ async function nightApi(req, res, [b, c]) {
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
     const p = await body(req), set = {}; // checked whole before any of it is kept: a refused edit changes nothing
     if (p.account !== undefined) set.account = accountOf(p.account).account;
-    if (p.text !== undefined) { set.prompt = taskText(p.text); if (p.title === undefined && task.source === 'you') set.title = taskTitle(set.prompt); }
+    if (p.text !== undefined) { set.prompt = taskText(p.text); if (set.prompt !== task.prompt) set.left = undefined; if (p.title === undefined && task.source === 'you') set.title = taskTitle(set.prompt); }
     if (p.title !== undefined) { set.title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!set.title) throw new HttpError(400, 'A task needs a name.'); }
     if (p.project !== undefined) Object.assign(set, { repo: undefined, project: undefined }, projectOf(p.project));
     Object.assign(task, set);
@@ -2515,7 +2547,7 @@ async function nightApi(req, res, [b, c]) {
     const p = await body(req), set = {}; // as above
     if (p.account !== undefined) set.account = accountOf(p.account).account;
     if (p.days !== undefined) set.days = daysOf(p.days);
-    if (p.text !== undefined) { set.prompt = taskText(p.text, 'Say what to do every night.'); set.title = taskTitle(set.prompt); }
+    if (p.text !== undefined) { set.prompt = taskText(p.text, 'Say what to do every night.'); set.title = taskTitle(set.prompt); if (set.prompt !== x.prompt) set.left = undefined; }
     if (p.project !== undefined) Object.assign(set, { repo: undefined, project: undefined }, projectOf(p.project));
     if (p.on !== undefined) set.on = !!p.on;
     Object.assign(x, set);

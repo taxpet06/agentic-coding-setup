@@ -1180,6 +1180,8 @@ details.nstep > summary:active { background: var(--press); }
 .nbody .act { justify-self: start; margin-left: -8px; text-decoration: none; }
 .sw.done { color: var(--ok); }
 .sw.failed { color: var(--bad); }
+.sw.ranout { color: var(--warn); }
+.row .meta:has(.ranout) { white-space: normal; } /* its long word would push the times and file counts off a phone */
 .sw.running { color: var(--live); }
 .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 .shots a { display: grid; gap: 4px; color: var(--text-2); font-size: 13px; text-decoration: none; }

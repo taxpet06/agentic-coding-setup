@@ -1517,8 +1517,8 @@ test('the app reopens on the last section: never on a thread, a file, a form, a 
 
   await t.test('every section comes back, with its machine and night report', () => {
     for (const [hash, name, back = hash] of [['#/threads', 'Threads'], ['#/projects', 'Projects'], ['#/settings', 'Settings'], ['#/learn', 'Learning'], [`${d}?tab=accounts`, 'Accounts'], [`${d}?tab=projects`, 'Projects'],
-      [d, 'Projects', `${d}?tab=projects`], [`${d}/night`, 'Night'], [`${d}/night?key=2026-12-20`, 'Night shift']]) {
-      assert.equal(visit(hash), back); assert.deepEqual(reopen(), [back, name]);
+      [d, 'Projects', `${d}?tab=projects`], [`${d}/night`, 'Night'], [`${d}/night?key=2026-12-20`, /^(Night shift|\w+day, \w+ \d+)$/]]) { // that title turns into the night's day once the report is there
+      assert.equal(visit(hash), back); const [at, said] = reopen(); assert.equal(at, back); name instanceof RegExp ? assert.match(said, name) : assert.equal(said, name);
     }
     assert.equal(page(`return await until(() => /Old step/.test(document.querySelector('#app main').innerText));`), true, 'the earlier report itself');
     assert.equal(visit(`${d}/files`), `${d}/files`);

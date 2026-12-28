@@ -2730,7 +2730,7 @@ test('neverStarted, sameError, plainError, startTest: when Claude didn’t start
 });
 
 // a private hub in a throwaway home with a throwaway repo and a fake claude. T/mode says how each account starts: 'fail', 'limit',
-// 'fail-once' or 'ok' (T/mode-<account> wins). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
+// 'fail-once' or 'ok' (T/mode-<account> wins). T/say-<word> is what a step answers, T/hang-<word> makes it hang (no word in the message, like a last turn: say- and hang-). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
 async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false, env = () => ({}) }) {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn, spawnSync } = await import('node:child_process');
@@ -2747,12 +2747,14 @@ case "$*" in *haiku*) echo "$*" >> "${T}/asked";; esac
 echo x >> "${T}/tries"
 if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
 if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
-if [ $mode = limit ]; then echo "You've hit your limit"; exit 1; fi
+if [ $mode = limit ]; then echo "You've hit your limit"; echo "You've hit your limit" >&2; exit 1; fi
 case "$in" in *"to-do items without a date"*) echo "$in" > "${T}/question-loose"; cat "${T}/tidy-loose" 2>/dev/null || echo ok; exit 0;; esac
 case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
 [ -f "${T}/work.sh" ] && sh "${T}/work.sh"
-say="$(cat "${T}/say-$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1)" 2>/dev/null || echo 'Did it.')"
+word=$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1); echo "$in" > "${T}/in-$word"
+if [ -f "${T}/hang-$word" ]; then echo '{"type":"system","subtype":"init","session_id":"s1"}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Now checking the next one"}]}}'; sleep 90; fi
+say="$(cat "${T}/say-$word" 2>/dev/null || echo 'Did it.')"
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$say"'"}]}}'
 echo '{"type":"result","is_error":false,"result":"Did it."}'
@@ -2806,6 +2808,96 @@ test('a failed step can be retried once from the latest report, but stale, missi
   assert.match((await n.call('night/retry', 'POST', { key: old.key, id: step.id })).error, /latest finished report/);
 });
 const utc = ms => new Date(ms).toISOString().slice(11, 16);
+
+test('Left to do: the lines after it, up to the next section; none is empty, no line is null', async () => {
+  const { leftFrom, leftNote, LEFT_MAX, forYouList } = await import('./lib.mjs');
+  assert.equal(leftFrom('Half is in.\nLeft to do: rows 40 to 90'), 'rows 40 to 90');
+  assert.equal(leftFrom('Half.\n**Left to do:**\n- rows 40 to 90\n- the totals\n\nFor you:\n- Call the plumber'), '- rows 40 to 90\n- the totals');
+  assert.equal(leftFrom('Half.\n- Left to do: the totals\nSettled: Call the plumber'), 'the totals');
+  for (const none of ['none', 'None.', 'nothing', '\n- None.']) assert.equal(leftFrom(`All of it.\nLeft to do: ${none}`), '', none);
+  assert.equal(leftFrom('There is nothing left to do: it works.'), null); assert.equal(leftFrom(undefined), null);
+  assert.equal(leftFrom(`Left to do: ${'x'.repeat(5000)}`).length, LEFT_MAX);
+  assert.equal(leftNote(undefined), ''); assert.match(leftNote('rows 40 to 90'), /last run, which ran out of time[^]*not the owner[^]*\nrows 40 to 90$/);
+  const raised = { id: 'a', title: 'A', status: 'done', endedAt: 1, forYou: [{ action: 'Call the plumber' }] }, later = { id: 'b', title: 'B', status: 'failed', endedAt: 2, settled: [{ action: 'Call the plumber' }] };
+  assert.equal(forYouList([raised, later])[0].settledBy, null); assert.equal(forYouList([raised, { ...later, ranOut: true }])[0].settledBy, 'B', 'its written ending counts');
+});
+
+// tasks A and B once and R every night, on a hub whose turns may take 5 seconds
+async function shortTurns(t) {
+  const n = await nightHub(t, { tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) }, env: () => ({ HUB_TURN_TIMEOUT_MIN: '0.08' }) });
+  n.edit(n.file, v => v.recurring.push({ id: 'r1', title: 'Task R', prompt: 'Do WORD-R', on: true, at: 1 }));
+  const { writeFileSync, rmSync } = await import('node:fs'), at = f => `${n.T}/${f}`;
+  n.mode('ok');
+  return { ...n, hang: w => writeFileSync(at(`hang-${w}`), ''), free: w => rmSync(at(`hang-${w}`)), say: (w, ...lines) => writeFileSync(at(`say-${w}`), lines.join('\\n')),
+    asked: async step => (await n.call(`threads/${step.threadId}`)).turns.filter(x => x.role === 'user').map(x => x.text) };
+}
+
+test('a night step at the time limit gets one last turn: its ending reaches the report, and the next run carries on from it', { timeout: 120_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), n = await shortTurns(t);
+  n.hang('WORD-A'); n.hang('WORD-R');
+  n.say('', 'Half of the list is checked.', 'Assumptions:', '- Skipped the locked ones', 'For you:', '- Call the plumber [repo: none]', 'Left to do: rows 40 to 90');
+  await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report), [a, b, r] = n.json(n.run()).steps;
+  for (const s of [a, r]) {
+    assert.deepEqual([s.status, s.ranOut, s.summary.split('\n')[0], s.assumptions, s.forYou.map(x => x.action)], ['failed', true, 'Half of the list is checked.', ['Skipped the locked ones'], ['Call the plumber']]);
+    assert.match(s.summary, /Left to do: rows 40 to 90/, 'the owner sees what is left');
+    const asked = await n.asked(s); assert.equal(asked.length, 2, 'one last turn'); assert.match(asked[1], /^Time is up/);
+  }
+  assert.deepEqual([b.status, b.ranOut, b.wrapUp, b.summary, (await n.asked(b)).length], ['done', undefined, undefined, 'Did it.', 1], 'a normal step is as before');
+  assert.match((await n.asked(b))[0], /This step must be finished by \d+:\d\d [AP]M UTC: the hub stops it then\..*about 15 minutes before/); assert.doesNotMatch((await n.asked(r))[0], /last run/);
+  assert.deepEqual(v.run.forYou.map(x => x.action), ['Call the plumber']); assert.equal(v.runs[0].done, 1, 'not counted as done');
+  assert.deepEqual(v.tasks.map(x => [x.id, x.status, x.left]), [['t-A', 'queued', 'rows 40 to 90']], 'a one-off stays in Up next'); assert.equal(v.recurring[0].left, 'rows 40 to 90');
+  const turn = (await n.call(`threads/${a.threadId}`)).turns[1]; assert.deepEqual([turn.status, turn.timedOut], ['failed', true]);
+  const html = fs.readFileSync(path.join(path.dirname(n.run()), 'report.html'), 'utf8');
+  assert.match(html, /<section class="step ranout" id="step-1">\n<h2>Task A <span class="st">Ran out of time: finished part of it</); assert.match(html, /Didn’t finish<\/h3><ul><li class="ranout"><a href="#step-1">Half of the list is checked\./);
+
+  // the next night: both are told what was left, and once they finish nothing is carried on
+  n.free('WORD-A'); n.free('WORD-R'); await n.call('night/start', 'POST');
+  const next = await n.until(x => x.run?.status === 'reported' && x.run.startAt > v.run.startAt);
+  assert.deepEqual(next.run.steps.map(s => [s.title, s.status, !!s.ranOut]), [['Task A', 'done', false], ['Task R', 'done', false]]);
+  for (const s of next.run.steps) assert.match((await n.asked(s))[0], /Notes from this task's last run[^\n]*\nrows 40 to 90$/);
+  assert.equal(next.recurring[0].left, undefined); assert.deepEqual(next.tasks, []);
+});
+
+test('a last turn that hangs too ends the step, one that says nothing is left counts as done, and Stop gets none', { timeout: 120_000 }, async t => {
+  const n = await shortTurns(t);
+  n.hang('WORD-A'); n.hang(''); await n.start(); await n.call('night/start', 'POST');
+  let v = await n.until(x => x.run?.steps[0].status === 'failed');
+  assert.deepEqual([v.run.steps[0].ranOut, v.run.steps[0].summary, (await n.asked(v.run.steps[0])).length], [undefined, 'Now checking the next one', 2], 'as before, and no loop');
+  n.free(''); n.say('', 'All rows are checked.', 'Left to do: none'); n.hang('WORD-R');
+  v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual([v.run.steps[2].status, v.run.steps[2].ranOut, v.recurring[0].left], ['done', undefined, undefined]);
+
+  await n.call('night/tasks', 'POST', { text: 'Do WORD-S' }); n.hang('WORD-S'); await n.call('night/start', 'POST');
+  v = await n.until(x => x.run?.startAt > v.run.startAt && x.run.steps[0].status === 'running');
+  await n.call(`threads/${v.run.steps[0].threadId}/stop`, 'POST');
+  v = await n.until(x => x.run.steps[0].status !== 'running');
+  assert.deepEqual([v.run.steps[0].status, v.run.steps[0].wrapUp, (await n.asked(v.run.steps[0])).length], ['stopped', undefined, 1]);
+});
+
+test('an account that takes over a night step mid-turn is told its new finish time', { timeout: 60_000 }, async t => {
+  const n = await nightHub(t, { accounts: ['personal', 'school'], tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000) } });
+  n.mode('ok'); n.mode('limit', 'personal'); await n.start(); await n.call('night/start', 'POST');
+  const v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual([v.run.steps[0].status, v.run.steps[0].accounts], ['done', ['school']]);
+  assert.match(n.read('in-WORD-A').at(-1), /^\[You took over from an account that ran out\. This step must be finished by .* UTC: .*replaces any earlier finish time\.\]$/);
+});
+
+test('no last turn 11 minutes before wake-up, without an account that has room, or twice after a restart', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const one = async (what, over, wake, asked) => {
+    const n = await nightHub(t, {}), now = Date.now(), key = '2099-12-31-2300', user = (text, at) => ({ id: `u${at}`, role: 'user', text, at });
+    const step = { id: 's1', kind: 'task', title: 'Task A', prompt: 'Do WORD-A', status: 'running', threadId: 'th1', startedAt: now, ...over };
+    fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true }); fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true });
+    fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'running', startAt: now, wakeAt: now + wake * 60_000, tz: 'UTC', cap: 100, rounds: 3, trees: {}, steps: [step] }));
+    fs.writeFileSync(path.join(n.state, 'threads', 'th1.json'), JSON.stringify({ id: 'th1', title: 'Night', status: 'idle', night: key, createdAt: now, updatedAt: now, sessions: {}, queue: [], project: { name: 'x · night', path: n.repo }, turns: [user('Do WORD-A', now), { id: 'a1', role: 'assistant', provider: 'personal', status: 'failed', timedOut: true, startedAt: now, endedAt: now, items: [{ kind: 'text', text: 'Now checking' }, { kind: 'note', tone: 'error', text: 'Stopped after 120 minutes' }] }] }));
+    n.mode('ok'); await n.start();
+    const v = await n.until(x => x.run?.status === 'reported');
+    assert.equal((await n.call('threads/th1')).turns.filter(x => x.role === 'user').length, asked, what);
+    assert.deepEqual([v.run.steps[0].status, v.run.steps[0].ranOut], asked === 1 ? ['failed', undefined] : ['failed', true], what);
+  };
+  await Promise.all([one('near wake-up', {}, 11, 1), one('no room', { account: 'gone' }, 300, 1), one('it had one', { wrapUp: 5 }, 300, 1), one('13 minutes is enough', {}, 13, 2)]);
+});
 const settled = ms => new Promise(r => setTimeout(r, ms));
 
 test('the Find improvements step is told what gets used, once 7 days have counts', { timeout: 90_000 }, async t => {

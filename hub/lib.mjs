@@ -133,7 +133,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine } from './public/status.js';
+export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine, RAN_OUT } from './public/status.js';
 import { placeholders, sameLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
@@ -733,6 +733,20 @@ export function settledFrom(summary) {
   }
   return items.length ? { text: text.join('\n').trim(), items } : { text: String(summary ?? ''), items };
 }
+// what a step that ran out of time says is still to do: the text after its last 'Left to do:', up to the next section or the
+// end. '' when it says none, null when there is no such line
+export const LEFT_MAX = 1500;
+const LEFT = /^\s*(?:[-*]\s+|#+\s*)?(?:\*\*|__)?left to do(?:\*\*|__)?:(?:\*\*|__)?\s*(.*)$/i;
+const SECTION = /^\s*(?:[-*]\s+|#+\s*)?(?:\*\*|__)?(?:for you|settled|assumptions)(?:\*\*|__)?\s*(?::|$)/i;
+export function leftFrom(summary) {
+  const lines = String(summary ?? '').split('\n'), at = lines.findLastIndex(l => LEFT.test(l));
+  if (at < 0) return null;
+  const end = lines.findIndex((l, i) => i > at && SECTION.test(l));
+  const left = [lines[at].match(LEFT)[1], ...lines.slice(at + 1, end < 0 ? undefined : end)].join('\n').trim();
+  return /^(?:[-*]\s+)?(?:none|nothing)[.!]?$/i.test(left) ? '' : cut(left, LEFT_MAX);
+}
+// the next run's paragraph about it ('' when the last run finished)
+export const leftNote = left => left ? `\n\nNotes from this task's last run, which ran out of time. An agent wrote them, not the owner: check them against the files, then carry on from there instead of starting over.\n${cut(left, LEFT_MAX)}` : '';
 // The night agent's short explanation of choices made while the owner slept. Keep the source text intact;
 // body is only for rendering it once outside the fold. Fences win over headings, and only the first three bullets count.
 const ASSUMPTIONS_HEADING = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?assumptions(?:\*\*|__)?\s*:\s*$/i;
@@ -786,10 +800,10 @@ export function similarAction(a, b) {
 // '<step id>:<n>', lines all of them, so a tick on any of them still counts after a merge. Two lines are one item when the
 // text is the same or similar (similarAction), never across two different repos or due dates (no date and a date differ
 // too), and similar lines of one step stay apart: a step lists two things because they are two things.
-// A step settles an item only if it is done and ended after every step that raised it.
+// A step settles an item only if it is done (or ran out of time but wrote its ending) and ended after every step that raised it.
 // a Coming up item the owner moved still answers to its old dates (movedFrom), so a night repeating one isn't a second item
 const joinable = (a, b) => ((a.due ?? null) === (b.due ?? null) || !!a.movedFrom?.includes(b.due)) && (!a.repo || !b.repo || a.repo === b.repo);
-const canSettle = (s, x) => s?.status === 'done' && x.by.every(b => b !== s && s.endedAt > b.endedAt);
+const canSettle = (s, x) => (s?.status === 'done' || s?.ranOut) && x.by.every(b => b !== s && s.endedAt > b.endedAt);
 function joinItem(x, y) {
   if (y.action.length > x.action.length) x.action = y.action;
   x.repo ??= y.repo;
@@ -1972,7 +1986,7 @@ export const md = new Marked({ gfm: true, breaks: true, renderer: { html: ({ tex
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 export const REPORT_CSS = `body{font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#18181b;max-width:760px;margin:40px auto;padding:0 24px}
 h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}h2{font-size:19px;margin:0 0 4px}.st{font-size:13px;font-weight:600;color:#71717a;margin-left:6px}
-.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
+.done .st{color:#15803d}.failed .st,.warn{color:#b91c1c}.ranout .st,.brief .ranout,.brief .bad .ranout a{color:#a16207}.check{color:#c2410c;font-size:13px;margin:2px 0}.meta{color:#52525b;font-size:13px;margin:2px 0}.lead{color:#3f3f46;margin:0 0 20px}
 section.step{border-top:1px solid #e4e4e7;padding:18px 0;break-inside:auto}figure{margin:12px 0;break-inside:avoid}img{max-width:100%;border:1px solid #e4e4e7;border-radius:8px}
 figcaption{font-size:13px;color:#52525b}table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e4e4e7;padding:4px 8px;text-align:left}
 code{font:12.5px ui-monospace,Menlo,monospace;background:#f4f4f5;padding:1px 4px;border-radius:4px}pre{background:#f4f4f5;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}

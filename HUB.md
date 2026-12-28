@@ -179,9 +179,11 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - It's at the top of the Night tab: each step's summary, screenshots, changes and usage, plus a PDF. The last 30 days are under it.
 - Each finished step shows its result in one sentence under its title, or why it failed. Tap the row for the full summary.
 - When a night had to choose while you were away, its step has a closed **Assumptions** fold with up to three short reasons. `None.` creates no fold.
+- A step may work for 2 hours. It is told when it has to be finished, and if it is still going then, it gets one last short turn of up to 10 minutes to write its ending. The report shows it in yellow as `Ran out of time: finished part of it`, with what it did, what it has for you and what is **Left to do**. If that last turn fails too, the step is shown as failed.
+- What is left carries on by itself: a repeating task starts from there the next time it runs, and a one-off task stays in **Up next** until it is finished (it says `ran out of time, carries on next`). Remove it there if you don't want the rest.
 - The latest unmerged report has a small **Try again** button on a failed step when its worktree is still free. It reuses that step's original thread, project, branch and worktree; it does not appear for an older, merged, private-copy or running report.
 - When a changed CSV, TSV, JSONL or Excel file has fewer records than before, the change card says how many rows disappeared. It is only a notice; the Hub does not undo the change.
-- The PDF starts with **In short**: what needs you, whether the night merges, then one line per step. Steps that didn't finish come first, in red. Tap a line to jump to that step's full part.
+- The PDF starts with **In short**: what needs you, whether the night merges, then one line per step. Steps that didn't finish come first, in red (yellow when they ran out of time). Tap a line to jump to that step's full part.
 - The PDF and the screenshots need a browser on that machine. Run `agent-browser install --with-deps` once.
 
 ### Review and merge
