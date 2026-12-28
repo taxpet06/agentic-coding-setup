@@ -223,13 +223,13 @@ export function fileLabels(rows) {
   const again = twice(named), count = {};
   return named.map(l => again.has(l) && (count[l] = (count[l] ?? 0) + 1) > 1 ? `${l}, number ${count[l]}` : l);
 }
-// a tap on Done, Later or Skip with these rows selected: marks ({ label: verb }) after it. All of them marked so already: cleared
+// a tap on Done, Later, Skip or Closed with these rows selected: marks ({ label: verb }) after it. All of them marked so already: cleared
 export function markRows(marks, labels, verb) {
   const clear = labels.every(l => marks[l] === verb), out = { ...marks };
   for (const l of labels) if (clear) delete out[l]; else out[l] = verb;
   return out;
 }
-const MARKS = ['Done', 'Later', 'Skip'];
+const MARKS = ['Done', 'Later', 'Skip', 'Closed'];
 const nOf = (n, w) => `${n} ${n === 1 ? w : `${w}s`}`;
 // the tray's count and its button
 export function trayWords(marks, comments) {
@@ -238,11 +238,20 @@ export function trayWords(marks, comments) {
   return { count: MARKS.map(m => [v.filter(x => x === m).length, m.toLowerCase()]).filter(([n]) => n).map(x => x.join(' ')).join(', '),
     send: `Send ${nOf(v.length, 'mark')}${comments ? ` and ${nOf(comments, 'comment')}` : ''}` };
 }
-// marks and comments as the one message the agent gets: a line per marked row, Done first
-export function markedText(file, marks, comments) {
-  const lines = MARKS.flatMap(m => Object.keys(marks).filter(l => marks[l] === m).map(l => pickedLine(m, [l])));
+// marks and comments as the one message the agent gets: a line per marked row, Done first. links: a job row's label → its link, said after it
+export function markedText(file, marks, comments, links = {}) {
+  const lines = MARKS.flatMap(m => Object.keys(marks).filter(l => marks[l] === m).map(l => pickedLine(m, [links[l] ? `${l} ${links[l]}` : l])));
   return [lines.length ? [`Rows I marked in ${file}:`, ...lines].join('\n') : '', commentsText(file, comments)].filter(Boolean).join('\n\n');
 }
+// 'Go through these': the rows ({ label, links }) with a job link, no tag yet, and nothing final about any of their links on the project's list
+export const jobsLeft = (rows, marks, says) => rows.filter(r => r.links.length && !marks[r.label] && !r.links.some(u => /^(applied|rejected|closed)\b/i.test(says(u) ?? '')));
+// what it says when he stops: "7 applied, 2 closed, 3 left"
+export function jobsSaid(rows, marks, left) {
+  const n = m => rows.filter(r => r.links.length && marks[r.label] === m).length;
+  return [[n('Done'), 'applied'], [n('Closed'), 'closed'], [n('Skip'), 'skipped'], [n('Later'), 'later'], [left, 'left']].filter(([x]) => x).map(x => x.join(' ')).join(', ');
+}
+// the labels he is going through and where he is, without the rows that are gone
+export const stillThere = ({ list, at }, keep) => ({ list: list.filter(keep), at: list.slice(0, at).filter(keep).length });
 // the project a file belongs to: the one it was opened for (the morning report passes its step's repo), else the innermost one holding it
 export const fileProject = (projects, file, repo) => (repo && projects.find(p => p.path === repo)) ||
   projects.filter(p => file.startsWith(p.path + (p.path.includes('\\') ? '\\' : '/'))).sort((a, b) => b.path.length - a.path.length)[0];
@@ -350,7 +359,7 @@ export const FEATURES = {
   memory: 'What the hub remembers', thread: 'Opening a thread', file: 'Opening a file',
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
-  'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
+  'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
   'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };

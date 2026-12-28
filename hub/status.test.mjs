@@ -225,3 +225,20 @@ test('yesNo: Yes and No only where a plain yes or no settles the line', async ()
     'Which company was it?', 'For that job, which answers did you give?', 'Did you send them with v2?', 'Was the last login you?', 'Can you check the invoice?', 'Red or blue?', 'Delete A? And B?', 'Read "What now?"', '', null,
   ]) assert.equal(yesNo(s), false, String(s));
 });
+
+test('Go through these: which rows are left, what the end says, rows that vanish, and the link in the message', async () => {
+  const { jobsLeft, jobsSaid, stillThere, trayWords, markedText } = await import('./public/status.js');
+  const rows = [['a', 'u1'], ['b', 'u2'], ['c'], ['d', 'u4', 'u5'], ['e', 'u6'], ['f', 'u7']].map(([label, ...links]) => ({ label, links }));
+  const list = { u2: 'Applied Dec 23 · APP-1', u5: 'closed', u6: 'Interview Jan 8', u7: 'Not applied yet' }, says = u => list[u];
+  const names = (marks, s = says) => jobsLeft(rows, marks, s).map(r => r.label);
+  assert.deepEqual(names({}), ['a', 'e', 'f'], 'no link, Applied, and Closed on its second link are left out');
+  assert.deepEqual(names({ a: 'Later' }), ['e', 'f'], 'any tag counts as answered');
+  assert.deepEqual(names({}, () => undefined), ['a', 'b', 'd', 'e', 'f'], 'no list: all with a link');
+  assert.equal(jobsSaid(rows, { a: 'Done', b: 'Done', d: 'Closed', c: 'Done' }, 3), '2 applied, 1 closed, 3 left', 'a row without a job link isn’t a job');
+  assert.equal(jobsSaid(rows, { a: 'Skip', e: 'Later' }, 0), '1 skipped, 1 later');
+  // the row he is on stays the row he is on when an earlier one goes; when it goes itself, the next one takes its place
+  assert.deepEqual(stillThere({ list: ['a', 'b', 'c', 'd'], at: 2 }, l => l !== 'a'), { list: ['b', 'c', 'd'], at: 1 });
+  assert.deepEqual(stillThere({ list: ['a', 'b', 'c', 'd'], at: 2 }, l => l !== 'c'), { list: ['a', 'b', 'd'], at: 2 });
+  assert.equal(trayWords({ a: 'Done', b: 'Closed' }, 0).count, '1 done, 1 closed');
+  assert.equal(markedText('q.md', { a: 'Closed', c: 'Done' }, [], { a: 'https://x.example/1' }), 'Rows I marked in q.md:\nDone: c\nClosed: a https://x.example/1');
+});

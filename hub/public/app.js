@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, placeholders, quoteText, textSize } from './status.js';
+import { dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, placeholders, quoteText, textSize } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -75,16 +75,20 @@ function prose(src, cls = 'prose') {
   return el;
 }
 
-// an element's words without the tags the hub put after its links, so a row keeps its own name
-const ownText = n => { const c = n.cloneNode(true); c.querySelectorAll?.('.linktag').forEach(x => x.remove()); return c.className === 'linktag' ? '' : c.textContent; };
+// an element's words without the tags the hub put on its links and rows, so a row keeps its own name
+const HUB_TAG = '.linktag, .mark-tag';
+const ownText = n => { const c = n.cloneNode(true); c.querySelectorAll?.(HUB_TAG).forEach(x => x.remove()); return c.matches?.(HUB_TAG) ? '' : c.textContent; };
+const jobLinks = root => [...root.querySelectorAll('.prose a[target="_blank"]')].filter(a => looksLikeJob(a.href));
 
-// rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows and items of top-level numbered lists with 3+ items, in page order.
+// rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows, items of top-level numbered lists
+// with 3+ items and of bulleted ones with 3+ job links, in page order. of is the table or list a row is in,
 // cells are the texts rowLabel names the row by; n is its position (a list keeps its own numbering)
 function pickRows(turnEl, min = 3) {
   const out = [];
-  for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > ol') ?? []) {
-    const rows = g.tagName === 'OL' ? [...g.children].filter(li => li.tagName === 'LI') : [...g.rows];
-    if (rows.length >= (g.tagName === 'OL' ? 3 : min)) rows.forEach((r, i) => out.push({ el: r, n: (g.tagName === 'OL' ? g.start : 1) + i,
+  for (const g of turnEl?.querySelectorAll(':scope > .prose tbody, :scope > .prose > :is(ol, ul)') ?? []) {
+    const rows = g.tagName === 'TBODY' ? [...g.rows] : [...g.children].filter(li => li.tagName === 'LI');
+    if (g.tagName === 'UL' && rows.filter(li => jobLinks(li).length).length < 3) continue;
+    if (rows.length >= (g.tagName === 'TBODY' ? min : 3)) rows.forEach((r, i) => out.push({ el: r, of: g, n: (g.tagName === 'OL' ? g.start : 1) + i,
       cells: r.tagName === 'LI' ? [[...r.childNodes].filter(c => !/^(UL|OL)$/.test(c.nodeName)).map(ownText).join('')] : [...r.cells].map(ownText) }));
   }
   return out;
@@ -100,7 +104,111 @@ function markPickable(el, rows, picked, changed) {
   });
 }
 function unpick(el, picked) { picked.clear(); el?.querySelectorAll('.pickable[aria-selected="true"]').forEach(r => r.setAttribute('aria-selected', 'false')); }
-const pickButtons = use => ['Done', 'Later', 'Skip', 'Ask'].map(v => h('button', { class: 'chip', type: 'button', onclick: () => use(v) }, v));
+// Closed is about jobs, so the bar shows it only when these rows have job links
+const pickButtons = use => ['Done', 'Later', 'Skip', 'Closed', 'Ask'].map(v => h('button', { class: `chip${v === 'Closed' ? ' closed' : ''}`, type: 'button', onclick: () => use(v) }, v));
+// those rows with the name each is tagged by, and their job links: the one that says Apply first (a company's name can link to its careers page)
+function namedRows(el, min) {
+  let under = ''; const heads = new Map(), apply = a => /^apply/i.test(a.textContent.trim());
+  for (const x of el.querySelectorAll('h1, h2, h3, h4, h5, h6, tr, li')) /^H/.test(x.tagName) ? under = x.textContent : heads.set(x, under);
+  const rows = pickRows(el, min).map(r => ({ ...r, under: heads.get(r.el), links: jobLinks(r.el).sort((a, b) => apply(b) - apply(a)).map(a => a.href) }));
+  fileLabels(rows).forEach((l, i) => { rows[i].label = l; });
+  return rows;
+}
+const linkOf = rows => Object.fromEntries(rows.filter(r => r.links.length).map(r => [r.label, r.links[0]]));
+// what a project's list (.hub/links.txt) says about links: link → its label, '' not on the list, null nothing to say (no list, lines that disagree, no answer)
+async function linkLabels(id, project, urls) {
+  const got = new Map();
+  try {
+    for (let i = 0; i < urls.length; i += 100) {
+      const part = urls.slice(i, i + 100), { labels } = await api(`${dev(id)}links`, { method: 'POST', body: { project, urls: part }, timeout: 8000 });
+      for (const u of part) got.set(u, labels ? labels[u] === undefined ? '' : labels[u] : null);
+    }
+  } catch { for (const u of urls) got.set(u, null); } // offline, or a hub without this: say nothing
+  return got;
+}
+function tagLink(a, label) {
+  const tag = a.nextElementSibling?.className === 'linktag' ? a.nextElementSibling : null;
+  if ((tag?.textContent ?? '') === (label ?? '')) return;
+  if (!label) tag.remove(); else if (tag) tag.textContent = label; else a.after(h('span', { class: 'linktag' }, label));
+}
+
+// rows tagged Done, Later, Skip or Closed, { row's label: verb }, kept on this device under key until they're handed over: their tags, the tray, and
+// 'Go through these', which asks about the job links one at a time and leaves the same tags. An open file and a thread's last reply both use it.
+// cls: the button's class; gone: what the tray says over a tagged row that isn't on screen; says(link): its label on the project's list; send(): the
+// tray's button; onstart(), onanswer(row); changed(): paint what's around it; around(f): f moves the page; notes: a file's comments { count(), items(), box }
+function rowTags({ key, cls, gone, says, send, onstart, onanswer, changed, around = f => f(), notes }) {
+  let marks = {}; try { marks = JSON.parse(saved.get(key) || '{}'); } catch {}
+  let root = null, rows = null, many = false; // rows: the ones on screen (null: not showing any); many: a table or list there has 3+ job links
+  let run = null, ended = false; // run: { list: labels, at }; ended: he went through them, so the tray says how it went
+  const goBtn = h('button', { class: `${cls} go`, type: 'button', hidden: true, onclick: start }, icon('check', 'sm'), h('span', { class: 'num' }));
+  const count = h('b', { role: 'status' }), sendBtn = h('button', { class: 'btn sm', type: 'button', onclick: send });
+  const cHead = h('div', { class: 'cmt-head' }, count, sendBtn), cList = h('ol', { class: 'cmt-list' });
+  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': notes ? 'Marks and comments on this file' : 'Marks on this reply' }, cHead, cList, notes?.box);
+  const place = h('span', { class: 'num' }), nameEl = h('span', { class: 'jn' }), open = h('a', { class: 'chip', target: '_blank', rel: 'noopener noreferrer' }, 'Open');
+  const answers = [['I applied', 'Done'], ['Skip', 'Skip'], ['Closed', 'Closed'], ['Later', 'Later']].map(([word, verb]) => h('button', { class: 'chip', type: 'button', 'data-verb': verb, onclick: () => answer(verb) }, word));
+  const backBtn = h('button', { class: 'qb', type: 'button', 'aria-label': 'Back one', onclick: () => { run.at--; paint(); } }, icon('back', 'sm'));
+  const goBar = h('div', { class: 'jobbar gobar', role: 'group', 'aria-label': 'Going through the job links', hidden: true }, backBtn,
+    h('div', { class: 'jl', role: 'status' }, place, ' ', nameEl), h('div', { class: 'jb' }, open, answers),
+    h('button', { class: 'qb', type: 'button', 'aria-label': 'Stop', onclick: () => { stop(); rest(); } }, icon('x', 'sm')));
+  const el = h('div', { class: 'row-tags' }, tray, goBar);
+  const row = l => rows?.find(r => r.label === l);
+
+  function start() {
+    onstart();
+    run = { list: jobsLeft(rows, marks, says).map(r => r.label), at: 0 }; ended = false;
+    around(paintTags); paint(); open.focus({ preventScroll: true });
+  }
+  function answer(verb) {
+    used('go-through');
+    const label = run.list[run.at++];
+    onanswer?.(row(label));
+    set({ ...marks, [label]: verb });
+    if (!run) rest();
+  }
+  function stop() { if (run) { run = null; ended = true; paint(); } }
+  const rest = () => (cHead.hidden ? goBtn : sendBtn).focus({ preventScroll: true }); // the button that was tapped is gone
+  function set(to) { marks = to; saved.set(key, Object.keys(marks).length ? JSON.stringify(marks) : ''); around(paintTags); paint(); }
+  function paintTags() {
+    if (run || rows?.some(r => marks[r.label])) root?.classList.add('marking'); // room for the tags; stays until the rows are drawn again, so clearing one moves nothing
+    for (const r of rows ?? []) {
+      r.el.querySelector('.mark-tag')?.remove();
+      if (marks[r.label]) (r.el.cells?.[0] ?? r.el).append(h('span', { class: `mark-tag ${marks[r.label].toLowerCase()}` }, marks[r.label]));
+    }
+  }
+  function paint() {
+    const left = jobsLeft(rows ?? [], marks, says), tagged = Object.keys(marks);
+    if (run) {
+      const on = new Set(left.map(r => r.label));
+      run = stillThere(run, l => row(l) && (marks[l] || on.has(l)));
+      if (run.at >= run.list.length) { run = null; ended = !!rows; }
+    }
+    ended &&= tagged.length > 0;
+    goBtn.hidden = !many || !left.length || !!run; goBtn.lastChild.textContent = `Go through these (${left.length})`;
+    goBar.hidden = !run;
+    if (run) {
+      const r = row(run.list[run.at]), verb = marks[r.label];
+      place.textContent = `${run.at + 1} of ${run.list.length}`; nameEl.textContent = r.label.replace(/^#\d+ ?/, '') || new URL(r.links[0]).hostname;
+      open.href = r.links[0]; backBtn.disabled = !run.at;
+      for (const b of answers) b.setAttribute('aria-pressed', String(b.dataset.verb === verb));
+    }
+    const noted = notes?.count() ?? 0, words = trayWords(marks, noted), writing = !!notes?.box.firstChild;
+    cHead.hidden = !tagged.length && !noted; tray.hidden = (cHead.hidden || !!run) && !writing;
+    count.textContent = ended ? jobsSaid(rows ?? [], marks, left.length) : words.count; sendBtn.textContent = words.send;
+    // a marked row shows its mark in the document; one that isn't there any more is listed here, so it isn't sent unseen
+    cList.replaceChildren(...(rows ? tagged.filter(l => !row(l)) : []).map(l => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, gone), h('div', { class: 'n' }, `${marks[l]}: ${l}`)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove mark ${l}`, onclick: () => { const to = { ...marks }; delete to[l]; set(to); } }, icon('x', 'sm')))), ...(notes?.items() ?? []));
+    changed();
+  }
+  return {
+    el, goBtn, paint, set, stop, get marks() { return marks; }, get rows() { return rows; }, get going() { return !!run; }, get jobs() { return !!rows?.some(r => r.links.length); },
+    // the rows were drawn again, or (null) aren't on screen any more
+    show(of, list) {
+      root = of; rows = list; many = false; const n = new Map();
+      for (const r of rows ?? []) if (r.links.length) { n.set(r.of, (n.get(r.of) ?? 0) + 1); many ||= n.get(r.of) >= 3; }
+      paintTags(); paint();
+    },
+  };
+}
 
 // drafts survive leaving a screen, reloading, or closing the app
 const saved = {
@@ -2273,7 +2381,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const picked = new Set(); // positions in pickRows of that turn
   const pickCount = h('span', { class: 'num' });
   const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
-  function paintPick() { pickCount.textContent = `${picked.size} picked`; pickBar.hidden = !picked.size; paintSend(); }
+  let retag = false; // this reply's rows already have tags: its Pick rows changes those, as in a file
+  function paintPick() { pickCount.textContent = `${picked.size} picked`; pickBar.hidden = !picked.size; pickBar.querySelector('.closed').hidden = !tags.jobs; paintSend(); }
   function endPick() {
     const was = t?.turns.find(x => x.id === picking);
     picking = null; picked.clear();
@@ -2281,14 +2390,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     paintPick();
   }
   function togglePick(turn) {
-    if (picking === turn.id) endPick(); else { endPick(); picking = turn.id; drawTurn(turn); }
+    if (picking === turn.id) endPick(); else { endPick(); tags.stop(); retag = tags.rows?.some(r => tags.marks[r.label]); picking = turn.id; drawTurn(turn); }
     turnsEl.querySelector(`[data-id="${CSS.escape(turn.id)}"] .act[aria-pressed]`)?.focus({ preventScroll: true });
   }
   function usePicks(verb) {
     used('pick-rows');
     const box = turnsEl.querySelector(`[data-id="${CSS.escape(picking)}"]`);
-    const line = pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n)));
-    addLine(line);
+    if (retag && verb !== 'Ask') tags.set(markRows(tags.marks, tags.rows.filter((_, i) => picked.has(i)).map(r => r.label), verb));
+    else addLine(pickedLine(verb, pickRows(box).filter((_, i) => picked.has(i)).map(r => rowLabel(r.cells, r.n))));
     unpick(box, picked);
     paintPick();
     if (verb === 'Ask') { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
@@ -2298,6 +2407,16 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!editing) saved.set(dkey, input.value);
     grow();
   }
+  // the last reply's rows, tagged by going through its job links. The marks outlive that reply, so an answer never gets lost under a new one
+  const tags = rowTags({ key: `${dkey}/marks`, cls: 'act', gone: 'Not in the last reply', says: u => listed.get(u), around: f => stick(f), changed: () => paintSend(),
+    onstart: () => { if (picking) endPick(); },
+    onanswer: r => { const mine = myJobs(), rest = mine.filter(j => !r.links.includes(j.url)); if (rest.length < mine.length) keepJobs(rest); }, // answered here: "did you apply?" doesn't ask again
+    send: e => {
+      addLine(markedText('your reply', tags.marks, [], linkOf([...turnsEl.querySelectorAll('.turn.ended')].flatMap(x => namedRows(x)))));
+      tags.set({});
+      if (!e.detail) input.focus(); // from the keyboard: the button it was on is gone
+    } });
+  let tagging = null; // id of the turn those rows are in
   // job links opened from a reply wait here for "did you apply?", newest first. Kept on this device only ('hub.jobs': { t: thread, url, name, at }),
   // 20 a thread, for a day. Read again on every paint, so a second tab's answers count
   const jobsKept = () => { try { return JSON.parse(store.get('hub.jobs', '[]')).filter(j => Date.now() - j.at < OUT_DAY); } catch { return []; } };
@@ -2324,7 +2443,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   turnsEl.addEventListener('click', onLink); turnsEl.addEventListener('auxclick', onLink); // auxclick: a middle click opens it too
   function paintJobs() {
-    const mine = editing || !pickBar.hidden ? [] : myJobs(), j = mine.at(-1);
+    const mine = editing || !pickBar.hidden || tags.going ? [] : myJobs(), j = mine.at(-1);
     jobBar.hidden = !j;
     if (j) {
       const name = j.name || new URL(j.url).hostname, more = mine.length > 1 ? `${mine.length - 1} more` : '';
@@ -2347,7 +2466,6 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   const listed = new Map();
   let pasted = '', again = false, askTimer = 0, asking = Promise.resolve();
   const saysEl = h('p', { class: 'note says', role: 'status', hidden: true });
-  const doneLinks = root => [...root.querySelectorAll('.prose a[target="_blank"]')].filter(a => looksLikeJob(a.href));
   function lookUp(all) { // all: ask about every link again. The wait makes a burst one call: a link typed by hand, a turn's last events
     again ||= !!all;
     clearTimeout(askTimer); askTimer = setTimeout(() => { asking = asking.then(askList).catch(() => {}); }, 180);
@@ -2355,15 +2473,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   onCleanup(() => clearTimeout(askTimer));
   async function askList() { // one at a time, so an older answer never lands on a newer one
     const project = t?.project?.path, all = again; again = false;
-    const urls = [...new Set([...[...turnsEl.querySelectorAll('.turn.ended')].flatMap(doneLinks).map(a => a.href), pasted])].filter(u => u && (all || !listed.has(u)));
+    const urls = [...new Set([...[...turnsEl.querySelectorAll('.turn.ended')].flatMap(jobLinks).map(a => a.href), pasted])].filter(u => u && (all || !listed.has(u)));
     if (!project || !urls.length) return;
-    const got = new Map();
-    try {
-      for (let i = 0; i < urls.length; i += 100) {
-        const part = urls.slice(i, i + 100), { labels } = await api(`${dev(id)}links`, { method: 'POST', body: { project, urls: part }, timeout: 8000 });
-        for (const u of part) got.set(u, labels ? labels[u] === undefined ? '' : labels[u] : null);
-      }
-    } catch { for (const u of urls) got.set(u, null); } // offline, or a hub without this: say nothing
+    const got = await linkLabels(id, project, urls);
     if (left) return;
     if (all) listed.clear();
     for (const [u, l] of got) listed.set(u, l);
@@ -2373,19 +2485,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     stick(() => turnsEl.querySelectorAll('.turn.ended').forEach(tagLinks));
     const moved = line && line.getBoundingClientRect().top - y;
     if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
-    paintSend();
+    tags.paint(); // paintSend too
   }
   function tagLinks(root) {
     if (!t.project) return;
-    for (const a of doneLinks(root)) {
-      const label = listed.get(a.href), tag = a.nextElementSibling?.className === 'linktag' ? a.nextElementSibling : null;
-      if (label === undefined) lookUp();
-      if ((tag?.textContent ?? '') === (label ?? '')) continue;
-      if (!label) tag.remove(); else if (tag) tag.textContent = label; else a.after(h('span', { class: 'linktag' }, label));
-    }
+    for (const a of jobLinks(root)) { if (!listed.has(a.href)) lookUp(); tagLink(a, listed.get(a.href)); }
   }
   const form = h('form', { class: 'composer', 'aria-label': 'Thread message', onsubmit: e => { e.preventDefault(); submit(false); } },
-    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, saysEl, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
+    h('div', { class: 'wrap' }, opts, queueEl, editBar, cmdsEl, att.strip, att.input, doubtEl, nextEl, pickBar, jobBar, tags.el, saysEl, linkEl, lcBar, h('div', { class: 'box' }, attach, cmdBtn, input, mic.btn, stop, send), dupBar));
   // one line is exactly button height, so the text and the image/send buttons share a centre line
   const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`; };
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
@@ -2452,12 +2559,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     stop.hidden = !running || !!editing; if (!running) stop.disabled = false;
     send.hidden = running && !has && !editing;
     send.disabled = busy || !has;
-    paintLc(); paintJobs();
+    paintLc(); paintJobs(); tags.el.hidden = !!editing;
     send.setAttribute('aria-busy', String(busy));
     send.setAttribute('aria-label', editing ? 'Send edited message' : running ? 'Queue message' : 'Send');
     input.placeholder = editing ? 'Edit your message' : running ? 'Queue a follow-up…' : 'Follow up…';
     if (picking && (t?.status !== 'idle' || t.turns.at(-1)?.id !== picking)) return endPick(); // a new turn started: the old reply's rows are done
-    nextEl.hidden = busy || !!editing || !pickBar.hidden || !jobBar.hidden || !showNextSteps(t, has);
+    if (tagging && (t?.status !== 'idle' || t.turns.at(-1)?.id !== tagging)) { tagging = null; return tags.show(null, null); }
+    nextEl.hidden = busy || !!editing || !pickBar.hidden || !jobBar.hidden || tags.going || !showNextSteps(t, has);
     doubts = nextEl.hidden ? [] : unchecked(t.turns.at(-1).items?.findLast(i => i.kind === 'text')?.text);
     doubtEl.textContent = doubts.join(' · '); doubtEl.hidden = finishBtn.hidden = !doubts.length;
   }
@@ -2553,11 +2661,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (!running) tagLinks(el);
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
     const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
-    const canPick = !running && isLast && t.status === 'idle' && pickRows(el).length > 0;
+    const settled = !running && isLast && t.status === 'idle', canPick = settled && pickRows(el).length > 0;
+    if (settled) { tagging = turn.id; tags.show(el, namedRows(el)); }
     if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,
       isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
-      canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null));
+      canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null, canPick ? tags.goBtn : null));
     return el;
   }
   // file paths in a reply open the file viewer on this machine: inline `code` that is a path, and bare absolute paths in the text.
@@ -3043,17 +3152,19 @@ function fileView(id, params) {
   // comments: picked passages (or PDF pages) with a note each, kept per file until they're handed to the agent
   const ckey = `${id}/comments/${shown}`;
   let comments = []; try { comments = JSON.parse(saved.get(ckey) || '[]'); } catch {}
-  // marks: rows of its tables and lists the owner said Done, Later or Skip to, { row's label: verb }, kept the same way
-  const mkey = `${id}/marks/${shown}`;
-  let marks = {}; try { marks = JSON.parse(saved.get(mkey) || '{}'); } catch {}
-  let rows = null, picking = false; // the rows on screen, each with its label (null: not showing any); whether they're tappable
-  const chosen = new Set(); // positions in rows
+  const cBox = h('div', {}), known = new Map(); // known: job link → what the project's list says about it
+  // rows of its tables and lists the owner tagged, kept the same way
+  const tags = rowTags({ key: `${id}/marks/${shown}`, cls: 'btn quiet sm', gone: 'No longer in this file', says: u => known.get(u), send: () => sendComments(),
+    onstart: () => { if (picking) pickBtn.click(); }, changed: () => { fileActs.hidden = tags.going; },
+    notes: { count: () => comments.length, box: cBox, items: () => comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
+      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); tags.paint(); } }, icon('x', 'sm')))) } });
+  tools.insertBefore(tags.goBtn, pagesBtn);
+  let picking = false; // whether the rows are tappable
+  const chosen = new Set(); // positions in tags.rows
   const pickCount = h('span', { class: 'num' });
   const pickBar = h('div', { class: 'pickbar', role: 'group', 'aria-label': 'Picked rows', hidden: true }, pickCount, pickButtons(v => usePicks(v)));
   // dragging over a row's words to comment on them ends in a click: that one isn't a tap on the row
   body.addEventListener('click', e => { const s = getSelection(); if (picking && !s.isCollapsed && e.target.closest('.pickable')?.contains(s.anchorNode)) e.stopPropagation(); }, true);
-  const cHead = h('div', { class: 'cmt-head' }), cList = h('ol', { class: 'cmt-list' }), cBox = h('div', {});
-  const tray = h('div', { class: 'cmt-tray', role: 'region', 'aria-label': 'Marks and comments on this file' }, cHead, cList, cBox);
   // on the phone everything but Download and Ask the agent folds behind More; on desktop .acts-more is laid out as if it weren't there
   const more = h('div', { class: 'acts-more', id: 'acts-more', onclick: e => { if (e.target.closest('.btn')) fold(true); } },
     navigator.share ? h('button', { class: 'btn quiet sm', type: 'button', onclick: () => shareFile() }, 'Share') : null,
@@ -3067,58 +3178,50 @@ function fileView(id, params) {
     h('button', { class: 'btn sm ask', type: 'button', onclick: () => askAgent() }, 'Ask the agent'));
   const onOutside = e => { if (!fileActs.contains(e.target)) fold(false); };
   document.addEventListener('pointerdown', onOutside, true); onCleanup(() => document.removeEventListener('pointerdown', onOutside, true));
-  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tray, pickBar, fileActs));
+  const acts = h('div', { class: 'composer fs-bar' }, h('div', { class: 'wrap' }, tags.el, pickBar, fileActs));
   const name = p.split(/[\\/]/).pop();
   mount(h('main', { class: 'screen has-composer' }, bar({ back: { href: back, label: params.get('back') ? (params.get('back').includes('/file?') ? 'File' : params.get('back').includes('/files') ? 'Files' : 'Chat') : 'Files' }, mid: name }), h('h1', { class: 'title clamp file-title' }, name), sub,
     tools, body), acts);
   const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--composer-h', `${acts.offsetHeight}px`)); ro.observe(acts); onCleanup(() => ro.disconnect());
 
-  function paintTray() {
-    const any = comments.length || Object.keys(marks).length, words = trayWords(marks, comments.length);
-    tray.hidden = !any && !cBox.firstChild;
-    cHead.replaceChildren(...(any ? [h('b', {}, words.count), h('button', { class: 'btn sm', type: 'button', onclick: sendComments }, words.send)] : []));
-    // a marked row shows its mark in the document; one the file no longer has is listed here, so it isn't sent unseen
-    const here = rows && new Set(rows.map(r => r.label)), gone = here ? Object.keys(marks).filter(l => !here.has(l)) : [];
-    cList.replaceChildren(...gone.map(l => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, 'No longer in this file'), h('div', { class: 'n' }, `${marks[l]}: ${l}`)),
-      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove mark ${l}`, onclick: () => { delete marks[l]; saveMarks(); } }, icon('x', 'sm')))), ...comments.map((c, i) => h('li', {}, h('div', { class: 'body' }, h('div', { class: 'q' }, c.page ? `Page ${c.page}` : `“${c.quote}”`), h('div', { class: 'n' }, c.note)),
-      h('button', { class: 'qb', type: 'button', 'aria-label': `Remove comment ${i + 1}`, onclick: () => { comments.splice(i, 1); saved.set(ckey, comments.length ? JSON.stringify(comments) : ''); paintTray(); } }, icon('x', 'sm')))));
-  }
-  function saveMarks() { saved.set(mkey, Object.keys(marks).length ? JSON.stringify(marks) : ''); paintMarks(); paintTray(); }
-  function paintMarks() {
-    if (rows?.some(r => marks[r.label])) body.classList.add('marking'); // room for the tags; stays until the document is drawn again, so clearing one moves nothing
-    for (const r of rows ?? []) {
-      r.el.querySelector('.mark-tag')?.remove();
-      if (marks[r.label]) (r.el.cells?.[0] ?? r.el).append(h('span', { class: `mark-tag ${marks[r.label].toLowerCase()}` }, marks[r.label]));
-    }
-  }
   function paintPick() {
     pickBar.hidden = !picking; pickCount.textContent = chosen.size ? `${chosen.size} picked` : 'Tap rows';
     for (const b of pickBar.querySelectorAll('button')) b.disabled = !chosen.size;
+    pickBar.querySelector('.closed').hidden = !tags.jobs;
   }
   // the document was drawn again: find its rows, name them, show their marks. on: it's rendered, not source
   function drawRows(on) {
     chosen.clear(); body.classList.remove('picking', 'marking');
-    let under = ''; const heads = new Map();
-    if (on) for (const el of body.querySelectorAll('h1, h2, h3, h4, h5, h6, tr, li')) /^H/.test(el.tagName) ? under = el.textContent : heads.set(el, under);
-    rows = on ? pickRows(body, 1).map(r => ({ ...r, under: heads.get(r.el) })) : null;
-    if (rows) fileLabels(rows).forEach((l, i) => { rows[i].label = l; });
+    const rows = on ? namedRows(body, 1) : null;
     pickBtn.hidden = !rows?.length; picking &&= !pickBtn.hidden;
     pickBtn.setAttribute('aria-pressed', String(picking));
     if (picking) { body.classList.add('marking'); markPickable(body, rows, chosen, paintPick); }
-    paintMarks(); paintPick(); paintTray();
+    tags.show(body, rows); paintPick();
+    if (on) labelJobs();
+  }
+  // what the list of this file's project says about its job links, after each of them
+  async function labelJobs() {
+    const urls = [...new Set(jobLinks(body).map(a => a.href))].filter(u => !known.has(u));
+    if (urls.length) {
+      const project = fileProject(await api(`${dev(id)}projects`).catch(() => []), shown, params.get('repo'))?.path;
+      if (!project) return;
+      for (const [u, l] of await linkLabels(id, project, urls)) known.set(u, l);
+    }
+    for (const a of jobLinks(body)) tagLink(a, known.get(a.href));
+    tags.paint();
   }
   function usePicks(verb) {
     used('pick-rows');
-    const mine = rows.filter((_, i) => chosen.has(i)), labels = mine.map(r => r.label);
+    const mine = tags.rows.filter((_, i) => chosen.has(i)), labels = mine.map(r => r.label);
     if (verb === 'Ask') return handOver(file => pickedLine('Ask', [`${labels.join(', ')} in ${file}`])); // marks and comments stay for later
-    marks = markRows(marks, labels, verb);
-    unpick(body, chosen); saveMarks(); paintPick();
+    tags.set(markRows(tags.marks, labels, verb));
+    unpick(body, chosen); paintPick();
     mine[0].el.focus({ preventScroll: true }); // the button just switched off: the keyboard carries on from the row
   }
   function openNote(quote) { // quote null: a PDF page note
     const page = quote == null ? h('input', { type: 'text', inputmode: 'numeric', class: 'cmt-page', placeholder: 'Page', 'aria-label': 'Page number', value: atPage || null }) : null;
     const note = h('textarea', { rows: 2, placeholder: 'Your note', 'aria-label': 'Note' });
-    const close = () => { cBox.replaceChildren(); paintTray(); };
+    const close = () => { cBox.replaceChildren(); tags.paint(); };
     const add = () => {
       const n = Number(page?.value.trim());
       if (page && !(Number.isInteger(n) && n > 0)) { toast('Type a page number'); return page.focus(); }
@@ -3128,11 +3231,11 @@ function fileView(id, params) {
     };
     cBox.replaceChildren(h('form', { class: 'cmt-box', onsubmit: e => { e.preventDefault(); add(); } }, page ?? h('div', { class: 'q' }, `“${quote}”`), note,
       h('div', { class: 'cmt-acts' }, h('button', { class: 'btn quiet sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'submit' }, 'Add comment'))));
-    paintTray(); (page ?? note).focus();
+    tags.paint(); (page ?? note).focus();
   }
   function sendComments() { // marks too: into the thread this file was opened from (typed, not sent), else a new thread in its project
-    const was = [marks, comments];
-    marks = {}; comments = []; saved.set(mkey, ''); saved.set(ckey, '');
+    const was = [tags.marks, comments, linkOf(tags.rows ?? [])];
+    comments = []; saved.set(ckey, ''); tags.set({});
     handOver(file => markedText(file, ...was));
   }
   function handOver(say) {
@@ -3160,7 +3263,7 @@ function fileView(id, params) {
   };
   document.addEventListener('selectionchange', onSel);
   onCleanup(() => { document.removeEventListener('selectionchange', onSel); clearTimeout(hideT); fab.remove(); });
-  paintTray();
+  tags.paint();
 
   async function shareFile() {
     try {
@@ -3252,7 +3355,7 @@ function fileView(id, params) {
       let src = !!line;
       const show = () => { body.replaceChildren(...[src ? code() : pretty(), more].filter(Boolean)); srcBtn.setAttribute('aria-pressed', String(src)); wrapBtn.hidden = !src; drawRows(!src); toLine(); };
       srcBtn.onclick = () => { src = !src; show(); };
-      pickBtn.onclick = () => { picking = !picking; show(); };
+      pickBtn.onclick = () => { tags.stop(); picking = !picking; show(); };
       return show();
     }
     body.replaceChildren(...[code(), more].filter(Boolean)); toLine();

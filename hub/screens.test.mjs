@@ -1145,3 +1145,121 @@ test('Learning: one tap starts one session, a failed start or card load says so,
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
+
+test('Go through these: job links of a reply and of an open document one by one, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 150_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-gothrough-')), session = `hub-gothrough-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), jobs = path.join(T, 'jobs'), bare = path.join(T, 'bare');
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads'), path.join(jobs, '.hub'), bare]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Noted."}]}}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const at = (co, n) => `https://jobs.${co}.example/careers/intern-${n}`, U = { acme: at('acme', 11111), globex: at('globex', 22222), hooli: at('hooli', 33333), initech: at('initech', 44444), umbrella: at('umbrella', 55555) };
+  fs.writeFileSync(path.join(jobs, '.hub', 'links.txt'), `${U.globex}\tApplied Dec 23 · APP-1220\n${U.hooli}\tInterview Jan 8\n`);
+  const row = (n, co, role, u) => `| ${n} | ${co} | ${role} | [Apply](${u}) |`, five = [row(1, 'Acme Rail', 'Web Intern', U.acme), row(2, 'Globex', 'Data Intern', U.globex), row(3, 'Hooli', 'QA Intern', U.hooli), row(4, 'Initech', 'Platform Intern', U.initech), row(5, 'Umbrella Foods', 'Tools Intern', U.umbrella)];
+  const table = rows => `| # | Company | Role | Link |\n|---|---|---|---|\n${rows.join('\n')}\n`, bullets = Object.values(U).slice(0, 3).map((u, i) => `- [Role ${i + 1}](${u})`).join('\n');
+  const looks = [['phone', 390, 844], ['desktop', 1280, 800]].flatMap(([k, w, h]) => ['light', 'dark'].map(theme => [`${k}-${theme}`, w, h, theme]));
+  const thread = (id, text, dir = jobs) => fs.writeFileSync(path.join(state, 'threads', `${id}.json`), JSON.stringify({ id, title: 'Internships to apply to', project: { name: path.basename(dir), path: dir }, status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2,
+    turns: [{ id: 'u', role: 'user', text: 'What should I apply to today?' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [{ kind: 'text', text }] }] }));
+  for (const [k] of looks) { thread(k, `Five to do today:\n\n${table(five)}`); fs.writeFileSync(path.join(jobs, `${k}.md`), `# Today\n\n${table(five)}`); }
+  thread('bare', table(five), bare); thread('two', table(five.slice(0, 2).concat('| 3 | Hooli | QA Intern | [Notes](https://example.com/notes) |'))); thread('bullets', bullets);
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\nbare\t${bare}\t-\t-\n`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); // HUB_SHOTS=<folder>: keep pictures for a report
+  // press(Open) says whether the app left the link alone; the page's last listener then keeps the test off the network
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    if (!window.opened) { window.opened = []; addEventListener('click', e => { const a = e.target.closest?.('a[target="_blank"]'); if (a) { opened.push([a.href, a.target, !e.defaultPrevented]); e.preventDefault(); } }); }
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"], form.new textarea'), go = () => [...document.querySelectorAll('.go')].find(b => b.offsetParent), bar = () => document.querySelector('.gobar'), up = () => bar().offsetParent != null;
+    const press = s => [...bar().querySelectorAll('button, a')].find(b => (b.textContent || b.getAttribute('aria-label')) === s).click(), said = () => up() ? bar().querySelector('.jl').textContent : '';
+    const tray = () => { const x = document.querySelector('.cmt-head'); return x.offsetParent ? [...x.children].map(c => c.textContent) : []; }, tags = () => [...document.querySelectorAll('tbody tr')].map(r => r.querySelector('.mark-tag')?.textContent ?? '');
+    const btn = s => [...document.querySelectorAll('button')].find(b => b.textContent === s && b.offsetParent), pressed = () => bar().querySelector('[aria-pressed="true"]')?.textContent ?? ''; ${body} })()`).result;
+  const self = encodeURIComponent((await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id);
+  const users = async id => (await fetch(`${base}api/threads/${id}`, { headers: { connection: 'close' } }).then(r => r.json())).turns.filter(x => x.role === 'user').length;
+  const lines = `Done: #1 Acme Rail (Web Intern) ${U.acme}\nDone: #4 Initech (Platform Intern) ${U.initech}\nClosed: #3 Hooli (QA Intern) ${U.hooli}`;
+  ab('open', `${base}#/threads`);
+  for (const [k, w, h, theme] of looks) for (const where of ['reply', 'document']) await t.test(`${k}, ${where}`, async () => {
+    ab('set', 'viewport', String(w), String(h)); page(`localStorage.setItem('hub.theme', '${theme}'); return 1;`);
+    ab('open', `${base}?${k}-${where}#/d/${self}/${where === 'reply' ? `t/${k}` : `file?path=${encodeURIComponent(path.join(jobs, `${k}.md`))}`}`);
+    // the row the list calls Applied is left out, the one with an Interview label isn't
+    assert.deepEqual(page(`const ok = await until(() => go()?.textContent === 'Go through these (4)'); if (!ok) return go()?.textContent ?? 'no button'; await wait(300); const r = go().getBoundingClientRect(); return [getComputedStyle(go().parentElement).opacity, r.right <= innerWidth, tray()];`), ['1', true, []], k);
+    shot(`go-${k}-${where}-before`);
+    // one bar in place of the others, all of it on screen and big enough to tap; Open is an ordinary link; each answer is the next row at once
+    assert.deepEqual(page(`go().click(); const out = [said(), !!go(), [...document.querySelectorAll('.jobbar, .pickbar, .file-acts, .next-steps')].filter(x => x.offsetParent && x !== bar()).length];
+      const b = [...bar().querySelectorAll('button, a')].map(x => x.getBoundingClientRect()); out.push(b.length, b.every(x => x.left >= 0 && x.right <= innerWidth && x.bottom <= innerHeight), innerWidth >= 1000 || b.every(x => x.width >= 44 && x.height >= 44), document.documentElement.scrollWidth <= innerWidth);
+      press('Open'); out.push(opened.at(-1), said()); press('I applied'); out.push(said()); return out;`),
+    ['1 of 4 Acme Rail (Web Intern)', false, 0, 7, true, true, true, [U.acme, '_blank', true], '1 of 4 Acme Rail (Web Intern)', '2 of 4 Hooli (QA Intern)'], k);
+    // back one shows the answer given; the same answer again keeps it and moves on
+    assert.deepEqual(page(`press('Skip'); press('Back one'); const out = [said(), pressed()]; press('Closed'); out.push(said(), pressed()); press('Back one'); press('Closed'); return [...out, said(), tags()];`),
+      ['2 of 4 Hooli (QA Intern)', 'Skip', '3 of 4 Initech (Platform Intern)', '', '3 of 4 Initech (Platform Intern)', ['Done', '', 'Closed', '', '']], k);
+    page(`document.activeElement.blur(); ${where === 'reply' ? `document.querySelector('.tbl').scrollIntoView({ block: 'center' });` : ''} await wait(200); return 1;`);
+    shot(`go-${k}-${where}`);
+    // closed halfway: the answers are still there, and it carries on with the rest
+    ab('reload');
+    assert.deepEqual(page(`await until(() => go()?.textContent === 'Go through these (2)'); const out = [go()?.textContent, tray(), tags()]; go().click(); press('I applied'); out.push(said()); press('Stop'); return [...out, tray(), go()?.textContent];`),
+      ['Go through these (2)', ['1 done, 1 closed', 'Send 2 marks'], ['Done', '', 'Closed', '', ''], '2 of 2 Umbrella Foods (Tools Intern)', ['2 applied, 1 closed, 1 left', 'Send 3 marks'], 'Go through these (1)'], k);
+    // Pick rows changes a tag, and the count follows
+    assert.deepEqual(page(`btn('Pick rows').click(); await wait(100); document.querySelectorAll('.pickable')[4].click(); [...document.querySelectorAll('.pickbar .chip')].find(c => c.textContent === 'Later' && c.offsetParent).click(); const out = [tags(), tray(), !!go()];
+      document.querySelectorAll('.pickable')[4].click(); [...document.querySelectorAll('.pickbar .chip')].find(c => c.textContent === 'Later' && c.offsetParent).click(); btn('Pick rows').click(); await wait(100); return [...out, tags(), tray()[1], go()?.textContent, ${where === 'reply' ? 'box().value' : `''`}];`),
+      [['Done', '', 'Closed', 'Done', 'Later'], ['2 applied, 1 closed, 1 later', 'Send 4 marks'], false, ['Done', '', 'Closed', 'Done', ''], 'Send 3 marks', 'Go through these (1)', ''], k);
+    shot(`go-${k}-${where}-end`);
+    // one message, typed and not sent
+    const [typed, there] = page(`btn('Send 3 marks').click(); await until(() => box()?.value); return [box().value, location.hash];`);
+    assert.equal(typed, `Rows I marked in ${where === 'reply' ? 'your reply' : `\`${path.join(jobs, `${k}.md`)}\``}:\n${lines}`, k);
+    if (where === 'document') assert.match(there, /\?new=jobs$/); else assert.deepEqual([await users(k), page(`return [tray(), tags().join('')];`)], [1, [[], '']], k);
+  });
+  await t.test('the last row ends it; nothing is asked twice, and tags left behind by a new reply stay in the tray', async () => {
+    ab('set', 'viewport', '390', '844'); ab('open', `${base}?bare#/d/${self}/t/bare`);
+    assert.deepEqual(page(`await until(() => go()); await wait(500); const n = go().textContent; document.querySelectorAll('.tbl a')[0].click(); const asked = !document.querySelector('.jobbar').hidden; go().click();
+      for (const x of ['I applied', 'I applied', 'Skip', 'Later']) press(x); const last = said(); press('Closed'); return [n, asked, last, said(), tray(), !!go(), document.activeElement.textContent, document.querySelector('.jobbar').hidden];`),
+    ['Go through these (5)', true, '5 of 5 Umbrella Foods (Tools Intern)', '', ['2 applied, 1 closed, 1 skipped, 1 later', 'Send 5 marks'], false, 'Send 5 marks', true]);
+    assert.deepEqual(page(`box().value = 'thanks'; box().dispatchEvent(new Event('input')); document.querySelector('.send').click(); await until(() => document.querySelectorAll('.turn.ended').length === 2 && document.querySelectorAll('.cmt-list li').length);
+      const li = [...document.querySelectorAll('.cmt-list li')].map(x => x.innerText.replace(/\\n+/g, ' / ')); btn('Send 5 marks').click(); return [li.length, li[0], box().value.split('\\n')[1]];`),
+    [5, 'Not in the last reply / Done: #1 Acme Rail (Web Intern)', `Done: #1 Acme Rail (Web Intern) ${U.acme}`]);
+    assert.equal(await users('bare'), 2);
+  });
+  await t.test('a row that leaves the document while he is going through it is dropped', () => {
+    const f = path.join(bare, 'q.md'); fs.writeFileSync(f, table(five));
+    ab('open', `${base}?gone#/d/${self}/file?path=${encodeURIComponent(f)}`);
+    assert.equal(page(`await until(() => go()); await wait(400); go().click(); press('I applied'); return said();`), '2 of 5 Globex (Data Intern)');
+    fs.writeFileSync(f, table(five.toSpliced(1, 1))); ab('reload');
+    assert.deepEqual(page(`await until(() => go()); await wait(400); go().click(); return [said(), tray()];`), ['1 of 3 Hooli (QA Intern)', []]);
+  });
+  await t.test('a label that arrives after he started takes its row out, and he stays on the row he was on', () => {
+    ab('open', `${base}?late#/files`);
+    assert.deepEqual(page(`const real = fetch; let answer; window.fetch = (u, o) => /\\/links$/.test(u) ? new Promise(ok => { answer = () => ok(real(u, o)); }) : real(u, o);
+      localStorage.clear(); location.hash = ${JSON.stringify(`#/d/${self}/file?path=${encodeURIComponent(path.join(jobs, 'phone-light.md'))}`)}; await until(() => go() && answer);
+      go().click(); press('Skip'); press('Skip'); const out = [said()]; answer(); await until(() => document.querySelector('.linktag')); out.push(said()); press('Back one'); return [...out, said()];`),
+    ['3 of 5 Hooli (QA Intern)', '3 of 5 Hooli (QA Intern)', '2 of 5 Globex (Data Intern)']); // Globex was answered already: it stays
+    assert.deepEqual(page(`press('Stop'); return [tray(), go().textContent];`), [['2 skipped, 3 left', 'Send 2 marks'], 'Go through these (3)']);
+    ab('open', `${base}?late2#/files`);
+    assert.deepEqual(page(`const real = fetch; let answer; window.fetch = (u, o) => /\\/links$/.test(u) ? new Promise(ok => { answer = () => ok(real(u, o)); }) : real(u, o);
+      localStorage.clear(); location.hash = ${JSON.stringify(`#/d/${self}/file?path=${encodeURIComponent(path.join(jobs, 'phone-light.md'))}`)}; await until(() => go() && answer);
+      go().click(); press('Later'); const out = [said()]; answer(); await until(() => document.querySelector('.linktag')); return [...out, said()];`),
+    ['2 of 5 Globex (Data Intern)', '2 of 4 Hooli (QA Intern)']);
+  });
+  await t.test('a small phone and themes with wide letters: every button is on screen and 44 px', () => {
+    ab('set', 'viewport', '320', '568'); ab('open', `${base}?small#/d/${self}/t/bare`); page(`localStorage.clear(); return 1;`); ab('reload');
+    assert.deepEqual(page(`await until(() => document.querySelector('.turn')); const root = document.documentElement, bad = []; location.hash = ${JSON.stringify(`#/d/${self}/file?path=${encodeURIComponent(path.join(jobs, 'phone-dark.md'))}`)}; await until(() => go()); await wait(300); go().click();
+      for (const x of ['light', 'doodle', 'dorfic', 'sumi', 'metro']) { root.dataset.theme = x; await wait(150);
+        const b = [...bar().querySelectorAll('button, a')].map(x => x.getBoundingClientRect()); if (!b.every(r => r.left >= 0 && r.right <= 320 && r.bottom <= 568 && r.width >= 44 && r.height >= 43.9) || root.scrollWidth > 320 || bar().offsetHeight > 150) bad.push([x, bar().offsetHeight]); }
+      return bad;`), []);
+    shot('go-small');
+  });
+  await t.test('two job links are no list; a bulleted list is one', () => {
+    ab('open', `${base}?two#/d/${self}/t/two`); assert.deepEqual(page(`await until(() => btn('Pick rows')); await wait(500); return !!go();`), false);
+    ab('open', `${base}?bullets#/d/${self}/t/bullets`); assert.deepEqual(page(`await until(() => go()?.textContent === 'Go through these (2)'); const n = go().textContent; go().click(); return [n, said()];`), ['Go through these (2)', '1 of 2 Role 1']);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});

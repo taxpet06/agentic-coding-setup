@@ -442,7 +442,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Labels that disagree give `null`, and the app says nothing.
 - `POST /api/d/<machine>/links` with `{ project, urls }`, up to 100 links → `{ labels: { link: label or null } }`. A link that isn't on the list is left out, and `labels` is `null` without a file. It only reads. It is a POST because 100 addresses don't fit in a URL.
 - It is not `/projects/links`: an older hub sets up a new project for any POST under `/projects`. There, `/links` is a plain 404 and the app shows nothing.
-- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time, 100 links a call), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
+- In `app.js`: `lookUp` (waits 180 ms, so a burst is one call), `askList` (one at a time), `linkLabels` (the call itself, 100 links each, shared with the file viewer's `labelJobs`), `tagLinks`. Only links `looksLikeJob` accepts are asked about. Everything on screen is asked again when the thread loads and when a turn ends; a pasted link is asked each time it changes.
 - A tag that arrives late can make lines above the reader taller, and iPhone Safari doesn't correct for that by itself, so `askList` puts the first visible line back where it was.
 - The tag is a `.linktag` next to the link. `ownText` leaves it out where a row or a job gets its name (Pick rows, "did you apply?").
 
@@ -729,7 +729,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Pick rows
 
 - Needs 3+ rows. In a reply, only under the last finished one. In a file, a table of any length or a numbered list of 3+ items.
-- A bar above the box offers the four actions. Lines read like "Done: #9 Acme (Engineer), #13 Example Co", or "About #9 …: " for Ask, so several groups go in one message (`rowLabel`, `pickedLine` in `status.js`).
+- `pickRows` in `app.js` finds the rows. A bulleted list counts only when 3+ of its items have a job link.
+- A bar above the box offers Done, Later, Skip and Ask, and Closed when the rows have job links. Lines read like "Done: #9 Acme (Engineer), #13 Example Co", or "About #9 …: " for Ask, so several groups go in one message (`rowLabel`, `pickedLine` in `status.js`).
 - In files:
   - Tags are kept per file on that device, like comments. The same button on a tagged row takes its tag off.
   - Marks and comments share the tray and one button (`Send 6 marks and 1 comment`). It types a line per row into the thread the file came from, or a new thread in the file's project, and never sends it.
@@ -738,6 +739,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - A marked row that is no longer in the file is listed in the tray.
   - Files opened from the morning report carry their step's project (`&repo=`), so Ask the agent and Send land there.
   - `fileLabels`, `markRows`, `markedText`, `fileProject` in `status.js`.
+- The tags, their store and the tray are one piece, `rowTags` in `app.js`, used by the file viewer and by a thread's last reply (which gets tags only from Go through these).
 
 ## Copy a drafted answer
 
@@ -760,6 +762,20 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The bar is hidden while a message is being edited or rows are picked, and hides the quick follow-ups while it shows, so the box stays on a small phone's screen.
 - The pasted-link buttons show only while the box holds one job link and nothing else.
 - Counted as `job-link` when an answer or a pasted-link button is used.
+
+## Go through these
+
+- `rowTags` in `app.js` holds the button, the bar, the tags and the tray, for a file and for a thread's last finished reply. An answer is a Pick rows tag: I applied is `Done`, and `Closed` was added for this. No other store: only the tags survive a reload, not the place in the list, and the button then starts with what is left.
+- The button needs one table or list with 3+ rows that have a link `looksLikeJob` accepts. Then every row on the page with such a link counts, also in shorter tables.
+- `jobsLeft` (`status.js`) leaves out tagged rows and those whose label starts with Applied, Rejected or Closed. With several job links in a row, any of them can rule it out, and Open and the message use the one that says Apply, else the first.
+- While he goes through them the list is fixed. Rows that vanish, and unanswered ones whose label arrives late, are dropped by `stillThere`, which keeps him on the row he was on. The source view, or a new turn in the thread, ends it; the tags stay.
+- A reply's tags are kept per thread (`<machine>/<thread>/marks`), not per reply. Ones that aren't in the last reply are listed in the tray, so a new reply never hides an unsent answer. Their links are looked up again in the replies on screen when the message is typed.
+- In a reply whose rows already have tags, Pick rows changes the tags. Otherwise it types a line, as before.
+- An answer also takes that link off the "did you apply?" list.
+- In a file the labels come from the list of the project the file belongs to (`fileProject`), through the same `POST /links` (`linkLabels`), and show after the links.
+- `markedText` puts the link after every tagged row that has a job link, whichever way it was tagged.
+- The button makes a reply's action row stay visible on a computer; otherwise it shows only under the mouse.
+- Counted as `go-through`, once per answer.
 
 ## Tool calls
 

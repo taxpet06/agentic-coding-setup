@@ -877,8 +877,19 @@ body.wide #side { background: var(--housing); border-right: 1px solid var(--seam
 .jobbar .num { padding-left: 8px; color: var(--text-2); white-space: nowrap; }
 .jobbar .jb { flex: 0 1 auto; display: flex; gap: 6px; }
 .jobbar .qb { margin-left: auto; }
-body:not(.wide) :is(.jobbar, .job-words) button { min-width: 44px; min-height: 44px; }
+body:not(.wide) :is(.jobbar, .job-words) :is(button, a) { min-width: 44px; min-height: 44px; }
 body:not(.wide) .jobbar .jb { flex: 1 0 100%; }
+/* 'Go through these': the same bar for a whole list. On a phone the name sits between Back and Stop, and Open and the answers share the row under it */
+.row-tags { display: contents; }
+.gobar .jl { flex-basis: 0; }
+.gobar .num { padding: 0 4px 0 0; }
+.gobar .qb { margin: 0; }
+.gobar .qb:disabled { opacity: 0.35; }
+.gobar .chip { justify-content: center; }
+body:not(.wide) .gobar .jb { order: 1; flex-wrap: wrap; }
+body:not(.wide) .gobar .chip { flex: 1 1 auto; padding: 0 4px; }
+.turn > .acts:has(.go) { flex-wrap: wrap; }
+.turn > .acts:has(.go:not([hidden])) { opacity: 1; } /* not only while the mouse is over the reply */
 /* picking rows of a reply: whole rows are the tap targets; a picked one gets a quiet wash and a thin bar in the theme's accent */
 .turn.picking > .acts { opacity: 1; }
 .act[aria-pressed="true"] { background: var(--press); color: var(--text); }
@@ -893,7 +904,7 @@ body:not(.wide) .jobbar .jb { flex: 1 0 100%; }
 /* an open file's marks: a tag under the row's first cell (a list's right corner), whose room is kept while marks can show, so a new tag moves nothing */
 .marking tbody td:first-child { min-width: 68px; }
 .marking tbody td:first-child:not(:has(.mark-tag))::after { content: ''; display: block; height: 24px; }
-.marking > .prose > ol > li { position: relative; padding-right: 64px; }
+.marking > .prose > :is(ol, ul) > li { position: relative; padding-right: 64px; }
 .mark-tag { display: block; width: max-content; margin: 4px 0 0 -4px; padding: 0 6px; border-radius: 6px; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--seam-strong); color: var(--text); font-size: 12px; font-weight: 600; line-height: 20px; -webkit-user-select: none; user-select: none; }
 li > .mark-tag { position: absolute; right: 8px; top: 6px; margin: 0; }
 .mark-tag.done { background: color-mix(in srgb, var(--ok) 20%, var(--panel-2)); }

@@ -495,7 +495,7 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 ### Pick rows
 
 - Under a reply with a table or numbered list, **Pick rows** makes the rows tappable. Done, Later, Skip and Ask each type a line about them, without sending.
-- Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them.
+- Markdown and CSV files have it too. There, Done, Later and Skip put a tag on the row, kept on that device until you send them. Rows with job links also have Closed.
 
 ### Copy a drafted answer
 
@@ -509,7 +509,16 @@ In the quick actions and at the bottom of Settings. It fills in a new thread wit
 - Tap a job link in a reply and a small bar above the box asks **did you apply?** I applied, Later and Skip each type a line with the job and its link, without sending, so several go in one message. The cross drops the question.
 - Open several and they queue up, newest first. They wait on that device for a day, or until you answer.
 - Paste a job link on its own and two buttons offer to finish the message: **I applied to this** and **Did I apply to this?** If the project keeps a list of links, what it says is above them (see Project links).
-- Links inside an open file don't ask; use Pick rows there.
+- Links inside an open file don't ask. For a list of them, use Go through these.
+
+### Go through these
+
+- When the last reply or an open Markdown document has a table or list with 3 or more job links, **Go through these (12)** takes you through them in order. In a reply the button is under it; in a document it is at the top, next to Pick rows.
+- One bar shows `3 of 12`, the job's name, and **Open**, **I applied**, **Skip**, **Closed** and **Later**. Open opens the posting in a new tab. Each answer goes straight to the next job, and nothing is sent.
+- The arrow goes back one, so you can change an answer. The cross stops.
+- Jobs the project's list calls Applied, Rejected or Closed are left out, and so are rows you already tagged. Those labels now show in open documents too (see Project links).
+- At the end, or when you stop, it says how it went: `7 applied, 2 closed, 3 left`. **Send 9 marks** types one message with a line and the link for each job. You send it yourself.
+- Your answers are the same tags as in Pick rows (I applied is **Done**), kept on that device if you close the app. To change one later, use Pick rows. Tap the button again to do the rest.
 
 ### Tool calls
 
