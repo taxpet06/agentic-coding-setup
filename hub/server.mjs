@@ -1149,7 +1149,7 @@ async function addDeadline(req, res) {
   const { item, added } = r, day = lib.dueDay(item.due, zoneToday());
   if (added || !mine.some(i => i.item === item.id)) addItem(t, turn, { kind: 'deadline', id, item: item.id, action: item.action, due: item.due, added });
   if (!notSignIn(item)) return json(res, 200, { said: 'Saved, but not shown: Coming up has its own line for this sign-in, from 7 days before it ends' });
-  return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : ''}` });
+  return json(res, 200, { said: added ? `Added, due ${day}` : `Already there, due ${day}${item.done ? ', and ticked as done' : item.settledBy ? ', and a night found it done, so it sends no reminders. The owner can bring it back with Undo, under "sorted by the night" at the end of Coming up' : ''}` });
 }
 // mark_done: a daytime thread looks up what the owner says is finished (no id), then ticks it (id: 'coming:<id>' or 'loose:<id>',
 // since the same words can be on both lists), with a line and Undo in the chat. shortcut: this machine's lists only; ask the
@@ -1163,7 +1163,7 @@ async function markDone(req, res) {
   const text = str(p.text, 4000)?.trim();
   if (!text) return no('say in "text" what the owner finished, in up to 4000 characters');
   if (p.id == null || p.id === '') {
-    const noes = declined().filter(d => d.no), open = [...upcoming().filter(x => !x.done).map(x => ({ ...x, list: 'coming' })),
+    const noes = declined().filter(d => d.no), open = [...upcoming().filter(lib.upcomingOpen).map(x => ({ ...x, list: 'coming' })),
       ...loose().filter(x => !x.done && !x.settledBy && !lib.looseDeclined(x, noes)).map(x => ({ ...x, list: 'loose' }))].filter(notSignIn);
     const found = lib.doneMatches(open, text).map(x => { const also = lib.otherWordings(x); return { id: `${x.list}:${x.id}`, list: x.list === 'coming' ? 'Coming up' : 'Loose ends', text: x.action, ...(also.length && { alsoWorded: also }), ...(x.due && { due: x.due }) }; });
     return json(res, 200, { found, note: found.length ? 'Nothing is ticked yet. Call again with the id of an item only if the owner’s own words cover EVERYTHING in it. A line naming several companies, or "do A and B", stays open when only one part is done: then tick nothing and tell the owner what is left.'
@@ -1174,6 +1174,7 @@ async function markDone(req, res) {
   const x = lib.upcomingFind(list === 'coming' ? upcoming() : loose(), id);
   if (id.startsWith('signin-') || (x && !notSignIn(x))) return no('the hub keeps its Claude sign-in lines itself; one goes once the owner has signed in again');
   if (!x || x.removed) return no('that one is no longer on the list');
+  if (list === 'coming' && !x.done && x.settledBy) return no('a night already found that one done, so it is off the open list; there is nothing to tick');
   const mine = turn.items.filter(i => i.kind === 'ticked'), added = !x.done;
   if (added && mine.filter(i => i.added).length >= 5) return no('that is 5 in this turn already; tell the owner about the rest');
   const doneAt = added ? tickListed(list, id, true).x.doneAt : x.doneAt;
@@ -1477,6 +1478,11 @@ const nightRooms = (r, now = Date.now()) => Object.fromEntries(ready().map(p => 
 const nightReady = () => tonight ? Object.entries(nightRooms(tonight)).filter(([, x]) => x.ok).map(([p]) => p) : ready();
 
 const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
+// what 'Check every project' is asked about the owner's own lists: the lines startStep picked (step.checks, step.dueChecks)
+function checkNotes(step) {
+  const pick = (ids, list) => (ids ?? []).map(id => lib.upcomingFind(list, id)).filter(Boolean), old = lib.looseCheckNote(pick(step.checks, looseTry(loose, [])));
+  return old + lib.upcomingCheckNote(pick(step.dueChecks, upcoming()), old ? 6 : 5);
+}
 const STEPS = {
   upkeep: { title: 'Update dependencies and skills', desc: 'Newer packages and skills, on the night branch; nothing installed on the machine', prompt: () => `Keep the setup current.
 1. hub/: run \`npm outdated\`. Update dependencies to the newest versions that don't break anything (with npm, so package-lock.json follows), then \`npm ci\` and \`npm test\` in hub/. Undo any update that breaks a test.
@@ -1497,12 +1503,12 @@ Attach the screenshots that show a bug or a fix (before and after). Put what you
 Rankings, install counts and audit badges on skills.sh are not evidence of quality: fake skills have topped its lists and passed its audits. Judge a skill by its original GitHub repo.
 Pick up to 8 worth the owner's time. For each: what it is, link, activity (stars, last commit), license, what it would improve here, what it overlaps with, and the risk (runs code on install, reaches the network, needs broad permissions). End each with a verdict: try it, watch it, or skip.
 Install nothing. Write .night/research.md and attach it. Anything worth building into the hub itself goes in ${IDEAS}.` },
-  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, where you left off, and old loose ends that may be done', prompt: (prev, seen, step) => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
+  audit: { title: 'Check every project', desc: 'Sync problems, dependency audits, tests in throwaway copies, where you left off, and lines in Coming up and Loose ends that may be done', prompt: (prev, seen, step) => `Check the health of every project in ~/.claude/hub/projects.tsv. Change nothing in those repos.
 1. Sync: uncommitted changes, unpushed commits, branches behind their remote, and the problems in ~/.claude/hub/failed. Also list the projects whose recent GitHub Actions runs on the default branch keep failing (\`gh run list --branch <default branch> --limit 10\` in each GitHub repo), with the workflow name and since when.
 2. Security: dependency audits where they apply (\`npm audit --omit=dev\`, \`pip-audit\` if installed). Report high and critical issues with the fix.
 3. Tests: for projects with a quick test suite, run it in a throwaway detached worktree under .night/tmp/ (never in the live repo) and re-run failures once to spot flaky tests. Skip a project whose setup is heavy. Remove those worktrees after (git worktree remove).
 Skip test suites inside copied third-party skills (agents-skills/, codex/skills/, and any folder named in bootstrap.sh's skill sources); only run the project's own suites (for this repo: hub's \`npm test\`).
-4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).${lib.looseCheckNote((step.checks ?? []).map(id => lib.upcomingFind(looseTry(loose, []), id)).filter(Boolean))}
+4. For each project with commits in the last 3 days: three lines on where the owner left off (what the last commits did, what looks unfinished).${checkNotes(step)}
 Write .night/audit.md and attach it.` },
   memory: { title: 'Remember what you learned', desc: 'Notes on your preferences and decisions from the day’s threads, merged into one graph with every project', prompt: () => `Keep the owner's long-term memory, so every agent (Claude or Codex) knows what they like and what they decided without asking again. It lives in ${MEMORY}, outside any repo: never copy it into a repo, this worktree included.
 1. Read the threads in ${THREADS}/*.json changed since ${path.join(MEMORY, 'notes.md')} was last written (all of them if it doesn't exist yet). Skip night shift threads. What the owner wrote matters most; agents' replies are only context.
@@ -1706,7 +1712,10 @@ async function startStep(r, step, p) {
   if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: `Your account ran out partway; another one has room now. Carry on where you left off. ${finishBy(r)}`, provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
   step.threadId = t.id;
-  if (step.kind === 'audit') step.checks = looseTry(() => lib.looseToCheck(loose().filter(notSignIn), declined()).map(x => x.id), []); // the old lines it looks at; finishStep marks them
+  if (step.kind === 'audit') { // the old lines and the dated ones it looks at; finishStep marks them
+    step.checks = looseTry(() => lib.looseToCheck(loose().filter(notSignIn), declined()).map(x => x.id), []);
+    step.dueChecks = lib.upcomingToCheck(upcoming().filter(notSignIn)).map(x => x.id);
+  }
   saveRun(r);
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
@@ -1714,7 +1723,7 @@ const RETRY_MIN = 20; // how long a night pauses when Claude can't start
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut']) delete step[k];
+  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'dueChecks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
@@ -1760,15 +1769,24 @@ async function finishStep(r, step) {
   if (task?.yes && step.status === 'done' && !fy.items.some(x => lib.sameLine(x, task.yes))) st.items.push({ action: task.yes.action, repo: task.yes.repo ?? null }); // the question it answers
   step.summary = parsed.text.slice(0, 8000); step.summaryBody = parsed.body.slice(0, 8000); step.assumptions = parsed.assumptions; step.forYou = fy.items; step.settled = st.items;
   if (fy.items.some(x => x.due)) writeJSON(UPCOMINGF, lib.upcomingAdd(upcoming(), fy.items.map(x => ({ ...x, project: projects().find(p => p.path === x.repo)?.name })), { from: step.title, night: r.key }));
+  if ((step.status === 'done' || step.ranOut) && step.dueChecks?.length && st.items.length) { // before Loose ends: a line it matches here settles nothing there
+    const list = upcoming(), hits = lib.upcomingSettle(list, step.dueChecks, st.items, step.title, step.endedAt);
+    if (hits.length) { writeJSON(UPCOMINGF, list); sortReports(list, new Map(hits.map(x => [x, step.title]))); }
+  }
   if ((step.status === 'done' || step.ranOut) && (st.items.length || step.checks?.length)) looseTry(() => {
     const ends = lib.looseSettle(loose(), st.items, step.title);
     if (step.status === 'done') for (const id of step.checks ?? []) { // one that ran out of time may not have looked at them all
       const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
     writeJSON(LOOSEF, ends);
   });
-  // raised again after the owner ticked it: Coming up or Loose ends keeps the tick, so the report starts with it too
-  const ends = looseTry(loose, []);
-  fy.items.forEach((x, i) => { if (lib.upcomingTwin(x, upcoming())?.done || lib.looseTicked(lib.looseTwin(x, ends))) lib.tickItem(r, { id: `${step.id}:${i}`, lines: [] }, true); });
+  // raised again after the owner ticked it, or a night sorted it: Coming up or Loose ends keeps that, so the report starts with it too
+  const ends = looseTry(loose, []), coming = upcoming();
+  fy.items.forEach((x, i) => {
+    const twin = lib.upcomingTwin(x, coming), k = `${step.id}:${i}`;
+    if (twin?.done || lib.looseTicked(lib.looseTwin(x, ends))) lib.tickItem(r, { id: k, lines: [] }, true);
+    else if (twin?.settledBy) r.sorted = { ...r.sorted, [k]: twin.settledBy };
+    else if (r.sorted) delete r.sorted[k]; // a step tried again: this line may be another one now
+  });
   step.notes = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'note' && /while you slept/.test(i.text)).map(i => i.text).slice(0, 10);
   step.files = t?.turns.flatMap(x => x.items ?? []).filter(i => i.kind === 'file').map(({ name, stored, caption, image }) => ({ name, stored, caption, image })) ?? [];
   if (dir) {
@@ -2410,13 +2428,23 @@ function lineOf(key, id) {
   const also = [...new Set([...(end ? [end.action, ...(end.also ?? [])] : []), ...twins.map(y => y.action)])].filter(a => a !== x.action), repo = x.repo ?? end?.repo;
   return { line: { action: x.action, ...(also.length && { also }), ...(repo && { repo }) }, by: key ? { from: x.from, night: key } : twins[0] ?? { night: x.last }, end: end?.id };
 }
+// Coming up lines a night sorted, or the owner brought back: their lines in every night's report follow (lib.forYouOf reads r.sorted).
+// by: Map of item → the step's title, or false
+function sortReports(list, by) {
+  for (const k of nightKeys()) {
+    const r = runOf(k), lines = (lib.forYouOf(r) ?? []).flatMap(y => { const x = lib.upcomingTwin(y, list); return by.has(x) ? y.lines.map(l => [l, by.get(x)]) : []; });
+    if (lines.length) { r.sorted = { ...r.sorted, ...Object.fromEntries(lines) }; saveRun(r); }
+  }
+}
 // a Coming up ('coming') or Loose ends ('loose') item done or not, and its line in each night's report that raised it.
 // only: the doneAt of the one tick to take back, so a report line ticked at another time stays ticked
 function tickListed(which, id, done, only) {
   const coming = which === 'coming', list = coming ? upcoming() : loose(), x = lib.upcomingFind(list, id), now = Date.now(); // an old id too: a screen from before the join
   if (!x) throw new HttpError(404, 'No such item.');
-  coming ? Object.assign(x, { done, doneAt: done ? now : null, removed: undefined }) : lib.looseTick(x, done, now);
+  const back = coming && !done && !!x.settledBy; // a night had sorted it
+  coming ? lib.upcomingTick(x, done, now) : lib.looseTick(x, done, now);
   writeJSON(coming ? UPCOMINGF : LOOSEF, list);
+  if (back) sortReports(list, new Map([[x, false]]));
   for (const k of nightKeys()) {
     const r = runOf(k), at = y => y.lines.map(l => r.ticks?.[l]).find(Boolean);
     const twins = (lib.forYouOf(r) ?? []).filter(y => (coming ? lib.upcomingTwin : lib.looseTwin)(y, list) === x && (done ? !at(y) : !only || at(y) === only));
@@ -2488,7 +2516,11 @@ async function nightApi(req, res, [b, c]) {
     if (!x) throw new HttpError(404, 'No such item.');
     lib.tickItem(r, x, p.done); saveRun(r);
     const list = upcoming(), twin = lib.upcomingTwin(x, list);
-    if (twin && !twin.removed && twin.done !== p.done) { Object.assign(twin, { done: p.done, doneAt: p.done ? Date.now() : null }); writeJSON(UPCOMINGF, list); }
+    if (twin && !twin.removed && twin.done !== p.done) {
+      const back = !p.done && !!twin.settledBy;
+      lib.upcomingTick(twin, p.done); writeJSON(UPCOMINGF, list);
+      if (back) sortReports(list, new Map([[twin, false]]));
+    }
     const ends = loose(), end = lib.looseTwin(x, ends);
     if (end && !!end.done !== p.done) { lib.looseTick(end, p.done); writeJSON(LOOSEF, ends); }
     return json(res, 200, { ticks: r.ticks });
@@ -3002,8 +3034,10 @@ async function local(req, res, parts) {
   if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
     const p = await body(req), x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
     if (x.error) throw new HttpError(400, x.error);
+    const had = upcoming().find(u => !u.done && u.settledBy && lib.upcomingId(u.action) === lib.upcomingId(x.action));
+    if (had) tickListed('coming', had.id, false); // typed again after a night sorted it: the same as Undo, then the typed date
     const r = lib.upcomingPut(upcoming(), x, true); writeJSON(UPCOMINGF, r.list);
-    return json(res, 200, { item: r.item, added: r.added });
+    return json(res, 200, { item: r.item, added: r.added || !!had });
   }
   if (a === 'upcoming' && b?.startsWith('signin-')) throw new HttpError(409, 'The hub keeps this line itself. It goes once you sign in again.'); // an app from before these lines still has a tick on them
   if (a === 'upcoming' && b && (m === 'PATCH' || m === 'DELETE')) { // change the text or the date, or take it off (POST done: false brings it back)

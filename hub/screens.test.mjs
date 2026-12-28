@@ -692,6 +692,20 @@ test('Coming up: add, change the date, remove with Undo, Undo in a thread, and n
   assert.deepEqual(page(`location.hash = '#/threads'; await until(() => rows()[0]?.includes('joined')); const out = [rows()]; document.querySelector('.up-meta button').click();
     out.push([...document.querySelectorAll('.up-also li')].map(x => x.textContent)); btn('Split').click(); await until(() => rows().length === 2); return [...out, rows()];`),
   [['Do the coding test and the interview in 4 days · 2 joined'], ['Do the coding test and the interview', 'Take the online exam'], ['Do the coding test and the interview in 4 days', 'Take the online exam in 4 days']]);
+  // what the night found done: one closed row at the end with the count; it opens to the lines, what was seen and Undo, which puts one back
+  const night = (id, action, n, more) => ({ id, action, due: day(n), done: false, remindedAt: [], ...more }), by = { settledBy: 'Check every project', settledAt: Date.now() };
+  fs.writeFileSync(file, JSON.stringify([night('n1', 'Pay the electricity bill', 4), night('n2', 'Apply to Globex', 2, { ...by, settledWhy: 'APP-12 says applied <b>' }), night('n3', 'Apply to Initech', 3, by)]));
+  ab('open', `${base}#/`); ab('reload');
+  assert.deepEqual(page(`location.hash = '#/threads'; const box = () => document.querySelector('.up-sorted'), open = () => [...document.querySelectorAll('.coming .group > .row .name')].map(x => x.textContent);
+    await until(box); const out = [open(), box().open, box().innerText.trim(), box().firstChild.offsetHeight >= 44, box() === box().parentNode.lastChild]; box().firstChild.click(); await wait(200);
+    out.push([...box().querySelectorAll('.name')].map(x => x.textContent), [...box().querySelectorAll('.name + .meta')].map(x => x.textContent), document.documentElement.scrollWidth);
+    box().querySelector('.btn').click(); out.push(open(), box().open, box().firstChild.innerText.trim(), document.activeElement === box().firstChild); await until(() => document.querySelector('.toast')?.textContent.includes('Back in Coming up')); return out;`),
+  [['Pay the electricity bill'], false, '2 sorted by the night', true, true, ['Apply to Globex', 'Apply to Initech'], ['APP-12 says applied <b>', 'No reason given'], 390,
+    ['Apply to Globex', 'Pay the electricity bill'], true, '1 sorted by the night', true]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map(x => [x.id, !!x.settledBy, !!x.noSettle]).sort(), [['n1', false, false], ['n2', false, true], ['n3', true, false]]);
+  // a refused Undo puts the line back where it was
+  assert.deepEqual(page(`const real = window.fetch; window.fetch = (u, o) => /upcoming\\/n3$/.test(u) ? Promise.resolve(new Response('{"error":"No such item."}', { status: 404, headers: { 'content-type': 'application/json' } })) : real(u, o);
+    const n = () => document.querySelector('.up-sorted')?.querySelectorAll('.btn').length ?? 0; document.querySelector('.up-sorted .btn').click(); const gone = n(); await until(n); window.fetch = real; return [gone, n(), document.querySelector('.toast').textContent];`), [0, 1, 'No such item.']);
   fs.writeFileSync(file, '[]'); ab('open', `${base}#/`); ab('reload');
   // an older hub answers with the bare list: the row is there, its buttons aren't
   assert.deepEqual(page(`const real = window.fetch; window.fetch = async (u, o) => /upcoming\\?v=2$/.test(u) ? new Response(JSON.stringify([{ id: 'x', action: 'From an older hub', due: ${JSON.stringify(day(3))}, done: false }]), { headers: { 'content-type': 'application/json' } }) : real(u, o);

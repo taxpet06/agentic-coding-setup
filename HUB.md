@@ -116,7 +116,7 @@ Each night it works through this list, in this order. Steps in different project
 2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
 3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
-5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which old loose ends are already done.
+5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which lines in **Coming up** and **Loose ends** are already done.
 6. Remember what it learned, in private notes that never go in a repo.
 7. Find improvements: ideas join **Up next** and get built the same night, up to three rounds while there's time and usage.
 
@@ -232,6 +232,10 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
+- **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
+  - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
+  - **Undo** puts a line back, reminders included, and no later night sorts that line again.
+  - A line that names several jobs stays until every one is done. Sorted lines leave after 7 days, like ticked ones.
 
 ### Loose ends
 

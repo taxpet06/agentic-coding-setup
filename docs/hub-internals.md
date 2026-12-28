@@ -342,6 +342,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
 - It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
 - The hub's own Claude sign-in lines are added when the list is read: see [When a sign-in ends](#when-a-sign-in-ends).
+- **Open** means `upcomingOpen` (`lib.mjs`): not ticked and not sorted by a night. The reminders, the list and its **N more**, `openNote`, `mark_done`, joining repeats and the check below all go by it; `app.js` tests the same two fields.
+
+**Checking dated ones** (`upcomingToCheck`, `upcomingCheckNote`, `upcomingSettle`)
+
+- The `audit` step's prompt gets up to 15 open lines with their dates, the soonest first. Left out: ticked, removed and sorted ones, ones the owner brought back, and the hub's own sign-in lines. Their ids are kept on the step (`dueChecks`), apart from the Loose ends ones (`checks`), because the same words can be on both lists.
+- The rules are the ones for [Loose ends](#loose-ends) (`CHECK_RULES`), plus: a job counts only when the project's own tracker shows that exact job as applied, rejected or closed. Several jobs in one line, or a company with several openings, stay open unless every one is clear.
+- The step ends with `Settled: <exact text> [why: <evidence>]`. `settledFrom` takes the reason out first, up to 200 characters. It is shown as plain text.
+- `finishStep` passes those lines to `upcomingSettle` before Loose ends. Only the lines the step was given count, and only by their exact text or a joined wording. Similar words, another date or two possible lines change nothing. A matched line gets its date and `exact`, so it can't settle something that only sounds alike on Loose ends or in tonight's report.
+- As with Loose ends, a step that ran out of time but wrote its ending counts. A failed one doesn't.
+- Saved on the item: `settledBy` (the step's title), `settledAt`, `settledWhy`. `done` stays `false`, so an older hub shows the line as open.
+- **Undo** is the same `POST /api/upcoming/<id>` with `{ done: false }` (`upcomingTick`). It clears those three and sets `noSettle`, which keeps every later night off that line. The mark survives a join, a split and a moved date. Typing the same line again with **Add a deadline** does the same as Undo.
+- Each night's report follows: `sortReports` writes `sorted` in `run.json` (`{ <line>: step title or false }`), and `forYouOf` reads it, so the app and the PDF put the line under **Already sorted by the night**, and Undo takes it out again.
+- A line raised again is treated like a ticked one: it stays sorted, and takes the new date. `doneNote` lists sorted lines (the newest 30) so nights don't raise them. From a thread, a later date makes a new open line. An open line and a sorted one that sound alike are never folded into one when the list is read, which would hide the open one.
 
 ## Loose ends
 
@@ -407,7 +420,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - Daytime Claude and Codex threads only, with the same per-start token as `add_deadline`. Night steps don't get the tool and are refused.
 - Without an `id` it changes nothing. It returns up to 5 open lines (`found`: `id`, `list`, `text`, `due`, and `alsoWorded` for a joined one) that share a naming word with what the owner said (`doneMatches`). Naming words are the ones `similarAction` compares, minus common ones (`COMMON`), plus names of 2 or 3 letters written with a capital inside a sentence. The rarer the shared word, the higher the line.
-- Open means not ticked, not sorted by a night and not answered with No. A Not now line counts, or it would come back after its two weeks.
+- Open means not ticked, not sorted by a night (on either list) and not answered with No. A Not now line counts, or it would come back after its two weeks.
 - An `id` is `coming:<id>` or `loose:<id>`, because the same words can be on both lists. The agent may only tick when the owner's words cover everything in the line. The hub can't check that, so the tool description and the reply both say it.
 - With an `id` it runs `tickListed`, the same function a tap runs on either list, so the line in each night's report follows. At most 5 ticks a turn.
 - The thread item is `{ kind: 'ticked', item, list, action, doneAt, added }`. A line that was already ticked says so and has no Undo.

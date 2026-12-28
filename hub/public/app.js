@@ -1310,14 +1310,16 @@ async function allThreads() {
   // Coming up: dated items each hub keeps (/api/upcoming), shared by every device: from the night, a thread, or typed here.
   // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
   // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
-  let upList = [], upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false;
+  // upSorted: the lines a night found done (settledBy; an older hub has none), in a closed row at the end. sortedOpen outlives a repaint.
+  let upList = [], upSorted = [], sortedOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false;
   async function loadComing() {
     const ask = ++upAsk;
     const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
       canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
     if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
     canAdd = mine;
-    upList = per.flat().filter(x => !x.done).sort((a, b) => a.due.localeCompare(b.due));
+    const left = per.flat().filter(x => !x.done);
+    upList = left.filter(x => !x.settledBy); upSorted = left.filter(x => x.settledBy).sort((a, b) => b.settledAt - a.settledAt || a.due.localeCompare(b.due));
     paintComing();
   }
   const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
@@ -1354,8 +1356,20 @@ async function allThreads() {
           toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(loadComing, err => toast(err.message)) });
         }) }, 'Remove') : null));
   }
+  // one line a night found done: what it saw, and Undo, which puts it back for good (no later night sorts it again)
+  function sortedRow(x) {
+    const day = new Date(x.settledAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return h('div', { class: 'row top' }, h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta wrap' }, x.settledWhy ?? 'No reason given'),
+      h('div', { class: 'meta wrap num' }, `${x.settledBy}, ${day} · due ${dueDay(x.due, localDay())}`),
+      h('div', { class: 'acts-row' }, h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Undo: ${x.action}`, onclick: async () => {
+        const show = back => { upSorted = upSorted.filter(y => y !== x); upList = upList.filter(y => y !== x); (back ? upList : upSorted).push(x); upAll ||= back; upAsk++; paintComing(); }; // upAsk: an answer on its way is older than this tap
+        show(true); (coming.querySelector('.up-sorted > summary') ?? coming.querySelector('.act'))?.focus({ preventScroll: true });
+        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done: false } }); for (const k of ['settledBy', 'settledAt', 'settledWhy']) delete x[k]; toast('Back in Coming up'); }
+        catch (err) { toast(err.message); show(false); }
+      } }, 'Undo'))));
+  }
   function paintComing() {
-    coming.hidden = !upList.length && !canAdd;
+    coming.hidden = !upList.length && !upSorted.length && !canAdd;
     upList.sort((a, b) => a.due.localeCompare(b.due));
     const now = Date.parse(localDay());
     const row = x => {
@@ -1382,10 +1396,12 @@ async function allThreads() {
         test ? null : doIt);
     };
     const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
-    coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
+    const sorted = upSorted.length ? h('details', { class: 'nstep up-sorted', open: sortedOpen, ontoggle: e => { sortedOpen = e.target.open; } },
+      h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'meta' }, `${upSorted.length} sorted by the night`)), icon('chev', 'chev')), upSorted.map(sortedRow)) : null;
+    coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || sorted || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
         canAdd && !adding ? h('button', { class: 'act', type: 'button', onclick: () => editComing('add') }, icon('plus', 'sm'), 'Add a deadline') : null),
-      ...(shown.length || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
-        upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null)] : []));
+      ...(shown.length || sorted || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
+        upList.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${upList.length - shown.length} more`) : null, sorted)] : []));
   }
   const draw = keptList(content);
   function paint() {

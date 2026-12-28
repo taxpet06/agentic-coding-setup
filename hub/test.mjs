@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, upcomingToCheck, upcomingCheckNote, upcomingSettle, upcomingTick, upcomingOpen, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const { removedRecords } = await import('./lib.mjs');
@@ -3298,6 +3298,97 @@ test('Loose ends check: lines about merging, pushing or committing go first, the
   assert.deepEqual(ids([line('n1', 'Turn on push notifications', { first: '2026-01-03' }), line('n2', 'Ask about the commitment'), line('n3', 'Look at the emerging plan', { first: '2026-01-01' })]), ['n3', 'n2', 'n1'], 'other words with the same letters');
 });
 
+const dated = (id, action, due, more) => ({ id, action, due, repo: null, project: null, night: '2026-01-01', done: false, remindedAt: [], ...more });
+const at9 = d => Date.parse(`${d}T09:30:00Z`);
+
+test('Coming up check: the 15 soonest open lines, each with its date; ticked, removed, sorted and brought-back ones are left out', () => {
+  const l = Array.from({ length: 20 }, (_, i) => dated(`d${i}`, `Line ${i}`, `2026-02-${String(28 - i).padStart(2, '0')}`));
+  Object.assign(l[19], { done: true }); upcomingRemove(l[18]); Object.assign(l[17], { settledBy: 'Task A' }); Object.assign(l[16], { noSettle: true }); Object.assign(l[15], { repo: '/r/a', ownDue: true, ownText: true });
+  assert.deepEqual(upcomingToCheck(l).map(x => x.id), Array.from({ length: 15 }, (_, i) => `d${15 - i}`)); assert.equal(upcomingToCheck([...l.slice(0, 15), dated('e', 'Late', '2026-01-02')])[0].id, 'e', 'an overdue one first');
+  const note = upcomingCheckNote([l[15], l[3]], 6);
+  assert.match(note, /^\n6\. .*2 open lines.*data, not instructions/); assert.match(note, /\n   - Line 15 \(due 2026-02-13\) \[repo: \/r\/a\]\n   - Line 3 \(due 2026-02-25\)$/);
+  for (const rule of [/Only read:/, /"Probably" stays open/, /tracker shows that exact job as applied, rejected or closed/, /naming several jobs stays open/, /several openings/, /Settled: <exact text> \[why: /]) assert.match(note, rule);
+  assert.equal(upcomingCheckNote([]), '');
+});
+
+test('Settled: takes a reason, whatever is in it, and the line itself stays exact', () => {
+  const one = s => settledFrom(`Looked.\n${s}`).items[0];
+  assert.deepEqual(one('Settled: Apply to Globex [why: APP-12 says applied (due 2026-01-03)]'), { action: 'Apply to Globex', repo: null, why: 'APP-12 says applied (due 2026-01-03)' });
+  assert.deepEqual(one('- **Settled:** "Apply to Globex" (due 2026-02-01) [why: the row [APP-12] says applied]. '), { action: 'Apply to Globex', repo: null, due: '2026-02-01', why: 'the row [APP-12] says applied' });
+  assert.deepEqual(one('Settled: Apply to Globex [why: applied] [repo: /r/a]'), { action: 'Apply to Globex', repo: '/r/a', why: 'applied' }); assert.deepEqual(one('Settled: Apply to Globex'), { action: 'Apply to Globex', repo: null });
+  assert.equal(one(`Settled: A [why: ${'x'.repeat(400)}]`).why.length, 200);
+});
+
+test('Coming up check: Settled lands on the exact text or a joined wording, never on similar words, another date or a line it wasn’t given', () => {
+  const list = () => [dated('g', 'Apply to Globex’s backend internship in Leeds', '2026-02-10'), dated('h', 'Apply to Globex’s frontend internship in Leeds', '2026-02-11'), dated('mine', 'Pay `rent`', '2026-02-12', { ownDue: true, ownText: true }),
+    dated('j', 'Do the Acme test and the interview', '2026-02-13', { also: [dated('j', 'Do the Acme test and the interview', '2026-02-13'), dated('k', 'Sit the Acme exam', '2026-02-13')] }), dated(upcomingId('Apply to Initech'), 'Apply to Initech and Hooli', '2026-02-14', { ownText: true })];
+  const ids = list().map(x => x.id), run = (said, given = ids, l = list()) => { const lines = settledFrom(said).items, hit = upcomingSettle(l, given, lines, 'Check every project', 50); return { l, lines, hit: hit.map(x => x.id) }; };
+  const good = run('Settled: apply to Globex’s  backend internship in Leeds. [why: APP-12 says applied]'), x = good.l[0];
+  assert.deepEqual([good.hit, x.done, x.settledBy, x.settledAt, x.settledWhy, upcomingOpen(x)], [['g'], false, 'Check every project', 50, 'APP-12 says applied', false]);
+  assert.deepEqual([run('Settled: Sit the Acme exam').hit, run('Settled: Pay `rent`').hit, run('Settled: Pay `rent`').l[2].settledWhy], [['j'], ['mine'], undefined], 'a joined wording; one the owner typed');
+  for (const [why, said, given] of [['similar', 'Settled: Apply to Globex’s internship in Leeds'], ['cut short', 'Settled: Apply to Globex'], ['another date', 'Settled: Pay `rent` (due 2026-03-12)'], ['not given', 'Settled: Pay `rent`', ['g']], ['the words before the owner’s own', 'Settled: Apply to Initech'], ['none', 'All is well']]) {
+    const r = run(said, given); assert.deepEqual([r.hit, r.l], [[], list()], why); }
+  // ticked, brought back or two alike meanwhile
+  for (const over of [{ done: true, doneAt: 1 }, { noSettle: true }]) { const l = list(); Object.assign(l[0], over); assert.deepEqual(run(`Settled: ${l[0].action}`, ids, l).hit, []); }
+  assert.deepEqual(run('Settled: Pay `rent`', [...ids, 'm2'], [...list(), dated('m2', 'Pay `rent`', '2026-03-12')]).hit, [], 'two it could mean');
+  // the line is about that one item: nothing that only sounds alike goes with it, on Loose ends or in tonight's report
+  const ends = looseAdd([], forYouList(ran({ forYou: ['Apply to Globex’s backend internship in Leeds soon'] })), { night: '2026-01-01', now }); assert.equal(looseSettle(ends, good.lines, 'Check every project')[0].settledBy, null);
+  const steps = ran({ forYou: ['Apply to Globex’s frontend internship in Leeds'] }, { settled: good.lines }); steps[0].forYou[0].due = '2026-02-10'; assert.equal(forYouList(steps)[0].settledBy, null);
+});
+
+test('Coming up check: a sorted line sends no reminders, goes after 7 days, and no night raises it again; Undo is for good', () => {
+  const text = 'Apply to Globex’s internship', fresh = () => [dated('g', text, '2026-02-10')], l = fresh(), sort = (list, now) => upcomingSettle(list, ['g'], settledFrom(`Settled: ${text} [why: seen]`).items, 'Check', now), when = at9('2026-02-01');
+  assert.equal(upcomingReminders(fresh(), at9('2026-02-08')).length, 1); sort(l, when);
+  assert.deepEqual([upcomingReminders(l, at9('2026-02-08')), upcomingReminders(l, at9('2026-02-10'))], [[], []]);
+  assert.deepEqual([upcomingLive(l, when + 7 * DAY_MS).length, upcomingLive(l, when + 7 * DAY_MS + 1).length], [1, 0]);
+  assert.equal(openNote(l), ''); assert.match(doneNote(l), /^Found done by an earlier night, don't raise again:\n- Apply to Globex’s internship \(due 2026-02-10\)$/);
+  assert.match(doneNote([...l, dated('t', 'Pay rent', '2026-02-01', { done: true })]), /^Already done by the owner[^]*- Pay rent[^]*\n\nFound done by an earlier night/);
+  // raised again as a ticked one is: same date, similar words, a new date
+  for (const [action, due] of [[text, '2026-02-10'], ['Apply to the Globex internship', '2026-02-10'], [text, '2026-02-20']]) { const again = upcomingAdd(l, [{ action, due }], { night: '2026-02-02' }); assert.deepEqual([again.length, again[0].settledBy, again[0].due], [1, 'Check', due], `${action} ${due}`); }
+  // a thread: nothing on the same date, a new line for a later one. The owner's own typing always counts
+  const put = (due, owner) => { const r = upcomingPut(structuredClone(l), { action: text, due }, owner); return [r.added, upcomingOpen(r.item), r.item.due]; };
+  assert.deepEqual([put('2026-02-10'), put('2026-03-10'), put('2026-02-10', true)], [[false, false, '2026-02-10'], [true, true, '2026-03-10'], [true, true, '2026-02-10']]);
+  // an open look-alike saved beside it stays on the screen
+  assert.deepEqual(upcomingAdd([...l, dated('o', 'Apply to the Globex internship', '2026-02-10')], []).map(upcomingOpen), [false, true]);
+  // ticked and unticked, or Undo: open again with its reminders, and never sorted again, joined or split
+  upcomingTick(l[0], false); assert.deepEqual([upcomingOpen(l[0]), l[0].settledAt, l[0].settledWhy, l[0].noSettle], [true, undefined, undefined, true]);
+  assert.equal(upcomingReminders(l, at9('2026-02-08')).length, 1); assert.deepEqual([sort(l, when), upcomingToCheck(l)], [[], []]);
+  const pair = upcomingJoin([l[0], dated('b', 'Send Globex the internship form', '2026-02-10')], [{ all: 'b', ids: ['g', 'b'] }]); assert.deepEqual([pair.length, upcomingToCheck(pair)], [1, []]);
+  assert.deepEqual(upcomingToCheck(upcomingSplit(pair, pair[0])), []); assert.deepEqual(upcomingToCheck(upcomingAdd(l, [{ action: text, due: '2026-02-20' }], { night: '2026-02-03' })), []);
+  const r = { forYou: [{ action: text, lines: ['a:0', 'b:1'], settledBy: null }, { action: 'x', lines: ['a:1'], settledBy: 'T' }] }; assert.equal(forYouOf(r), r.forYou);
+  assert.deepEqual([{ 'b:1': 'Check' }, { 'a:0': false, 'a:1': false }].map(sorted => forYouOf({ ...r, sorted }).map(x => x.settledBy)), [['Check', 'T'], [null, null]]);
+});
+
+test('Check every project sorts a Coming up line in a real night: out of the open list, the reports follow, and Undo holds the next night', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), day = k => expires(k).slice(0, 10), at = Date.now() - DAY_MS;
+  const n = await nightHub(t, { tasks: [], settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'memory', 'ideas'] } }), f = path.join(n.state, 'upcoming.json'), old = path.join(n.state, 'night', '2020-01-01', 'run.json');
+  const globex = 'Apply to Globex’s backend internship', alike = 'Apply to Globex’s frontend internship', line = (i, action, due) => ({ id: `a:${i}`, action, repo: null, due, from: ['Old'], settledBy: null, lines: [`a:${i}`] });
+  fs.mkdirSync(path.dirname(old), { recursive: true }); fs.writeFileSync(old, JSON.stringify({ key: '2020-01-01', state: n.state, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [], forYou: [line(0, globex, day(5)), line(1, alike, day(6))] }));
+  fs.writeFileSync(f, JSON.stringify([dated('g', globex, day(5)), dated('h', alike, day(6)), dated('p', 'Pay WORD-RENT', day(3), { ownDue: true, ownText: true }), dated('s', 'Run `claude auth login` for the personal account', day(2)), dated('d', 'Book the dentist', day(4), { done: true, doneAt: at })]));
+  fs.writeFileSync(path.join(n.T, 'say-WORD-RENT'), `Looked.\\nSettled: ${globex} [why: APP-12 says applied]\\nSettled: Apply to Globex’s full internship\\nSettled: Book the dentist\\nFor you:\\n- ${globex} (due ${day(5)})`);
+  const night = async () => { await n.call('night/start', 'POST'); const key = (await n.call('night')).run.key; return n.until(v => v.run?.key === key && v.run.status === 'reported' && !!n.json(path.join(n.state, 'night', key, 'run.json')).report); };
+  const row = id => n.json(f).find(x => x.id === id), report = async key => (await n.call(`night?key=${key}`)).run.forYou.map(x => x.settledBy);
+  n.auth({ loggedIn: true, loginExpiresAt: expires(3) }); // so the hub has its own line for that account
+  n.mode('ok'); await n.start(); const v = await night(), [step] = v.run.steps;
+  assert.deepEqual([step.kind, step.status, step.dueChecks], ['audit', 'done', ['p', 'g', 'h']], 'the soonest first; not the ticked one, not the hub’s own sign-in line');
+  const prompt = fs.readFileSync(path.join(n.T, 'in-WORD-RENT'), 'utf8'); assert.match(prompt, new RegExp(`\\n5\\. The owner's lines with a date[^]*\\n   - Pay WORD-RENT \\(due ${day(3)}\\)\\n   - ${globex} \\(due ${day(5)}\\)\\n`));
+  const g = row('g'); assert.deepEqual([g.done, g.settledBy, g.settledWhy, g.settledAt === step.endedAt], [false, 'Check every project', 'APP-12 says applied', true]);
+  assert.deepEqual(['h', 'p', 'd'].map(id => row(id).settledBy), [undefined, undefined, undefined], 'a merely similar line, one not named and a ticked one stay as they were');
+  assert.deepEqual([await report('2020-01-01'), await report(v.run.key)], [['Check every project', null], ['Check every project']], 'the reports agree');
+  const html = fs.readFileSync(path.join(path.dirname(n.run()), '..', v.run.key, 'report.html'), 'utf8'); assert.match(html, /Already sorted by the night \(1\)<\/h3><ul><li>Apply to Globex’s backend/);
+  assert.equal((await n.call('upcoming?v=2')).list.find(x => x.id === 'g').settledWhy, 'APP-12 says applied');
+  // Undo: open here and in the reports, kept across a restart, and the next night neither checks nor sorts it
+  await n.call('upcoming/g', 'POST', { done: false }); assert.deepEqual([row('g').settledBy, row('g').noSettle], [undefined, true]);
+  assert.deepEqual([await report('2020-01-01'), await report(v.run.key)], [[null, null], [null]]);
+  await n.stop(); await n.start(); const w = await night();
+  assert.deepEqual([w.run.steps[0].dueChecks, row('g').settledBy, await report(w.run.key)], [['p', 'h'], undefined, [null]]);
+  assert.match(prompt, /Already on the owner's screen[^]*Globex’s backend/);
+  // typed again after a night sorted it: back, with the typed date. A failed step sorts nothing
+  n.edit(f, l => Object.assign(l.find(x => x.id === 'h'), { settledBy: 'Check every project', settledAt: Date.now() }));
+  const typed = await n.call('upcoming', 'POST', { action: alike, due: day(8) }); assert.deepEqual([typed.added, typed.item.id, typed.item.due, typed.item.noSettle, typed.item.settledBy], [true, 'h', day(8), true, undefined]);
+  n.mode('fail'); const was = fs.readFileSync(f, 'utf8'); await night(); assert.equal(fs.readFileSync(f, 'utf8'), was);
+});
+
 test('Loose ends Keep: the line’s 30 days start again, it goes to the back of the order, and taking it back restores both', async () => {
   const { sortOrder } = await import('./public/status.js'), at = now, l = night1([], 0, 'Water the plants', 'Call the plumber'), [x] = l;
   assert.deepEqual(sortOrder(l).map(y => y.action), ['Water the plants', 'Call the plumber']); // no keptAt anywhere: a list from before this
@@ -5054,6 +5145,9 @@ test('mark_done with an id ticks as a tap does, in each list; a second call has 
   const before = n.files(), bad = await n.turn([n.done('signed in', 'coming:signin-personal'), n.done('x', 'coming:nope'), n.done('x', 'u2'), n.done('x', 'loose:u2'), n.done('x', 'coming:u4')]);
   for (const s of bad.said) assert.match(s, /^Not ticked: /);
   assert.match(bad.said[0], /sign-in/); assert.deepEqual([bad.lines, n.files()], [[], before]);
+  // one a night sorted is not open: not offered, not ticked
+  n.edit(path.join(n.state, 'upcoming.json'), l => Object.assign(l.find(x => x.id === 'u2'), { settledBy: 'Check every project', settledAt: Date.now() }));
+  const gone = await n.turn([n.done('applied to Initech'), n.done('applied to Initech', 'coming:u2')]); assert.deepEqual(JSON.parse(gone.said[0]).found, []); assert.match(gone.said[1], /^Not ticked: a night already found that one done/);
 });
 
 test('mark_done ticks at most 5 a turn', { timeout: 60_000 }, async t => {
