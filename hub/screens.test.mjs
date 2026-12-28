@@ -1025,6 +1025,23 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     await work('s1'); page(`return until(() => busy('s1'));`); await finish('s1');
     assert.deepEqual(page(`const ended = await until(() => !busy('s1')); await wait(300); const during = folder('side', 'site').open; location.hash = '#/threads'; await ready(); await wait(300); return [ended, during, open('site'), saved('site')];`), [true, true, [false, false], null]);
   });
+  await t.test('a finished reply says whether the owner is there: yes after a tap, no after an idle minute or a page that scrolled itself; on a phone it sets the icon’s number', async () => {
+    ab('set', 'viewport', '390', '800'); // a phone: no sidebar to keep the icon's number right
+    page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/s2`)}; await until(() => document.querySelector('#app .band.quiet'));
+      window.told = []; window.icon = []; window.realFetch = window.fetch; window.realNow = Date.now;
+      window.fetch = (u, o) => { if (/threads\\/s2\\/seen$/.test(u)) told.push(JSON.parse(o.body)); return realFetch(u, o); };
+      navigator.setAppBadge = async n => { icon.push(n); }; navigator.clearAppBadge = async () => { icon.push(0); }; return 1;`);
+    const reply = async () => { await work('s2'); assert.ok(page(`return until(() => document.querySelector('#app .band.running'));`)); await finish('s2'); return page(`await until(() => told.length && icon.length); await wait(100); return [told.splice(0), icon.splice(0).length > 0];`); };
+    const { x, y } = page(`const r = document.querySelector('#app h1').getBoundingClientRect(); return { x: Math.round(r.x + 5), y: Math.round(r.y + 5) };`);
+    ab('mouse', 'move', String(x), String(y)); ab('mouse', 'down'); ab('mouse', 'up');
+    assert.deepEqual(await reply(), [[{ here: true }], true]);
+    page(`Date.now = () => realNow() + 61_000; document.documentElement.style.minHeight = '3000px'; scrollTo(0, 500); await wait(200); scrollTo(0, 0); await wait(200); return 1;`);
+    assert.deepEqual(await reply(), [[{ here: false }], true]);
+    ab('press', 'Shift'); assert.deepEqual(await reply(), [[{ here: true }], true], 'a key counts too');
+    page(`document.hasFocus = () => false; return 1;`); assert.deepEqual(await reply(), [[{ here: false }], true], 'another window is in front');
+    page(`delete document.hasFocus; Date.now = realNow; window.fetch = realFetch; document.documentElement.style.minHeight = ''; location.hash = '#/threads'; return 1;`);
+    ab('set', 'viewport', '1280', '800'); page(`return ready();`);
+  });
   for (const l of ['side', 'main']) await t.test(`stays open around a rename box or the keyboard's place in it (${l === 'side' ? 'sidebar' : 'Threads screen'})`, async () => {
     const other = l === 'side' ? 'main' : 'side';
     await work('s1');

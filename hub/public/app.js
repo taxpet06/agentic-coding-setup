@@ -616,6 +616,12 @@ function setupLine(id, r, open) {
 // ---------- notifications ----------
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// Is the owner really there, or is this just a window left open? Sent with every `seen`, so the hub can keep quiet about a reply they're watching.
+let touchedAt = 0; // their last touch, key, click, scroll or mouse move. Not the `scroll` event: a reply that scrolls itself into view fires it too
+const touched = e => { if (e.isTrusted && (e.type !== 'mousemove' || e.movementX || e.movementY)) touchedAt = Date.now(); }; // a page moving under a still mouse is no move
+for (const type of ['pointerdown', 'click', 'keydown', 'wheel', 'touchmove', 'mousemove']) addEventListener(type, touched, { passive: true, capture: true });
+// hasFocus() isn't asked in the installed iPhone/iPad app: WebKit has bugs where a web view says false until it's tapped. Visible plus a recent touch decides there
+const ownerHere = () => document.visibilityState === 'visible' && ((isIOS && standalone) || document.hasFocus()) && Date.now() - touchedAt < 60_000;
 const pushable = isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 function notifySection() {
   const box = h('div', { class: 'group' });
@@ -3018,7 +3024,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
 
   let es, retry = 0, left = false;
   // read state (every device): opening the thread, a reply finishing while it's on screen, or coming back to it
-  const markSeen = () => { if (!left && t && document.visibilityState === 'visible') api(`${dev(id)}threads/${tid}/seen`, { method: 'POST' }).then(r => { if (t && r?.seenAt) t.seenAt = r.seenAt; }, () => {}); };
+  const markSeen = () => {
+    if (left || !t || document.visibilityState !== 'visible') return;
+    api(`${dev(id)}threads/${tid}/seen`, { method: 'POST', body: { here: ownerHere() } }).then(r => {
+      if (t && r?.seenAt) t.seenAt = r.seenAt;
+      if (!wide.matches && 'setAppBadge' in navigator) return api('all/threads').then(setBadge); // no push may come to set the icon's number (a wide window's sidebar already does)
+    }).catch(() => {});
+  };
   const back = () => isUnread(t) && markSeen();
   document.addEventListener('visibilitychange', back);
   const drop = () => { clearTimeout(retry); es.close(); };

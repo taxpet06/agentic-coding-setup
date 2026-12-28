@@ -376,6 +376,8 @@ Every turn starts by updating its repo from GitHub. If that isn't possible, the 
 
 Turning notifications on through one hub covers all of them, even when that one is off.
 
+A reply that finishes while you're looking at its thread sends no notification. "Looking" means Hub is in front and you touched, typed, scrolled or moved the mouse in the last minute. A window left open while you're away still buzzes your phone. These always notify, also while you're looking: a failed turn, `done, not pushed`, `done, not saved`, "needs you", "Claude asks", a stuck or interrupted turn, reminders, sign-ins and the morning report.
+
 ## Accounts
 
 ### Which account runs

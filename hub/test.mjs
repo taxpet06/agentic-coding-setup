@@ -1279,6 +1279,66 @@ test('POST /threads/<id>/seen marks a thread read for every device without reord
   assert.equal((await fetch(`${base}threads/nope/seen`, { method: 'POST' })).status, 404);
 });
 
+test('a reply the owner watched finish sends no push; idle, gone, an older app, failed and a restart still do', { timeout: 120_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), net = await import('node:net');
+  // the push service's stand-in: every push lands in a file, and nothing leaves this machine
+  const lib = pathToFileURL(path.join(import.meta.dirname, 'node_modules/web-push/src/web-push-lib.js')).href;
+  const env = T => { fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(lib)};\nWebPushLib.prototype.sendNotification = async (sub, payload) => { fs.appendFileSync(${JSON.stringify(path.join(T, 'pushes'))}, payload + '\\n'); return { statusCode: 201 }; };\n`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; };
+  const n = await nightHub(t, { env }), front = await nightHub(t, { env });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://push.example/phone', keys: { p256dh: 'x', auth: 'x' } }] }));
+  const until = async (what, f) => { for (let i = 0; i < 300; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const pushes = () => n.read('pushes').map(l => JSON.parse(l)).map(p => [p.title, p.badge]);
+  const skips = () => (fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8').match(/ no push, .*/g) ?? []).map(l => l.trim());
+  const go = path.join(n.T, 'go'), ids = {}; let count = 0;
+  fs.writeFileSync(path.join(n.T, 'work.sh'), `while [ ! -e '${go}' ]; do sleep 0.05; done\n`);
+  const seen = (name, here) => n.call(`threads/${ids[name]}/seen`, 'POST', here === undefined ? undefined : { here });
+  // a turn in each of these threads, at the same time: `during` runs while it works, `after` once it has ended. Then what the phone got, or how it was skipped
+  const turns = async cases => {
+    const had = [pushes().length, skips().length], all = Object.entries(cases), status = async (name, want) => until(want, async () => (await n.call(`threads/${ids[name]}`)).status === want);
+    fs.rmSync(go, { force: true });
+    for (const [name] of all) { const text = `go on ${++count}`; if (ids[name]) await n.call(`threads/${ids[name]}/messages`, 'POST', { text }); else ids[name] = (await n.call('threads', 'POST', { text })).id; }
+    for (const [name, { during }] of all) { await status(name, 'running'); await during?.(); }
+    fs.writeFileSync(go, '');
+    await Promise.all(all.map(async ([name, { after }]) => { await status(name, 'idle'); await after?.(); }));
+    await until('a decision', () => pushes().length + skips().length >= had[0] + had[1] + all.length);
+    await settled(200); // nothing more comes after it
+    return [...pushes().slice(had[0]), ...skips().slice(had[1])];
+  };
+  const turn = (name, how = {}) => turns({ [name]: how });
+  const quiet = ['no push, the owner was looking at the thread: hub · done'], done = badge => [['hub · done', badge]];
+  n.mode('ok'); await n.start();
+
+  assert.deepEqual(await turn('a'), done(1), 'no request: a push, and the icon counts the thread');
+  assert.deepEqual(await turn('a', { after: () => seen('a', true) }), quiet, 'present and finished');
+  assert.deepEqual(await turn('b'), done(1), 'the next push counts only its own thread: the watched one is read');
+  const four = await turns({ idle: { after: () => seen('idle', false) }, old: { after: () => seen('old') }, // visible but idle; an app from before this, which sends no body
+    early: { during: () => seen('early', true) }, other: { after: () => seen('b', true) } }); // a request from before the turn ended; the owner reading another thread
+  assert.deepEqual(four.map(([title]) => title), Array(4).fill('hub · done'), 'each of these buzzes');
+  for (const x of ['early', 'other']) await seen(x, false); // read, so the numbers below count thread a only
+  n.mode('fail'); assert.deepEqual((await turn('a', { after: () => seen('a', true) })).map(([title]) => title), ['hub · failed'], 'a failure always buzzes');
+  n.mode('ok');
+
+  // the thread open through another machine's hub: the field gets through its proxy
+  if (process.platform === 'linux') { // needs 127.0.0.2
+    const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 }), open = new Set();
+    fs.writeFileSync(path.join(front.T, 'status.json'), JSON.stringify({ Self: node('desk', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('shed', '127.0.0.2') } }));
+    fs.writeFileSync(path.join(front.bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat '${path.join(front.T, 'status.json')}'\nexit 1\n`, { mode: 0o755 });
+    front.mode('ok'); await front.start();
+    const door = net.createServer(c => { const to = net.connect(Number(new URL(n.base()).port), '127.0.0.1'); for (const s of [c, to]) { open.add(s); s.on('error', () => {}); } c.pipe(to).pipe(c); });
+    await new Promise(ok => door.listen(Number(new URL(front.base()).port), '127.0.0.2', ok)); t.after(() => { door.close(); for (const s of open) s.destroy(); });
+    await until('the other hub', async () => (await front.call('devices?fresh=1')).some(d => d.id === 'shed' && d.hub));
+    assert.deepEqual(await turn('a', { after: () => front.call(`d/shed/threads/${ids.a}/seen`, 'POST', { here: true }) }), quiet, 'through another hub');
+    assert.deepEqual(await turn('a', { after: () => front.call(`d/shed/threads/${ids.a}/seen`, 'POST', { here: false }) }), done(0), 'and a no stays a no');
+  }
+
+  // only in memory: not in the thread's file, and gone after a restart
+  await turn('a', { after: () => seen('a', true) }); await settled(500); // the read state is saved 300 ms later
+  assert.ok(!/"here/.test(fs.readFileSync(path.join(n.state, 'threads', `${ids.a}.json`), 'utf8')));
+  await n.stop(); await n.start();
+  assert.deepEqual(await turn('a'), done(1));
+});
+
 test('editShortcuts: 1 to 500 characters, same text kept once, at most 6, remove', () => {
   const one = editShortcuts([], '  I submitted <company>, <role>, <city>. Update the tracker.\n');
   assert.deepEqual(one, { list: [{ text: 'I submitted <company>, <role>, <city>. Update the tracker.' }] }, 'trimmed');
@@ -4418,6 +4478,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     const { id } = await call('threads', 'POST', { text: 'do it', project: 'app' });
     const idle = await until('idle', async () => { const th = await get(id); return th.status === 'idle' && card(th) && th; });
     assert.equal(card(idle).push, 'pending', 'idle before the push is through');
+    await call(`threads/${id}/seen`, 'POST', { here: true }); // watching it doesn't silence a push that failed
     return { id, card: await until('push result', async () => { const c = card(await get(id)); return c.push !== 'pending' && c; }) };
   };
   const one = await turn();

@@ -548,6 +548,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Hubs that were off catch up within 10 minutes of coming back.
 - The phone's subscription is shared with every other hub, with the keys it was made with.
 - Those keys only travel hub to hub. A browser asking for them is refused.
+- Only the plain `<project> · done` is ever skipped, and the hub decides that before sending. Never filter in `sw.js`: iOS expects every push to show something and can withdraw the permission.
+- The app's `seen` request carries `here`: page visible, `document.hasFocus()`, and input in the last 60 s (`ownerHere` in `app.js`, one passive listener, no timers). The installed iPhone/iPad app doesn't ask `hasFocus()`.
+- The `scroll` event doesn't count as input, because a streaming reply scrolls the page by itself. Wheel, touch and keys do. A mouse event without movement doesn't count either.
+- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart.
+- `ownerSaw`: a `here: true` that arrived after the turn ended skips the push. When the git push is done sooner, it waits for that request until 3 s after the turn's end. No request, an old app (no body) or a slow line: it notifies.
+- `agent.log` gets `no push, the owner was looking at the thread: <project> · done` for each skip, next to the `notify` lines of those sent.
 
 ## Which account runs
 
@@ -709,6 +715,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Opening a thread marks it read, and so does a reply finishing while it's on screen and the app is in front.
 - Read state lives on the thread's machine: `seenAt`, set by `POST /api/d/<machine>/threads/<id>/seen`, so phone and laptop agree.
 - The icon count covers every machine each time the app paints the Threads list. Each push sets it too, but only counts the sending machine's threads until the app next opens.
+- A narrow window (no sidebar) also sets it from every machine's threads after each `seen`, because a reply watched to its end sends no push to correct it.
 - iOS shows the number only on the Home Screen app, and only with notifications turned on for it.
 - `isUnread`, `unreadCount` in `status.js`.
 

@@ -970,6 +970,15 @@ async function makePractice(t, turn) {
   addItem(t, turn, { kind: 'note', text: `Made your practice folder ~/leetcode: ${r.steps.join('; ')}` });
 }
 
+// When the app last said the owner was really looking at a thread (`here` in POST /threads/<id>/seen). In memory only, so a restart forgets it.
+const hereAt = new Map(); // thread id -> time
+// did they see this turn end? The app says so right after the end, so a push that finished faster gives it until 3 s after the end
+async function ownerSaw(t, turn) {
+  const saw = () => hereAt.get(t.id) >= turn.endedAt;
+  while (!saw() && Date.now() < turn.endedAt + 3000) await new Promise(r => setTimeout(r, 100));
+  return saw();
+}
+
 function startTurn(t, text, force, images = [], files = [], attach, clientId) {
   if (running.has(t.id)) throw new HttpError(409, 'This thread is still working. Stop it first, or wait.');
   if (!text?.trim()) throw new HttpError(400, 'Message is empty.');
@@ -1029,7 +1038,11 @@ function startTurn(t, text, force, images = [], files = [], attach, clientId) {
         else if (turn.status !== 'done' || !t.queue?.length) setUntilDone(t, false); // the owner's queued follow-up still runs with it on
       }
       // quiet until it matters: with more queued, only a failure is worth a buzz
-      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(st => notify({ title: `${proj} · ${verb}${st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : st?.saved === false && st.pushError ? ', not saved' : ''}`, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` })); // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
+      if (!t.night && !keepGoing && (turn.status === 'failed' || (turn.status === 'done' && !t.queue?.length))) Promise.race([settled, new Promise(r => setTimeout(r, 20_000))]).then(async st => { // waits up to 20 s to say whether it reached GitHub; nothing else waits for it
+        const trouble = st?.push === 'unpushed' && (st.pushError || st.pushTo) ? ', not pushed' : st?.saved === false && st.pushError ? ', not saved' : '', title = `${proj} · ${verb}${trouble}`;
+        if (verb === 'done' && !trouble && await ownerSaw(t, turn)) return log('no push, the owner was looking at the thread:', title);
+        return notify({ title, body: `${last.replace(/\s+/g, ' ').slice(0, 150)}${turn.provider ? ` (${labelOf(turn.provider)})` : ''}`, tag: t.id, url: `/#/d/${me.id}/t/${t.id}` });
+      }).catch(e => log('notify failed', e));
       try { if (keepGoing) enqueue(t, { text: lib.KEEP_GOING }, { auto: true }); else drain(t); } catch (e) { log("queue failed", e); } // the next queued message, if any
       autoName(t, turn); // after the push and the buzz, never in their way
     }
@@ -3182,7 +3195,12 @@ async function local(req, res, parts) {
     await archiveThread(t);
     return json(res, 200, { ok: true });
   }
-  if (t && c === 'seen' && m === 'POST') { t.seenAt = Date.now(); saveThread(t, false, false); publishStatus(); return json(res, 200, { seenAt: t.seenAt }); } // read state, shared by every device
+  if (t && c === 'seen' && m === 'POST') { // read state, shared by every device
+    const at = Date.now();
+    if ((await body(req)).here === true) hereAt.set(t.id, at); // never in the thread file
+    t.seenAt = at; saveThread(t, false, false); publishStatus();
+    return json(res, 200, { seenAt: t.seenAt });
+  }
   if (t && c === 'messages' && m === 'POST') { enqueue(t, await body(req, 60_000_000), { check: true }); return json(res, 202, summary(t)); }
   if (t && c === 'queue' && parts[3] && m === 'DELETE') { // drop one queued message
     forget(t, (t.queue ?? []).filter(q => q.id === parts[3]));
