@@ -2773,6 +2773,26 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
 }
+
+test('a failed step can be retried once from the latest report, but stale, missing and duplicate retries are refused', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const n = await nightHub(t, { main: true }), key = '2099-12-31-2300', tree = path.join(n.T, 'retry-tree');
+  await n.start(); fs.mkdirSync(tree);
+  const step = { id: 'failed-step', title: 'Failed step', prompt: 'Do the thing', repo: n.repo, status: 'failed', summary: 'It failed.' };
+  const run = { key, state: n.state, branch: `night/${key}`, status: 'reported', startAt: Date.now() - 1000, endedAt: Date.now(), wakeAt: Date.now(), tz: 'UTC', trees: { [n.repo]: tree }, steps: [step] };
+  const file = path.join(n.state, 'night', key, 'run.json'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(run));
+  fs.rmSync(tree, { recursive: true });
+  assert.match((await n.call('night/retry', 'POST', { key, id: step.id })).error, /worktree is missing/);
+  fs.mkdirSync(tree); await n.kill(); await n.start();
+  const first = await n.call('night/retry', 'POST', { key, id: step.id });
+  assert.equal(first.id, step.id);
+  const queued = n.json(file); assert.deepEqual([queued.steps[0].status, queued.steps[0].failures.length], ['queued', 1]);
+  const duplicate = await n.call('night/retry', 'POST', { key, id: step.id });
+  assert.match(duplicate.error, /already queued/); assert.deepEqual(n.json(file).steps.map(s => [s.id, s.failures.length]), [[step.id, 1]]);
+  const old = { ...run, key: '2099-12-30-2300', branch: 'night/2099-12-30-2300' }, oldFile = path.join(n.state, 'night', old.key, 'run.json');
+  fs.mkdirSync(path.dirname(oldFile), { recursive: true }); fs.writeFileSync(oldFile, JSON.stringify(old));
+  assert.match((await n.call('night/retry', 'POST', { key: old.key, id: step.id })).error, /latest finished report/);
+});
 const utc = ms => new Date(ms).toISOString().slice(11, 16);
 const settled = ms => new Promise(r => setTimeout(r, ms));
 

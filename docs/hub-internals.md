@@ -204,6 +204,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Morning report
 
 - Night integrity checks include the same removed-row notice, so data loss is visible in the report without blocking or undoing the step.
+- A failed step in the latest unmerged report can be requeued with `POST /api/night/retry` using its existing `key` and `id`. The route keeps the first failure, requires the real hub and the existing worktree, and refuses archived, merged, switched-off, committed, missing or busy work.
 
 - Reports older than 30 days are deleted. An unmerged branch stays in its repo.
 - The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.

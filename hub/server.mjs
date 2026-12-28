@@ -1445,6 +1445,21 @@ if (MAIN_HUB) { // tasks finished before trimming existed
   if (JSON.stringify(tasks) !== JSON.stringify(night.tasks)) { night.tasks = tasks; saveNight(); }
 }
 const ours = r => path.resolve(r.state ?? MAIN_STATE) === path.resolve(STATE);
+function retryableNightStep(r, step) {
+  if (!r) return 'This night is no longer the latest finished report.';
+  if (step && ['queued', 'running'].includes(step.status)) return 'That step is already queued or running.';
+  if (!MAIN_HUB || !ours(r) || r.status !== 'reported' || nightKeys()[0] !== r.key || tonight?.status === 'running') return 'This night is no longer the latest finished report.';
+  if (r.landed || r.mergeRun || merging || pushing || pulling || installing || applying || mergeJob) return 'This night is already merged or busy.';
+  if (!step || step.status !== 'failed') return 'That step is already queued, running, switched off, or finished.';
+  if (step.commit?.commits) return 'That step already committed its finished work.';
+  if (step.switchedOff || step.archived || step.committed) return 'That step is already queued, running, switched off, or finished.';
+  const dir = r.trees?.[step.repo ?? HUB_DIR];
+  if (!dir || !fs.existsSync(dir)) return 'That step’s worktree is missing.';
+  if ([...running.keys()].some(id => threads.get(id)?.project?.path === dir)) return 'That worktree is still in use.';
+  if (r.steps.some(s => s !== step && s.status === 'running' && r.trees?.[s.repo ?? HUB_DIR] === dir)) return 'That worktree is still in use.';
+  if (nightKeys().map(nightRun).some(x => x && x !== r && x.status === 'running' && Object.values(x.trees ?? {}).includes(dir))) return 'That worktree is still in use.';
+  return null;
+}
 let nightSaid = false;
 const nightSay = why => { if (!nightSaid) log(`night shift: ${why}`); nightSaid = true; };
 let tonight = nightKeys().map(nightRun).find(r => r && (r.status === 'running' || !r.notified)) ?? null; // survives a restart
@@ -2383,8 +2398,10 @@ async function nightApi(req, res, [b, c]) {
     const key = want ?? tonight?.key ?? keys[0];
     const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r)?.filter(notSignIn);
     const runs = keys.map(nightRow);
+    const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
       builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+    v.retry = retry;
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
   if (b === 'check' && m === 'GET') return json(res, 200, { checks: await nightCheck(), at: Date.now() });
@@ -2526,6 +2543,16 @@ async function nightApi(req, res, [b, c]) {
     if (tonight?.status !== 'running') throw new HttpError(409, 'The night shift isn’t working.');
     tonight.stop = true; saveRun(tonight); nightTick();
     return json(res, 202, { brief: nightBrief() });
+  }
+  if (b === 'retry' && m === 'POST') {
+    const p = await body(req), key = str(p.key, 40), id = str(p.id, 100), r = key && KEY.test(key) && runOf(key), step = r?.steps.find(s => s.id === id), checked = r && await mergeNow(r);
+    const why = retryableNightStep(checked, step);
+    if (why) throw new HttpError(409, why);
+    const now = Date.now();
+    step.failures = [...(step.failures ?? []), { at: Date.now(), endedAt: step.endedAt, summary: step.summary }];
+    requeue(r, step); Object.assign(r, { status: 'running', endedAt: null, why: null, notified: false, wakeAt: Math.max(r.wakeAt ?? 0, now + 60 * MIN) });
+    tonight = r; saveRun(r); nightTick();
+    return json(res, 202, { id: step.id });
   }
   if (b === 'merge' && m === 'POST') { // 'Merge now': no agent, only what lib.mergeReady allows; answers at once, the progress is in the run
     const q = await body(req), key = str(q.key, 40), r = key && KEY.test(key) && runOf(key);

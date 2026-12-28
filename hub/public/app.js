@@ -777,6 +777,7 @@ function nightScreen(id, params) {
   mount(h('main', { class: 'screen' }, bar(key ? { back: { href: `#/d/${encodeURIComponent(id)}/night`, label: 'Night' }, mid: 'Report' } : { mid: 'Night' }), title, sub, content));
   let data = null, projects = null, editing = null, serving = selfId(); // editing: the task open for editing; serving: the machine serving this app (only it can show a night's preview)
   let zoneSynced = false, checks = null, shown = '', ticks = 0; // ticks: goes up when a For-you tick is sent and saved; checks: the last "ready for tonight?" answer; shown: what the screen last painted
+  const retrying = new Set();
   const open = new Set(); // steps opened, kept across repaints
   let picking = null, daysSaved = Promise.resolve(), daysSaving = 0; // picking: the row whose nights are open (a task's id or a built-in's kind); daysSaved: the last save, so quick taps arrive in order; daysSaving: how many are on their way
   let answered = Promise.resolve(), answering = 0; // the same for Yes and No on a question
@@ -935,7 +936,7 @@ function nightScreen(id, params) {
       h('h3', { class: 'sub' }, 'Built in'), h('div', { class: 'group' }, built),
       h('p', { class: 'hint gap' }, 'These run after your tasks for tonight, on the nights you choose. Switch one off to skip it until you switch it back on.')];
   }
-  function stepRow(s, tz, keep) { // keep: the Keep switch for a step that made code changes
+  function stepRow(s, tz, keep, canRetry) { // keep: the Keep switch for a step that made code changes
     const t0 = s.startedAt ? `${timeOf(s.startedAt, tz)}${s.endedAt ? `–${timeOf(s.endedAt, tz)}` : ''}` : null;
     const ch = s.commit?.commits ? `${s.commit.files ?? 0} ${s.commit.files === 1 ? 'file' : 'files'} +${s.commit.add ?? 0} −${s.commit.del ?? 0}${keep && !keep.checked ? ' · left out' : ''}` : s.status === 'done' ? 'no code changes' : null;
     const said = ['done', 'failed', 'stopped'].includes(s.status) ? stepLine(s.summary) : ''; // finished: what came out of it, or why it failed
@@ -947,7 +948,12 @@ function nightScreen(id, params) {
         f.image ? h('img', { src: `/api/${dev(id)}fs/raw?path=${encodeURIComponent(f.stored)}`, alt: f.caption ?? f.name, loading: 'lazy' }) : h('span', { class: 'fileln' }, icon('file', 'sm'), f.name),
         f.caption ? h('span', { class: 'cap' }, f.caption) : null))) : null,
       s.spent && pts(Object.values(s.spent).reduce((a, x) => ({ five: a.five + x.five, week: a.week + x.week }), { five: 0, week: 0 })) ? h('p', { class: 'hint num' }, `Usage: ${Object.entries(s.spent).filter(([, x]) => x.five || x.week).map(([p, x]) => `${acctShort(p)} ${pts(x)}`).join(' · ')}`) : null,
-      s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null);
+      s.threadId ? h('a', { class: 'act', href: `#/d/${encodeURIComponent(id)}/t/${s.threadId}` }, icon('chat', 'sm'), 'Open the thread') : null,
+      canRetry ? h('button', { class: 'btn quiet sm', type: 'button', disabled: retrying.has(s.id), onclick: async e => {
+        e.stopPropagation(); retrying.add(s.id); paint();
+        try { await api(`${dev(id)}night/retry`, { method: 'POST', body: { key: r.key, id: s.id } }); }
+        catch (err) { retrying.delete(s.id); toast(err.message); paint(); }
+      } }, retrying.has(s.id) ? 'Retrying…' : 'Try again') : null);
     const eager = open.has(s.id) || s.status === 'running';
     if (eager) open.add(s.id);
     const d = h('details', { class: 'nstep', open: eager, ontoggle: () => {
@@ -1195,7 +1201,7 @@ function nightScreen(id, params) {
       ...(reviewBtn ? [nowOff, nowBox] : []),
       spentOn.length ? h('div', { class: 'group gap' }, spentOn.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
         h('div', { class: 'who' }, h('span', { class: 'dot' }), acctLabel(p)), h('span'), h('div', { class: 'state num' }, `Used ${pts(x)}`)))) : null,
-      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s))))];
+      h('div', { class: 'group gap' }, r.steps.map(s => stepRow(s, r.tz, keep(s), !alone && (data.retry ?? []).includes(s.id))))];
   }
   function paint() {
     if (!data) return;

@@ -112,6 +112,15 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
     assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${v[1]}&diff=${v[0]}&v=2&was=1`)};
       if (!await until(() => document.querySelector('.fdiff'))) return 'no diff'; const all = document.querySelector('.fdiff').parentNode; return [...all.childNodes].filter(x => x.nodeType === 3 && x.data).map(x => x.data);`), []);
   });
+  await t.test('a failed Night step shows Try again and changes to Retrying immediately', () => {
+    assert.deepEqual(page(`const real = window.fetch, posts = [], reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } });
+      const run = { key: '2026-01-03-2300', branch: 'night/2026-01-03-2300', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, steps: [{ id: 'bad', title: 'Broken step', status: 'failed', summary: 'It failed.' }] };
+      window.fetch = async (u, o) => { if (/night\/retry$/.test(u)) { posts.push(JSON.parse(o.body)); return reply({ id: 'bad' }); }
+        if (/night$/.test(u)) return reply({ settings: { enabled: false }, brief: { state: 'reported' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, retry: ['bad'], merge: [], included: [], preview: false, declined: [], yes: [], now: 1 }); return real(u, o); };
+      try { location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; const row = () => [...document.querySelectorAll('.nstep')].find(x => x.textContent.includes('Broken step')), btn = () => [...document.querySelectorAll('#app main button')].find(x => x.textContent === 'Try again');
+        if (!await until(row)) return 'no row'; row().querySelector('summary').click(); if (!await until(btn)) return 'no button'; btn().click(); return [btn().textContent, posts];
+      } finally { window.fetch = real; }`), ['Retrying…', [{ key: '2026-01-03-2300', id: 'bad' }]]);
+  });
   await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
     ab('set', 'viewport', '390', '844');
     const file = path.join(import.meta.dirname, 'package.json');
