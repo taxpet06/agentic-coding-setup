@@ -5338,6 +5338,44 @@ test('learning: a topic folder\'s marker, path, cards and their review schedule'
   assert.equal(s.x.due, '2027-02-24');
 });
 
+test('learning: an answer says what the card had before, and Undo puts exactly that back; rubbish is refused', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn } = await import('node:child_process'), { learnCards, LEARN_DAYS } = await import('./lib.mjs');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-undo-')), home = path.join(T, 'home'), state = path.join(T, 'state'), topic = path.join(home, 'music'), file = path.join(topic, '.hub', 'review.json');
+  fs.mkdirSync(path.join(topic, '.hub'), { recursive: true }); fs.mkdirSync(state);
+  fs.writeFileSync(path.join(topic, '.hub', 'learning.txt'), 'Music\n'); fs.writeFileSync(path.join(topic, 'cards.md'), '- One? :: 1\n- Two? :: 2\n');
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `music\t${topic}\t-\n`);
+  const [one, two] = learnCards('- One? :: 1\n- Two? :: 2').map(c => c.id), old = { box: 2, due: '2026-01-05' };
+  fs.writeFileSync(file, JSON.stringify({ [one]: old }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, USERPROFILE: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const base = `http://127.0.0.1:${port}/api/`;
+  for (let i = 0; !(await fetch(`${base}info`).then(r => r.ok, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = encodeURIComponent((await fetch(`${base}devices`).then(r => r.json())).find(d => d.self).id);
+  const review = body => fetch(`${base}d/${self}/learn/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: topic, ...body }) }).then(async r => [r.status, await r.json()]);
+  const saved = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+  let [status, r] = await review({ id: one, right: true });
+  assert.deepEqual([status, r.box, r.was], [200, 3, old]);
+  [status, r] = await review({ id: two, right: false });
+  assert.deepEqual([status, r.box, r.was], [200, 0, null], 'a new card had no entry');
+  assert.equal((await review({ id: one, restore: old }))[0], 200);
+  assert.deepEqual(saved()[one], old);
+  assert.equal(saved()[two].box, 0, 'the other card keeps its answer');
+  assert.equal((await review({ id: two, restore: null }))[0], 200);
+  assert.deepEqual(saved(), { [one]: old }, 'back to a new card');
+
+  const due = '2026-01-05';
+  for (const restore of [{}, [], 'x', 1, false, { box: 1 }, { due }, { box: -1, due }, { box: LEARN_DAYS.length + 1, due }, { box: 1.5, due }, { box: '1', due }, { box: 1, due: '2026-02-30' }, { box: 1, due: '2026-1-5' }, { box: 1, due: `${due}T00:00` }, { box: 1, due: [due] }, { box: 1, due: null }])
+    assert.equal((await review({ id: one, restore }))[0], 400, JSON.stringify(restore));
+  assert.equal((await review({ id: one, restore: old, right: true }))[0], 400, 'an answer and an Undo at once');
+  assert.equal((await review({ id: one }))[0], 400, 'neither');
+  assert.equal((await review({ id: 'nope', restore: null }))[0], 400, 'not a card here');
+  assert.deepEqual(saved(), { [one]: old }, 'nothing refused was written');
+  assert.equal((await review({ id: one, restore: { ...old, extra: 1 } }))[0], 200);
+  assert.deepEqual(saved(), { [one]: old }, 'only box and due are kept');
+});
+
 test('learning: never the home folder, a second topic with a like name gets its own folder, a half-made one is finished', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), { spawn } = await import('node:child_process');
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-learn-')), home = path.join(T, 'home'), mine = path.join(home, 'mine');

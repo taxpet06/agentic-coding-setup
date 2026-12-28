@@ -2011,3 +2011,11 @@ export function learnReview(sched, id, right, today) {
   const box = right ? Math.min((sched?.[id]?.box ?? 0) + 1, LEARN_DAYS.length) : 0;
   return { ...sched, [id]: { box, due: addDays(today, right ? LEARN_DAYS[box - 1] : 1) } };
 }
+// Undo: the card's entry from before the answer goes back; null: it had none. Returns null when `was` is not such an entry
+export function learnRestore(sched, id, was) {
+  const next = { ...sched };
+  delete next[id];
+  if (was === null) return next;
+  if (!Number.isInteger(was?.box) || was.box < 0 || was.box > LEARN_DAYS.length || typeof was.due !== 'string' || !realDay(was.due)) return null;
+  return { ...next, [id]: { box: was.box, due: was.due } };
+}

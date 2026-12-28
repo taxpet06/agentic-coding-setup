@@ -1574,31 +1574,56 @@ async function learnScreen() {
   load(); every(15000, load);
 }
 // flashcards due today: one topic (d, p), or every topic mixed. Show the answer, then say whether you knew it; the hub moves it
-// to its next date (lib.mjs learnReview)
+// to its next date (lib.mjs learnReview). cards[0..i) are answered: ok (knew it), n (which answer this is, so a late reply about an
+// older one is ignored), was (its schedule from before, while the hub has an answer from this round), saving (its calls, in order)
 async function learnReview(params) {
-  let cards = null, i = 0, shown = false, right = 0, closed = false;
+  let cards = null, i = 0, shown = false, closed = false;
   onCleanup(() => { closed = true; });
   const box = h('div', { class: 'learn-review' }, h('div', { class: 'skel' }));
   mount(h('main', { class: 'screen' }, bar({ back: { href: '#/learn', label: 'Learning' }, mid: 'Review' }), h('h1', { class: 'title' }, 'Review'), box));
   const key = e => {
-    if (!cards?.[i] || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea')) return; // Ctrl+2 switches tabs
+    if (!cards || e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea')) return; // Ctrl+2 switches tabs
+    if (e.key.toLowerCase() === 'u' && !e.repeat) return undo(); // also after the last card
+    if (!cards[i]) return;
     if (!shown && (e.key === ' ' || e.key === 'Enter') && !e.target.closest('a, button')) { e.preventDefault(); shown = true; paint(); } // on a link or button, the key is for that
     else if (shown && (e.key === '1' || e.key === '2')) answer(e.key === '2');
   };
   addEventListener('keydown', key); onCleanup(() => removeEventListener('keydown', key));
-  async function answer(ok) {
-    const c = cards[i];
-    i++; shown = false; if (ok) right++; paint();
-    try { await api(`${dev(c.device)}learn/review`, { method: 'POST', body: { path: c.path, id: c.id, right: ok } }); }
-    catch (e) { toast(`Not saved: ${e.message}`); }
+  const save = (c, body) => api(`${dev(c.device)}learn/review`, { method: 'POST', body: { path: c.path, id: c.id, ...body } });
+  // an Undo that didn't get through is sent again before the card's next answer, or that answer would count on top of the old one
+  const putBack = async c => { if (c.was !== undefined) { await save(c, { restore: c.was }); c.was = undefined; } };
+  const inOrder = (c, f) => { c.saving = (c.saving ?? Promise.resolve()).then(f); };
+  const count = () => `${i + 1} of ${cards.length} · ${cards[i].title}${cards[i].topic ? ` · ${cards[i].topic}` : ''}`;
+  function answer(ok) {
+    const c = cards[i], n = c.n = (c.n ?? 0) + 1;
+    c.ok = ok; i++; shown = false; paint();
+    toast(ok ? 'Got it' : 'Missed it', { label: 'Undo', onclick: undo });
+    inOrder(c, async () => {
+      try { await putBack(c); c.was = (await save(c, { right: ok })).was; }
+      catch (e) {
+        if (c.n !== n) return; // taken back meanwhile
+        // shortcut: an answer that was saved but whose reply got lost counts twice when given again, fix when the hub can tell a repeat
+        const now = cards[i];
+        cards.push(...cards.splice(cards.indexOf(c), 1)); i--;
+        if (now) box.querySelector('.subtitle').textContent = count(); else paint(); // the card on screen stays as it is, mid-tap too
+        toast(`Not saved, so that card comes back: ${e.message}`);
+      }
+    });
+  }
+  function undo() {
+    if (!i) return;
+    const c = cards[--i];
+    c.n++; shown = true; paint();
+    document.querySelector('.toast')?.remove();
+    inOrder(c, () => putBack(c).then(() => { if (closed) toast('Taken back. That card is due again.'); }, e => toast(`Undo not saved: ${e.message}`)));
   }
   function paint() {
-    const c = cards[i];
+    const c = cards[i], right = cards.filter((x, j) => j < i && x.ok).length;
     if (!c) return box.replaceChildren(h('div', { class: 'empty' }, h('p', { class: 'big' }, cards.length ? 'Done for today' : 'Nothing to review'),
       h('p', { class: 'num' }, cards.length ? `You knew ${right} of ${cards.length}. The ones you missed come back tomorrow.` : 'New cards show up here after your sessions.'),
       h('a', { class: 'btn quiet', href: '#/learn' }, 'Back to Learning')));
     box.replaceChildren(
-      h('p', { class: 'subtitle num' }, `${i + 1} of ${cards.length} · ${c.title}${c.topic ? ` · ${c.topic}` : ''}`),
+      h('p', { class: 'subtitle num' }, count()),
       h('div', { class: 'group learn-card' }, h('p', { class: 'q' }, c.q), shown ? h('p', { class: 'a' }, c.a) : null),
       h('div', { class: 'learn-btns' }, shown
         ? [h('button', { class: 'btn quiet', type: 'button', onclick: () => answer(false) }, 'Missed it'), h('button', { class: 'btn', type: 'button', onclick: () => answer(true) }, icon('check', 'sm'), 'Got it')]

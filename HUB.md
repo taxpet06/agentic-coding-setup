@@ -584,7 +584,9 @@ Agents know where your Windows folders are and can read a USB stick.
 Menu → **Learning**. Each thing you're learning is a topic card: its name and emoji, where you stopped, the next step and a progress bar.
 
 - **Continue** (or tap the card) starts a new thread in that topic's folder. Each session is a fresh thread; what carries over is the topic's folder and its graph.
-- **Review N** quizzes you on that topic's flashcards. **Review N cards** at the top mixes every topic. Tap **Show answer**, then **Got it** or **Missed it**. A card you get waits 1, 3, 7, 14, 30, then 60 days; one you miss comes back tomorrow. On a keyboard: Space shows the answer, 1 is Missed it, 2 is Got it.
+- **Review N** quizzes you on that topic's flashcards. **Review N cards** at the top mixes every topic. Tap **Show answer**, then **Got it** or **Missed it**. A card you get waits 1, 3, 7, 14, 30, then 60 days; one you miss comes back tomorrow. On a keyboard: Space shows the answer, 1 is Missed it, 2 is Got it, U is Undo.
+  - Tapped the wrong one? **Undo** in the notice brings the card back with its answer showing, as if you hadn't answered. On a keyboard, U keeps going back, one card at a time, through this round.
+  - If an answer can't be saved (no signal), the notice says so and that card comes back at the end of the round.
 - **Ask something** opens the new-thread form in that topic. **Notes** opens its folder in Files.
 - **Learn something new**: type what you want to learn and press **Start**. It makes `~/learning/<name>` (a second topic with a like name, such as C# after C++, gets a number: `c-2`; git, a private GitHub repo, a graph) and opens a thread that asks what you already know and plans the steps.
 - **Use that folder** makes a folder you already have a topic. Your files stay as they are, except that `CLAUDE.md` and `AGENTS.md` get one line at the top; the topic's files are added next to yours, and the graph keeps covering everything in the folder. Your whole home folder can't be a topic: pick one inside it.

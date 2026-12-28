@@ -8,6 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { textSize } from './public/status.js';
+import { learnCards } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -1210,7 +1211,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
-test('Learning: one tap starts one session, a failed start or card load says so, the keyboard works, and the home folder can’t be picked', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+test('Learning: one tap starts one session, a failed start or card load says so, the keyboard works, an answer can be taken back, and the home folder can’t be picked', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-learning-')), session = `hub-learning-${process.pid}`, base = `http://127.0.0.1:${port}/`;
   const home = path.join(T, 'home'), topic = path.join(home, 'music'), state = path.join(T, 'state');
@@ -1228,8 +1229,8 @@ test('Learning: one tap starts one session, a failed start or card load says so,
   // window.fake: { 'POST learn': () => answer or an Error }; everything else reaches the hub. No agent ever starts
   const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
     window.posts ??= []; window.fake ??= {}; window.realFetch ??= window.fetch;
-    window.fetch = async (u, o) => { const k = (o?.method ?? 'GET') + ' ' + String(u).replace(/^.*\\/(?=(threads|learn|cards)(\\?|$))/, '').replace(/\\?.*/, ''), f = window.fake[k]; if (o?.method === 'POST') window.posts.push(k);
-      if (!f) return window.realFetch(u, o); await wait(150); const v = f(); return new Response(JSON.stringify(v instanceof Error ? { error: v.message } : v), { status: v instanceof Error ? 400 : 200, headers: { 'content-type': 'application/json' } }); };
+    window.fetch = async (u, o) => { const k = (o?.method ?? 'GET') + ' ' + String(u).replace(/^.*\\/(?=(threads|learn|cards|review)(\\?|$))/, '').replace(/\\?.*/, ''), f = window.fake[k]; if (o?.method === 'POST') window.posts.push(k);
+      if (!f) return window.realFetch(u, o).finally(() => { if (k === 'POST review') window.replies = (window.replies ?? 0) + 1; }); await wait(150); const v = f(); return new Response(JSON.stringify(v instanceof Error ? { error: v.message } : v), { status: v instanceof Error ? 400 : 200, headers: { 'content-type': 'application/json' } }); };
     const text = () => document.querySelector('#app main')?.innerText ?? '', btn = x => [...document.querySelectorAll('#app :is(button, a)')].find(b => b.textContent.trim() === x && b.offsetParent), key = (k, el = document.body, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
     ${body} })()`).result;
   t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(T, hub); });
@@ -1252,7 +1253,40 @@ test('Learning: one tap starts one session, a failed start or card load says so,
   await t.test('review by keyboard: Enter on Back is Back’s own, Ctrl+2 answers nothing, Space and 2 do', () => {
     assert.deepEqual(page(`location.hash = '#/learn'; await wait(500); location.hash = '#/learn/review'; await until(() => btn('Show answer')); const n = () => text().match(/(\\d) of 3/)?.[1];
       const back = document.querySelector('#app a[href="#/learn"]'), free = key('Enter', back), hidden = !!btn('Show answer');
-      key(' '); const shown = !!btn('Got it'); key('2', document.body, { ctrlKey: true }); const still = n(); key('2'); return [free, hidden, shown, still, n()];`), [true, true, true, '1', '2']);
+      key(' '); const shown = !!btn('Got it'); key('2', document.body, { ctrlKey: true }); const still = n(); key('2'); const at = n(); await until(() => window.replies); return [free, hidden, shown, still, at];`), [true, true, true, '1', '2']);
+  });
+  const file = path.join(topic, '.hub', 'review.json'), old = { box: 2, due: '2026-01-05' }, sched = Object.fromEntries(learnCards(fs.readFileSync(path.join(topic, 'cards.md'), 'utf8')).map(c => [c.id, old]));
+  const saved = () => Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))).map(x => x.box).sort();
+  const fresh = body => { // the three cards due again, each two boxes up, on a new round
+    fs.writeFileSync(file, JSON.stringify(sched));
+    return page(`location.hash = '#/learn'; await wait(500); location.hash = '#/learn/review'; await until(() => btn('Show answer'));
+      const n = () => text().match(/(\\d) of 3/)?.[1], q = () => document.querySelector('.learn-card .q')?.textContent, toasted = () => document.querySelector('.toast')?.textContent ?? '', undo = () => document.querySelector('.toast button').click(), sent = async k => { await until(() => replies >= k); await wait(50); }; // k answers from the hub itself, so nothing is still on its way
+      window.replies = 0; ${body}`);
+  };
+  await t.test('a wrong tap: Undo in the notice brings the card back with its answer, and its old schedule', () => {
+    assert.deepEqual(fresh(`const first = q(); btn('Show answer').click(); btn('Missed it').click(); const out = [toasted(), n(), q() !== first]; undo(); out.push(n(), q() === first, !!btn('Got it'), toasted()); await sent(2); return [...out, document.documentElement.scrollWidth];`),
+      ['Missed itUndo', '2', true, '1', true, true, '', 390]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), sched);
+  });
+  await t.test('U takes back one answer after another, also from the last screen, and the count follows', () => {
+    assert.deepEqual(fresh(`const got = k => { key(' '); key(k); }, knew = () => text().match(/You knew \\d of \\d/)?.[0]; got('2'); got('2'); got('2'); const out = [knew()]; key('u'); out.push(n(), !!btn('Got it')); key('1'); out.push(knew());
+      key('u'); key('U'); out.push(n()); key('u', document.body, { ctrlKey: true }); out.push(n()); key('2'); got('2'); out.push(knew()); await sent(9); return out;`), ['You knew 3 of 3', '3', true, 'You knew 2 of 3', '2', '2', 'You knew 3 of 3']);
+    assert.deepEqual(saved(), [3, 3, 3], 'each card counts once');
+  });
+  await t.test('an answer that isn’t saved: the card comes back at the end, and the card on screen isn’t touched', () => {
+    assert.deepEqual(fresh(`const first = q(); fake['POST review'] = () => new Error('test: no signal'); key(' '); key('2'); key(' '); const card = document.querySelector('.learn-card'), out = [n()]; await until(() => /no signal/.test(toasted())); delete fake['POST review'];
+      out.push(toasted(), n(), document.querySelector('.learn-card') === card, !!btn('Got it')); key('2'); key(' '); key('2'); out.push(n(), q() === first, !!btn('Show answer')); key(' '); key('1'); out.push(text().match(/You knew \\d of \\d/)?.[0]); await sent(3); return out;`),
+      ['2', 'Not saved, so that card comes back: test: no signal', '1', true, true, '3', true, true, 'You knew 2 of 3']);
+    assert.deepEqual(saved(), [0, 3, 3]);
+  });
+  await t.test('an Undo that isn’t saved says so, and the next answer replaces the old one instead of adding to it', () => {
+    assert.deepEqual(fresh(`key(' '); key('2'); await sent(1); fake['POST review'] = () => new Error('test: no signal'); undo(); await until(() => /no signal/.test(toasted())); delete fake['POST review']; const out = [toasted(), n()]; key('2'); await sent(3); return [...out, n()];`),
+      ['Undo not saved: test: no signal', '1', '2']);
+    assert.deepEqual(saved(), [2, 2, 3]);
+  });
+  await t.test('Undo after leaving the screen still works, and says so', () => {
+    assert.deepEqual(fresh(`key(' '); key('2'); location.hash = '#/learn'; await until(() => document.querySelector('.learn-row')); undo(); await until(() => /Taken back/.test(toasted())); return toasted();`), 'Taken back. That card is due again.');
+    assert.deepEqual(saved(), [2, 2, 2]);
   });
   await t.test('“Learn here” is off in the home folder and on in a folder inside it', () => {
     assert.deepEqual(page(`location.hash = '#/d/${self}/new-project?learn=1'; await until(() => btn('Learn here')); await until(() => document.querySelector('.here .p')?.textContent); const out = [btn('Learn here').disabled, document.querySelector('.here .p').textContent];

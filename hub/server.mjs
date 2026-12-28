@@ -2840,10 +2840,13 @@ async function local(req, res, parts) {
   }
   if (a === 'learn' && b === 'review' && m === 'POST') {
     const p = await body(req), dir = topicDir(p.path), id = str(p.id, 40);
-    if (!id || typeof p.right !== 'boolean' || !lib.learnCards(readText(path.join(dir, 'cards.md'))).some(c => c.id === id)) throw new HttpError(400, 'No such card.');
-    const f = path.join(dir, '.hub', 'review.json'), next = lib.learnReview(readJSON(f, {}), id, p.right, zoneToday());
+    const undo = p.restore !== undefined; // { restore: the entry from before, or null } instead of { right }
+    if (undo === (typeof p.right === 'boolean')) throw new HttpError(400, 'Say if you knew it, or what to put back.');
+    if (!id || !lib.learnCards(readText(path.join(dir, 'cards.md'))).some(c => c.id === id)) throw new HttpError(400, 'No such card.');
+    const f = path.join(dir, '.hub', 'review.json'), sched = readJSON(f, {}), next = undo ? lib.learnRestore(sched, id, p.restore) : lib.learnReview(sched, id, p.right, zoneToday());
+    if (!next) throw new HttpError(400, 'That is not a card’s schedule.');
     writeJSON(f, next);
-    return json(res, 200, next[id]);
+    return json(res, 200, { ...next[id], was: sched?.[id] ?? null });
   }
   if (a === 'learn' && !b && m === 'POST') { // a new topic: a folder you picked, or ~/learning/<name>
     const p = await body(req), title = str(p.title, 80)?.trim().replace(/\s+/g, ' '), icon = str(p.icon, 8)?.trim() || null;
