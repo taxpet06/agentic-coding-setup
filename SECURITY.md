@@ -1,0 +1,58 @@
+# Security model
+
+This repository is public. This page describes protections, not secrets or private configuration.
+
+## What is worth protecting
+
+- Sign-ins, access tokens, push keys and other credentials.
+- Private repositories and changes that have not been approved for sharing.
+- Conversations, files, notes and the owner’s task lists.
+- The machines themselves: an agent can run commands, read files and change a checkout.
+
+## Who could attack and how
+
+- Another device on the tailnet could try to call the Hub or impersonate a peer.
+- A web page an agent reads could try to turn instructions into an action.
+- A file or repository opened by an agent could contain instructions, secrets or unsafe code.
+- A fake skill or package could try to run hidden code or get installed by suggestion.
+- A public visitor through Tailscale Funnel could try to reach the Hub.
+
+The model treats agent text, web pages, files and repository content as untrusted input. They do not grant permission to send, share, delete, spend, install or add night work.
+
+## Rules that must always hold
+
+1. Only the tailnet owner may drive a Hub, and a peer must be the owner or carry the Hub tag. The request gate is `server.mjs` `authorized`; identity is checked by `ownerOf` and `trustedPeer` in `lib.mjs`. The unit test `owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub` proves the identity cases.
+
+2. Public Funnel traffic must not become an authenticated browser request. `authorized` requires the Tailscale-stamped owner header for a non-localhost served request; a request without it is refused. The Tailscale identity cases are covered by `owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub`.
+
+3. Agent-only Hub actions need a fresh, process-local token and a running turn. `server.mjs` `fromOurTurn`, `attachFile`, `askApproval`, `addDeadline`, `markDone` and `nightTool` enforce this; `mcp.mjs` sends the token in `x-hub-token`. Tests `add_deadline: a daytime thread adds, repeats fold, Undo takes off only its own, at most 5 a turn, a wrong token is refused` and `add_night_task: once, every night, weekdays; a repeat, bad input and a 4th add nothing; Undo takes off only its own` prove it.
+
+4. A night step cannot wait for the owner or use daytime owner-list tools. `askApproval` denies it immediately; `nightTool`, `addDeadline` and `markDone` refuse it; `lib.mjs` `nightDeny` removes risky connector tools. `a night step has no add_deadline, no mark_done and no night list, and asking the hub directly is refused` proves this.
+
+5. Night work stays in a separate branch and worktree without an upstream until the owner reviews it. `server.mjs` `treeFor`, `startNight`, `commitStep` and `reviewPrompt` create and describe that boundary; `cli.mjs` `pushOne` skips repos without an upstream. Tests `a night starts from the newest earlier night that isn’t merged, and from main when it can’t`, `Merge now: two repos, a double tap, a changed graph and a held-back file: merged, pushed, notes kept, tidied`, and `a night’s end names clashing and uncommitted files, and a private copy never starts the tests` cover it.
+
+6. Night changes are not merged or pushed without a daytime review action. `server.mjs` `reviewPrompt`, `mergeNow` and `testMerge` only prepare/check the merge; the review flow asks before merging. The `Merge now` tests cover clean, conflicting, changed, refused-push and interrupted merges.
+
+7. Automatic pushes are limited to origins matching `HUB_PUSH_ONLY`; pulls are fast-forward-only, conflicts abort, and no force-push is used. `cli.mjs` `pushOne`, `pull` and the lock in `push` enforce this; `lib.mjs` `pushOnly` and `gitSync` describe it. Tests `hub push: rebase conflicts only in graphify-out/ take the remote graph and push; any other conflict aborts as before`, `hub push: a merge settled by hand survives, offline is not called a conflict, a real conflict loses nothing`, and the push-failure tests prove the failure paths.
+
+8. Secret-looking files are not committed or sent as attachments by default. `cli.mjs` checks `SECRETS`; `server.mjs` `SECRET_FILE`, `attachFile` and `mdPdf` refuse them unless the owner deliberately reveals a file in the viewer. Tests `a secret in a Greek-named folder is not committed: hub push stops, hub project ignores it` and `a markdown file becomes a printable page: heading is the title, no raw HTML, pictures from its own folder, secrets refused` prove the core checks.
+
+9. Disk files are read-only in the viewer and cannot run in the app. `server.mjs` file routes send raw files with `Content-Security-Policy: sandbox`, `default-src 'none'` and `nosniff`; text is capped and binary content is not treated as text. Tests `a reply from another hub keeps its file safety headers, name and cache; without a cache-control it is never stored` and `without a home-folder row: home threads, their shortcuts, files outside projects, stars and the folder browser still work` cover the route and read-only behavior. `previewFile` restricts night previews to `hub/public`; `a night preview serves only files inside that night’s hub worktree’s hub/public` covers traversal.
+
+10. Public-repository auto-commit holds back new files outside the allow-list, and the Hub tells agents that the repository is public. `lib.mjs` `PUBLIC_OK` and `strayInPublicRepo`, plus `cli.mjs` `pushOne`, enforce this. `new files outside the setup folders are held back from the public hub repo` proves the allow-list.
+
+11. Skills and packages are inspected as data before use; the night shift does not install suggested skills. `cli.mjs` `scanSkills`, `skillSigns` and the night prompts enforce this boundary. Tests `hub doctor Skills: looks in every skills folder, visits a linked skill once, names a bad one and changes nothing` and `the night never installs from skills.sh, and both agents are told not to trust its ranking` cover it.
+
+12. Temporary night folders are private, owned directories and are deleted only when the night is finished. `lib.mjs` `nightTmp` and `nightTmpOk`, and the server’s cleanup path, enforce this. Tests `the night’s temporary folder: its path, and when the hub may use or delete it` and `a night’s turns get their own temporary folder, gone when the night ends; daytime turns keep the machine’s` cover it.
+
+## What the owner accepts on purpose
+
+The owner deliberately gives the Hub command-running access on their machines, read access to selected project files, and the ability to write commits and push only to explicitly allowed repositories. The owner may approve a tool call from the Hub app. The owner may deliberately reveal a secret-looking file. Night work may make commits in its isolated branch, but the owner reviews and merges it.
+
+## What to check when changing safety-sensitive code
+
+- Server access: trace `authorized`, `fromOurTurn`, peer proxying and every new route; add a request-level test for a denied caller.
+- File viewer: keep path handling, secret checks, read-only behavior, `sandbox`, `default-src 'none'` and `nosniff`; test traversal and an active-content file.
+- Sync: verify the origin allow-list, secret scan, fast-forward/rebase conflict behavior, lock and absence of force-push; use throwaway remotes in tests.
+- Night shift: verify worktree/branch isolation, no upstream, temporary-folder ownership, approval denial, cleanup and the explicit review-before-merge path.
+- Public changes: run `cd hub && npm test`, and check that new tracked files still fit the public allow-list.
