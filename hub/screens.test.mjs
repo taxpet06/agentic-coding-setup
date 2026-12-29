@@ -1436,7 +1436,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     // two opened: the newest first, named after its row; a reload keeps both, and what was typed
     assert.equal(page(`tap('Apply'); tap('Acme Intern'); tap('Apply'); return said();`), 'Globex (York): did you apply?1 more');
     ab('reload');
-    assert.deepEqual(page(`await until(() => said()); const out = [said()]; document.querySelector('.msg-user-wrap .act:last-child').click(); out.push(said()); document.querySelector('[aria-label="Cancel editing"]').click(); out.push(said());
+    assert.deepEqual(page(`await until(() => said() && document.querySelector('.msg-user-wrap .act:last-child')); const out = [said()]; document.querySelector('.msg-user-wrap .act:last-child').click(); out.push(said()); document.querySelector('[aria-label="Cancel editing"]').click(); out.push(said());
       press('I applied'); out.push(said()); press('Later'); return [...out, said(), box().value, localStorage.getItem('hub.jobs')];`),
     ['Globex (York): did you apply?1 more', '', 'Globex (York): did you apply?1 more', 'Acme Intern: did you apply?', '', `Two questions\nI applied to Globex (York) ${B}\nLater: Acme Intern ${A}`, '[]'], k);
     // the close button adds nothing, and a day-old link is dropped
