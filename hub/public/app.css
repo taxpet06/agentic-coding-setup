@@ -1100,8 +1100,15 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .tt-edit:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 /* renaming takes the whole bar (below the status-bar inset), not the narrow title slot */
 .bar .tt-edit { position: absolute; left: 12px; right: 12px; bottom: 9px; width: auto; max-width: 720px; margin: 0 auto; z-index: 3; }
-/* iOS Home Screen viewport bug: app.js sets --ios-gap when iOS reports the screen shorter than it is */
-.composer, .jump { translate: 0 var(--ios-gap, 0px); }
+/* iPhone Home Screen app (app.js, shell): .page scrolls, and the bottom bars hang on body, not on what iOS says is the screen */
+/* no overflow: hidden on the page: iOS could clip it at the height it wrongly believes in. It is exactly one screen tall, so it has nothing to scroll */
+:root.shell { height: max(100lvh, var(--tall, 0px)); overscroll-behavior: none; }
+:root.shell body { position: absolute; top: 0; left: 0; right: 0; height: 100%; }
+:root.shell #app { height: 100%; }
+:root.shell .page { position: relative; height: 100%; overflow: hidden auto; overscroll-behavior: none; }
+:root.shell .screen { min-height: 100%; }
+:root.shell :is(.composer, .jump, .toast, .update-note) { position: absolute; }
+:root.shell.kb { --bottom: 0px; } /* the home bar is under the keyboard */
 
 /* rename in place: a pencil on every thread in the all-machines lists (sidebar and Threads tab) */
 .ren { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-right: 4px; border: 0; border-radius: 8px; background: none; color: var(--text-3); transition: color 140ms var(--ease), background-color 140ms var(--ease); }

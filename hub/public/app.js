@@ -5,6 +5,11 @@ import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, provi
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// The iPhone Home Screen app scrolls inside .page, in a <body> whose height fitShell sets; everywhere else the document scrolls.
+// iOS 26 misplaces anything pinned to the screen (WebKit 300523), so there the bottom bars are pinned to that body instead
+const shell = /iPhone/.test(navigator.userAgent) && standalone;
+const page = shell ? document.createElement('div') : document.documentElement; // what scrolls: use this, never window.scrollY or scrollTo
 // ---------- accounts: whatever each machine has (any number), as its /info reports them ----------
 // { id, family: 'claude' | 'codex', label, short, color }. FALLBACK covers hubs too old to report their own.
 const FALLBACK = [{ id: 'personal', family: 'claude', label: 'Claude personal', short: 'Personal', color: '#eda64a' },
@@ -473,7 +478,7 @@ function keptList(root) {
     if (at >= 0 && document.activeElement !== f) { const n = now.get(held.keepKey); if (n) stops(n)[at]?.focus({ preventScroll: true }); }
   };
 }
-function mount(...nodes) { app.replaceChildren(...nodes); }
+function mount(main, ...bars) { if (shell) page.replaceChildren(main); app.replaceChildren(shell ? page : main, ...bars); }
 function toast(text, act) { // act: { label, onclick }, one button in the toast (Undo), which stays longer to reach it
   document.querySelector('.toast')?.remove();
   const t = h('div', { class: 'toast', role: 'status' }, text, act ? h('button', { type: 'button', onclick: () => { t.remove(); act.onclick(); } }, act.label) : null);
@@ -484,9 +489,9 @@ function bar({ back, mid, end = [], always = false }) {
     h('div', {}, logoButton(), back ? h('a', { class: 'navbtn', href: back.href, 'aria-label': `Back to ${back.label}` }, icon('back'), h('span', { class: 'lbl' }, back.label)) : null),
     h('div', { class: 'mid' }, mid ?? ''),
     h('div', { class: 'end' }, end));
-  const onScroll = () => { b.classList.toggle('scrolled', scrollY > 24); hubStrip(scrollY > 24); }; // index.html: the top strip follows the bar
+  const onScroll = () => { b.classList.toggle('scrolled', page.scrollTop > 24); hubStrip(page.scrollTop > 24); }; // index.html: the top strip follows the bar
   hubStrip(false);
-  addEventListener('scroll', onScroll, { passive: true }); onCleanup(() => removeEventListener('scroll', onScroll));
+  addEventListener('scroll', onScroll, { passive: true, capture: true }); onCleanup(() => removeEventListener('scroll', onScroll, true)); // capture: .page's scroll events don't bubble
   const ro = new ResizeObserver(() => {
     b.parentElement?.style.setProperty('--bar-h', `${b.offsetHeight}px`);
     const l = b.firstElementChild.scrollWidth, r = b.lastElementChild.scrollWidth, side = Math.max(l, r);
@@ -641,7 +646,6 @@ function setupLine(id, r, open) {
 
 // ---------- notifications ----------
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 // Is the owner really there, or is this just a window left open? Sent with every `seen`, so the hub can keep quiet about a reply they're watching.
 let touchedAt = 0; // their last touch, key, click, scroll or mouse move. Not the `scroll` event: a reply that scrolls itself into view fires it too
 const touched = e => { if (e.isTrusted && (e.type !== 'mousemove' || e.movementX || e.movementY)) touchedAt = Date.now(); }; // a page moving under a still mouse is no move
@@ -738,7 +742,7 @@ async function device(id, params) {
       const fill = () => {
         const s = q.value.toLowerCase();
         const hits = projects.filter(p => p.name.toLowerCase().includes(s));
-        rows.replaceChildren(...(hits.length ? hits.map(p => h('button', { class: 'row', onclick: () => { openComposer(p.name); scrollTo({ top: 0, behavior: 'smooth' }); } },
+        rows.replaceChildren(...(hits.length ? hits.map(p => h('button', { class: 'row', onclick: () => { openComposer(p.name); page.scrollTo({ top: 0, behavior: 'smooth' }); } },
           h('div', { class: 'body' }, h('div', { class: 'name' }, short(p.name)), h('div', { class: 'meta' }, p.name)),
           p.graph ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
           icon('plus', 'chev'))) : [h('div', { class: 'empty' }, h('p', {}, `No project matches “${q.value}”.`))]));
@@ -2740,28 +2744,29 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
-  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
+  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => page.scrollTo({ top: page.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
   mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl, outEl), jump, form);
-  let follow = true, autoScroll = false, stickFrame = 0, lastY = scrollY;
+  let follow = true, autoScroll = false, stickFrame = 0, lastY = page.scrollTop;
   const onScroll = () => {
     const bottom = nearBottom();
     if (bottom) follow = true;
-    else if (!autoScroll && scrollY < lastY) follow = false; // only moving up is the reader leaving: route()'s own jump to the top reports here too, after the thread is drawn
-    lastY = scrollY;
+    else if (!autoScroll && page.scrollTop < lastY) follow = false; // only moving up is the reader leaving: route()'s own jump to the top reports here too, after the thread is drawn
+    lastY = page.scrollTop;
     jump.hidden = bottom;
   };
-  addEventListener('scroll', onScroll, { passive: true });
-  onCleanup(() => { removeEventListener('scroll', onScroll); cancelAnimationFrame(stickFrame); });
+  addEventListener('scroll', onScroll, { passive: true, capture: true });
+  onCleanup(() => { removeEventListener('scroll', onScroll, true); cancelAnimationFrame(stickFrame); });
   input.value = saved.get(dkey); grow();
   att.bind(input, form);
   const ro = new ResizeObserver(() => {
     document.documentElement.style.setProperty('--composer-h', `${form.offsetHeight}px`);
     if (follow && t) pin(); // the suggestions row appearing makes the page taller: stay on the latest message
   });
-  ro.observe(form); onCleanup(() => ro.disconnect());
+  ro.observe(form); if (shell) ro.observe(page); // the keyboard makes .page shorter
+  onCleanup(() => ro.disconnect());
 
-  const nearBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
-  const pin = () => { autoScroll = true; scrollTo({ top: document.documentElement.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
+  const nearBottom = () => page.clientHeight + page.scrollTop >= page.scrollHeight - 140;
+  const pin = () => { autoScroll = true; page.scrollTo({ top: page.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
   const toEnd = () => { if (left) return; follow = true; pin(); }; // sending shows the newest message, also to someone who had scrolled up; not on the next screen, if they left before the hub answered
   const stick = f => {
     const was = follow && (nearBottom() || !primed); // opening a thread always lands on the latest message
@@ -2774,7 +2779,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const y = line?.getBoundingClientRect().top;
     stick(f);
     const moved = line?.isConnected && line.getBoundingClientRect().top - y;
-    if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
+    if (moved) page.scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
   turnsEl.addEventListener('load', () => { if (follow) pin(); }, true);
@@ -3093,7 +3098,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     earlier.replaceWith(...t.turns.slice(0, startOf()).map(x => markNew(renderTurn(x))));
     primed = true;
     from = t.turns[0].id;
-    scrollBy(0, first.getBoundingClientRect().top - top); // keep the reader on the turn they were looking at
+    page.scrollBy(0, first.getBoundingClientRect().top - top); // keep the reader on the turn they were looking at
   } }, 'Show earlier messages');
   const whereText = () => `${t.project?.name ?? (t.auto ? 'Auto project' : 'hub')} · ${id}`;
   const noEntrance = turns => { for (const x of turns) if (outSeen.has(x.clientId)) seen.add(x.id); }; // it was already here as a waiting row
@@ -3542,7 +3547,7 @@ function fileView(id, params) {
   // the Comment button: follows the selection (selectionchange, so iPhone's handles work too), only inside the document
   let picked = '', hideT = 0;
   const fab = h('button', { class: 'btn sm cmt-fab', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { fab.hidden = true; openNote(picked); } }, icon('ask', 'sm'), 'Comment');
-  document.body.append(fab);
+  (shell ? page : document.body).append(fab); // it scrolls with the document
   const onSel = () => {
     const s = getSelection(), r = s?.rangeCount && !s.isCollapsed ? s.getRangeAt(0) : null;
     const q = r && body.contains(r.commonAncestorContainer) ? commentQuote(s.toString()) : '';
@@ -3553,7 +3558,7 @@ function fileView(id, params) {
     const x = Math.min(Math.max(8, end.right - w), innerWidth - w - 8);
     let y = end.bottom + 14; // below the end, clear of iOS's own menu above the selection
     if (y + hh > acts.getBoundingClientRect().top - 8) y = Math.max(8, r.getBoundingClientRect().top - hh - 14);
-    fab.style.translate = `${x + scrollX}px ${y + scrollY}px`;
+    fab.style.translate = `${x + scrollX}px ${y + page.scrollTop}px`;
   };
   document.addEventListener('selectionchange', onSel);
   onCleanup(() => { document.removeEventListener('selectionchange', onSel); clearTimeout(hideT); fab.remove(); });
@@ -4100,52 +4105,35 @@ function orbit(trigger) {
   }
 }
 
-// ---------- iOS Home Screen: the viewport that stays short after the keyboard closes ----------
-// iOS 26 bug (WebKit 300523): once the keyboard has been up, a Home Screen app's viewport can stay shorter than the screen
-// until the app is quit, so the tab bar and composer float above the bottom with the page showing underneath.
-// Fix: after the keyboard goes away, re-measure by flipping the full-height #app out and back (one synchronous reflow,
-// no paint in between); if iOS still reports it short, move the bottom bars down by the missing height.
-// The same bug can leave the height right and the pinned bars drawn at an old spot: a 1px scroll and back makes iOS place them again.
-// iPhone only: on an iPad a short window is real (Split View, Stage Manager).
-if (/iPhone/.test(navigator.userAgent) && standalone) {
-  const root = document.documentElement, vv = window.visualViewport;
-  let tallest = {}; // tallest viewport seen per orientation, never while typing. Kept until the app is quit: a reload doesn't cure iOS
+// ---------- iPhone Home Screen app: its own height ----------
+// iOS 26 bug (WebKit 300523): once the keyboard has been up, the bottom of the screen can stay where the keyboard was, by its numbers
+// (innerHeight, 100dvh) or only for what is position: fixed. So nothing here asks iOS where the bottom is: <body> is as tall as the
+// screen (app.css :root.shell), and only while the keyboard is up as tall as what is left above it.
+if (shell) {
+  const root = document.documentElement, body = document.body, vv = window.visualViewport;
+  page.className = 'page'; root.classList.add('shell');
+  let tallest = {}; // tallest height seen per orientation, never while typing. Kept until the app is quit: a reload doesn't cure iOS
   try { tallest = JSON.parse(sessionStorage.getItem('hub.tallest')) ?? {}; } catch {}
-  const side = () => (innerWidth <= innerHeight ? 'portrait' : 'landscape');
   const typing = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]), textarea, select, [contenteditable]');
-  const setGap = px => root.style.setProperty('--ios-gap', `${px}px`);
-  const nudge = () => {
-    const by = scrollY > 0 ? -1 : 1;
-    scrollBy({ top: by, behavior: 'instant' }); requestAnimationFrame(() => scrollBy({ top: -by, behavior: 'instant' }));
+  const fitShell = () => {
+    const side = innerWidth <= innerHeight ? 'portrait' : 'landscape', busy = typing();
+    if (!busy && innerHeight > (tallest[side] ?? 0)) { tallest[side] = innerHeight; try { sessionStorage.setItem('hub.tallest', JSON.stringify(tallest)); } catch {} }
+    const left = vv.height * vv.scale, kb = busy && left < (tallest[side] ?? 0) - 120, opened = kb && !root.classList.contains('kb');
+    root.classList.toggle('kb', kb);
+    root.style.setProperty('--tall', `${tallest[side] ?? 0}px`);
+    body.style.top = kb ? `${vv.pageTop}px` : ''; body.style.height = kb ? `${left}px` : ''; // iOS slides the page up under the keyboard: follow it
+    if (opened && page.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' });
+    if (!busy && scrollY && vv.scale < 1.01) scrollTo(0, 0); // and doesn't always slide it back
   };
-  const heal = () => {
-    if (typing()) return setGap(0); // the keyboard is up: bars belong above it, not shifted
-    if (innerHeight > (tallest[side()] ?? 0)) { tallest[side()] = innerHeight; try { sessionStorage.setItem('hub.tallest', JSON.stringify(tallest)); } catch {} }
-    if (tallest[side()] - innerHeight > 4) {
-      const y = scrollY;
-      app.style.display = 'none'; void app.offsetHeight; app.style.display = ''; // the re-measure
-      scrollTo(0, y);
-    }
-    const gap = tallest[side()] - innerHeight;
-    setGap(gap > 4 ? gap : 0);
-    nudge(); // always: iOS doesn't reliably say when the bars are out of place
-  };
-  // twice: iOS may still be closing the keyboard at the first
-  const soon = () => { setTimeout(heal, 140); setTimeout(heal, 600); };
-  addEventListener('focusout', soon);
-  addEventListener('focusin', () => typing() && setGap(0));
-  addEventListener('resize', soon);
-  addEventListener('pageshow', soon);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && soon());
-  heal();
-  // the bars can come loose while scrolling too. Only once the scroll has settled (a scroll call stops a flick), and 3 tries at most
-  let settle = 0, tries = 0;
-  const check = () => { clearTimeout(settle); settle = setTimeout(() => {
-    if (typing() || Math.abs(vv.scale - 1) > 0.01) return;
-    if (vv.offsetTop <= 1 && innerHeight - vv.height <= 1) tries = 0; else if (tries++ < 3) nudge();
-  }, 150); };
-  addEventListener('scroll', check, { passive: true });
-  for (const type of ['scroll', 'resize']) vv.addEventListener(type, check);
+  addEventListener('focusin', fitShell);
+  addEventListener('focusout', () => { requestAnimationFrame(fitShell); setTimeout(fitShell, 400); }); // a frame later: focus may only be moving to another field
+  for (const type of ['resize', 'scroll', 'pageshow']) addEventListener(type, fitShell);
+  for (const type of ['resize', 'scroll']) vv.addEventListener(type, fitShell);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') fitShell();
+    else document.activeElement?.closest('.composer')?.querySelector('textarea:focus')?.blur(); // iOS can come back without the keyboard but with the box still focused
+  });
+  fitShell();
 }
 
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing, attaching or dictating) ----------
@@ -4236,7 +4224,7 @@ function route() {
   cleanups = [];
   const [parts, params] = splitHash(location.hash), section = !previewKey && sectionOf(location.hash);
   if (section) store.set('hub.last', section);
-  scrollTo(0, 0);
+  page.scrollTo(0, 0);
   at.dev = parts[0] === 'd' ? parts[1] ?? null : null; at.tid = parts[2] === 't' ? parts[3] ?? null : parts[2] ?? null; // a sub-page (new-project) isn't the device page
   if (at.dev) try { localStorage.setItem('hub.dev', at.dev); } catch {}
   if (at.dev) watchMachine(at.dev);

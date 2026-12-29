@@ -61,9 +61,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The further you pull a bubble, the faster it springs back. The jelly wobble is played by the browser itself, not by JavaScript.
 - `hub/perf.test.mjs` opens and closes the menu in every theme at phone size on a 4x slower CPU and fails on a long frame gap.
 - In the same pass it drags a bubble and fails when JavaScript changed a scale, blur or shadow on one element more than 3 times. That per-frame redraw lags on iPhone but a desktop browser hides it (DESIGN.md, Motion).
-- iPhone Home Screen app: iOS 26 can leave the message bar mid-screen after the keyboard closes (WebKit 300523). `app.js` (`heal`) handles two forms of it. No simulator here: `screens.test.mjs` fakes the numbers iOS reports.
-  - The page reads as too short: the bar moves down by the missing height (`--ios-gap`). The full height is kept in sessionStorage `hub.tallest`, because a reload doesn't cure iOS.
-  - The height is right but the bar is drawn at an old spot: a 1px scroll and back, when the keyboard closes, when the app comes back, and after a scroll when iOS reports the visible part out of place. Never while typing.
+- iPhone Home Screen app (`shell` in `app.js`, `:root.shell` in `app.css`): iOS 26 can leave anything pinned to the bottom of the screen mid-screen after the keyboard closes (WebKit 300523). Moving the bar back and nudging the scroll both failed on the owner's phone (2026-12-29), so nothing there is pinned to the screen any more.
+  - `<body>` is as tall as the screen (`100lvh`, or the tallest height seen since the app opened, sessionStorage `hub.tallest`). While the keyboard is up it is as tall as what is left above it (`fitShell`).
+  - The screen scrolls inside `.page`. The message bar, Jump to latest, notices and the update note are `position: absolute` at the bottom of `<body>`.
+  - In `app.js` scroll with `page` (`page.scrollTop`, `page.scrollTo`), never `window`: it is `.page` there and the document everywhere else. A new bar at the bottom of the screen goes in the `:root.shell` list too.
+  - No simulator here: `screens.test.mjs` fakes what iOS reports and measures where the bar lands.
 
 ## Themes and motion
 
