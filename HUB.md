@@ -486,7 +486,7 @@ A small dot marks a thread that finished or needs you since you last opened it. 
 
 ### Slow network
 
-On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last.
+On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last. Threads and the thread list are sent compressed, so a long thread shows about twice as fast as before.
 
 ### No connection
 

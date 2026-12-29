@@ -19,6 +19,27 @@ export function mergeStatus(prev, { threads, changed, removed = [], info }) {
   const gone = new Set([...removed, ...changed.map(t => t.id)]);
   return [...changed, ...(prev ?? []).filter(t => !gone.has(t.id)).map(t => ({ ...t, serverNow: info.now }))].sort((a, b) => b.updatedAt - a.updatedAt);
 }
+// The first load of a live stream (a thread's, a machine's threads). The hub starts it with { type: 'ready' }; everything so far is then
+// fetched by itself, so it comes gzipped. Events that arrive meanwhile wait, and only those with a higher revision than the fetched copy
+// are shown after it. A hub on older code sends everything as the first event instead, and that is shown as it is.
+export function firstLoad(fetchAll, show, failed) {
+  let held = null, stop;
+  const cancel = () => { stop?.abort(); held = null; }; // the screen or the connection is gone: its answer no longer counts
+  return { cancel, async event(ev) {
+    if (ev.type !== 'ready') {
+      if (ev.type === 'snapshot' || ev.threads) cancel(); // everything by itself: nothing to wait for
+      return held ? void held.push(ev) : show(ev);
+    }
+    cancel();
+    const mine = held = []; stop = new AbortController();
+    let all;
+    try { all = await fetchAll(stop.signal); } catch (e) { if (held === mine) { held = null; failed(e); } return; }
+    if (held !== mine) return;
+    held = null;
+    show(all);
+    for (const e of mine) if (e.rev > all.rev) show(e);
+  } };
+}
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;

@@ -135,9 +135,11 @@ test('a changed thread redraws only its own row, and the focused row keeps focus
   // Machines: a number that moves redraws the inside of a card, never the card you're on
   const machines = page(`location.hash = '#/'; const card = () => document.querySelector('#app main a.machine'); await until(card, 'the machine card'); await sleep(500);
     const el = card(), real = window.fetch; el.focus();
-    window.fetch = async (u, o) => { const r = await real(u, o); if (!/\\/devices/.test(String(u))) return r; const ds = await r.json(); for (const d of ds) if (d.info) d.info.projects = 4321; return new Response(JSON.stringify(ds), { headers: { 'content-type': 'application/json' } }); };
-    document.querySelector('[aria-label="Refresh"]').click(); await until(() => /4321 projects/.test(card()?.textContent), 'the new number'); window.fetch = real;
-    return [document.activeElement === el, el.isConnected];`);
+    // a thread changes while Refresh is under way: its answer may be too old then, but the tap must still bring the new number
+    window.fetch = async (u, o) => { const r = await real(u, o); if (!/\\/devices/.test(String(u))) return r; if (/fresh/.test(u)) { await call('t40'); await until(() => !unread('sidebar', 't40'), 'the change during Refresh'); } const ds = await r.json(); for (const d of ds) if (d.info) d.info.projects = 4321; return new Response(JSON.stringify(ds), { headers: { 'content-type': 'application/json' } }); };
+    document.querySelector('[aria-label="Refresh"]').click(); const tapped = performance.now(); await until(() => /4321 projects/.test(card()?.textContent), 'the new number'); window.fetch = real;
+    return [document.activeElement === el, el.isConnected, performance.now() - tapped];`);
+  if (machines.pop() > 4000) failures.push('Machines: Refresh did nothing because a thread changed meanwhile; only the next poll showed the new number');
   if (machines.join() !== 'true,true') failures.push('Machines: the card lost keyboard focus when a number on it changed');
   assert.equal(failures.length, 0, failures.join('\n'));
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);

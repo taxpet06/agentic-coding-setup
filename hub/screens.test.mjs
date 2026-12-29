@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { textSize } from './public/status.js';
 import { learnCards } from './lib.mjs';
@@ -171,6 +172,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   // the page's connection, kept across reloads. off: every API call fails; lost: a POST reaches the hub but its answer doesn't come back
   fs.writeFileSync(path.join(T, 'net.js'), `{ const real = window.fetch; window.fetch = async (u, o) => {
     const net = localStorage.getItem('test.net'), api = String(u).startsWith('/api/');
+    if (api && net === 'off' && (o?.method ?? 'GET') === 'GET' && /(threads\\/[^/]+|\\/status)$/.test(u)) return real(u, o); // the first load belongs to the live stream, which this can't cut
     if (api && net === 'off') throw new TypeError('test: offline');
     const r = await real(u, o);
     if (api && net === 'lost' && o?.method === 'POST' && /threads(\\/[^/]+\\/messages)?$/.test(u)) { localStorage.setItem('test.net', 'off'); throw new TypeError('test: reply lost'); }
@@ -1649,4 +1651,83 @@ test('the app reopens on the last section: never on a thread, a file, a form, a 
     }
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('a running thread grows on screen with nothing twice: the copy comes late, the connection drops, the reader has scrolled up, and a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const free = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const port = await free(), state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-grow-')), bin = path.join(state, 'bin'), session = `hub-grow-${process.pid}`, at = Date.now();
+  for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
+  fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there
+  fs.writeFileSync(path.join(state, 'fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+let text = '';
+for (let i = 0; !fs.existsSync('${state}/done') || i % 20; i++) {
+  text += 'w' + i + ' '; say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'w' + i + ' ' } } });
+  if (i % 20 === 19) { say({ type: 'assistant', message: { content: [{ type: 'text', text }] } }); text = ''; }
+  await new Promise(r => setTimeout(r, 25));
+}
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${state}/fake.mjs" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'threads', 'run.json'), JSON.stringify({ id: 'run', title: 'Growing', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
+    turns: [{ id: 'u0', role: 'user', text: 'Before', at }, { id: 'a0', role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'An older paragraph.\n\n'.repeat(60) }] }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  // between the browser and the hub: `late` holds back the fetched copy, `older` plays a hub that knows neither ?snap=0 nor /status
+  let late = 0, older = false; const asked = [], streams = new Set();
+  const between = http.createServer((q, r) => {
+    const copy = /\/threads\/run$/.test(q.url) && q.method === 'GET'; asked.push(q.url);
+    if (older && /\/status$/.test(q.url)) { r.writeHead(404, { 'content-type': 'application/json' }); return r.end('{"error":"Not found"}'); }
+    const up = http.request({ host: '127.0.0.1', port, method: q.method, path: older ? q.url.replace(/[?&]snap=0/, '') : q.url, headers: q.headers }, async u => {
+      const parts = copy && late ? await u.toArray() : null; // the copy as it was then, handed over later
+      if (parts) await new Promise(ok => setTimeout(ok, late));
+      r.writeHead(u.statusCode, u.headers); r.flushHeaders();
+      if (parts) return r.end(Buffer.concat(parts));
+      u.on('error', () => r.destroy()); u.pipe(r);
+    });
+    if (/\/run\/events/.test(q.url)) { streams.add(r); r.on('close', () => streams.delete(r)); }
+    up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
+  });
+  await new Promise(ok => between.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${between.address().port}/`;
+  // the browser calls must not freeze this process: the traffic goes through it
+  const ab = (...args) => new Promise((ok, no) => { const c = spawn('agent-browser', ['--session', session, '--json', ...args]); let o = ''; c.stdout.on('data', d => { o += d; });
+    c.on('close', () => { let out; try { out = JSON.parse(o.trim().split('\n').at(-1)); } catch {} out?.success ? ok(out.data) : no(new Error(`agent-browser ${args[0]} failed: ${out?.error ?? o}`)); }); });
+  // words(): the numbers on screen in the running reply; good(l): 0, 1, 2 … each exactly once
+  const page = async body => (await ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (f, n = 80) => { for (let i = 0; i < n && !f(); i++) await wait(100); return !!f(); };
+    const words = () => { const x = [...document.querySelectorAll('.thread [data-id]')].at(-1); return [...[...(x?.querySelectorAll('.prose') ?? [])].map(p => p.textContent).join(' ').matchAll(/\\bw(\\d+)\\b/g)].map(m => +m[1]); }, good = l => l.length > 0 && l.every((n, i) => n === i);
+    const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
+    // every word order seen on each frame for ms
+    const watch = async ms => { let bad = null; const end = performance.now() + ms; while (performance.now() < end) { const l = words(); if (l.length && !good(l)) bad ??= l.join(' '); await new Promise(requestAnimationFrame); } return bad; }; ${body} })()`)).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); between.closeAllConnections(); between.close(); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/`).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, { headers: { 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = (await call('devices')).find(d => d.self).id, hash = `#/d/${encodeURIComponent(self)}/t/run`;
+  await call('threads/run/messages', { text: 'Go on' });
+  await ab('open', base); await ab('set', 'viewport', '390', '844');
+
+  late = 700; asked.length = 0;
+  let r = await page(`location.hash = ${JSON.stringify(hash)}; const bad = await watch(2500), a = words().length; await wait(700); return { bad, end: atEnd(), grew: words().length > a + 5, ok: good(words()) };`);
+  assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'opened midway, the copy 0.7 s late');
+  assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 1, 'fetched once');
+
+  // scrolled up, then the connection drops: the reply catches up and the reader stays where they were
+  r = page(`scrollBy(0, -400); await wait(200); const y = scrollY, a = words().length, bad = await watch(6000); return { bad, y: Math.abs(scrollY - y) < 2, grew: words().length > a + 60, ok: good(words()) };`);
+  await new Promise(ok => setTimeout(ok, 900)); for (const x of streams) x.destroy();
+  assert.deepEqual(await r, { bad: null, y: true, grew: true, ok: true }, 'after a dropped connection');
+  assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 2, 'fetched again');
+
+  older = true; asked.length = 0;
+  r = await page(`location.hash = '#/threads'; await wait(300); location.hash = ${JSON.stringify(hash)}; const bad = await watch(2000), a = words().length; await wait(700); return { bad, end: atEnd(), grew: words().length > a + 5, ok: good(words()) };`);
+  assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'a hub on older code');
+  assert.deepEqual(asked.filter(u => /threads\/run$/.test(u)), [], 'an older hub is not asked for a copy');
+
+  older = false; fs.writeFileSync(path.join(state, 'done'), '');
+  for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
+  const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
+  assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');
 });

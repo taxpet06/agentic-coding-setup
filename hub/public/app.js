@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
+import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -225,9 +225,9 @@ function prepare(device, text) {
 }
 
 // ---------- data ----------
-async function api(path, { method = 'GET', body, timeout } = {}) {
-  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: timeout ? AbortSignal.timeout?.(timeout) : undefined });
-  const j = await r.json().catch(() => ({}));
+async function api(path, { method = 'GET', body, timeout, signal } = {}) {
+  const r = await fetch(`/api/${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: timeout ? AbortSignal.timeout?.(timeout) : signal });
+  const j = await r.json().catch(e => { if (signal) throw e; return {}; }); // signal: a first load; one cut off halfway is no thread
   if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status });
   const device = /^d\/([^/]+)\//.exec(path)?.[1];
   if (device) syncClock(decodeURIComponent(device), j.serverNow ?? j.now ?? (Array.isArray(j) ? j[0]?.serverNow : null));
@@ -373,36 +373,37 @@ function whileShown(close, reopen) {
 }
 function openStream(id) {
   let stream, closed = false, retry = 0;
+  const again = () => { clearTimeout(retry); retry = setTimeout(connect, 3000); };
   const connect = () => {
-    stream?.close(); clearTimeout(retry);
+    stream?.close(); first.cancel(); clearTimeout(retry);
     if (closed) return;
-    stream = new EventSource(`/api/${dev(id)}events?delta=1`);
+    stream = new EventSource(`/api/${dev(id)}events?delta=1&snap=0`);
     const current = stream;
     // an HTTP error (a 502 or 503 while that hub restarts) ends an EventSource for good: ask again
-    stream.onerror = () => { if (!closed && current === stream && current.readyState === EventSource.CLOSED) { clearTimeout(retry); retry = setTimeout(connect, 3000); } };
-    stream.onmessage = e => {
-      if (closed || stream !== current) return;
-      const data = JSON.parse(e.data);
-      if (!Array.isArray(data.threads ?? data.changed) || !data.info) return;
-      statusRevision++;
-      syncClock(id, data.info.now);
-      const list = sideThreads[id] = mergeStatus(sideThreads[id], data);
-      if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...list.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
-      noteInfo(id, { ...infoOf(id), ...data.info });
-      const device = devicesCache?.find(d => d.id === id);
-      if (device) device.info = infoOf(id);
-      tabTitle();
-      machineStatus.dispatchEvent(new CustomEvent('status', { detail: { id } }));
-      paintSide(false);
-    };
+    stream.onerror = () => { if (!closed && current === stream && current.readyState === EventSource.CLOSED) again(); };
+    stream.onmessage = e => { if (closed || stream !== current) return; const ev = JSON.parse(e.data); syncClock(id, ev.now); first.event(ev); };
   };
+  const show = data => {
+    if (!Array.isArray(data.threads ?? data.changed) || !data.info) return;
+    statusRevision++;
+    syncClock(id, data.info.now);
+    const list = sideThreads[id] = mergeStatus(sideThreads[id], data);
+    if (sideAll) sideAll = [...sideAll.filter(t => t.device !== id), ...list.map(t => ({ ...t, device: id }))].sort((a, b) => b.updatedAt - a.updatedAt);
+    noteInfo(id, { ...infoOf(id), ...data.info });
+    const device = devicesCache?.find(d => d.id === id);
+    if (device) device.info = infoOf(id);
+    tabTitle();
+    machineStatus.dispatchEvent(new CustomEvent('status', { detail: { id } }));
+    paintSide(false);
+  };
+  const first = firstLoad(signal => api(`${dev(id)}status`, { signal }).then(({ now, ...all }) => ({ ...all, info: { ...all.info, now } })), show, () => { stream.close(); again(); });
   const resume = () => { if (document.visibilityState === 'visible') connect(); };
   addEventListener('visibilitychange', resume);
   addEventListener('online', resume);
   connect();
-  const revive = () => { if (stream.readyState === EventSource.CLOSED) connect(); }, letGo = whileShown(() => { clearTimeout(retry); stream.close(); }, revive);
+  const revive = () => { if (stream.readyState === EventSource.CLOSED) connect(); }, letGo = whileShown(() => { clearTimeout(retry); stream.close(); first.cancel(); }, revive);
   return { users: 0, revive,
-    close: () => { closed = true; clearTimeout(retry); stream.close(); letGo(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
+    close: () => { closed = true; clearTimeout(retry); stream.close(); first.cancel(); letGo(); removeEventListener('visibilitychange', resume); removeEventListener('online', resume); } };
 }
 function onMachineStatus(id, refresh) {
   const listener = e => { if (!id || e.detail.id === id) refresh(); };
@@ -544,7 +545,8 @@ async function home() {
     const revision = statusRevision;
     try {
       const ds = await api(`devices${fresh ? '?fresh=1' : ''}`);
-      if (closed || revision !== statusRevision) return;
+      if (closed) return;
+      if (revision !== statusRevision) return fresh ? void load() : undefined; // a live update meanwhile is newer than this answer. Refresh asks once more: quick, the hub has just looked
       devicesCache = ds; for (const d of ds) noteInfo(d.id, d.info ?? d.lastInfo); tabTitle(); paintNav();
       if (!watching && selfId()) { watching = true; watchMachine(selfId()); }
       if (!same(ds) || fresh) paint(ds);
@@ -3058,12 +3060,12 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   };
   const back = () => isUnread(t) && markSeen();
   document.addEventListener('visibilitychange', back);
-  const drop = () => { clearTimeout(retry); es.close(); };
+  const drop = () => { clearTimeout(retry); es.close(); loading.cancel(); };
   onCleanup(() => { left = true; drop(); letGo(); document.removeEventListener('visibilitychange', back); });
   const connect = () => {
-    clearTimeout(retry); es?.close(); // a retry from before the page was left may still be on its way
-    es = new EventSource(`/api/${dev(id)}threads/${tid}/events`);
-    es.onmessage = onEvent;
+    clearTimeout(retry); es?.close(); loading.cancel(); // a retry from before the page was left may still be on its way
+    es = new EventSource(`/api/${dev(id)}threads/${tid}/events?snap=0`);
+    es.onmessage = e => { const ev = JSON.parse(e.data); connection.hidden = true; syncClock(id, ev.now); loading.event(ev); };
     es.onopen = () => { connection.hidden = true; };
     es.onerror = () => {
       connection.hidden = false;
@@ -3079,10 +3081,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       });
     };
   };
-  const onEvent = e => {
-    const ev = JSON.parse(e.data);
+  const onEvent = ev => {
     syncClock(id, ev.thread?.serverNow);
-    connection.hidden = true;
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = t.live ?? ''; liveTurn = t.turns.at(-1)?.id ?? null; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
@@ -3110,6 +3110,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
+  const loading = firstLoad(signal => api(`${dev(id)}threads/${tid}`, { signal }).then(thread => ({ type: 'snapshot', thread, rev: thread.rev })), onEvent, () => { es.close(); es.onerror(); });
   connect();
   const letGo = whileShown(drop, () => { if (es.readyState === EventSource.CLOSED) connect(); });
 }

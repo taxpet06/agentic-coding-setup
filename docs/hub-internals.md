@@ -740,9 +740,25 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
 - The last section opens from the saved copy too, with no request first. The machine list is asked for behind it: a machine that isn't in it any more gives Machines, one that is only off stays open and says so.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
-- Agent state itself is never saved.
+- The service worker never saves agent state. The browser's own cache may keep the last copy of a thread and of the list (`cache-control: no-cache`), and it shows one only after the hub has said it is unchanged (a 304).
 - What is typed or attached while a message is still going out stays in the box and its draft (`app.js` `emptyBox`, `clearTaken`).
 - Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
+- **First load**: event streams are never compressed (iPhone Safari may hold a compressed one back), so the big part is fetched by itself (`status.js` `firstLoad`).
+  - The app opens the stream with `?snap=0`. The hub's first event is then only `{ type: 'ready', rev, now }`, and the app fetches `GET /api/threads/<id>` or, for the thread list, `GET /api/status`. Both are gzipped and answer 304 when nothing changed (`server.mjs` `tagged`). `now` is there because a 304 brings back the old copy with its old clock, which would put a running timer wrong.
+  - Every event has a revision (`rev`), one per thread and one for the list, up by one each time. Events that arrive during the fetch wait; then only those above the fetched copy's `rev` are shown. A reconnect does the same.
+  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before.
+  - Old and new code mix: an app without `?snap=0` gets everything as the first event, and a hub that ignores it sends that too, which the app shows as is.
+  - A new turn still sends the whole thread, uncompressed, to every page that has it open (`emit` with `snapshot`).
+  - Measured 2026-12-29 on a copy of the real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 15 openings or more (other work on the machine made some slower):
+
+    | | Downloaded before | after | First turn drawn before | after |
+    |---|---|---|---|---|
+    | 905 KB thread | 908 KB | 268 KB | 2.6 s | 1.2 s |
+    | 632 KB thread | 634 KB | 195 KB | 2.1 s | 1.0 s |
+    | 19 KB thread | 19 KB | 7 KB | 0.9 s | 0.6 s |
+    | Coming back to the app (thread list) | 309 KB | 53 KB, nothing if unchanged | | |
+
+    The small thread gains too, because the thread list shares the line with it. The hub's own work for the 905 KB thread went from 7 to about 35 ms.
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.

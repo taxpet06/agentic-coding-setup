@@ -5722,6 +5722,102 @@ test('a message and a night that start before the hub has looked at its sign-ins
   })()]);
 });
 
+test('opening a thread while it is being written: nothing lost or doubled whenever the copy is fetched, an older app still gets everything first, and it comes gzipped', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), f = x => path.join(n.T, x), { firstLoad, mergeStatus } = await import('./public/status.js');
+  // fake claude: 40 short replies, each in three pieces, a few ms apart, once told to go
+  fs.writeFileSync(f('fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o)), wait = ms => new Promise(r => setTimeout(r, ms));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+fs.writeFileSync('${f('up')}', '');
+while (!fs.existsSync('${f('go')}')) await wait(10);
+for (let i = 0; i < 40; i++) {
+  for (const text of ['Reply ', i + ' ', 'ends.']) { say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } }); await wait(4); }
+  say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Reply ' + i + ' ends.' }] } });
+}
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  await n.start();
+  const stop = new AbortController(); t.after(() => stop.abort());
+  const stream = async (url, got) => { // calls got(event) for each one, in order
+    const r = await fetch(n.base() + url, { signal: stop.signal }); assert.equal(r.headers.get('content-encoding'), null, 'a stream is never compressed');
+    (async () => { let s = ''; const d = new TextDecoder(); for await (const c of r.body) { s += d.decode(c, { stream: true }); for (let i; (i = s.indexOf('\n\n')) >= 0; s = s.slice(i + 2)) if (s.startsWith('data: ')) got(JSON.parse(s.slice(6, i))); } })().catch(() => {});
+  };
+  const till = async (what, ok) => { for (let i = 0; !(await ok()); i++) { assert.ok(i < 300, `never: ${what}`); await settled(50); } };
+  const { id } = await n.call('threads', 'POST', { text: 'Go' });
+  await till('the agent is up', () => fs.existsSync(f('up')));
+  const texts = th => th.turns.at(-1).items.filter(i => i.kind === 'text').map(i => i.text), wanted = Array.from({ length: 40 }, (_, i) => `Reply ${i} ends.`);
+  // pages like the app's: each opens at another moment, and its copy takes another time to come
+  const pages = [];
+  const openPage = async (before, after) => {
+    const p = { live: '', bad: [], all: null }; pages.push(p);
+    const show = ev => {
+      if (ev.type === 'snapshot') { p.all = ev.thread; p.live = p.all.live ?? ''; }
+      else if (ev.type === 'item') { p.all.turns.at(-1).items.push(ev.item); if (ev.item.kind === 'text') p.live = ''; }
+      else if (ev.type === 'patch') p.all.turns.at(-1).items[ev.index] = ev.item;
+      else if (ev.type === 'delta') p.live += ev.text;
+      if (p.live && !/^Reply (\d+ (ends\.)?)?$/.test(p.live)) p.bad.push(p.live);
+    };
+    const load = firstLoad(async () => { await settled(before); const thread = await n.call(`threads/${id}`); await settled(after); return { type: 'snapshot', thread, rev: thread.rev }; }, show, e => p.bad.push(e.message));
+    await stream(`threads/${id}/events?snap=0`, ev => { p.first ??= ev; load.event(ev); });
+  };
+  let old = null; await stream(`threads/${id}/events`, ev => { old ??= ev; }); // an app from before
+  const list = { now: null, first: null }, status = firstLoad(async () => { await settled(120); const s = await n.call('status'); await settled(120); return s; }, ev => { list.now = mergeStatus(list.now, { ...ev, info: { now: 1, ...ev.info } }); });
+  await stream('events?delta=1&snap=0', ev => { list.first ??= ev; status.event(ev); });
+  await openPage(0, 0); fs.writeFileSync(f('go'), '');
+  for (const [before, after] of [[0, 0], [60, 0], [0, 90], [40, 200], [0, 30], [150, 150]]) { await openPage(before, after); await settled(25); }
+  await till('done', async () => (await n.call(`threads/${id}`)).status === 'idle');
+  await settled(600);
+  const end = await n.call(`threads/${id}`);
+  assert.deepEqual(texts(end), wanted);
+  for (const [i, p] of pages.entries()) assert.deepEqual([Object.keys(p.first), p.bad, texts(p.all), p.live], [['type', 'rev', 'now'], [], wanted, ''], `page ${i}`);
+  assert.deepEqual([old.type, old.thread.id], ['snapshot', id], 'an app from before gets the whole thread first');
+  const bare = l => l.map(({ serverNow, ...x }) => x);
+  assert.deepEqual([Object.keys(list.first), bare(list.now)], [['type', 'rev', 'now'], bare(await n.call('threads'))]);
+
+  // gzipped, and nothing at all when it is unchanged
+  const http = await import('node:http');
+  const raw = (p, headers) => new Promise((ok, no) => http.get(n.base() + p, { headers }, r => { let b = 0; r.on('data', c => { b += c.length; }).on('end', () => ok({ code: r.statusCode, gz: r.headers['content-encoding'], etag: r.headers.etag, b })); }).on('error', no));
+  for (const p of [`threads/${id}`, 'status']) {
+    const plain = await raw(p, {}), gz = await raw(p, { 'accept-encoding': 'gzip' });
+    if (plain.b > 2000) assert.ok(gz.gz === 'gzip' && gz.b < plain.b / 2, `${p}: ${plain.b} → ${gz.b}`);
+    assert.deepEqual(await raw(p, { 'accept-encoding': 'gzip', 'if-none-match': gz.etag }).then(r => [r.code, r.b]), [304, 0], p);
+  }
+  assert.ok((await raw(`threads/${id}`, {})).b > 2000);
+  await n.call(`threads/${id}`, 'PATCH', { title: 'Another name' });
+  const etag = (await raw('status', {})).etag; assert.equal((await raw('status', { 'if-none-match': etag })).code, 304);
+  assert.ok((await n.call(`threads/${id}`)).rev > end.rev, 'a rename is an event too');
+});
+
+test('who gets in: a stranger, Funnel traffic and a rebinding page get 403 on every way to read a thread; the owner and the owner’s machines get in', { timeout: 40_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-gate-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), at = Date.now();
+  for (const d of [bin, home, path.join(T, 'state', 'threads')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(T, 'state', 'threads', 'one.json'), JSON.stringify({ id: 'one', title: 'one', auto: true, project: null, createdAt: at, updatedAt: at, status: 'idle', provider: null, sessions: {}, queue: [], turns: [] }));
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  // a stand-in tailscale: this machine at 127.0.0.3, the owner's other one at .2, somebody else's at .4
+  fs.writeFileSync(path.join(T, 'status.json'), JSON.stringify({ Self: { DNSName: 'me.x.ts.net.', HostName: 'me', TailscaleIPs: ['127.0.0.3'], OS: 'linux', Online: true, UserID: 1 }, Peer: {}, User: { 1: { LoginName: 'o@x' } } }));
+  fs.writeFileSync(path.join(bin, 'tailscale'), `#!/bin/sh
+[ "$1" = status ] && exec cat "${T}/status.json"
+[ "$1" = whois ] && case "$3" in 127.0.0.2) echo '{"UserProfile":{"LoginName":"o@x"},"Node":{}}'; exit 0;; 127.0.0.4) echo '{"UserProfile":{"LoginName":"other@x"},"Node":{}}'; exit 0;; esac
+exit 1
+`, { mode: 0o755 });
+  const h = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const get = (p, { host = '127.0.0.1', from, headers } = {}) => new Promise((ok, no) => http.get({ host, port, path: `/api/${p}`, localAddress: from, headers, agent: false }, r => { r.once('data', d => { ok([r.statusCode, String(d)]); r.destroy(); }); }).on('error', no));
+  for (let i = 0; !(await get('version').then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await settled(100); }
+  const served = login => ({ headers: { host: 'me.x.ts.net', ...(login && { 'tailscale-user-login': login }) } }), direct = from => ({ host: '127.0.0.3', from });
+  for (let i = 0; !(await get('version', direct('127.0.0.2')).then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'not on its tailnet address'); await settled(100); }
+  for (const p of ['threads/one', 'threads/one/events?snap=0', 'threads/one/events', 'status', 'events?delta=1&snap=0', 'events?delta=1', 'threads', 'd/me/threads/one']) {
+    for (const [who, how] of Object.entries({ 'Funnel, no login': served(), 'another login': served('other@x'), 'another’s machine': direct('127.0.0.4'), 'an unknown machine': direct('127.0.0.5'), 'a rebinding page': { headers: { host: 'evil.example' } } }))
+      assert.deepEqual(await get(p, how), [403, '{"error":"Only the tailnet owner can use this hub."}'], `${p}: ${who}`);
+    for (const [who, how] of Object.entries({ owner: served('o@x'), 'the owner’s machine': direct('127.0.0.2'), 'this machine': {} })) assert.equal((await get(p, how))[0], 200, `${p}: ${who}`);
+  }
+});
+
 test('a screen that stops reading is cut off instead of filling the hub’s memory; one that is only slow gets everything', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
   const fs = await import('node:fs'), net = await import('node:net'), n = await nightHub(t, {}), f = x => path.join(n.T, x), at = Date.now();
   // fake claude: 3 MB of reply, then (once told) 24 MB more: past the limit plus the snapshot plus what the system's own buffers hold

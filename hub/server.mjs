@@ -381,13 +381,18 @@ const summary = t => {
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
 // live: the reply being written right now, which is no item yet
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
+const threadSnapshot = t => ({ ...t, rev: revOf(t.id), quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
 // live streams per thread
 const watchers = new Map();
 const statusWatchers = new Set();
+// revisions: one up with every event sent, so an app that fetched the thread (or the list) by itself knows which events it already has.
+// In memory only, and they start at the clock: after a restart they are higher than any the last run gave out
+const REV0 = Date.now(), revs = new Map();
+let statusRev = REV0;
+const revOf = id => revs.get(id) ?? REV0;
 function statusSnapshot() {
   const list = [...threads.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt);
   const active = list.filter(t => t.status === 'running');
@@ -396,7 +401,7 @@ function statusSnapshot() {
     providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })) } };
 }
 function publishStatus() {
-  selfStale = true;
+  selfStale = true; statusRev++;
   if (!statusWatchers.size) return;
   const snap = statusSnapshot(), now = summaryKeys(snap.threads);
   let full;
@@ -404,7 +409,7 @@ function publishStatus() {
     if (!res.sent) { send(res, full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
     const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
     res.sent = now;
-    send(res, `data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
+    send(res, `data: ${JSON.stringify({ rev: statusRev, changed, removed, info: snap.info })}\n\n`);
   }
 }
 async function archiveThread(t) {
@@ -434,7 +439,8 @@ function eventStream(req, res, clients, snapshot) {
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
 function emit(id, ev) {
-  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify(ev)}\n\n`);
+  const rev = revOf(id) + 1; revs.set(id, rev);
+  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify({ ...ev, rev })}\n\n`);
   if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
 function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
@@ -2809,10 +2815,17 @@ const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v 
 let doctorRun = null; // { at, p }: `hub doctor --json`, kept 5 minutes
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
+  // ?snap=0: the stream starts with { type: 'ready' } and the app fetches everything so far by itself, gzipped (a stream never is:
+  // iPhone Safari may hold a compressed one back). now: a 304 gives the app its old copy with its old clock. An app from before that sends no snap and gets it all as the first event
+  const bare = m === 'GET' && new URL(req.url, 'http://x').searchParams.get('snap') === '0';
   if (a === 'events' && !b && m === 'GET') { // ?delta=1: everything once, then only the threads that changed or went away
     const snap = statusSnapshot();
     if (new URL(req.url, 'http://x').searchParams.has('delta')) res.sent = summaryKeys(snap.threads);
-    return eventStream(req, res, statusWatchers, snap);
+    return eventStream(req, res, statusWatchers, bare ? { type: 'ready', rev: statusRev, now: Date.now() } : snap);
+  }
+  if (a === 'status' && !b && m === 'GET') { // what that first event would have held; the clock sits outside info, where the etag skips it
+    const { threads: list, info: { now, ...info } } = statusSnapshot();
+    return tagged(req, res, { now, rev: statusRev, threads: list, info });
   }
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
@@ -3209,7 +3222,7 @@ async function local(req, res, parts) {
   }
   const t = a === 'threads' && b ? threads.get(b) : null;
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
-  if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
+  if (t && !c && m === 'GET') return tagged(req, res, threadSnapshot(t));
   if (t && !c && m === 'PATCH') { // rename; a name you gave survives editing the first message
     const p = await body(req);
     if (typeof p.untilDone === 'boolean') { // the "Until it's done" switch, saved at once (not with the next message)
@@ -3348,7 +3361,7 @@ async function local(req, res, parts) {
   }
   if (t && c === 'events' && m === 'GET') {
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
-    return eventStream(req, res, watchers.get(t.id), { type: 'snapshot', thread: threadSnapshot(t) });
+    return eventStream(req, res, watchers.get(t.id), bare ? { type: 'ready', rev: revOf(t.id), now: Date.now() } : { type: 'snapshot', thread: threadSnapshot(t) });
   }
   throw new HttpError(404, 'Not found');
 }

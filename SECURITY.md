@@ -21,7 +21,7 @@ The model treats agent text, web pages, files and repository content as untruste
 
 ## Rules that must always hold
 
-1. Only the tailnet owner may drive a Hub, and a peer must be the owner or carry the Hub tag. The request gate is `server.mjs` `authorized`; identity is checked by `ownerOf` and `trustedPeer` in `lib.mjs`. The unit test `owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub` proves the identity cases.
+1. Only the tailnet owner may drive a Hub, and a peer must be the owner or carry the Hub tag. The request gate is `server.mjs` `authorized`; identity is checked by `ownerOf` and `trustedPeer` in `lib.mjs`. The unit test `owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub` proves the identity cases, and `who gets in: a stranger, Funnel traffic and a rebinding page get 403 on every way to read a thread; the owner and the owner’s machines get in` proves them over real requests.
 
 2. Public Funnel traffic must not become an authenticated browser request. `authorized` requires the Tailscale-stamped owner header for a non-localhost served request; a request without it is refused. The Tailscale identity cases are covered by `owner: learned while untagged, kept once tagged; peers must be the owner or tag:hub`.
 
