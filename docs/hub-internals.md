@@ -808,7 +808,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Every event has a revision (`rev`), one per thread and one for the list, up by one each time. Events that arrive during the fetch wait; then only those above the fetched copy's `rev` are shown. A reconnect does the same.
   - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before.
   - Old and new code mix: an app without `?snap=0` gets everything as the first event, and a hub that ignores it sends that too, which the app shows as is.
-  - A new turn still sends the whole thread, uncompressed, to every page that has it open (`emit` with `snapshot`).
+  - A new turn sends only what is new, to a page that asks for it (next point).
   - Measured 2026-12-29 on a copy of the real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 15 openings or more (other work on the machine made some slower):
 
     | | Downloaded before | after | First turn drawn before | after |
@@ -819,6 +819,20 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
     | Coming back to the app (thread list) | 309 KB | 53 KB, nothing if unchanged | | |
 
     The small thread gains too, because the thread list shares the line with it. The hub's own work for the 905 KB thread went from 7 to about 35 ms.
+- **A new turn**: a stream opened with `?newturn=1` gets `{ type: 'newTurn', after, turns, thread }` (`server.mjs` `startTurn`): the message and its empty reply, the id of the turn right before them, and the thread's own fields without turns.
+  - Any other page still gets the whole thread as a `snapshot`, so an app from before keeps working. A hub on older code ignores the parameter and sends snapshots, which the app shows as is, also through another machine.
+  - The app uses the event only if its `rev` is the very next one and `after` is the last turn on screen (`app.js` `onEvent`). Otherwise it fetches the thread again as opening does (`loading.event({ type: 'ready' })`). Edit and Retry always end up there, because they drop turns.
+  - `addTurn` draws the two turns and then everything that isn't a turn (`paintAround`, shared with `paintAll`). The rest of the page keeps its elements, so folds, a selection and pictures stay.
+  - What only the last turn has carries `data-last` (Retry, Pick rows, Go through these, Continue) and is taken off. New buttons of that kind need it too.
+  - The message that was the newest loses its Copy and Edit, unless it is on screen for someone who scrolled up. Its long paste folds only while the page follows the end, and not with a selection in it. Reopening the thread folds it anyway.
+  - When the thread's project changed, or its mode went to or from Bypass with a **Run again with full access** card in it, older turns depend on that and everything is drawn again.
+  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
+  - Measured 2026-12-29 on copies of two real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms, middle of 5 messages each. Time is from the tap on Send until the message and **Working** show; bytes are the thread's stream for a whole short turn:
+
+    | | Received before | after | Shown before | after |
+    |---|---|---|---|---|
+    | 641 KB thread, 58 turns | 615 KB | 3.9 KB | 1.27 s | 0.12 s |
+    | 500 KB thread, 62 turns | 487 KB | 3.9 KB | 1.05 s | 0.14 s |
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.

@@ -439,10 +439,11 @@ function eventStream(req, res, clients, snapshot) {
   const ping = setInterval(() => send(res, ': ping\n\n'), 20_000);
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
-function emit(id, ev) {
-  const rev = revOf(id) + 1; revs.set(id, rev);
-  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify({ ...ev, rev })}\n\n`);
-  if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
+function emit(id, ev, whole) { // whole: makes the event for a page that didn't ask for ?newturn=1 (an app from before)
+  const rev = revOf(id) + 1, pages = [...watchers.get(id) ?? []]; revs.set(id, rev);
+  const old = whole && pages.some(res => !res.newTurn) ? whole() : ev; // before anything is sent: if it throws, no page has a turn that never started
+  for (const res of pages) send(res, `data: ${JSON.stringify({ ...(res.newTurn ? ev : old), rev })}\n\n`);
+  if (['newTurn', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
 function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
@@ -1008,7 +1009,9 @@ function startTurn(t, text, force, images = [], files = [], attach, clientId) {
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}${via ? `, from the word “${via}”` : ''}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
   saveThread(t, true);
-  emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
+  // only what is new: the two turns, the id of the one right before them (the page checks that they fit) and the thread's own fields
+  emit(t.id, { type: 'newTurn', after: t.turns.at(-3)?.id ?? null, turns: t.turns.slice(-2), thread: { ...t, turns: undefined, gone: undefined, quiet: quietOf(t), serverNow: Date.now() } },
+    () => ({ type: 'snapshot', thread: threadSnapshot(t) }));
   const job = { child: null, stopped: false };
   running.set(t.id, job);
   (async () => {
@@ -2861,10 +2864,10 @@ async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
   // ?snap=0: the stream starts with { type: 'ready' } and the app fetches everything so far by itself, gzipped (a stream never is:
   // iPhone Safari may hold a compressed one back). now: a 304 gives the app its old copy with its old clock. An app from before that sends no snap and gets it all as the first event
-  const bare = m === 'GET' && new URL(req.url, 'http://x').searchParams.get('snap') === '0';
+  const asks = new URL(req.url, 'http://x').searchParams, bare = m === 'GET' && asks.get('snap') === '0';
   if (a === 'events' && !b && m === 'GET') { // ?delta=1: everything once, then only the threads that changed or went away
     const snap = statusSnapshot();
-    if (new URL(req.url, 'http://x').searchParams.has('delta')) res.sent = summaryKeys(snap.threads);
+    if (asks.has('delta')) res.sent = summaryKeys(snap.threads);
     return eventStream(req, res, statusWatchers, bare ? { type: 'ready', rev: statusRev, now: Date.now() } : snap);
   }
   if (a === 'status' && !b && m === 'GET') { // what that first event would have held; the clock sits outside info, where the etag skips it
@@ -3406,6 +3409,7 @@ async function local(req, res, parts) {
   }
   if (t && c === 'events' && m === 'GET') {
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
+    res.newTurn = asks.get('newturn') === '1'; // a new turn comes as { type: 'newTurn' }, not as the whole thread
     return eventStream(req, res, watchers.get(t.id), bare ? { type: 'ready', rev: revOf(t.id), now: Date.now() } : { type: 'snapshot', thread: threadSnapshot(t) });
   }
   throw new HttpError(404, 'Not found');

@@ -6113,6 +6113,51 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.ok((await n.call(`threads/${id}`)).rev > end.rev, 'a rename is an event too');
 });
 
+test('a new turn: a page that asks (?newturn=1) gets only the two new turns, any other page the whole thread; a queued one, Retry and a thread’s first turn', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {}), at = Date.now() - 1e6;
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh
+[ "$1" = auth ] && { echo '{"loggedIn":true}'; exit 0; }
+cat > /dev/null
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+sleep 0.5
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`, { mode: 0o755 });
+  const dir = path.join(n.T, 'state', 'threads'); fs.mkdirSync(dir, { recursive: true });
+  const turns = Array.from({ length: 20 }, (_, i) => [{ id: `u${i}`, role: 'user', text: `Question ${i}`, at }, { id: `a${i}`, role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'word '.repeat(2000) }] }]).flat();
+  const base = { status: 'idle', provider: 'personal', auto: true, project: null, sessions: {}, queue: [], createdAt: at, updatedAt: at };
+  fs.writeFileSync(path.join(dir, 'long.json'), JSON.stringify({ ...base, id: 'long', title: 'Long', gone: ['dropped-1'], turns }));
+  fs.writeFileSync(path.join(dir, 'empty.json'), JSON.stringify({ ...base, id: 'empty', title: 'Empty', turns: [] }));
+  await n.start();
+  const stop = new AbortController(); t.after(() => stop.abort());
+  const open = async url => { // every event the page got, with its size
+    const got = [], r = await fetch(n.base() + url, { signal: stop.signal }), d = new TextDecoder(); let s = '';
+    (async () => { for await (const c of r.body) { s += d.decode(c, { stream: true }); for (let i; (i = s.indexOf('\n\n')) >= 0; s = s.slice(i + 2)) if (s.startsWith('data: ')) got.push({ ...JSON.parse(s.slice(6, i)), size: i }); } })().catch(() => {});
+    return got;
+  };
+  const idle = async id => { for (let i = 0; ; i++) { const th = await n.call(`threads/${id}`); if (th.status === 'idle' && !th.queue.length) return th; assert.ok(i < 300, 'never ended'); await settled(50); } };
+  const starts = l => l.filter(e => e.type === 'newTurn'), wholes = l => l.filter(e => e.type === 'snapshot');
+  const page = await open('threads/long/events?snap=0&newturn=1'), relayed = await open(`d/${encodeURIComponent((await n.call('devices')).find(x => x.self).id)}/threads/long/events?snap=0&newturn=1`);
+  const before = await open('threads/long/events?snap=0'), oldest = await open('threads/long/events');
+  await n.call('threads/long/messages', 'POST', { text: 'One' }); await n.call('threads/long/messages', 'POST', { text: 'Two', model: 'claude-sonnet-5-6' });
+  const end = await idle('long'); await settled(200);
+  const [one, two] = starts(page);
+  assert.deepEqual([starts(page).length, wholes(page).length, starts(before).length, wholes(before).length, starts(oldest).length, wholes(oldest).length], [2, 0, 0, 2, 0, 3]);
+  assert.deepEqual([one.after, two.after, one.turns.map(x => x.role), one.turns[0].text, two.turns[0].text], ['a19', one.turns[1].id, ['user', 'assistant'], 'One', 'Two']);
+  assert.deepEqual([...one.turns, ...two.turns].map(x => x.id), end.turns.slice(-4).map(x => x.id), 'the queued one too');
+  assert.deepEqual([one.thread.status, two.thread.queue, two.thread.model, two.turns[1].items, one.thread.turns, one.thread.gone], ['running', [], 'claude-sonnet-5-6', [], undefined, undefined]);
+  assert.ok(one.size < 3000 && two.size < 3000 && wholes(before)[0].size > 200_000, `${one.size}, ${two.size}, ${wholes(before)[0].size}`);
+  assert.deepEqual(starts(relayed), starts(page), 'through a machine address');
+  for (const l of [page, before]) assert.ok(l.every((e, i) => !i || e.rev === l[i - 1].rev + 1), 'no gap in the revisions, whatever the page asked for');
+  // Retry: what came right before is no longer the page's last turn
+  await n.call('threads/long/rewind', 'POST', { turnId: two.turns[0].id }); await idle('long');
+  assert.deepEqual([starts(page).at(-1).after, starts(page).at(-1).turns[0].text], [one.turns[1].id, 'Two']);
+  // the first turn of all has nothing before it, and carries what the hub already noted on it
+  const first = await open('threads/empty/events?snap=0&newturn=1');
+  await n.call('threads/empty/messages', 'POST', { text: 'Hello' }); await idle('empty');
+  assert.deepEqual([starts(first)[0].after, starts(first)[0].turns[1].items.length], [null, 1]);
+});
+
 test('who gets in: a stranger, Funnel traffic and a rebinding page get 403 on every way to read a thread; the owner and the owner’s machines get in', { timeout: 40_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
   const fs = await import('node:fs'), os = await import('node:os'), net = await import('node:net'), http = await import('node:http');
   const { spawn } = await import('node:child_process');
@@ -6133,7 +6178,7 @@ exit 1
   for (let i = 0; !(await get('version').then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await settled(100); }
   const served = login => ({ headers: { host: 'me.x.ts.net', ...(login && { 'tailscale-user-login': login }) } }), direct = from => ({ host: '127.0.0.3', from });
   for (let i = 0; !(await get('version', direct('127.0.0.2')).then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'not on its tailnet address'); await settled(100); }
-  for (const p of ['threads/one', 'threads/one/events?snap=0', 'threads/one/events', 'status', 'events?delta=1&snap=0', 'events?delta=1', 'threads', 'd/me/threads/one', 'unread', 'all/unread']) {
+  for (const p of ['threads/one', 'threads/one/events?snap=0', 'threads/one/events?snap=0&newturn=1', 'threads/one/events', 'status', 'events?delta=1&snap=0', 'events?delta=1', 'threads', 'd/me/threads/one', 'unread', 'all/unread']) {
     for (const [who, how] of Object.entries({ 'Funnel, no login': served(), 'another login': served('other@x'), 'another’s machine': direct('127.0.0.4'), 'an unknown machine': direct('127.0.0.5'), 'a rebinding page': { headers: { host: 'evil.example' } } }))
       assert.deepEqual(await get(p, how), [403, '{"error":"Only the tailnet owner can use this hub."}'], `${p}: ${who}`);
     for (const [who, how] of Object.entries({ owner: served('o@x'), 'the owner’s machine': direct('127.0.0.2'), 'this machine': {} })) assert.equal((await get(p, how))[0], 200, `${p}: ${who}`);
@@ -6331,7 +6376,7 @@ test('a queued message is never lost: its account is gone, so Auto sends it once
   seed('message', [q('WORD-ONE', { provider: 'gone', providerChoice: 'gone' })]);
   seed('thread', [q('WORD-ONE')], { providerChoice: 'gone' }); // picked for the thread, not with this message
   seed('blank', [q(' ')]);
-  // drawing this thread throws, after its new turn was already added
+  // drawing this whole thread, for a page from before ?newturn=1, throws after its new turn was already added
   seed('broken', [q('WORD-ONE')], { turns: [{ id: 'a', role: 'assistant', status: 'done', startedAt: at, items: ['f', 'g'].map(id => ({ kind: 'file', id, name: 5 })) }] });
   await n.start();
   const users = th => th.turns.filter(x => x.role === 'user').map(x => x.text);
@@ -6346,7 +6391,8 @@ test('a queued message is never lost: its account is gone, so Auto sends it once
   }
 
   for (const [id, first] of [['blank', ' '], ['broken', 'WORD-ONE']]) {
-    const turns = n.json(f(id)).turns.length;
+    const turns = n.json(f(id)).turns.length, page = new AbortController(); t.after(() => page.abort());
+    await fetch(`${n.base()}threads/${id}/events?snap=0`, { signal: page.signal });
     await send(id); await settled(1000);
     const th = n.json(f(id));
     assert.deepEqual([th.queue.map(x => x.text), th.turns.length, th.status], [[first, 'WORD-TWO'], turns, 'idle'], id);

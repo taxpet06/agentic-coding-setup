@@ -279,7 +279,7 @@ test('first load: events wait for the fetched copy, and only newer ones follow i
   load.event({ type: 'ready', rev: 9 }); load.event({ type: 'item', rev: 10, v: 10 }); load.event({ type: 'ready', rev: 10 });
   assert.equal(asked[1].signal.aborted, true);
   asked[1].ok({ rev: 9, v: 'late' }); await tick(); assert.deepEqual(shown, []);
-  // a new turn sends the whole thread in the stream: that wins over the answer still on its way
+  // an older hub sends the whole thread for a new turn: that wins over the answer still on its way
   load.event({ type: 'snapshot', rev: 11, v: 'whole' }); load.event({ type: 'item', rev: 12, v: 12 });
   asked[2].ok({ rev: 12, v: 'late' }); await tick();
   assert.deepEqual(shown.splice(0), ['whole', 12]);
@@ -291,4 +291,9 @@ test('first load: events wait for the fetched copy, and only newer ones follow i
   const old = [], older = firstLoad(() => assert.fail('asked an older hub'), e => old.push(e));
   older.event({ threads: [], info: {} }); older.event({ changed: [], info: {} });
   assert.equal(old.length, 2);
+  // an event that doesn't fit asks for a fresh copy while the waiting ones are being shown: the rest wait for that copy too
+  const seen = [], copies = [{ rev: 1, v: 'copy at 1' }, { rev: 3, v: 'copy at 3' }], again = firstLoad(async () => copies.shift(), e => { if (e.bad) return void again.event({ type: 'ready' }); seen.push(e.v); });
+  again.event({ type: 'ready', rev: 1 }); again.event({ rev: 2, bad: true }); again.event({ rev: 3, v: 3 }); again.event({ rev: 4, v: 4 });
+  await tick(); await tick();
+  assert.deepEqual(seen, ['copy at 1', 'copy at 3', 4]);
 });

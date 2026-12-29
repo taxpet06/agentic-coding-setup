@@ -37,7 +37,7 @@ export function firstLoad(fetchAll, show, failed) {
     if (held !== mine) return;
     held = null;
     show(all);
-    for (const e of mine) if (e.rev > all.rev) show(e);
+    for (const e of mine) if (e.rev > all.rev) held ? held.push(e) : show(e); // held again: one of them asked for a fresh copy
   } };
 }
 export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', stopped: 'Stopped', done: 'Done', idle: 'Idle' };

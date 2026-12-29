@@ -2511,7 +2511,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   } }, icon('slash'));
   // before the thread has loaded (opened offline) the pickers only show defaults: send just the ones touched, or the defaults would replace the thread's own
   const untouched = chosen(prov, set);
-  const sendText = (text, more, images, held) => sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
+  const sendText = async (text, more, images, held) => {
+    const starts = t?.status !== 'running'; // a queued one shows over the box: the reader stays where they are
+    await sendOrWait(id, tid, { text, ...Object.fromEntries(Object.entries(chosen(prov, set)).filter(([k, v]) => settingsShown || v !== untouched[k])), ...more }, images, held);
+    if (starts) toEnd();
+  };
   const QUICK = [['Compact', '/compact', true], ['Context', '/context', true], ['Usage', '/usage', true], ['Review', '/code-review'], ['Fork thread', null], ['Ask about this thread', null], ['Report a problem with this screen', null], ['Do it tonight', null], ['Save as notes', null]];
   async function askAbout() { used('ask-thread'); if (t) await askInHubRepo(id, askAboutThread(t, id)); }
   // take what was sent out of the box; on a slow line more was typed by now, and that stays
@@ -2599,7 +2603,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const text = input.value.trim();
     if (!text && !att.count()) return input.focus();
     busy = true; send.disabled = true; dupBar.hidden = true;
-    if (editing) { if (text && await rewind(editing.id, text)) endEdit(); }
+    if (editing) { if (text && await rewind(editing.id, text)) { endEdit(); toEnd(); } }
     else try {
       await sendText(text, again ? { again: true } : {}, att.take(), held);
       cmdsEl.hidden = true; emptyBox(text); att.clearTaken(); paintOpts(); opts.open = false;
@@ -2658,6 +2662,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       tags.set({});
       if (!e.detail) input.focus(); // from the keyboard: the button it was on is gone
     } });
+  tags.goBtn.dataset.last = ''; // data-last: only the last turn has it, so addTurn takes it off when a new one starts
   let tagging = null; // id of the turn those rows are in
   // job links opened from a reply wait here for "did you apply?", newest first. Kept on this device only ('hub.jobs': { t: thread, url, name, at }),
   // 20 a thread, for a day. Read again on every paint, so a second tab's answers count
@@ -2721,12 +2726,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (left) return;
     if (all) listed.clear();
     for (const [u, l] of got) listed.set(u, l);
-    // the reader stays on the line they were on, whatever the tags above it did to the page
-    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
-    const y = line?.getBoundingClientRect().top;
-    stick(() => turnsEl.querySelectorAll('.turn.ended').forEach(tagLinks));
-    const moved = line && line.getBoundingClientRect().top - y;
-    if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
+    steady(() => turnsEl.querySelectorAll('.turn.ended').forEach(tagLinks));
     tags.paint(); // paintSend too
   }
   function tagLinks(root) {
@@ -2762,10 +2762,19 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
 
   const nearBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
   const pin = () => { autoScroll = true; scrollTo({ top: document.documentElement.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
+  const toEnd = () => { if (left) return; follow = true; pin(); }; // sending shows the newest message, also to someone who had scrolled up; not on the next screen, if they left before the hub answered
   const stick = f => {
     const was = follow && (nearBottom() || !primed); // opening a thread always lands on the latest message
     f();
     if (was) stickFrame = requestAnimationFrame(() => { stickFrame = 0; if (follow) pin(); });
+  };
+  // the reader stays on the line they were on, whatever f did to the page above it
+  const steady = f => {
+    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
+    const y = line?.getBoundingClientRect().top;
+    stick(f);
+    const moved = line?.isConnected && line.getBoundingClientRect().top - y;
+    if (moved) scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
   turnsEl.addEventListener('load', () => { if (follow) pin(); }, true);
@@ -2896,7 +2905,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else if (running && !turn.items.some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending')) el.append(h('p', { class: 'note live' }, 'Working'));
     if (turn.status === 'stopped') el.append(h('span', { class: 'stamp muted' }, 'Stopped'));
     if (turn.status === 'interrupted') el.append(h('div', {}, h('span', { class: 'stamp muted' }, 'Interrupted'), h('p', { class: 'note' }, 'The hub restarted during this turn.'),
-      t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', onclick: async e => {
+      t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', 'data-last': '', onclick: async e => {
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
@@ -2907,8 +2916,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (settled) { tagging = turn.id; tags.show(el, namedRows(el)); }
     if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
     if (!running && (text || (isLast && asked))) el.append(h('div', { class: 'acts' }, text ? copyButton(text) : null,
-      isLast && asked ? h('button', { class: 'act', type: 'button', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
-      canPick ? h('button', { class: 'act', type: 'button', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null, canPick ? tags.goBtn : null));
+      isLast && asked ? h('button', { class: 'act', type: 'button', 'data-last': '', onclick: async e => { e.currentTarget.disabled = true; await rewind(asked.id); } }, icon('refresh', 'sm'), 'Retry') : null,
+      canPick ? h('button', { class: 'act', type: 'button', 'data-last': '', 'aria-pressed': String(picking === turn.id), title: 'Tap rows, then say what happened to them', onclick: () => togglePick(turn) }, icon('check', 'sm'), 'Pick rows') : null, canPick ? tags.goBtn : null));
     return el;
   }
   // file paths in a reply open the file viewer on this machine: inline `code` that is a path, and bare absolute paths in the text.
@@ -2970,6 +2979,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
         /\.(md|markdown)$/i.test(it.name) ? h('button', { class: 'act', type: 'button', onclick: e => openAsPdf(id, it.stored, e.currentTarget) }, icon('file', 'sm'), 'PDF') : null,
         ...locate(id, it.src, it.stored)));
   }
+  // a long paste shows its first 8 lines; the newest message always shows in full
+  const folds = turn => looksLikeCode(turn.text) && turn.text.split('\n').length > 12 && !unfolded.has(turn.id);
   function userBubble(turn) {
     const wrap = h('div', { class: 'msg-user-wrap', 'data-id': turn.id, 'data-k': turn.id });
     if (turn.images?.length) wrap.append(h('div', { class: 'imgs' }, turn.images.map((n, i) =>
@@ -2982,9 +2993,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const lastUser = t.turns.findLast(x => x.role === 'user') === turn;
     // the newest message shows its actions; tap an older one to reveal them
     const code = looksLikeCode(turn.text), lines = turn.text.split('\n');
-    // a long paste shows its first 8 lines; the newest message always shows in full
-    const fold = code && lines.length > 12 && !lastUser && !unfolded.has(turn.id);
-    const bubble = h('div', { class: `msg-user${code ? ' code' : ''}`, role: 'button', tabindex: 0, 'aria-expanded': String(lastUser), onclick: () => { if (!lastUser) { wrap.classList.toggle('show'); } } }, fold ? lines.slice(0, 8).join('\n') : turn.text);
+    const fold = !lastUser && folds(turn);
+    const bubble = h('div', { class: `msg-user${code ? ' code' : ''}`, role: 'button', tabindex: 0, 'aria-expanded': String(lastUser), onclick: () => { if (!wrap.querySelector('.acts.always')) wrap.classList.toggle('show'); } }, fold ? lines.slice(0, 8).join('\n') : turn.text);
     const more = fold ? h('button', { class: 'act more', type: 'button', onclick: () => { unfolded.add(turn.id); bubble.textContent = turn.text; more.remove(); } }, `Show all ${lines.length} lines`) : null;
     wrap.append(bubble, ...(more ? [more] : []),
       h('div', { class: `acts end${lastUser ? ' always' : ''}` }, copyButton(turn.text),
@@ -3085,21 +3095,50 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     scrollBy(0, first.getBoundingClientRect().top - top); // keep the reader on the turn they were looking at
   } }, 'Show earlier messages');
   const whereText = () => `${t.project?.name ?? (t.auto ? 'Auto project' : 'hub')} · ${id}`;
+  const noEntrance = turns => { for (const x of turns) if (outSeen.has(x.clientId)) seen.add(x.id); }; // it was already here as a waiting row
   function paintAll() {
-    titleEl.textContent = t.title;
-    where.textContent = whereText();
     const at = jumpTo ? t.turns.findIndex(x => x.id === jumpTo) : -1, hit = at >= 0;
     if (hit) follow = false; // once: land on the message, not the bottom
     const start = hit ? Math.min(at, startOf()) : startOf(); // a search hit older than the window: draw from it onward
     from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
-    for (const x of t.turns) if (outSeen.has(x.clientId)) seen.add(x.id); // it was already here as a waiting row: no entrance
+    noEntrance(t.turns);
     stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
+    paintAround();
+  }
+  // everything but the turns
+  function paintAround() {
+    titleEl.textContent = t.title;
+    where.textContent = whereText();
     set.untilDone.checked = !!t.untilDone?.on; untilRow.hidden = !!t.night; // night threads have their own plan
     paintOpts(); paintQueue(); paintBand(); paintOut(); lookUp(true);
+  }
+  // a new turn right after the last one here: only its message and its empty reply are drawn, so folds, a selection and pictures above stay
+  function addTurn(ev) {
+    const was = t, { turns, versions } = was, before = turns.findLast(x => x.role === 'user'), full = x => x.mode === 'bypassPermissions';
+    t = { ...ev.thread, turns, versions }; turns.push(...ev.turns); // files come with their own events, which carry the versions
+    live = ''; liveTurn = turns.at(-1).id;
+    // file links and "Run again with full access" in older turns follow the thread's project and mode
+    if (was.project?.path !== t.project?.path || (full(was) !== full(t) && turns.some(x => x.items?.some(i => i.sandbox)))) return paintAll();
+    from ??= turns[0].id;
+    noEntrance(ev.turns);
+    steady(() => {
+      // what was last until now loses what only the last one has
+      for (const x of turnsEl.querySelectorAll('[data-last], .mark-tag')) { const row = x.parentElement; x.remove(); if (row.matches('.acts:empty')) row.remove(); }
+      turnsEl.querySelectorAll('.marking').forEach(x => x.classList.remove('marking'));
+      for (const x of turnsEl.querySelectorAll('.acts.always')) {
+        const wrap = x.parentElement, r = wrap.getBoundingClientRect(), keep = !follow && r.bottom > 0 && r.top < innerHeight;
+        x.classList.remove('always'); wrap.classList.toggle('show', keep); // on screen for someone who scrolled up: as if they had tapped it open, or the lines under it would jump
+        wrap.querySelector('.msg-user').setAttribute('aria-expanded', String(keep));
+      }
+      const el = before && turnsEl.querySelector(`[data-id="${CSS.escape(before.id)}"]`), sel = getSelection();
+      if (el && follow && folds(before) && (sel.isCollapsed || !sel.containsNode(el, true))) drawTurn(before); // folds a long paste, never under someone reading or selecting it
+      turnsEl.append(...ev.turns.map(x => markNew(renderTurn(x))));
+    });
+    paintAround();
   }
 
   let es, retry = 0, left = false;
@@ -3117,7 +3156,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   onCleanup(() => { left = true; drop(); letGo(); document.removeEventListener('visibilitychange', back); });
   const connect = () => {
     clearTimeout(retry); es?.close(); loading.cancel(); // a retry from before the page was left may still be on its way
-    es = new EventSource(`/api/${dev(id)}threads/${tid}/events?snap=0`);
+    es = new EventSource(`/api/${dev(id)}threads/${tid}/events?snap=0&newturn=1`);
     es.onmessage = e => { const ev = JSON.parse(e.data); connection.hidden = true; syncClock(id, ev.now); loading.event(ev); };
     es.onopen = () => { connection.hidden = true; };
     es.onerror = () => {
@@ -3134,8 +3173,15 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       });
     };
   };
+  let rev; // the thread's revision on screen
   const onEvent = ev => {
     syncClock(id, ev.thread?.serverNow);
+    const at = rev; rev = ev.rev ?? ev.thread?.rev;
+    if (ev.type === 'newTurn') {
+      // it must be the very next event, and follow the last turn here. If not (Edit and Retry drop turns), fetch everything as opening does
+      if (ev.rev !== at + 1 || (t?.turns.at(-1)?.id ?? null) !== ev.after) return void loading.event({ type: 'ready' });
+      addTurn(ev); if (isUnread(t)) markSeen(); return;
+    }
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = t.live ?? ''; liveTurn = t.turns.at(-1)?.id ?? null; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header

@@ -1124,7 +1124,7 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
       const t = document.querySelector('.toast'); out.push(t.innerText.includes('Replaced the message')); [...t.querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); await until(() => box()?.value === 'half a thought'); return [...out, box().value];`),
     [...opens(near, ODD), true, 'half a thought'], w);
     page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); row('Hooli').scrollIntoView({ block: 'center' });`); shot(`answers-${w}-foryou`);
-    assert.deepEqual(page(`const r = row('Hooli'); fold(0).open = true; await wait(100); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
+    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
       [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, ...opens(many, ODD)], w);
     page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => row('Vandelay')?.offsetParent);`);
     assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, ...opens(end, ODD)], w);
@@ -1934,12 +1934,12 @@ say({ type: 'result', is_error: false, result: 'ok' });
   fs.writeFileSync(path.join(state, 'threads', 'run.json'), JSON.stringify({ id: 'run', title: 'Growing', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
     turns: [{ id: 'u0', role: 'user', text: 'Before', at }, { id: 'a0', role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'An older paragraph.\n\n'.repeat(60) }] }] }));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
-  // between the browser and the hub: `late` holds back the fetched copy, `older` plays a hub that knows neither ?snap=0 nor /status
+  // between the browser and the hub: `late` holds back the fetched copy, `older` plays a hub that knows neither ?snap=0, ?newturn=1 nor /status
   let late = 0, older = false; const asked = [], streams = new Set();
   const between = http.createServer((q, r) => {
     const copy = /\/threads\/run$/.test(q.url) && q.method === 'GET'; asked.push(q.url);
     if (older && /\/status$/.test(q.url)) { r.writeHead(404, { 'content-type': 'application/json' }); return r.end('{"error":"Not found"}'); }
-    const up = http.request({ host: '127.0.0.1', port, method: q.method, path: older ? q.url.replace(/[?&]snap=0/, '') : q.url, headers: q.headers }, async u => {
+    const up = http.request({ host: '127.0.0.1', port, method: q.method, path: older ? q.url.replace(/[?&]snap=0&newturn=1/, '') : q.url, headers: q.headers }, async u => {
       const parts = copy && late ? await u.toArray() : null; // the copy as it was then, handed over later
       if (parts) await new Promise(ok => setTimeout(ok, late));
       r.writeHead(u.statusCode, u.headers); r.flushHeaders();
@@ -1987,4 +1987,147 @@ say({ type: 'result', is_error: false, result: 'ok' });
   for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
   const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
   assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');
+});
+
+test('a new turn adds itself to the open pages and leaves the rest alone: two devices, a queue, Edit and Retry, a missed event, a lost connection, a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 180_000 }, async t => {
+  const free = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const port = await free(), T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-newturn-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), session = `hub-newturn-${process.pid}`;
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: "slow" in the message: a line every 50 ms until the file `go` is there; otherwise one short reply
+  fs.writeFileSync(path.join(T, 'fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+let asked = ''; for await (const c of process.stdin) asked += c;
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+let text = '';
+if (/slow \\d+$/.test(asked.trim())) for (let i = 0; !fs.existsSync('${T}/go'); i++) { text += 'Line ' + i + '.\\n\\n'; say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Line ' + i + '.\\n\\n' } } }); await new Promise(r => setTimeout(r, 50)); }
+say({ type: 'assistant', message: { content: [{ type: 'text', text: text || 'A short answer.' }] } });
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${T}/fake.mjs" "$@"\n`, { mode: 0o755 });
+  // a long invented thread (about 400 KB). Its last message is a long paste, its last reply has steps to fold and a table of job links
+  const at = Date.now() - 1e6, job = n => `| ${n} | Acme ${n} | [Apply](https://jobs.example.com/careers/web-intern-${n}) |`;
+  const turns = Array.from({ length: 30 }, (_, i) => [{ id: `u${i}`, role: 'user', text: `Question ${i}`, at }, { id: `a${i}`, role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [
+    { kind: 'text', text: Array.from({ length: 6 }, (_, k) => `Paragraph ${k} of answer ${i}.`).join('\n\n') }, { kind: 'tool', id: `t${i}`, name: 'Bash', detail: `echo ${'x'.repeat(13_000)}` }, { kind: 'text', text: `End of answer ${i}.` }] }]).flat();
+  turns.at(-2).text = `\`\`\`\n${Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`).join('\n')}\n\`\`\``;
+  turns.at(-1).items.push({ kind: 'text', text: `| # | Company | Link |\n|---|---|---|\n${[1, 2, 3].map(job).join('\n')}` });
+  fs.writeFileSync(path.join(state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'Long', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: Date.now(), turns }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  // one way in per device, so each one's traffic is counted: bytes in the thread's stream, and copies of the thread fetched.
+  // down: its stream can't connect; miss: the next new turn's event gets lost; older: a hub that doesn't know the new parameters
+  const way = async () => {
+    const w = { bytes: 0, copies: 0, down: false, miss: false, older: false, streams: new Set() };
+    const s = w.server = http.createServer((q, r) => {
+      const stream = /\/threads\/long\/events/.test(q.url);
+      if (/\/threads\/long$/.test(q.url) && q.method === 'GET') w.copies++;
+      if (stream && w.down) return r.destroy();
+      const up = http.request({ host: '127.0.0.1', port, method: q.method, path: w.older ? q.url.replace('?snap=0&newturn=1', '') : q.url, headers: q.headers }, u => {
+        r.writeHead(u.statusCode, u.headers); r.flushHeaders(); u.on('error', () => r.destroy());
+        if (!stream) return u.pipe(r);
+        w.streams.add(r); r.on('close', () => w.streams.delete(r));
+        u.on('data', c => { if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
+      });
+      up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
+    });
+    await new Promise(ok => s.listen(0, '127.0.0.1', ok));
+    return w;
+  };
+  const phone = await way(), desk = await way(), both = [phone, desk];
+  const ab = (w, ...args) => new Promise((ok, no) => { const c = spawn('agent-browser', ['--session', `${session}-${both.indexOf(w)}`, '--json', ...args]); let o = ''; c.stdout.on('data', d => { o += d; });
+    c.on('close', () => { let out; try { out = JSON.parse(o.trim().split('\n').at(-1)); } catch {} out?.success ? ok(out.data) : no(new Error(`agent-browser ${args[0]} failed: ${out?.error ?? o}`)); }); });
+  t.after(async () => { for (const i of [0, 1]) spawnSync('agent-browser', ['--session', `${session}-${i}`, 'close'], { stdio: 'ignore', timeout: 15_000 }); for (const w of both) { w.server.closeAllConnections(); w.server.close(); } await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/`).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, { headers: { 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = encodeURIComponent((await call('devices')).find(d => d.self).id);
+  const page = async (w, body) => (await ab(w, 'eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 100 && !f(); i++) await wait(50); return !!f(); };
+    const all = s => [...document.querySelectorAll('.thread .turns ' + s)], ids = () => all('[data-id]').map(x => x.dataset.id), atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140, word = () => document.querySelector('.band b')?.textContent;
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]'), send = s => { box().value = s; box().dispatchEvent(new Event('input')); document.querySelector('.send').click(); }, btns = s => all('button').filter(b => b.textContent === s), chips = () => !document.querySelector('.next-steps:not(.job-words)').hidden;
+    const up = async () => { for (let i = 0; i < 4; i++) { scrollBy(0, -350); await wait(40); } }; ${body} })()`)).result;
+  const idle = async n => { for (let i = 0; ; i++) { const th = await call('threads/long'); if (th.status === 'idle' && !th.queue.length && (!n || th.turns.length === n)) return th; assert.ok(i < 150, 'never ended'); await new Promise(r => setTimeout(r, 100)); } };
+  // both pages show the hub's turns, in order, each once (as far back as they are drawn), in the state the hub has
+  const right = async why => {
+    const th = await idle(), want = th.turns.map(x => x.id);
+    for (const [i, w] of both.entries()) {
+      const got = await page(w, `await until(() => ids().at(-1) === '${want.at(-1)}' && word() === 'Done' && all('.ended').length === ids().length / 2); return [ids(), word(), btns('Retry').length, all('.acts.always').length, all('.live').length];`);
+      assert.deepEqual(got, [want.slice(-got[0].length), 'Done', 1, 1, 0], `${why}, page ${i}`);
+    }
+    return th;
+  };
+  const zero = () => { for (const w of both) w.bytes = w.copies = 0; };
+
+  for (const [w, ...size] of [[phone, 'device', 'iPhone 14'], [desk, 'viewport', '1280', '800']]) {
+    await ab(w, 'set', ...size); await ab(w, 'open', `http://127.0.0.1:${w.server.address().port}/#/d/${self}/t/long`);
+    assert.deepEqual(await page(w, `await until(() => btns('Retry').length && atEnd()); await wait(300); return [ids().length, btns('Pick rows').length, chips(), all('.msg-user').at(-1).textContent.split('\\n').length > 12, !!all('.act.go').find(b => !b.hidden)];`), [12, 1, true, true, true]);
+  }
+  zero();
+
+  await t.test('sent from the phone: a few KB to each page; the desktop, scrolled up, keeps its place, its open fold, its selection and the very same rows', async () => {
+    // the browser's own scroll correction is off, as in iPhone Safari
+    await page(desk, `document.documentElement.style.overflowAnchor = 'none'; all('details').at(-3).open = true; await wait(100); await up(); window.kept = all('.turn').slice(-3); window.line = all('.prose p').find(p => p.getBoundingClientRect().top > 150); getSelection().selectAllChildren(line); window.y0 = line.getBoundingClientRect().top; window.said = String(getSelection());`);
+    assert.deepEqual(await page(phone, `await up(); const away = !atEnd(); send('Go slow 1'); await until(() => word() === 'Working' && all('.live').length); await wait(300);
+      return [away, atEnd(), all('.msg-user').at(-1).textContent, all('.msg-user').at(-1).getBoundingClientRect().bottom < document.querySelector('.composer').getBoundingClientRect().top, all('.msg-user').at(-2).textContent.split('\\n').length, btns('Retry').length, btns('Pick rows').length, all('.act.go').length, all('.acts.always').length, chips()];`),
+    [true, true, 'Go slow 1', true, 32, 0, 0, 0, 1, false]);
+    assert.deepEqual(await page(desk, `await until(() => word() === 'Working'); await wait(500); return [ids().length, all('.msg-user').at(-1).textContent, line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, String(getSelection()) === said && said.length > 0, kept.every(x => x.isConnected), kept[0].querySelector('details').open, btns('Retry').length, all('.acts.always').length];`),
+      [14, 'Go slow 1', true, true, true, true, 0, 1]);
+    if (process.env.HUB_SHOTS) for (const [i, w] of both.entries()) await ab(w, 'screenshot', path.join(process.env.HUB_SHOTS, `newturn-${i}.png`));
+    for (const w of both) assert.ok(w.bytes > 500 && w.bytes < 12_000 && !w.copies, `${w.bytes} bytes, ${w.copies} copies`);
+  });
+  await t.test('a queued message starts by itself, on both pages, with nothing fetched', async () => {
+    await page(phone, `send('And then this'); await until(() => document.querySelector('.queue .q'));`);
+    fs.writeFileSync(path.join(T, 'go'), '');
+    const th = await right('queued'); assert.deepEqual([th.turns.length, th.turns.at(-2).text], [64, 'And then this']);
+    assert.deepEqual(both.map(w => w.copies), [0, 0]);
+    assert.deepEqual(await page(desk, `return [line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, document.querySelector('.queue').hidden, chips()];`), [true, true, true]);
+  });
+  await t.test('what it adds is drawn as a fresh opening draws it, with a long paste that is no longer the newest folded', async () => {
+    const html = `all('[data-id]').slice(-8).map(x => { const c = x.cloneNode(true); for (const y of [c, ...c.querySelectorAll('*')]) { y.classList.remove('enter'); y.removeAttribute('open'); } return c.outerHTML; })`;
+    await page(phone, `send(${JSON.stringify(Array.from({ length: 20 }, (_, i) => `const w${i} = { a: ${i} };`).join('\n'))}); await until(() => word() === 'Working');`); await idle(66); await right('a paste');
+    await page(phone, `send('After the paste');`); await idle(68); await right('after the paste');
+    const added = await page(phone, `await wait(300); return ${html};`); zero();
+    const fresh = await page(phone, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); await wait(300); return ${html};`);
+    assert.ok(added.some(x => x.includes('Show all 20 lines'))); assert.deepEqual(added, fresh); assert.equal(phone.copies, 1);
+  });
+  await t.test('Retry and Edit drop turns: each page fetches the thread again, once', async () => {
+    zero(); let was = (await idle()).turns.at(-1).id;
+    await page(phone, `btns('Retry')[0].click(); await until(() => !ids().includes('${was}'));`);
+    let th = await right('Retry'); assert.deepEqual([th.turns.length, both.map(w => w.copies)], [68, [1, 1]]);
+    zero(); was = th.turns.at(-4).id;
+    await page(phone, `const b = all('.msg-user-wrap').at(-2).querySelector('.msg-user'); b.click(); b.parentElement.querySelector('.acts .act:last-child').click(); send('Edited'); await until(() => !ids().includes('${was}')); return 1;`);
+    th = await right('Edit'); assert.deepEqual([th.turns.length, th.turns.at(-2).text, both.map(w => w.copies)], [66, 'Edited', [1, 1]]);
+  });
+  await t.test('a missed event, and a connection lost just before the turn started', async () => {
+    zero(); desk.miss = true;
+    await call('threads/long/messages', { text: 'Not seen there' }); await idle(68); assert.equal(desk.miss, false, 'one event was lost');
+    await call('threads/long/messages', { text: 'Seen' }); await idle(70); await right('missed one');
+    assert.deepEqual(both.map(w => w.copies), [0, 1], 'only the page that missed one fetches');
+    desk.down = true; for (const x of desk.streams) x.destroy();
+    await call('threads/long/messages', { text: 'While it was away' }); await idle(72);
+    desk.down = false; await right('lost connection');
+  });
+  await t.test('someone reading the last reply on the phone keeps their line, whether the message above it, which loses its buttons, is on screen or not', async () => {
+    fs.rmSync(path.join(T, 'go')); await call('threads/long/messages', { text: 'Go slow 2' }); await new Promise(r => setTimeout(r, 2500)); fs.writeFileSync(path.join(T, 'go'), ''); await right('a long reply');
+    const place = `[line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, atEnd(), getComputedStyle(all('.msg-user-wrap').at(-2).querySelector('.acts')).display]`;
+    await page(phone, `document.documentElement.style.overflowAnchor = 'none'; const l = all('.turn:last-child .prose p'); window.line = l[Math.floor(l.length / 2)]; for (let i = 0; i < 40 && line.getBoundingClientRect().top < 300; i++) { scrollBy(0, -100); await wait(20); } await wait(100); window.y0 = line.getBoundingClientRect().top;`);
+    zero(); await call('threads/long/messages', { text: 'From elsewhere' }); await right('from elsewhere');
+    assert.deepEqual(await page(phone, `return ${place};`), [true, false, 'none'], 'the message is further up');
+    // the message itself is on screen: its buttons stay, as if tapped open, so nothing under it jumps
+    await page(phone, `for (let i = 0; i < 100 && !atEnd(); i++) { scrollBy(0, 200); await wait(20); } for (let i = 0; i < 4; i++) { scrollBy(0, -50); await wait(40); } window.line = all('.turn:last-child .prose p').at(-1); window.y0 = line.getBoundingClientRect().top;`);
+    await call('threads/long/messages', { text: 'And again' }); await right('and again');
+    assert.deepEqual(await page(phone, `return ${place};`), [true, false, 'flex'], 'the message is on screen');
+    assert.deepEqual(both.map(w => w.copies), [0, 0]);
+  });
+  await t.test('leaving before the hub has answered doesn’t scroll the next screen', async () => {
+    assert.deepEqual(await page(phone, `const real = window.fetch; let answered = false; window.fetch = async (u, o) => { const r = await real(u, o); if (/messages$/.test(u)) { await wait(800); setTimeout(() => { answered = true; }, 100); } return r; };
+      send('Sent and gone'); await wait(100); location.hash = '#/threads'; await wait(400); document.documentElement.style.minHeight = '3000px'; scrollTo(0, 0); await until(() => answered); await wait(100); window.fetch = real; const y = scrollY; document.documentElement.style.minHeight = '';
+      location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); return [answered, y];`), [true, 0]);
+    await right('sent and gone');
+  });
+  await t.test('a hub on older code sends the whole thread, and the page shows it', async () => {
+    desk.older = true; zero(); await page(desk, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length);`);
+    await call('threads/long/messages', { text: 'From an older hub' }); await idle(82); await right('older hub');
+    assert.ok(desk.copies === 0 && desk.bytes > 800_000, `${desk.bytes} bytes, ${desk.copies} copies`);
+  });
+  for (const w of both) assert.deepEqual((await ab(w, 'errors')).errors.map(e => e.text.split('\n')[0]), []);
 });

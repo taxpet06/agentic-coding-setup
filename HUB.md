@@ -520,6 +520,8 @@ A small dot marks a thread that finished or needs you since you last opened it. 
 
 On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last. Threads and the thread list are sent compressed, so a long thread shows about twice as fast as before.
 
+Sending a message sends each open page only the new message, not the whole conversation again. In a long thread it shows in about a tenth of a second instead of more than a second. Sending takes you to the newest message, even if you had scrolled up. A message sent from another device doesn't move you, and folds you opened and text you selected stay as they are.
+
 ### No connection
 
 - A text message or new thread that can't be sent waits on that device and goes out when Hub is open and back online. It can't arrive twice.
