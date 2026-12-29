@@ -319,6 +319,22 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The app shows the open ones in a fold (`nice` in `forYou`, `app.js`), and its count drops with each tick or answer. The PDF has a count on the first page that links to the list after it, and it counts all of them. One that a later step settled goes under **Already sorted by the night** like any other.
 - `looseAdd` skips them. If an earlier night put the same line on Loose ends, that row is left as it was and still shows there (`looseShown`); `looseTwin` finds it, so a tick on either counts for both.
 
+**Open** (`[link: https://…]` on a line, `link` on the item, in For you, Coming up and Loose ends)
+
+- `stepPrompt` asks for the tag on a line about one page, copied from the source. A line about several jobs gets none: one line per job instead.
+- `taggedLine` takes it off first, because an address can hold brackets or what looks like another tag. `webLink` (`status.js`) decides: http or https, readable by `new URL`, no name or password, no spaces, up to 2,000 characters. Anything else is dropped and the line stays. Two different links on one line: neither.
+- One rule for every join: a row shows a link only when its wordings agree. With two different ones it has none, and each stays on its own wording, so Open can't go to the wrong job.
+  - For you (`linksOf`): such a line has `links` (`[{ action, link }]`) instead of `link`, for `looseAdd`.
+  - Coming up: the wordings in `also` hold them. `upcomingAdd` turns two look-alikes with different links into a joined row, where it would otherwise keep only the longer text.
+  - Loose ends: the wordings in `joined`. `looseAdd` does the same there.
+  - Split gives each its own back (`upcomingSplit`, `looseSplit`).
+- A line raised again fills in a missing link (`fillLink`), on the wording it was raised with. The same words with another link change nothing. On a line the owner typed or edited, only a missing link is filled in.
+- The API sends `link` as part of the item. An older hub or app ignores it and shows the line as before.
+- `linkButtons` (`app.js`) draws both buttons. It asks `webLink` again, since a line can come from another machine, and sets the address as an attribute, never as HTML.
+- **I applied** needs `looksLikeJob`. It uses the row's own tick (in Sort them the Done answer), then `prepare` with `appliedText`, which leaves out a second "Apply to". Not on a line a night already sorted.
+- What was opened is in localStorage `hub.opened` (`{ address: when }`) for a day, by address, so the same job offers it in every list and after an iPhone reloads the app.
+- Counted as `line-applied`.
+
 **Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
 
 - `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
@@ -370,6 +386,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Undo** is the same `POST /api/upcoming/<id>` with `{ done: false }` (`upcomingTick`). It clears those three and sets `noSettle`, which keeps every later night off that line. The mark survives a join, a split and a moved date. Typing the same line again with **Add a deadline** does the same as Undo.
 - Each night's report follows: `sortReports` writes `sorted` in `run.json` (`{ <line>: step title or false }`), and `forYouOf` reads it, so the app and the PDF put the line under **Already sorted by the night**, and Undo takes it out again.
 - A line raised again is treated like a ticked one: it stays sorted, and takes the new date. `doneNote` lists sorted lines (the newest 30) so nights don't raise them. From a thread, a later date makes a new open line. An open line and a sorted one that sound alike are never folded into one when the list is read, which would hide the open one.
+
+**Links for lines that have none** (`linkCheckNote`, `linksFrom`, `giveLinks`)
+
+- The same `audit` step is asked for `Link: <exact text> [link: …]`, for the lines it was given from both lists. Only when the project's own list or tracker has exactly one row that is that job and still open. The hub looks nothing up itself.
+- `finishStep` reads those lines for this step only, so another step's "Link: …" sentence stays in its summary.
+- `giveLinks` matches them as `upcomingSettle` does: only lines the step was given, by exact text or a joined wording. It gives nothing when there is a link already (also inside a joined row), when two lines could be meant, or when two answers disagree.
+- The lists in the prompt show the links that are there, so the step skips those.
 
 ## Loose ends
 

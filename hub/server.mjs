@@ -1516,8 +1516,9 @@ const nightReady = () => tonight ? Object.entries(nightRooms(tonight)).filter(([
 const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
 // what 'Check every project' is asked about the owner's own lists: the lines startStep picked (step.checks, step.dueChecks)
 function checkNotes(step) {
-  const pick = (ids, list) => (ids ?? []).map(id => lib.upcomingFind(list, id)).filter(Boolean), old = lib.looseCheckNote(pick(step.checks, looseTry(loose, [])));
-  return old + lib.upcomingCheckNote(pick(step.dueChecks, upcoming()), old ? 6 : 5);
+  const pick = (ids, list) => (ids ?? []).map(id => lib.upcomingFind(list, id)).filter(Boolean), ends = pick(step.checks, looseTry(loose, [])), dated = pick(step.dueChecks, upcoming());
+  const old = lib.looseCheckNote(ends), both = old + lib.upcomingCheckNote(dated, old ? 6 : 5);
+  return both + lib.linkCheckNote([...ends, ...dated], old && dated.length ? 7 : 6);
 }
 const STEPS = {
   upkeep: { title: 'Update dependencies and skills', desc: 'Newer packages and skills, on the night branch; nothing installed on the machine', prompt: () => `Keep the setup current.
@@ -1579,6 +1580,7 @@ If something needs the owner, or an action outside the night branch (pushing, pa
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights.
 When nothing breaks or is lost if the owner never does a line, such as trying a tool, a cosmetic choice, or a job opening with no date someone set (it already belongs in the job tracker and the apply list), end it with [optional]: it goes in a closed list in this report and isn't carried either. Money, security, a real deadline, a login, a wrong or unsent application, and anything that stops work are never optional. Join lines of one kind into one, and leave the section out when only optional lines would be padding.
+When a line is about one specific page (a job posting, a form, a bill), end it with [link: <its full web address>], copied from where you found it, never guessed or shortened: the owner gets an Open button for it. A line about several jobs gets no link; when each job has its own, write one line per job instead of joining them, within the 5 lines.
 Any other line stays on the owner's list until it is done.
 When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
 After the required first sentence and before For you:, write Assumptions: followed by at most three short bullets for choices made because the owner was unavailable; write None. when there were no such choices.
@@ -1793,7 +1795,8 @@ async function finishStep(r, step) {
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = Object.fromEntries(Object.entries(lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()))).filter(([p]) => step.accounts.includes(p))); // the others were at work on other steps
-  const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const ending = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const links = step.checks || step.dueChecks ? lib.linksFrom(ending) : { text: ending, items: [] }, said = links.text; // only 'Check every project' is asked for 'Link:' lines
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text), parsed = lib.parseAssumptions(fy.text); // before the cut: the lists sit at the very end
   const job = jobOf(step), task = step.taskId && job;
   if (step.wrapUp && step.status === 'done') { // the last turn wrote an ending: finished only if it says nothing is left
@@ -1815,6 +1818,11 @@ async function finishStep(r, step) {
       const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
     writeJSON(LOOSEF, ends);
   });
+  if ((step.status === 'done' || step.ranOut) && links.items.length) {
+    const list = upcoming();
+    if (lib.giveLinks(list, step.dueChecks, links.items)) writeJSON(UPCOMINGF, list);
+    looseTry(() => { const ends = loose(); if (lib.giveLinks(ends, step.checks, links.items)) writeJSON(LOOSEF, ends); });
+  }
   // raised again after the owner ticked it, or a night sorted it: Coming up or Loose ends keeps that, so the report starts with it too
   const ends = looseTry(loose, []), coming = upcoming();
   fy.items.forEach((x, i) => {

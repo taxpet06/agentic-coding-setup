@@ -150,18 +150,18 @@ a.row:active, button.row:active { background: var(--press); }
 .foryou .name { white-space: normal; overflow-wrap: anywhere; } /* an action is a sentence: let it wrap */
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
 .row.top > .up-key { width: 18px; color: var(--text-3); } /* as wide as the tick box in the other rows */
-.foryou .acts-row { margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
+.foryou .acts-row { flex-wrap: wrap; margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 /* 'Sort them': one loose end at a time. The text keeps a height, so the buttons stay under the same finger from card to card */
 .sort { padding: 14px; }
 .sort > .num, .sort .meta { color: var(--text-2); font-size: 14px; }
 .sort .learn-card { padding: 8px 0 18px; }
 .sort .learn-card :is(.meta, .hint) { margin-top: 8px; }
 .sort-b { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.sort-b .btn { min-height: 52px; padding: 0 8px; }
+.sort-b .btn { min-height: 52px; padding: 0 8px; text-decoration: none; }
 .sort-f { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .sort-f .meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sort-f .btn:last-child { margin-left: auto; }
-body.wide .sort-b { display: flex; }
+body.wide .sort-b { display: flex; flex-wrap: wrap; }
 body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .coming { margin-bottom: 16px; } /* Coming up on the Threads screen: room before the search box */
 .coming-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 16px 0 2px 4px; }

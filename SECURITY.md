@@ -45,6 +45,8 @@ The model treats agent text, web pages, files and repository content as untruste
 
 12. Temporary night folders are private, owned directories and are deleted only when the night is finished. `lib.mjs` `nightTmp` and `nightTmpOk`, and the server’s cleanup path, enforce this. Tests `the night’s temporary folder: its path, and when the hub may use or delete it` and `a night’s turns get their own temporary folder, gone when the night ends; daytime turns keep the machine’s` cover it.
 
+13. A web address an agent puts on a to-do line opens only when the owner taps it, and only as an ordinary web page. `status.js` `webLink` accepts http and https without a sign-in in the address; `lib.mjs` `taggedLine` checks it before saving and `app.js` `linkButtons` again before showing it, as an attribute and never as HTML. Tests `[link: …]: taken off the line in every order with the other tags; an address the app must not open is dropped and the line stays` and `Open on a line with a link: …` cover it.
+
 ## What the owner accepts on purpose
 
 The owner deliberately gives the Hub command-running access on their machines, read access to selected project files, and the ability to write commits and push only to explicitly allowed repositories. The owner may approve a tool call from the Hub app. The owner may deliberately reveal a secret-looking file. Night work may make commits in its isolated branch, but the owner reviews and merges it.

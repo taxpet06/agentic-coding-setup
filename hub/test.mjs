@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, upcomingToCheck, upcomingCheckNote, upcomingSettle, upcomingTick, upcomingOpen, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, upcomingToCheck, upcomingCheckNote, upcomingSettle, giveLinks, linksFrom, linkCheckNote, upcomingTick, upcomingOpen, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const { removedRecords } = await import('./lib.mjs');
@@ -3503,6 +3503,99 @@ test('Check every project sorts a Coming up line in a real night: out of the ope
   n.edit(f, l => Object.assign(l.find(x => x.id === 'h'), { settledBy: 'Check every project', settledAt: Date.now() }));
   const typed = await n.call('upcoming', 'POST', { action: alike, due: day(8) }); assert.deepEqual([typed.added, typed.item.id, typed.item.due, typed.item.noSettle, typed.item.settledBy], [true, 'h', day(8), true, undefined]);
   n.mode('fail'); const was = fs.readFileSync(f, 'utf8'); await night(); assert.equal(fs.readFileSync(f, 'utf8'), was);
+});
+
+// ---------- a line's link: ' [link: https://…]' on it, and its Open button ----------
+const L1 = 'https://careers.example.com/jobs/1', L2 = 'https://careers.example.com/jobs/2';
+
+test('[link: …]: taken off the line in every order with the other tags; an address the app must not open is dropped and the line stays', () => {
+  const orders = xs => xs.length < 2 ? [xs] : xs.flatMap((x, i) => orders(xs.filter((_, j) => j !== i)).map(r => [x, ...r]));
+  const one = l => forYouFrom(`Done.\nFor you:\n- ${l}`).items[0], LINK = `[link: ${L1}]`;
+  for (const o of orders(['(due 2027-01-05)', '[repo: /r/a]', '[tonight only]', LINK])) assert.deepEqual(one(`Apply to Globex ${o.join(' ')}`), { action: 'Apply to Globex', repo: '/r/a', due: '2027-01-05', tonight: true, link: L1 }, o.join(' '));
+  for (const o of orders(['[optional]', '[repo: /r/a]', LINK])) assert.deepEqual(one(`Apply to Globex ${o.join(' ')}`), { action: 'Apply to Globex', repo: '/r/a', optional: true, link: L1 }, o.join(' '));
+  const odd = 'https://jobs.example.com/a?team[]=1&q=(due%202027-01-05)#[optional]'; // brackets, and what looks like a tag inside the address
+  assert.deepEqual(one(`Apply to Globex [LINK: ${odd}] [repo: /r/a]`), { action: 'Apply to Globex', repo: '/r/a', link: odd });
+  for (const bad of ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'file:///etc/passwd', 'https://me:pw@example.com/', 'https://me@example.com/', 'careers.example.com/jobs/1', 'https://', 'https://example.com/a b', `https://example.com/${'x'.repeat(2000)}`, '', `${L1} ${L2}`])
+    assert.deepEqual(one(`Apply to Globex [link: ${bad}] [repo: /r/a]`), { action: 'Apply to Globex', repo: '/r/a' }, bad.slice(0, 60));
+  assert.equal(one(`Apply [link: https://example.com/${'x'.repeat(1980)}]`).link.length, 2000);
+  assert.deepEqual([one(`Apply to both [link: ${L1}] [link: ${L2}]`), one(`Apply to it [link: ${L1}] [link: ${L1}]`).link], [{ action: 'Apply to both', repo: null }, L1], 'two pages on one line: neither');
+  assert.deepEqual(settledFrom(`Settled: Apply to Globex [why: APP-12 says applied] [link: ${L1}]`).items, [{ action: 'Apply to Globex', repo: null, link: L1, why: 'APP-12 says applied' }], 'copied along by mistake');
+});
+
+test('For you list: a joined line shows a link only when its wordings agree', () => {
+  const l = (action, link) => ({ action, ...(link && { link }) }), A = 'Apply to Globex’s internship in Leeds', B = 'Apply to Globex’s internship in Leeds soon', C = 'Apply soon to Globex’s internship in Leeds, please';
+  const list = (...xs) => forYouList(ran(...xs.map(x => ({ forYou: [x] })))), show = (...xs) => list(...xs).map(x => [x.action, x.link, x.links?.map(y => y.link)]);
+  assert.deepEqual([show(l(A, L1)), show(l(A), l(B, L1)), show(l(A, L1), l(B, L1))], [[[A, L1, undefined]], [[B, L1, undefined]], [[B, L1, undefined]]]);
+  assert.deepEqual(show(l(A, L1), l(B, L2)), [[B, undefined, [L2, L1]]]); assert.deepEqual(show(l(A, L1), l(A, L2))[0][1], undefined, 'the same words too');
+  assert.deepEqual(show(l(A, L1), l(B, L2), l(C, L1)), [[C, undefined, [L1, L2]]], 'a third one doesn’t bring one back');
+  assert.deepEqual(forYouList(ran({ forYou: [l('Pay the bill', L1)] }, { forYou: [l('Settle the invoice for the bill', L2)] }), '{"same": [[1, 2]]}').map(x => [x.link, x.links.length]), [[undefined, 2]], 'joined by the model');
+});
+
+test('Coming up: a link fills a gap, never replaces one, and two different ones stay on their own wordings through join, raise and split', () => {
+  const A = 'Apply to Globex’s internship in Leeds', B = 'Apply to Globex’s internship in Leeds soon', due = '2027-01-05', raise = (l, action, link, night = '2027-01-02') => upcomingAdd(l, [{ action, due, link }], { night });
+  const plain = raise([], A), one = raise([], A, L1);
+  assert.deepEqual([plain[0].link, 'link' in plain[0], one[0].link], [undefined, false, L1]); assert.deepEqual(upcomingAdd(one, []), one);
+  assert.deepEqual([raise(plain, A, L1)[0].link, raise(plain, B, L1)[0].link, raise(one, A)[0].link, raise(one, A, L2)[0].link], [L1, L1, L1, L1]);
+  // similar words with another link: one row without a link, both wordings inside with theirs
+  const two = raise(one, B, L2); assert.deepEqual(two.map(x => [x.action, x.link, x.also.map(w => [w.action, w.link])]), [[A, undefined, [[A, L1], [B, L2]]]]);
+  assert.deepEqual(upcomingAdd(two, []), two, 'reading it back changes nothing'); for (const w of [A, B]) assert.equal(raise(two, w, L1, '2027-01-03')[0].link, undefined, 'raised again');
+  const apart = upcomingSplit(two, two[0]); assert.deepEqual(apart.map(x => [x.action, x.link]), [[A, L1], [B, L2]]); assert.deepEqual(upcomingAdd(apart, []), apart);
+  // joined by the model's answer
+  const REP = (a, b) => [{ ...REPEATS[0], ...(a && { link: a }) }, { ...REPEATS[1], ...(b && { link: b }) }], join = l => upcomingJoin(l, [{ all: 't2', ids: ['t1', 't2'] }]);
+  assert.deepEqual([join(REP(L1)), join(REP(L1, L1)), join(REP(L1, L2)), join(REP())].map(([x]) => x.link), [L1, L1, undefined, undefined]); assert.equal('link' in join(REP(L1, L2))[0], false);
+  for (const l of [REP(L1), REP(L1, L2)]) { const j = join(l), back = upcomingSplit(j, j[0]); assert.deepEqual(back.map(x => [x.id, x.link]).sort(), l.map(x => [x.id, x.link])); }
+  const filled = upcomingAdd(join(REP()), [{ action: REPEATS[0].action, due, link: L1 }], { night: '2027-01-02' }); assert.deepEqual([filled[0].link, upcomingSplit(filled, filled[0]).map(x => [x.id, x.link])], [L1, [['t2', undefined], ['t1', L1]]], 'on the wording it was raised with');
+  // the owner's own words and date stay; only a missing link is filled in
+  const mine = [upcomingEdit({ ...plain[0] }, { action: 'Globex, Leeds', due: '2027-01-08' })], got = raise(mine, A, L1); assert.deepEqual(got.map(x => [x.action, x.due, x.link, x.also]), [['Globex, Leeds', '2027-01-08', L1, undefined]]);
+  assert.deepEqual(raise(got, A, L2).map(x => [x.action, x.link]), [['Globex, Leeds', L1]]);
+  const typed = upcomingPut([], { action: A, due }, true).list; assert.deepEqual([raise(typed, B, L1), raise(raise(typed, A, L1), B, L2)].map(l => l.map(x => [x.action, x.link, x.also])), [[[A, L1, undefined]], [[A, L1, undefined]]]);
+});
+
+test('Loose ends: the same for a link: raised again, two different ones, joined and split', () => {
+  const l = (action, link) => ({ action, ...(link && { link }) }), A = 'Apply to Globex’s internship in Leeds', B = 'Apply to Globex’s internship in Leeds soon', links = xs => xs.map(x => [x.action, x.link]);
+  const plain = night1([], 1, l(A)), one = night1([], 1, l(A, L1)); assert.deepEqual([links(plain), 'link' in plain[0], links(one)], [[[A, undefined]], false, [[A, L1]]]);
+  assert.deepEqual([night1(plain, 2, l(A, L1)), night1(plain, 2, l(B, L1)), night1(one, 2, l(A)), night1(one, 2, l(A, L2)), night1(one, 2, l(B, L1))].map(x => [x.length, x[0].link]), Array(5).fill([1, L1]));
+  const two = night1(one, 2, l(B, L2)), [x] = two; assert.deepEqual([two.length, x.link, links(x.joined), x.nights], [1, undefined, [[A, L1], [B, L2]], 2]);
+  assert.equal(night1(two, 3, l(B, L2))[0].link, undefined); assert.deepEqual(links(looseSplit(two, x)), [[A, L1], [B, L2]]); assert.equal(new Set(looseSplit(two, x).map(y => y.id)).size, 2);
+  // two steps of one night, before anything was on the list
+  for (const b of [B, A]) { const [y, more] = looseAdd([], forYouList(ran({ forYou: [l(A, L1)] }, { forYou: [l(b, L2)] })), { night: '2026-01-01', now }); assert.deepEqual([more, y.link, looseSplit([y], y).map(z => [z.action, z.link]).sort()], [undefined, undefined, [[A, L1], [b, L2]].sort()]); assert.equal(new Set(y.joined.map(z => z.id)).size, 2); }
+  // joined by the model's answer, and back
+  const ends = (a, b) => { const [p, q] = night1([], 1, l('Give back the library books', a), l('Return the books to the library on Main Street', b)); return [[p, q], looseJoin([p, q], [{ all: q.id, ids: [p.id, q.id] }])]; };
+  for (const [a, b, is] of [[L1, undefined, L1], [L1, L1, L1], [L1, L2, undefined], [undefined, undefined, undefined]]) { const [was, [j, ...none]] = ends(a, b); assert.deepEqual([none, j.joined.length, j.link], [[], 2, is]); assert.deepEqual(links(looseSplit([j], j)).sort(), links(was).sort()); }
+  const [, [j]] = ends(), again = night1([j], 2, l('Give back the library books', L1)); assert.deepEqual([again[0].link, links(looseSplit(again, again[0]))], [L1, [['Return the books to the library on Main Street', undefined], ['Give back the library books', L1]]]);
+});
+
+test('Links from Check every project: only for a line it was given, by its exact text, and only where there is none', () => {
+  const A = 'Apply to Globex’s backend internship', B = 'Apply to Globex’s frontend internship', list = over => [dated('a', A, '2026-02-10', over), dated('b', B, '2026-02-10')], text = l => `Looked.\n${l}\nFor you:\n- Call the plumber`;
+  const give = (said, ids = ['a', 'b'], l = list()) => { const n = giveLinks(l, ids, linksFrom(text(said)).items); return [n, l.map(x => x.link)]; };
+  assert.deepEqual(give(`Link: ${A} [link: ${L1}]`), [1, [L1, undefined]]); assert.deepEqual(give(`- **Link:** "${A}" (due 2026-02-10) [link: ${L1}]`), [1, [L1, undefined]]);
+  for (const [why, said, ids] of [['not given', `Link: ${A} [link: ${L1}]`, ['b']], ['nothing given', `Link: ${A} [link: ${L1}]`, []], ['only similar', `Link: Apply to Globex’s internship [link: ${L1}]`], ['another date', `Link: ${A} (due 2026-02-11) [link: ${L1}]`],
+    ['a bad address', `Link: ${A} [link: javascript:alert(1)]`], ['no address', `Link: ${A}`], ['two answers', `Link: ${A} [link: ${L1}]\nLink: ${A} [link: ${L2}]`]]) assert.deepEqual(give(said, ids), [0, [undefined, undefined]], why);
+  assert.deepEqual(give(`Link: ${A} [link: ${L2}]`, ['a'], list({ link: L1 })), [0, [L1, undefined]], 'never over one that is there');
+  assert.deepEqual(give(`Link: ${A} [link: ${L1}]`, ['a', 'c'], [dated('a', A, '2026-02-10'), dated('c', A, '2026-03-10')]), [0, [undefined, undefined]], 'two lines it could mean');
+  const [clash] = upcomingJoin([dated('a', A, '2026-02-10', { link: L1 }), dated('b', B, '2026-02-10', { link: L2 })], [{ all: 'a', ids: ['a', 'b'] }]); assert.deepEqual(give(`Link: ${A} [link: ${L1}]`, ['a'], [clash]), [0, [undefined]], 'joined from two links');
+  assert.equal(linksFrom(text(`Link: ${A} [link: ${L1}]`)).text, 'Looked.\nFor you:\n- Call the plumber');
+  // what the step is asked: the ones with a link show it, and no line without one means no question
+  const [x, y] = list({ link: L1, repo: '/r/a' }); assert.match(upcomingCheckNote([x, y]), new RegExp(`\\n   - ${A} \\(due 2026-02-10\\) \\[repo: /r/a\\] \\[link: ${L1}\\]\\n   - ${B} \\(due 2026-02-10\\)$`));
+  for (const rule of [/^\n7\. /, /exactly one row/, /still open/, /Link: <exact text> \[link: /, /No link when several rows match/, /Never guess an address/]) assert.match(linkCheckNote([x, y], 7), rule); assert.deepEqual([linkCheckNote([x], 7), linkCheckNote([], 5)], ['', '']);
+});
+
+test('a real night: a raised line keeps its link in every list, and Check every project gives links only to the lines it was given', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), day = k => expires(k).slice(0, 10), n = await nightHub(t, { tasks: ['A'], settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'bugs', 'research', 'memory', 'ideas'] } });
+  const up = path.join(n.state, 'upcoming.json'), loose = path.join(n.state, 'loose.json'), end = (id, action, over) => ({ id, action, also: [], repo: null, first: '2026-01-01', last: '2026-01-01', nights: 1, at: Date.now() - DAY_MS, done: false, doneAt: null, settledBy: null, ...over });
+  fs.writeFileSync(up, JSON.stringify([dated('g', 'Apply to Globex, WORD-DUE', day(5)), dated('d', 'Apply to Hooli', day(6), { done: true, doneAt: Date.now() })])); fs.writeFileSync(loose, JSON.stringify([end('i', 'Apply to Initech'), end('k', 'Apply to Umbrella', { link: L1 }), end('u', 'Apply to Vandelay', { settledBy: 'Four' })]));
+  const say = (w, ...lines) => fs.writeFileSync(path.join(n.T, `say-${w}`), lines.join('\\n'));
+  say('WORD-A', 'Built it.', `Link: Apply to Initech [link: ${L2}]`, 'For you:', `- Pay the water bill [link: ${L1}] (due ${day(9)})`, `- Renew the library card [repo: none] [link: ${L2}]`, '- Call the plumber [link: javascript:alert(1)]');
+  say('WORD-DUE', 'Looked.', ...['Globex, WORD-DUE', 'Hooli', 'Initech', 'Umbrella', 'Vandelay'].map(x => `Link: Apply to ${x} [link: ${L2}]`));
+  n.mode('ok'); await n.start(); await n.call('night/start', 'POST'); const v = await n.until(x => x.run?.status === 'reported' && !!n.json(n.run()).report), step = k => v.run.steps.find(s => s.kind === k);
+  assert.deepEqual([step('audit').status, step('audit').dueChecks[0], step('audit').dueChecks.length, [...step('audit').checks].sort()], ['done', 'g', 2, ['i', 'k']], 'not the ticked or settled ones; the second dated one is tonight’s water bill');
+  const links = f => Object.fromEntries(n.json(f).map(x => [x.action, x.link]));
+  assert.deepEqual(links(up), { 'Apply to Globex, WORD-DUE': L2, 'Apply to Hooli': undefined, 'Pay the water bill': L1 });
+  assert.deepEqual(links(loose), { 'Apply to Initech': L2, 'Apply to Umbrella': L1, 'Apply to Vandelay': undefined, 'Renew the library card': L2, 'Call the plumber': undefined });
+  assert.deepEqual(v.run.forYou.map(x => [x.action, x.link]), [['Pay the water bill', L1], ['Renew the library card', L2], ['Call the plumber', undefined]]);
+  assert.doesNotMatch(step('audit').summary, /Link:/); assert.match(v.run.steps.find(s => s.kind !== 'audit').summary, /Link: Apply to Initech/, 'an ordinary step’s words stay');
+  assert.deepEqual([(await n.call('upcoming?v=2')).list.find(x => x.id === 'g').link, v.loose.find(x => x.id === 'i').link], [L2, L2], 'the app gets them');
+  const prompt = fs.readFileSync(path.join(n.T, 'in-WORD-DUE'), 'utf8'); assert.match(prompt, /end it with \[link: <its full web address>\]/); assert.match(prompt, /\n7\. Links for the lines above/); assert.match(prompt, new RegExp(`- Apply to Umbrella \\[link: ${L1}\\] \\(since`));
 });
 
 test('Loose ends Keep: the line’s 30 days start again, it goes to the back of the order, and taking it back restores both', async () => {

@@ -221,6 +221,9 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
 - The tick box marks one done on every device.
+- A line about one page, such as a job posting, a form or a bill, has **Open**, which goes straight there in a new tab. It works the same in **Coming up**, **Loose ends** and **Sort them**.
+  - Once you've opened a job, the row also offers **I applied**. It ticks the line, so its reminders stop, and opens a new thread in that project with "I applied to …" and the link typed in. You send it, and the tracker knows too. It waits there for a day on that device.
+  - A line that names several jobs has no Open. Neither does one joined from lines with different links: **Split** gives each its own back.
 - Lines you can skip without losing anything, such as a tool to try, wait in a closed **Nice to do** list under the others, with the same buttons. They stay in that report and never join **Loose ends**. The PDF's first page only counts them; the lines come after it.
 - A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
   - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
@@ -242,13 +245,14 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
   - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
   - **Undo** puts a line back, reminders included, and no later night sorts that line again.
   - A line that names several jobs stays until every one is done. Sorted lines leave after 7 days, like ticked ones.
+  - It also looks for missing links, here and in **Loose ends**: when your job tracker has exactly one open job that a line can mean, the line gets its **Open**. A link that's already there is never changed.
 
 ### Loose ends
 
 - For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
 - With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
-  - Each card has **Done**, **Not now**, **Keep** and **Do it**. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
+  - Each card has **Done**, **Not now**, **Keep** and **Do it**, and **Open** when the line has a link. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
   - **Keep** means you still need it: it goes to the back, and its 30 days start again.
   - **Undo** takes back your last answer. If the hub can't save one, that card comes back and says why.
   - **Stop** (or Escape) brings the list back. Next time it carries on with the ones you haven't answered. Do it opens a new thread, so it counts as a stop, and that line waits for you.

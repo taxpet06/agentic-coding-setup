@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
+import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, practiseText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -79,6 +79,18 @@ function prose(src, cls = 'prose') {
 const HUB_TAG = '.linktag, .mark-tag';
 const ownText = n => { const c = n.cloneNode(true); c.querySelectorAll?.(HUB_TAG).forEach(x => x.remove()); return c.matches?.(HUB_TAG) ? '' : c.textContent; };
 const jobLinks = root => [...root.querySelectorAll('.prose a[target="_blank"]')].filter(a => looksLikeJob(a.href));
+
+// a to-do line's link (x.link): Open, to a new tab, and when it is a job, 'I applied' once it was opened. That ticks the line and types the message
+// for the project's tracker (write: into the new-thread form, never sent). Opened ones are kept on this device for a day, by address: an iPhone may
+// reload the app while he applies, and the same line can be in two lists. → [the link, the button] or [], for the two ends of a row
+const openedLinks = () => { try { return Object.fromEntries(Object.entries(JSON.parse(store.get('hub.opened', '{}'))).filter(([, at]) => Date.now() - at < OUT_DAY)); } catch { return {}; } };
+function linkButtons(x, key, { cls = 'btn quiet sm', tick, write }) {
+  const url = webLink(x.link)?.href;
+  if (!url) return [];
+  const applied = tick && looksLikeJob(url) ? h('button', { class: cls, type: 'button', hidden: !openedLinks()[url], 'data-line': `${key}:applied`, 'aria-label': `I applied: ${x.action}`, onclick: () => { used('line-applied'); tick(); write(appliedText(x.action, url)); } }, 'I applied') : null;
+  const opened = e => { if (applied && e.button < 2) { store.set('hub.opened', JSON.stringify({ ...openedLinks(), [url]: Date.now() })); applied.hidden = false; } }; // auxclick: a middle click opens it too
+  return [h('a', { class: cls, href: url, target: '_blank', rel: 'noopener noreferrer', 'data-line': `${key}:open`, 'aria-label': `Open ${new URL(url).hostname}: ${x.action}`, onclick: opened, onauxclick: opened }, 'Open'), applied];
+}
 
 // rows of a reply (or an open file, min 1: short tables count there) the owner can pick: body rows of tables with 3+ rows, items of top-level numbered lists
 // with 3+ items and of bulleted ones with 3+ job links, in page order. of is the table or list a row is in,
@@ -1016,7 +1028,9 @@ function nightScreen(id, params) {
     };
     const declinedOf = x => (data.declined ?? []).find(d => sameLine(d, x)), isDeclined = x => !!declinedOf(x);
     const yesOf = x => x.settledBy ? null : (data.yes ?? []).find(d => sameLine(d, x));
-    const doIt = x => { used('do-it'); prepare(id, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
+    const write = (x, text) => { prepare(id, text); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
+    const doIt = x => { used('do-it'); write(x, x.action); };
+    const applied = x => { if (!isTicked(x)) { const box = rows.get(x).querySelector('.check input'); box.checked = true; tick(x, box); } };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
       if (days) used('not-now');
@@ -1060,17 +1074,18 @@ function nightScreen(id, params) {
     } }, 'Split');
     const row = x => {
       const skip = x.settledBy ? null : declinedOf(x), yes = yesOf(x), no = !!skip || !!yes, asks = !x.settledBy && !!data.yes && yesNo(x.action), spread = !!x.joined && open.has(`joined:${x.id}`);
+      const [openBtn, appliedBtn] = no ? [] : linkButtons(x, x.lines[0], { tick: x.settledBy ? null : () => applied(x), write: text => write(x, text) });
       const el = h('div', { class: `row top${no || isTicked(x) ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: isTicked(x), 'data-line': x.lines[0], 'aria-label': `Done: ${x.action}`, onchange: e => tick(x, e.target) })),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: `meta${x.joined || (asks && !no) ? ' up-meta' : ''}` }, yes ? { queued: 'Yes: on the night list', running: 'Yes: the night is working on it', done: 'Yes: the night has worked on it' }[yes.status]
           : skip ? (skip.no ? 'No: the nights won’t ask again' : 'Skipped for 2 weeks') : x.settledBy ? `Sorted by: ${x.settledBy}` : x.from.length > 1 ? `${x.from.length} steps: ${x.from.join(', ')}` : x.from[0], x.joined ? joinedBtn(x) : null,
             asks && !no ? h('button', { type: 'button', 'aria-label': `Ask about it: ${x.action}`, onclick: () => doIt(x) }, 'Ask about it', icon('chev', 'xs chev')) : null),
           spread ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.joined.length} that ask for the same thing:`), h('ul', {}, x.joined.map(w => h('li', {}, w.action)))) : null,
-          h('div', { class: `acts-row${asks || skip?.no || yes ? ' yn' : ''}` }, yes ? (yes.status === 'done' ? null : h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn0`, 'aria-label': `Undo yes: ${x.action}`, onclick: () => answer(x, null) }, 'Undo'))
+          h('div', { class: `acts-row${asks || skip?.no || yes || openBtn ? ' yn' : ''}` }, openBtn, yes ? (yes.status === 'done' ? null : h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn0`, 'aria-label': `Undo yes: ${x.action}`, onclick: () => answer(x, null) }, 'Undo'))
             : skip?.no ? h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn0`, 'aria-label': `Undo no: ${x.action}`, onclick: () => answer(x, null) }, 'Undo')
             : no ? h('button', { class: 'btn quiet sm', 'aria-label': `Undo not now: ${x.action}`, onclick: e => setDeclined(e, x, 0) }, 'Undo')
             : asks ? [['Yes', () => answer(x, 'yes')], ['No', () => answer(x, 'no')], ['Not now', e => setDeclined(e, x, 14)]].map(([label, onclick], i) => h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `${x.lines[0]}:yn${i}`, 'aria-label': `${label}: ${x.action}`, onclick }, label))
-            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')], spread ? splitBtn(x) : null)));
+            : [h('button', { class: 'btn quiet sm', onclick: () => doIt(x) }, 'Do it'), x.settledBy ? null : h('button', { class: 'btn quiet sm', 'aria-label': `Not now: ${x.action}`, onclick: e => setDeclined(e, x, 14) }, 'Not now')], spread ? splitBtn(x) : null, appliedBtn)));
       rows.set(x, el); return el;
     };
     const todo = items.filter(x => !x.settledBy && !x.optional), nice = items.filter(x => !x.settledBy && x.optional), sorted = items.filter(x => x.settledBy);
@@ -1144,7 +1159,8 @@ function nightScreen(id, params) {
       } },
         x ? [h('div', { class: 'num' }, `${s.answers.length + 1} of ${s.answers.length + left.length}`),
           text(h('p', { class: 'q' }, x.action), h('div', { class: 'meta wrap' }, joinDots([x.from[0], project ? short(project) : null])), s.why.has(x.id) ? h('p', { class: 'hint bad', role: 'alert' }, s.why.get(x.id)) : null),
-          h('div', { class: 'sort-b' }, asks ? [btn('Yes', 'yes'), btn('No', 'no')] : btn('Done', 'done'), btn('Not now', 'later'), asks ? btn('Done', 'done') : null, btn('Keep', 'keep'), btn(asks ? 'Ask about it' : 'Do it', null, () => doIt(x)))]
+          h('div', { class: 'sort-b' }, asks ? [btn('Yes', 'yes'), btn('No', 'no')] : btn('Done', 'done'), btn('Not now', 'later'), asks ? btn('Done', 'done') : null, btn('Keep', 'keep'), btn(asks ? 'Ask about it' : 'Do it', null, () => doIt(x)),
+            linkButtons(x, `sort:${x.id}`, { cls: 'btn quiet', tick: () => sendAnswer({ x, kind: 'done', was: x.src.keptAt }, true), write: text => write(x, text) }))]
         : [text(h('p', { class: 'q' }, 'That was the last one'), h('div', { class: 'meta wrap num', role: 'status' }, [`${n('done')} done, ${n('keep')} kept, ${n('later')} put off`, n('yes') ? `${n('yes')} yes` : null, n('no') ? `${n('no')} no` : null].filter(Boolean).join(', '))),
           h('div', { class: 'sort-b' }, h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:close', onclick: stopSort }, 'Close'))],
         h('div', { class: 'sort-f' }, last ? [h('button', { class: 'btn quiet', type: 'button', 'data-line': 'sort:undo', 'aria-label': `Undo: ${last.x.action}`, onclick: () => sendAnswer(last, false) }, 'Undo'),
@@ -1414,18 +1430,21 @@ async function allThreads() {
           h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
       const write = (text, project) => { prepare(x.device, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
       const doIt = h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { used('do-it'); write(x.action, x.project); } }, 'Do it'), test = isCodingTest(x.action);
+      const tick = async e => {
+        const box = e.target, done = box.checked, el = box.closest('.row');
+        upAsk++; el.classList.toggle('dim', done);
+        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; if (done) used('coming-tick'); }
+        catch (err) { toast(err.message); box.checked = !done; el.classList.toggle('dim', !done); }
+      };
+      const box = h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: tick });
+      const [openBtn, appliedBtn] = linkButtons(x, x.id, { tick: () => { if (!box.checked) { box.checked = true; tick({ target: box }); } }, write: text => write(text, x.project) }), below = test || openBtn;
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
-          const done = e.target.checked, el = e.target.closest('.row');
-          upAsk++; el.classList.toggle('dim', done);
-          try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; if (done) used('coming-tick'); }
-          catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
-        } })),
+        h('label', { class: 'check' }, box),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num up-meta' },
           x.edit ? h('button', { type: 'button', title: `Due ${day}`, 'aria-label': `Change ${x.action}, due ${day}${x.also ? `, ${x.also.length} joined` : ''}`, onclick: () => editComing(x) }, when, x.also ? h('span', {}, `· ${x.also.length} joined`) : null, icon('edit', 'sm')) : when,
           x.thread ? h('a', { href: `#/d/${encodeURIComponent(x.device)}/t/${encodeURIComponent(x.thread.id)}`, 'aria-label': `Open the thread ${x.thread.title}` }, icon('chat', 'sm'), h('span', {}, x.thread.title)) : null),
-          test ? h('div', { class: 'acts-row yn' }, doIt, h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Practise first: ${x.action}`, onclick: () => { used('practise'); write(practiseText(x.action)); } }, 'Practise first')) : null),
-        test ? null : doIt);
+          below ? h('div', { class: 'acts-row yn' }, openBtn, doIt, !test ? null : h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Practise first: ${x.action}`, onclick: () => { used('practise'); write(practiseText(x.action)); } }, 'Practise first'), appliedBtn) : null),
+        below ? null : doIt);
     };
     const shown = upAll ? upList : upList.slice(0, 3), adding = upForm === 'add';
     const sorted = upSorted.length ? h('details', { class: 'nstep up-sorted', open: sortedOpen, ontoggle: e => { sortedOpen = e.target.open; } },

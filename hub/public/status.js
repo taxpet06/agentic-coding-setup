@@ -152,6 +152,13 @@ export function looksLikeJob(url) {
   const at = u.pathname.toLowerCase();
   return /^https?:$/.test(u.protocol) && !NOT_JOB.test(u.hostname) && !/\/docs?\//.test(at) && (JOB_HOST.test(u.hostname) || JOB_PATH.test(at) || u.searchParams.has('gh_jid'));
 }
+// the address of a to-do line's Open button, or null: http or https, no name or password in it, no spaces, up to 2,000 characters
+export function webLink(s) {
+  let u; try { u = new URL(s); } catch { return null; }
+  return /^https?:$/.test(u.protocol) && !u.username && !u.password && !/\s/.test(s) && u.href.length <= 2000 ? u : null;
+}
+// 'I applied' on such a line: its words and link, without a second 'Apply to'
+export const appliedText = (action, link) => `I applied to ${action.trim().replace(/^apply to /i, '')} ${link}`;
 // what to call that posting: the link's text; for a bare "Apply" in a table row, the row's other cells; '' for a pasted address (its own name)
 export function jobName(text, cells = []) {
   const s = commentQuote(text);
@@ -401,7 +408,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up', 'line-applied': 'I applied on a to-do line',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,
