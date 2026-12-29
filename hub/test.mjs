@@ -5835,11 +5835,58 @@ exit 1
   for (let i = 0; !(await get('version').then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await settled(100); }
   const served = login => ({ headers: { host: 'me.x.ts.net', ...(login && { 'tailscale-user-login': login }) } }), direct = from => ({ host: '127.0.0.3', from });
   for (let i = 0; !(await get('version', direct('127.0.0.2')).then(r => r[0] === 200, () => false)); i++) { assert.ok(i < 150, 'not on its tailnet address'); await settled(100); }
-  for (const p of ['threads/one', 'threads/one/events?snap=0', 'threads/one/events', 'status', 'events?delta=1&snap=0', 'events?delta=1', 'threads', 'd/me/threads/one']) {
+  for (const p of ['threads/one', 'threads/one/events?snap=0', 'threads/one/events', 'status', 'events?delta=1&snap=0', 'events?delta=1', 'threads', 'd/me/threads/one', 'unread', 'all/unread']) {
     for (const [who, how] of Object.entries({ 'Funnel, no login': served(), 'another login': served('other@x'), 'another’s machine': direct('127.0.0.4'), 'an unknown machine': direct('127.0.0.5'), 'a rebinding page': { headers: { host: 'evil.example' } } }))
       assert.deepEqual(await get(p, how), [403, '{"error":"Only the tailnet owner can use this hub."}'], `${p}: ${who}`);
     for (const [who, how] of Object.entries({ owner: served('o@x'), 'the owner’s machine': direct('127.0.0.2'), 'this machine': {} })) assert.equal((await get(p, how))[0], 200, `${p}: ${who}`);
   }
+});
+
+test('the app icon’s number on its own (/api/all/unread) is always what the full list gives: read, waiting and night threads, another machine, an older one, one that is off', { timeout: 40_000, skip: process.platform !== 'linux' && 'needs 127.0.0.2' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http'), n = await nightHub(t, {}), f = x => path.join(n.T, x);
+  // fake claude: asks the hub for permission, then waits for the answer
+  fs.writeFileSync(f('fake.mjs'), `const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+const { HUB_URL, HUB_TOKEN, HUB_THREAD, HUB_TURN } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.hub.env;
+await fetch(HUB_URL + '/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-token': HUB_TOKEN }, body: JSON.stringify({ thread: HUB_THREAD, turn: HUB_TURN, tool: 'Bash', input: { command: 'ls' } }) });
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${f('fake.mjs')}" "$@"\n`, { mode: 0o755 });
+  const dir = path.join(n.state, 'threads'), done = (id, extra) => fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, title: id, auto: true, project: null, createdAt: 1, updatedAt: 9, status: 'idle', provider: null, sessions: {}, queue: [],
+    turns: [{ id: 'u', role: 'user', text: 'hi', at: 5 }, { id: 'a', role: 'assistant', status: 'done', startedAt: 6, endedAt: 8, items: [{ kind: 'text', text: 'ok' }] }], ...extra }));
+  fs.mkdirSync(dir, { recursive: true });
+  done('new1'); done('new2'); done('read', { seenAt: 9 }); done('night', { night: '2020-01-01' }); done('empty', { turns: [] });
+  await n.start();
+  const both = async () => { const { n: count, ...rest } = await n.call('all/unread'); assert.deepEqual(rest, {}); assert.equal(count, unreadCount(await n.call('all/threads')), 'the same as the full list'); return count; };
+  assert.equal(await both(), 2, 'two finished and never opened; not the read, night or empty one');
+  await n.call('threads/new1/seen', 'POST'); assert.equal(await both(), 1, 'opened: one less');
+  const { id } = await n.call('threads', 'POST', { text: 'Go' });
+  for (let i = 0; !(await n.call('threads')).find(x => x.id === id).waiting; i++) { assert.ok(i < 200, 'it never asked'); await settled(50); }
+  assert.equal(await both(), 2, 'one waiting on the owner counts while it works');
+
+  // another machine: first with today's hub, then with one from before this address
+  const theirs = [{ id: 'p1', status: 'idle', lastStatus: 'done', endedAt: 8, seenAt: null, updatedAt: 9 }, { id: 'p2', status: 'running', waiting: 1, updatedAt: 9 }, { id: 'p3', status: 'idle', endedAt: 8, seenAt: 9, updatedAt: 9 }, { id: 'p4', status: 'idle', endedAt: 8, night: true, updatedAt: 9 }];
+  let old = false, asked = [];
+  const peer = http.createServer((q, s) => {
+    asked.push(q.url);
+    const v = { '/api/info': { id: 'shed' }, '/api/threads': theirs, ...(old ? {} : { '/api/unread': { n: unreadCount(theirs) } }) }[q.url];
+    s.writeHead(v ? 200 : 404, { 'content-type': 'application/json' }); s.end(JSON.stringify(v ?? { error: 'Not found' }));
+  });
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.closeAllConnections(); peer.close(); });
+  const node = (name, ip) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS: 'linux', Online: true, UserID: 1 });
+  fs.writeFileSync(f('status.json'), JSON.stringify({ Self: node('desk', '127.0.0.1'), User: { 1: { LoginName: 'a@example.com' } }, Peer: { p: node('shed', '127.0.0.2') } }));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat '${f('status.json')}'\nexit 1\n`, { mode: 0o755 });
+  assert.ok((await n.call('devices?fresh=1')).some(d => d.id === 'shed' && d.hub));
+  asked = []; assert.equal((await n.call('all/unread')).n, 4);
+  assert.deepEqual(asked.filter(u => u !== '/api/info'), ['/api/unread'], 'its list isn’t fetched');
+  assert.equal(await both(), 4);
+  old = true; asked = []; assert.equal((await n.call('all/unread')).n, 4, 'counted from its list');
+  assert.deepEqual(asked.filter(u => u !== '/api/info'), ['/api/unread', '/api/threads']);
+  assert.equal(await both(), 4);
+  peer.closeAllConnections(); await new Promise(ok => peer.close(ok));
+  assert.equal(await both(), 2, 'a machine that stopped answering is left out, as in the list');
 });
 
 test('a screen that stops reading is cut off instead of filling the hub’s memory; one that is only slow gets everything', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {

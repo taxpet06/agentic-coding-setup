@@ -733,6 +733,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Read state lives on the thread's machine: `seenAt`, set by `POST /api/d/<machine>/threads/<id>/seen`, so phone and laptop agree.
 - The icon count covers every machine each time the app paints the Threads list. Each push sets it too, but only counts the sending machine's threads until the app next opens.
 - A narrow window (no sidebar) also sets it from every machine's threads after each `seen`, because a reply watched to its end sends no push to correct it.
+- That number comes from `GET /api/all/unread` (`{ n }`, 7 bytes instead of the 56 KB list). The hub adds up `GET /api/unread` from every machine that is on. A machine without that address (404) is counted from its threads list, and the app itself falls back to `all/threads` when its own hub answers 404.
 - iOS shows the number only on the Home Screen app, and only with notifications turned on for it.
 - `isUnread`, `unreadCount` in `status.js`.
 

@@ -1770,7 +1770,8 @@ const renamed = new Map(); // thread id -> its new name while that is being save
 const nameOf = t => renamed.get(t.id) ?? t.title;
 const titled = t => isUnread(t) ? h('span', {}, h('span', { class: 'unread', role: 'img', 'aria-label': 'unread' }), nameOf(t)) : nameOf(t);
 // the Home Screen icon's number: every machine's unread threads (iOS shows it only for a Home Screen app with notifications on)
-const setBadge = list => { const n = unreadCount(list); if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); };
+const setBadge = list => setBadgeTo(unreadCount(list));
+const setBadgeTo = n => { if (!('setAppBadge' in navigator)) return; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); };
 const stateClass = t => t.waiting ? ' is-ask' : t.status === 'running' ? ' is-run' : '';
 // ---------- thread lists: latest first, or by project (a project with several threads is a collapsible folder) ----------
 const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -3066,7 +3067,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     if (left || !t || document.visibilityState !== 'visible') return;
     api(`${dev(id)}threads/${tid}/seen`, { method: 'POST', body: { here: ownerHere() } }).then(r => {
       if (t && r?.seenAt) t.seenAt = r.seenAt;
-      if (!wide.matches && 'setAppBadge' in navigator) return api('all/threads').then(setBadge); // no push may come to set the icon's number (a wide window's sidebar already does)
+      if (!wide.matches && 'setAppBadge' in navigator) return api('all/unread').then(r => setBadgeTo(r.n), e => { if (e.status === 404) return api('all/threads').then(setBadge); }); // 404: an older hub. No push may come to set the icon's number (a wide window's sidebar already does)
     }).catch(() => {});
   };
   const back = () => isUnread(t) && markSeen();

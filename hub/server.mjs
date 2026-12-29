@@ -380,6 +380,7 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: (lastText ?? '').slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
+const unread = () => lib.unreadCount([...threads.values()].map(summary));
 // live: the reply being written right now, which is no item yet
 const threadSnapshot = t => ({ ...t, rev: revOf(t.id), quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
@@ -1314,7 +1315,7 @@ async function syncSubs() { // catch up on phones that signed up while this mach
 }
 async function notify(payload) {
   log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
-  payload = { ...payload, badge: lib.unreadCount([...threads.values()].map(summary)) }; // the app icon's number (sw.js)
+  payload = { ...payload, badge: unread() }; // the app icon's number (sw.js)
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
@@ -1390,10 +1391,10 @@ async function scanDevices() {
 
 // ---------- every machine at once (the shared address shows them all) ----------
 // only machines that answer: the app doesn't show what's on a machine that's off
-async function fanOut(what, mine) {
+async function fanOut(what, mine, older) { // older: the answer from a machine whose hub has no such address yet (404)
   return (await Promise.all((await devices()).filter(d => d.hub).map(async d => {
     if (d.self) return { device: d.id, online: true, data: mine() };
-    try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000) }; } catch { return null; }
+    try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000).catch(e => { if (e.message === '404' && older) return older(d); throw e; }) }; } catch { return null; }
   }))).filter(Boolean);
 }
 
@@ -3196,6 +3197,7 @@ async function local(req, res, parts) {
     return json(res, 200, await findFiles(q));
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
+  if (a === 'unread' && !b && m === 'GET') return json(res, 200, { n: unread() }); // this machine's part of /api/all/unread
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
     const p = new URL(req.url, 'http://x').searchParams, q = (p.get('q') ?? '').trim().slice(0, 200), all = [...threads.values()];
     const find = list => q.length < 3 ? [] : lib.searchThreads(list, q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) }));
@@ -3436,6 +3438,10 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
       return await tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
+    }
+    if (parts[0] === 'all' && parts[1] === 'unread' && !parts[2] && req.method === 'GET') { // the app icon's number alone, without every thread
+      const counts = await fanOut('unread', () => ({ n: unread() }), async d => ({ n: lib.unreadCount(await getJSON(`http://${d.ip}:${PORT}/api/threads`, 4000)) }));
+      return json(res, 200, { n: counts.reduce((sum, r) => sum + r.data.n, 0) });
     }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));

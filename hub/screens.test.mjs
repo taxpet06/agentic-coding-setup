@@ -1152,12 +1152,19 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     ab('set', 'viewport', '390', '800'); // a phone: no sidebar to keep the icon's number right
     page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/s2`)}; await until(() => document.querySelector('#app .band.quiet'));
       window.told = []; window.icon = []; window.realFetch = window.fetch; window.realNow = Date.now;
-      window.fetch = (u, o) => { if (/threads\\/s2\\/seen$/.test(u)) told.push(JSON.parse(o.body)); return realFetch(u, o); };
+      window.lists = []; window.older = false; // older: a hub from before /api/all/unread
+      window.fetch = async (u, o) => { if (/threads\\/s2\\/seen$/.test(u)) told.push(JSON.parse(o.body)); if (/\\/all\\//.test(u)) lists.push(u); return older && /all\\/unread$/.test(u) ? new Response('{"error":"Not found"}', { status: 404 }) : realFetch(u, o); };
       navigator.setAppBadge = async n => { icon.push(n); }; navigator.clearAppBadge = async () => { icon.push(0); }; return 1;`);
     const reply = async () => { await work('s2'); assert.ok(page(`return until(() => document.querySelector('#app .band.running'));`)); await finish('s2'); return page(`await until(() => told.length && icon.length); await wait(100); return [told.splice(0), icon.splice(0).length > 0];`); };
     const { x, y } = page(`const r = document.querySelector('#app h1').getBoundingClientRect(); return { x: Math.round(r.x + 5), y: Math.round(r.y + 5) };`);
     ab('mouse', 'move', String(x), String(y)); ab('mouse', 'down'); ab('mouse', 'up');
     assert.deepEqual(await reply(), [[{ here: true }], true]);
+    // the number: from the small address, or from the full list on an older hub; the same either way
+    const number = async older => { page(`older = ${older}; lists.length = 0; return 1;`); await work('s2'); assert.ok(page(`return until(() => document.querySelector('#app .band.running'));`)); await finish('s2');
+      return page(`await until(() => icon.length); await wait(100); told.length = 0; const { unreadCount } = await import('/status.js'); return [lists.splice(0), icon.splice(0).at(-1) === unreadCount(await (await realFetch('/api/all/threads')).json())];`); };
+    assert.deepEqual(await number(false), [['/api/all/unread'], true]);
+    assert.deepEqual(await number(true), [['/api/all/unread', '/api/all/threads'], true]);
+    page(`older = false; return 1;`);
     page(`Date.now = () => realNow() + 61_000; document.documentElement.style.minHeight = '3000px'; scrollTo(0, 500); await wait(200); scrollTo(0, 0); await wait(200); return 1;`);
     assert.deepEqual(await reply(), [[{ here: false }], true]);
     ab('press', 'Shift'); assert.deepEqual(await reply(), [[{ here: true }], true], 'a key counts too');
