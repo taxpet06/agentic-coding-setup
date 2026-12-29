@@ -2131,3 +2131,51 @@ say({ type: 'result', is_error: false, result: 'ok' });
   });
   for (const w of both) assert.deepEqual((await ab(w, 'errors')).errors.map(e => e.text.split('\n')[0]), []);
 });
+
+test('iPhone app: no blank tray before the first finished reply, and a bottom bar iOS left mid-screen is put back', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-iosbar-')), session = `hub-iosbar-${process.pid}`, base = `http://127.0.0.1:${port}/`, at = Date.now();
+  fs.mkdirSync(path.join(state, 'threads'));
+  fs.writeFileSync(path.join(state, 'threads', 'p0.json'), JSON.stringify({ id: 'p0', title: 'Long one', status: 'idle', provider: 'personal', project: { name: 'x', path: '/tmp/x' }, queue: [], sessions: {}, createdAt: at, updatedAt: at,
+    turns: [{ id: 'u', role: 'user', text: Array.from({ length: 120 }, (_, i) => `line ${i}`).join('\n') }] })); // no finished reply yet, as while the first one runs
+  // the Home Screen app's own numbers, set by the test: ios.h the page's height, ios.vv the part iOS says is on screen
+  fs.writeFileSync(path.join(state, 'ios.js'), `Object.defineProperty(navigator, 'standalone', { value: true });
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)' });
+    window.ios = { h: +(sessionStorage.getItem('test.h') ?? 844), vv: null, off: 0 };
+    Object.defineProperty(window, 'innerHeight', { get: () => ios.h });
+    const vv = new EventTarget(); Object.defineProperties(vv, { scale: { value: 1 }, height: { get: () => ios.vv ?? ios.h }, offsetTop: { get: () => ios.off } });
+    Object.defineProperty(window, 'visualViewport', { value: vv });
+    window.nudges = []; const real = window.scrollBy; window.scrollBy = (...a) => { nudges.push(a[0]?.top ?? a[1]); return real.apply(window, a); };`);
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const gap = () => parseFloat(document.documentElement.style.getPropertyValue('--ios-gap')) || 0, box = () => document.querySelector('.composer textarea[aria-label="Message"]'); await until(() => document.querySelector('.msg-user')); ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`, { headers: { connection: 'close' } }).then(r => r.json())).find(d => d.self).id;
+  ab('open', `${base}#/d/${encodeURIComponent(self)}/t/p0`, '--init-script', path.join(state, 'ios.js')); ab('set', 'viewport', '390', '844');
+
+  await t.test('no blank tray; marks kept from an earlier reply still show with their words', () => {
+    assert.equal(page(`return document.querySelector('.composer .cmt-tray').offsetHeight;`), 0);
+    page(`localStorage.setItem('hub.draft.${self}/p0/marks', '{"Acme":"Done"}');`); ab('reload');
+    assert.deepEqual(page(`const tray = document.querySelector('.composer .cmt-tray'); return [tray.offsetHeight > 0, !!tray.querySelector('.btn').textContent.trim()];`), [true, true]);
+    page(`localStorage.removeItem('hub.draft.${self}/p0/marks');`); ab('reload');
+  });
+  await t.test('the visible part left out of place: a 1px scroll and back, where the reader was, and never while typing', () => {
+    assert.deepEqual(page(`await wait(900); scrollTo(0, 300); await wait(400); nudges.length = 0; const quiet = nudges.length;
+      box().focus({ preventScroll: true }); ios.off = 209; visualViewport.dispatchEvent(new Event('scroll')); await wait(500); const typing = nudges.length;
+      box().blur(); await wait(1000); const after = nudges.length > 0, sum = nudges.reduce((a, b) => a + b, 0); await wait(1500); const n = nudges.length; await wait(1500);
+      return [quiet, typing, after, sum, scrollY, nudges.length === n];`), [0, 0, true, 0, 300, true]);
+    assert.equal(page(`ios.off = 0; dispatchEvent(new Event('scroll')); await wait(400); nudges.length = 0; ios.vv = 635; dispatchEvent(new Event('scroll')); await wait(1500); const n = nudges.length; ios.vv = null; return n;`), 6, 'without the keyboard too: 3 tries, there and back, then it stops');
+  });
+  await t.test('the page left too short: the bar moves down by what is missing, also after a reload', () => {
+    assert.equal(page(`ios.h = 635; dispatchEvent(new Event('resize')); await wait(900); sessionStorage.setItem('test.h', '635'); return gap();`), 209);
+    ab('reload');
+    assert.equal(page(`await wait(900); return gap();`), 209);
+    assert.equal(page(`ios.h = 844; dispatchEvent(new Event('resize')); await wait(900); return gap();`), 0);
+  });
+});

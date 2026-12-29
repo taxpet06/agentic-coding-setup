@@ -2803,6 +2803,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     saved.set(dkey, input.value); grow(); paintSend(); input.focus();
   }
   paintOut(); onOutbox(paintOut);
+  tags.paint(); // before any reply has finished nothing else paints the tray: it showed as an empty box
 
   // while a turn runs, Stop is always there; Send joins it (as "queue") once there's something to send
   function paintSend() {
@@ -4104,28 +4105,47 @@ function orbit(trigger) {
 // until the app is quit, so the tab bar and composer float above the bottom with the page showing underneath.
 // Fix: after the keyboard goes away, re-measure by flipping the full-height #app out and back (one synchronous reflow,
 // no paint in between); if iOS still reports it short, move the bottom bars down by the missing height.
+// The same bug can leave the height right and the pinned bars drawn at an old spot: a 1px scroll and back makes iOS place them again.
 // iPhone only: on an iPad a short window is real (Split View, Stage Manager).
 if (/iPhone/.test(navigator.userAgent) && standalone) {
-  const root = document.documentElement, tallest = {}; // tallest viewport seen per orientation, never while typing
+  const root = document.documentElement, vv = window.visualViewport;
+  let tallest = {}; // tallest viewport seen per orientation, never while typing. Kept until the app is quit: a reload doesn't cure iOS
+  try { tallest = JSON.parse(sessionStorage.getItem('hub.tallest')) ?? {}; } catch {}
   const side = () => (innerWidth <= innerHeight ? 'portrait' : 'landscape');
   const typing = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]), textarea, select, [contenteditable]');
   const setGap = px => root.style.setProperty('--ios-gap', `${px}px`);
+  const nudge = () => {
+    const by = scrollY > 0 ? -1 : 1;
+    scrollBy({ top: by, behavior: 'instant' }); requestAnimationFrame(() => scrollBy({ top: -by, behavior: 'instant' }));
+  };
   const heal = () => {
     if (typing()) return setGap(0); // the keyboard is up: bars belong above it, not shifted
-    tallest[side()] = Math.max(tallest[side()] ?? 0, innerHeight);
-    if (tallest[side()] - innerHeight <= 4) return setGap(0);
-    const y = scrollY;
-    app.style.display = 'none'; void app.offsetHeight; app.style.display = ''; // the re-measure
-    scrollTo(0, y);
+    if (innerHeight > (tallest[side()] ?? 0)) { tallest[side()] = innerHeight; try { sessionStorage.setItem('hub.tallest', JSON.stringify(tallest)); } catch {} }
+    if (tallest[side()] - innerHeight > 4) {
+      const y = scrollY;
+      app.style.display = 'none'; void app.offsetHeight; app.style.display = ''; // the re-measure
+      scrollTo(0, y);
+    }
     const gap = tallest[side()] - innerHeight;
     setGap(gap > 4 ? gap : 0);
+    nudge(); // always: iOS doesn't reliably say when the bars are out of place
   };
-  addEventListener('focusout', () => setTimeout(heal, 140)); // the keyboard has finished closing by then
+  // twice: iOS may still be closing the keyboard at the first
+  const soon = () => { setTimeout(heal, 140); setTimeout(heal, 600); };
+  addEventListener('focusout', soon);
   addEventListener('focusin', () => typing() && setGap(0));
-  addEventListener('resize', () => setTimeout(heal, 140));
-  addEventListener('pageshow', heal);
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && heal());
+  addEventListener('resize', soon);
+  addEventListener('pageshow', soon);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && soon());
   heal();
+  // the bars can come loose while scrolling too. Only once the scroll has settled (a scroll call stops a flick), and 3 tries at most
+  let settle = 0, tries = 0;
+  const check = () => { clearTimeout(settle); settle = setTimeout(() => {
+    if (typing() || Math.abs(vv.scale - 1) > 0.01) return;
+    if (vv.offsetTop <= 1 && innerHeight - vv.height <= 1) tries = 0; else if (tries++ < 3) nudge();
+  }, 150); };
+  addEventListener('scroll', check, { passive: true });
+  for (const type of ['scroll', 'resize']) vv.addEventListener(type, check);
 }
 
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing, attaching or dictating) ----------

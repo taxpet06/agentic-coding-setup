@@ -61,6 +61,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The further you pull a bubble, the faster it springs back. The jelly wobble is played by the browser itself, not by JavaScript.
 - `hub/perf.test.mjs` opens and closes the menu in every theme at phone size on a 4x slower CPU and fails on a long frame gap.
 - In the same pass it drags a bubble and fails when JavaScript changed a scale, blur or shadow on one element more than 3 times. That per-frame redraw lags on iPhone but a desktop browser hides it (DESIGN.md, Motion).
+- iPhone Home Screen app: iOS 26 can leave the message bar mid-screen after the keyboard closes (WebKit 300523). `app.js` (`heal`) handles two forms of it. No simulator here: `screens.test.mjs` fakes the numbers iOS reports.
+  - The page reads as too short: the bar moves down by the missing height (`--ios-gap`). The full height is kept in sessionStorage `hub.tallest`, because a reload doesn't cure iOS.
+  - The height is right but the bar is drawn at an old spot: a 1px scroll and back, when the keyboard closes, when the app comes back, and after a scroll when iOS reports the visible part out of place. Never while typing.
 
 ## Themes and motion
 
