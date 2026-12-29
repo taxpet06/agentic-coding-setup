@@ -263,3 +263,37 @@ test('pinned threads: what the browser saved comes back in the order pinned, 8 a
   for (const bad of [null, '', 'x', '{}', 'null', '3']) assert.deepEqual(pinIds(bad), [], String(bad));
   assert.deepEqual(pinIds('["a","a",1,null,"","b"]'), ['a', 'b']);
 });
+
+test('first load: events wait for the fetched copy, and only newer ones follow it; an older hub, a dropped connection and a failed fetch', async () => {
+  const { firstLoad } = await import('./public/status.js');
+  const shown = [], failed = [], asked = [];
+  const load = firstLoad(signal => new Promise((ok, no) => asked.push({ signal, ok, no })), e => shown.push(e.v), e => failed.push(e.message));
+  const tick = () => new Promise(r => setImmediate(r));
+  load.event({ type: 'ready', rev: 5 });
+  for (const rev of [6, 7, 8]) load.event({ type: 'item', rev, v: rev });
+  assert.deepEqual(shown, [], 'nothing before the copy is here');
+  asked[0].ok({ type: 'snapshot', rev: 7, v: 'copy at 7' }); await tick();
+  load.event({ type: 'item', rev: 9, v: 9 });
+  assert.deepEqual(shown.splice(0), ['copy at 7', 8, 9], '6 and 7 are in the copy already');
+  // the connection drops and comes back before the first answer: only the second one counts
+  load.event({ type: 'ready', rev: 9 }); load.event({ type: 'item', rev: 10, v: 10 }); load.event({ type: 'ready', rev: 10 });
+  assert.equal(asked[1].signal.aborted, true);
+  asked[1].ok({ rev: 9, v: 'late' }); await tick(); assert.deepEqual(shown, []);
+  // an older hub sends the whole thread for a new turn: that wins over the answer still on its way
+  load.event({ type: 'snapshot', rev: 11, v: 'whole' }); load.event({ type: 'item', rev: 12, v: 12 });
+  asked[2].ok({ rev: 12, v: 'late' }); await tick();
+  assert.deepEqual(shown.splice(0), ['whole', 12]);
+  // a failed fetch says so once; one that was given up says nothing
+  load.event({ type: 'ready', rev: 12 }); asked[3].no(new Error('gone')); await tick();
+  load.event({ type: 'ready', rev: 12 }); load.cancel(); asked[4].no(new Error('aborted')); await tick();
+  assert.deepEqual([failed, shown], [['gone'], []]);
+  // an older hub: everything first, no request
+  const old = [], older = firstLoad(() => assert.fail('asked an older hub'), e => old.push(e));
+  older.event({ threads: [], info: {} }); older.event({ changed: [], info: {} });
+  assert.equal(old.length, 2);
+  // an event that doesn't fit asks for a fresh copy while the waiting ones are being shown: the rest wait for that copy too
+  const seen = [], copies = [{ rev: 1, v: 'copy at 1' }, { rev: 3, v: 'copy at 3' }], again = firstLoad(async () => copies.shift(), e => { if (e.bad) return void again.event({ type: 'ready' }); seen.push(e.v); });
+  again.event({ type: 'ready', rev: 1 }); again.event({ rev: 2, bad: true }); again.event({ rev: 3, v: 3 }); again.event({ rev: 4, v: 4 });
+  await tick(); await tick();
+  assert.deepEqual(seen, ['copy at 1', 'copy at 3', 4]);
+});

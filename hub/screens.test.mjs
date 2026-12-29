@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { textSize } from './public/status.js';
+import { answersText, textSize } from './public/status.js';
 import { learnCards } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
@@ -108,6 +109,49 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
       } finally { window.fetch = real; }`), [true, true, true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
   });
+  await t.test('phone and desktop: the switch above Review and merge changes the button and what it sends, is remembered, and is gone when there is nothing to review', () => {
+    const at = JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-05`);
+    // sent[]: what the button posted. The post is refused, so the page stays where it is
+    const setup = `const real = window.fetch, sent = [], run = { key: '2026-01-05', branch: 'night/2026-01-05', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, forYou: [], steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: 'Done.' }], mergeCheck: {} };
+      const reply = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => /night\\/review$/.test(u) ? (sent.push(JSON.parse(o.body)), reply({ error: 'test: not now' }, 409)) : /night\\?key=/.test(u) ? reply({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge: [], preview: false, declined: [], now: 1 }) : real(u, o);
+      const sw = () => document.querySelector('label.row:has(.switch)'), auto = () => sw()?.querySelector('.switch'), review = () => [...document.querySelectorAll('.night-acts .btn')].find(b => b.textContent.startsWith('Review')), keep = () => document.querySelector('.switch[aria-label="Keep A step"]');
+      const send = async () => { const n = sent.length; review().click(); await until(() => sent.length > n && !review().disabled); return sent.at(-1); };
+      location.hash = '#/threads'; await wait(200); location.hash = ${at};`;
+    for (const [w, h] of [['390', '844'], ['1280', '800']]) {
+      ab('set', 'viewport', w, h);
+      assert.deepEqual(page(`${setup} try { if (!await until(review)) return 'no button';
+        const out = [auto().checked, sw().innerText.split('\\n')[0], sw().offsetHeight >= 44, sw().getBoundingClientRect().bottom <= review().getBoundingClientRect().top, sw().querySelector('.name').scrollWidth <= sw().querySelector('.name').clientWidth, document.documentElement.scrollWidth, review().textContent, await send()];
+        sw().click(); out.push(auto().checked, review().textContent, await send()); keep().click(); out.push(review().textContent, await send()); keep().click(); return out;
+      } finally { window.fetch = real; }`),
+      [false, 'Merge by itself if the review finds nothing serious', true, true, true, Number(w), 'Review and merge', { key: '2026-01-05', drop: [] }, true, 'Review, then merge', { key: '2026-01-05', drop: [], auto: true }, 'Review, then merge (1 left out)', { key: '2026-01-05', drop: ['a'], auto: true }], w);
+      ab('reload');
+      assert.deepEqual(page(`${setup} try { if (!await until(review)) return 'no button'; const out = [auto().checked, review().textContent]; sw().click(); out.push(auto().checked, review().textContent);
+        run.landed = true; location.hash = '#/threads'; await wait(200); location.hash = ${at}; await until(() => document.querySelector('#app main').innerText.includes('Already merged.')); return [...out, !!sw(), !!review()];
+      } finally { window.fetch = real; }`), [true, 'Review, then merge', false, 'Review and merge', false, false], `${w} after a reload`);
+    }
+  });
+  await t.test('phone: what each computer needs is one closed line with a command to copy, and its lines leave while you look', () => {
+    ab('set', 'viewport', '390', '844');
+    assert.deepEqual(page(`const real = window.fetch, clip = navigator.clipboard.writeText, copied = []; navigator.clipboard.writeText = async x => { copied.push(x); };
+      const run = { key: '2026-01-04', branch: 'night/2026-01-04', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, forYou: [], steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: 'Done.' }], mergeCheck: { '/r/hub': { state: 'clean', commits: 2, tests: { pass: 146, fail: 0 } } } };
+      let merge = [{ path: '/r/hub', name: 'hub', push: true, text: 'Merges cleanly' }], computers = { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], cmd: true, warn: false };
+      window.fetch = async (u, o) => /night\\?key=/.test(u) ? new Response(JSON.stringify({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge, computers, preview: false, declined: [], now: 1 }), { headers: { 'content-type': 'application/json' } }) : real(u, o);
+      try {
+        location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-04`)};
+        const fold = () => document.querySelector('#app main details.computers'), head = () => fold()?.querySelector('summary'), text = () => document.querySelector('#app main').innerText, items = () => [...fold().querySelectorAll('li')].map(x => x.textContent);
+        if (!await until(fold)) return 'no fold';
+        const out = [fold().open, head().textContent, head().offsetHeight >= 44, document.documentElement.scrollWidth];
+        head().focus(); head().click(); await until(() => fold().open); const copy = () => fold().querySelector('.fix .act'); out.push(items(), copy().offsetHeight >= 44, document.documentElement.scrollWidth); copy().click(); await until(() => copied.length); out.push(copied[0]);
+        // merged: the same place, still open and with focus where it was
+        head().focus(); merge = []; run.landed = true; computers = { text: '1 computer still needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash'], cmd: true, warn: true };
+        await until(() => /still needs/.test(head()?.textContent)); out.push(fold().open, document.activeElement === head(), items().length, document.documentElement.scrollWidth);
+        computers = { text: 'Nothing to do on your computers.', lines: [], cmd: false, warn: false }; const at = location.hash; location.hash = '#/threads'; await wait(200); location.hash = at; await until(() => text().includes('Nothing to do')); out.push(!!fold(), text().includes('Nothing to do on your computers.'));
+        return out;
+      } finally { window.fetch = real; navigator.clipboard.writeText = clip; }`),
+    [false, 'After merging: 1 computer needs a command', true, 390, ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], true, 390, './bootstrap.sh', true, true, 1, 390, false, true]);
+    ab('set', 'viewport', '1280', '800');
+  });
   await t.test('What changed shows the two versions and nothing else', () => {
     const v = ['one', 'two'].map(x => { const f = path.join(state, `${x}.md`); fs.writeFileSync(f, `${x}\n`); return encodeURIComponent(f); });
     assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${v[1]}&diff=${v[0]}&v=2&was=1`)};
@@ -150,6 +194,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
   // the page's connection, kept across reloads. off: every API call fails; lost: a POST reaches the hub but its answer doesn't come back
   fs.writeFileSync(path.join(T, 'net.js'), `{ const real = window.fetch; window.fetch = async (u, o) => {
     const net = localStorage.getItem('test.net'), api = String(u).startsWith('/api/');
+    if (api && net === 'off' && (o?.method ?? 'GET') === 'GET' && /(threads\\/[^/]+|\\/status)$/.test(u)) return real(u, o); // the first load belongs to the live stream, which this can't cut
     if (api && net === 'off') throw new TypeError('test: offline');
     const r = await real(u, o);
     if (api && net === 'lost' && o?.method === 'POST' && /threads(\\/[^/]+\\/messages)?$/.test(u)) { localStorage.setItem('test.net', 'off'); throw new TypeError('test: reply lost'); }
@@ -783,6 +828,106 @@ test('a night task from a thread: the line opens the Night tab, Undo takes it of
   assert.equal(saved().tasks.length, 2);
 });
 
+test('a new thread’s form: under Threads whatever was open last, and a typed message survives Do it; archiving lands on Threads; Coming up stays put', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-newform-')), session = `hub-newform-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  fs.mkdirSync(path.join(state, 'threads'));
+  fs.writeFileSync(path.join(state, 'threads', 'bills.json'), JSON.stringify({ id: 'bills', title: 'College bills', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'hi' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [] }] }));
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify(['Send the form', 'Book the train'].map((action, i) => ({ id: `i${i}`, action, due: new Date(Date.now() + (i + 2) * 86_400_000).toLocaleDateString('en-CA'), done: false, remindedAt: [] }))));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self), d = `#/d/${encodeURIComponent(self)}`;
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const d = ${JSON.stringify(d)}, title = () => document.querySelector('#app h1')?.textContent, box = () => document.querySelector('form.new textarea')?.value, go = async (hash, f) => { location.hash = hash; return await until(f); };
+    const doIt = i => document.querySelectorAll('.coming button[aria-label^="Do it"]')[i].click(), said = () => document.querySelector('.toast')?.textContent ?? ''; ${body} })()`).result;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+  // a minute of polls in 1.2 s: the same answer leaves the row and the keyboard's place alone, a new one is drawn
+  assert.deepEqual(page(`const real = window.setInterval; window.setInterval = (f, ms) => real(f, ms === 5000 ? 50 : ms);
+    await go('#/threads', () => document.querySelector('.coming .check input')); const row = document.querySelector('.coming .check input'); row.focus(); await wait(1500);
+    const out = [row.isConnected, document.activeElement === row]; await fetch('/api/upcoming/i1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":true}' });
+    out.push(await until(() => document.querySelectorAll('.coming .check').length === 1)); await fetch('/api/upcoming/i1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":false}' });
+    out.push(await until(() => document.querySelectorAll('.coming .check').length === 2)); window.setInterval = real; return out;`), [true, true, true, true]);
+  // Accounts open last: the form still comes up under Threads, from its address and from +, and an unsent message never sits on top of Accounts
+  assert.deepEqual(page(`await go(d + '?tab=accounts', () => title() === 'Accounts'); await go(d + '?new=', () => box() !== undefined); const out = [title()];
+    const a = document.querySelector('form.new textarea'); a.value = 'my own words'; a.dispatchEvent(new Event('input', { bubbles: true }));
+    await go(d + '?tab=accounts', () => title() === 'Accounts'); await wait(600); out.push(box() === undefined);
+    [...document.querySelectorAll('#app .bar [aria-label="New thread"]')].at(-1).click(); await until(() => box() !== undefined); return [...out, title(), box()];`), ['Threads', true, 'Threads', 'my own words']);
+  // Do it says when it takes the place of a typed message, and Undo brings that back; replacing its own untouched text says nothing
+  assert.deepEqual(page(`await go('#/threads', () => document.querySelector('.coming .check')); doIt(0); await until(() => box() === 'Send the form'); const out = [said()];
+    document.querySelector('.toast button').click(); await until(() => box() === 'my own words'); out.push(box()); document.querySelector('.toast')?.remove();
+    localStorage.removeItem('hub.draft.' + decodeURIComponent(d.slice(4)) + '/new');
+    for (const i of [0, 1]) { await go('#/threads', () => document.querySelector('.coming .check')); doIt(i); await until(() => box() !== undefined); } return [...out, box(), said()];`),
+  ['Replaced the message you hadn’t sentUndo', 'my own words', 'Book the train', '']);
+  // the hub restarted onto new code: no reload while an attachment waits in the form, and one as soon as it's gone
+  assert.deepEqual(page(`await go(d + '?new=', () => document.querySelector('form.new input[type=file]')); window.kept = true; const real = window.fetch, { code } = await (await real('/api/version')).json(); let pending = true;
+    window.fetch = (u, o) => String(u) === '/api/version' ? Promise.resolve(new Response(JSON.stringify({ code, pending, waitingOn: 0 }))) : real(u, o);
+    const f = document.querySelector('form.new input[type=file]'), dt = new DataTransfer(); dt.items.add(new File(['a'], 'notes.txt', { type: 'text/plain' })); f.files = dt.files; f.dispatchEvent(new Event('change'));
+    await until(() => document.querySelector('.thumb')); document.activeElement.blur(); const look = () => document.dispatchEvent(new Event('visibilitychange'));
+    look(); await wait(300); pending = false; look(); await wait(500); const out = [window.kept, document.querySelectorAll('.thumb').length];
+    document.querySelector('.thumb .rm').click(); setTimeout(look, 300); return out;`), [true, 1]);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(page(`await until(() => document.querySelector('#app h1')); return window.kept === undefined;`), true);
+  assert.deepEqual(page(`await go(d + '?tab=accounts', () => title() === 'Accounts'); await go(d + '/t/bills', () => document.querySelector('[aria-label="Archive thread"]')?.disabled === false && document.querySelector('.turn'));
+    document.querySelector('[aria-label="Archive thread"]').click(); await until(() => title() === 'Threads'); return [location.hash, title()];`), ['#/threads', 'Threads']);
+});
+
+test('Projects and Learning keep the rows that didn’t change: focus stays through every refresh, and a change replaces only its own row', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-keptrows-')), session = `hub-keptrows-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  // the hub's answers about three made-up projects (one on two machines), which a test changes in place
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); }, self = ${JSON.stringify(self)};
+    if (!window.fake) {
+      const copy = (device, name) => ({ device, online: true, name, path: '/p/' + name, graph: null }), status = text => ({ text, at: Date.now() - 40 * 86_400_000 }), learn = (title, due) => ({ title, icon: null, cards: 3, due, steps: { done: 1, total: 4, next: 'Scales' } });
+      window.fake = { 'all/projects': [{ key: 'a', name: 'apple', origin: null, copies: [copy(self, 'apple')], status: status('Ripe'), learn: learn('Apple', 2) }, { key: 'b', name: 'berry', origin: null, copies: [copy(self, 'berry')], status: status('Red'), learn: learn('Berry', 0) },
+        { key: 'c', name: 'cherry', origin: 'x', copies: [copy(self, 'cherry'), copy('other', 'cherry')] }], sync: { '/p/berry': { changed: 1, ahead: 0, behind: 0, upstream: 'origin/main', pushable: true } }, stars: [{ device: self, path: '/p/apple/cv.pdf', name: 'cv.pdf' }] };
+      const realFetch = window.fetch; window.fetch = (u, o) => { const k = Object.keys(fake).find(k => String(u).endsWith('/' + k)); return k ? Promise.resolve(new Response(JSON.stringify(fake[k]), { headers: { 'content-type': 'application/json' } })) : realFetch(u, o); };
+      // the 15 s poll every 50 ms, each one 31 s later on the clock, so every poll draws the screen again
+      const realInterval = window.setInterval, now = Date.now; let later = 0; window.polls = 0; Date.now = () => now.call(Date) + later; window.setInterval = (f, ms) => ms === 15000 ? realInterval(() => { later += 31_000; polls++; f(); }, 50) : realInterval(f, ms);
+    }
+    const rows = () => [...document.querySelectorAll('#app .group:not(.learn-today) button.row')], polled = async () => { const n = polls; await until(() => polls > n + 8); await wait(100); }, kept = was => was.map(x => x.isConnected), focused = x => document.activeElement === x;
+    ${body} })()`).result;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+
+  await t.test('Projects: a row, its buttons and the ones under the list', () => {
+    assert.deepEqual(page(`location.hash = '#/projects'; await until(() => document.querySelector('.starred') && document.querySelector('.row-acts button.act')); const was = [...rows(), document.querySelector('.starred'), document.querySelector('.row-acts button.act'), ...document.querySelectorAll('.proj-foot > *')], out = [was.length];
+      for (const x of [was[0], was[3], was.at(-1)]) { x.focus(); await polled(); out.push(focused(x)); } return [...out, kept(was).every(Boolean)];`), [7, true, true, true, true]);
+  });
+  await t.test('Projects: a new status line and a removed star each replace only their own node', () => {
+    assert.deepEqual(page(`const was = rows(), star = document.querySelector('.starred'); was[0].focus(); fake['all/projects'][1].status.text = 'Blue'; await until(() => /Blue/.test(rows()[1].textContent)); const out = [kept(was), focused(was[0])];
+      const now = rows(); fake.stars = []; await until(() => !document.querySelector('.starred')); return [...out, kept(now), focused(now[0]), star.isConnected];`), [[true, false, true], true, [true, true, true], true, false]);
+  });
+  await t.test('Projects: “Start on” stays open and keeps the keyboard, and a push shows Pushing… and then why it failed', () => {
+    assert.deepEqual(page(`rows()[2].focus(); rows()[2].click(); const chip = document.querySelector('.group .pick .chip'), out = [rows()[2].getAttribute('aria-expanded'), focused(rows()[2])]; chip.focus(); await polled(); out.push(focused(chip)); rows()[2].click(); out.push(chip.isConnected);
+      const act = () => document.querySelector('.row-acts button.act'), was = rows(); let answer; const f = window.fetch; window.fetch = (u, o) => String(u).endsWith('/sync/push') ? new Promise(ok => { answer = () => ok(new Response(JSON.stringify({ state: fake.sync['/p/berry'], error: 'test: refused' }), { headers: { 'content-type': 'application/json' } })); }) : f(u, o);
+      act().click(); await polled(); out.push(act().textContent, act().disabled, kept(was)); answer(); await until(() => /refused/.test(rows()[1].textContent)); window.fetch = f;
+      return [...out, act().textContent, act().disabled, [...document.querySelectorAll('.row-acts button.act')].map(b => b.textContent), kept(was)];`),
+    ['true', true, true, false, 'Pushing…', true, [true, true, true], 'Push now', false, ['Push now', 'Fix with an agent'], [true, false, true]]);
+  });
+  await t.test('Learning: the same, with the review line and the link under the form', () => {
+    assert.deepEqual(page(`location.hash = '#/learn'; await until(() => document.querySelector('.learn-row')); const link = document.querySelector('.learn-new + .list-note a'), was = [...rows(), ...document.querySelectorAll('.row-acts > *'), document.querySelector('.learn-today a'), link], out = [was.length];
+      for (const x of [was[1], link]) { x.focus(); await polled(); out.push(focused(x)); } out.push(kept(was).every(Boolean));
+      const now = rows(); now[0].focus(); fake['all/projects'][1].learn.steps = { done: 2, total: 4, next: 'Chords' }; await until(() => /Chords/.test(rows()[1].textContent)); out.push(kept(now), focused(now[0]));
+      rows()[1].focus(); fake['all/projects'][1].learn.due = 1; await until(() => /Review 3 cards/.test(document.querySelector('.learn-today').textContent)); return [...out, focused(rows()[1]), document.querySelector('.learn-new + .list-note').textContent];`),
+    [11, true, true, true, [true, false], true, true, 'A new topic gets its own folder in ~/learning. Already have a folder? Use that folder.']);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('Coming up: Practise first only on a coding test, and what it types, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-practise-')), bin = path.join(state, 'bin'), session = `hub-practise-${process.pid}`, base = `http://127.0.0.1:${port}/`;
@@ -812,6 +957,183 @@ test('Coming up: Practise first only on a coding test, and what it types, on a p
       btns(rows()[0])[0].click(); await until(() => box()?.value === ${JSON.stringify(exam)}); return [...out, location.hash.split('?')[1], (await fetch('/api/threads').then(r => r.json())).length];`),
     [`LeetCode mock test, like the real one: ${exam}. Ask me how long it is if you don't know, then start.`, 'new=', 'new=me%2Fjobs', 0], at);
   }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('Coming up: far-off job applications share one closed row, with the count, the first one and every button inside, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-jobsrow-')), session = `hub-jobsrow-${process.pid}`, base = `http://127.0.0.1:${port}/`, file = path.join(state, 'upcoming.json');
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, read = id => JSON.parse(fs.readFileSync(file, 'utf8')).find(x => x.id === id);
+  const long = 'Globex’s summer internship in Leeds, with the cover letter and the signed form from the college', stay = 'Ask Hooli if a summer stay is possible, and apply if it is';
+  const list = [['near', 'Apply to Initech’s internship in Oslo', 2], ['long', `Apply to ${long}`, 3], ['stay', stay, 5], ['trial', 'Cancel the music trial before it charges', 6], ['ship', 'Apply to Umbrella’s internship in Boston', 8],
+    ['chess', 'Register for the chess club evening', 9], ['bill', 'Pay the electricity bill', 12], ['rome', 'Apply to Vandelay’s internship in Rome', 20]].map(([id, action, n]) => ({ id, action, due: day(n), done: false, remindedAt: [] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`));
+  // main(): the lines outside the row; said(): the row's two lines; inside(): name and days of each line in it; again(): what another device's change does, without the minute's wait
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const box = () => document.querySelector('.up-jobs'), head = () => box().querySelector('summary'), text = x => x?.textContent, main = () => [...document.querySelectorAll('.coming .group > .row')].map(r => text(r.querySelector('.name') ?? r));
+    const said = () => [...head().querySelectorAll('.name, .meta')].map(text), inside = () => [...box().querySelectorAll(':scope > div.row')].map(r => text(r.querySelector('.name')).split(' ')[2] + ' ' + text(r.querySelector('.up-meta')));
+    const line = s => [...document.querySelectorAll('.coming .row')].find(r => text(r.querySelector('.name'))?.includes(s)), btn = s => [...document.querySelectorAll('.up-form button')].find(b => b.textContent === s);
+    const again = async () => { const old = document.querySelector('.coming .group'); line('music trial').querySelector('.up-meta button').click(); btn('Cancel').click(); await wait(500); return document.querySelector('.coming .group') !== old; };
+    const posts = window.posts ??= []; if (!window.realFetch) { window.realFetch = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') posts.push(JSON.parse(o.body)); return realFetch(u, o); }; } ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  ab('open', base); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
+  for (const [k, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
+    fs.writeFileSync(file, JSON.stringify(list)); ab('set', 'viewport', String(w), String(h)); ab('open', `${base}?${k}#/threads`);
+    // closed at first: due in 2 days stays with the others, due in 3 is in the row, and 'more' counts only the lines outside it; the days show although the name is cut
+    assert.deepEqual(page(`await until(box); const days = head().querySelector('.up-next > :last-child').getBoundingClientRect(), r = head().getBoundingClientRect();
+      return [main(), box().open, said(), days.right <= r.right && days.width > 0, r.height >= 44, box() === box().parentNode.lastChild, document.documentElement.scrollWidth <= innerWidth];`),
+    [['Apply to Initech’s internship in Oslo', 'Cancel the music trial before it charges', 'Register for the chess club evening', '1 more'], false, ['4 job applications', `next: ${long}, in 3 days`], true, true, true, true], k);
+    shot(`jobs-${k}-closed`);
+    // open: every line with its tick, date and Do it; still open after a redraw, and one opening is counted once
+    assert.deepEqual(page(`head().click(); await wait(300); const out = [inside(), [...box().querySelectorAll(':scope > div.row')].every(r => r.querySelector('.check input') && r.querySelector('.btn'))];
+      out.push(await again(), box().open, main().length); Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState;
+      await wait(100); return [...out, posts.map(p => p['jobs-row'] ?? 0).reduce((a, b) => a + b, 0)];`), [['Globex’s in 3 days', 'if in 5 days', 'Umbrella’s in 8 days', 'Vandelay’s in 20 days'], true, true, true, 4, 1], k);
+    shot(`jobs-${k}-open`);
+    // changing a date happens in place; a tap on the row can't fold the form away
+    assert.deepEqual(page(`line('Umbrella').querySelector('.up-meta button').click(); const out = [!!box().querySelector('.up-form')]; head().click(); await wait(100); out.push(box().open);
+      document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(4))}; btn('Save').click(); await until(() => line('Umbrella')?.innerText.includes('in 4 days')); return [...out, box().open, inside()];`),
+    [true, true, true, ['Globex’s in 3 days', 'Umbrella’s in 4 days', 'if in 5 days', 'Vandelay’s in 20 days']], k);
+    assert.equal(read('ship').due, day(4), k);
+    // a tick changes the count and the first one at once, and unticking brings them back
+    assert.deepEqual(page(`const b = line('Globex').querySelector('.check input'); b.click(); await until(() => said()[0].startsWith('3')); const out = [said(), box().open]; b.click(); await until(() => said()[0].startsWith('4')); return [...out, said()[1]];`),
+      [['3 job applications', 'next: Umbrella’s internship in Boston, in 4 days'], true, `next: ${long}, in 3 days`], k);
+    // moved to 2 days from now it leaves the row; the three left are too few for one, so the list is as before
+    assert.deepEqual(page(`line('Umbrella').querySelector('.up-meta button').click(); document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(2))}; btn('Save').click(); await until(() => !box()); return [!!box(), main()];`),
+      [false, ['Apply to Initech’s internship in Oslo', 'Apply to Umbrella’s internship in Boston', `Apply to ${long}`, '5 more']], k);
+  }
+  // a far-off job typed in as the fourth makes the row, already open, so what was added is on screen
+  assert.deepEqual(page(`[...document.querySelectorAll('.coming button')].find(b => b.textContent === 'Add a deadline').click(); document.querySelector('.up-form input[type=text]').value = 'Apply to Wonka’s internship';
+    document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(30))}; btn('Add').click(); await until(box); return [box().open, inside().at(-1), said()[0]];`), [true, 'Wonka’s in 30 days', '4 job applications']);
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; after it I applied ticks the line and types the message, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-open-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-open-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
+  for (const d of [bin, jobs, path.join(state, 'night', key)]) fs.mkdirSync(d, { recursive: true });
+  for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
+  const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'), JOB = 'https://careers.example.com/jobs/41?ref=a&b="><i>x', BILL = 'https://pay.example.org/bill/7', GLOBEX = 'Apply to Globex’s summer internship in Leeds', WATER = 'Pay the water bill';
+  const dated = [['a', GLOBEX, 3, JOB], ['b', WATER, 4, BILL], ['c', 'Book the dentist', 5]], item = (i, action, link, over) => ({ id: `s:${i}`, action, repo: jobs, due: null, from: ['Look for jobs'], settledBy: null, lines: [`s:${i}`], ...(link && { link }), ...over });
+  const end = (id, action, d, link) => ({ id, action, also: [], repo: jobs, first: `2026-12-${d}`, last: `2026-12-${d}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...(link && { link }) });
+  const file = f => path.join(state, f), read = f => JSON.parse(fs.readFileSync(file(f), 'utf8')), RUN = `night/${key}/run.json`;
+  const fill = () => {
+    fs.writeFileSync(file('upcoming.json'), JSON.stringify(dated.map(([id, action, n, link]) => ({ id, action, due: day(n), project: 'jobs', repo: jobs, done: false, remindedAt: [], ...(link && { link }) }))));
+    fs.writeFileSync(file('loose.json'), JSON.stringify([end('l1', 'Apply to Initech', '10', JOB.replace('41', '43')), end('l2', 'Call the plumber', '11'), end('l3', 'Return the books', '12'), end('l4', 'Oil the door', '13'), end('l5', 'Paint the fence', '14')]));
+    fs.writeFileSync(file(RUN), JSON.stringify({ key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [],
+      forYou: [item(0, 'Apply to Hooli', JOB.replace('41', '42')), item(1, 'Sell the old bike?', BILL), item(2, 'Clean the oven'), item(3, 'Read the page', 'javascript:alert(1)')] }));
+  };
+  fill();
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id, night = `#/d/${encodeURIComponent(self)}/night`;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  // tap: a real click on the button; the page an Open link leads to is made up, so only the going there is held back
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    window.held ??= !document.addEventListener('click', e => { if (e.target.closest('a[target="_blank"]')) e.preventDefault(); });
+    const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').innerText.includes(w)), seen = r => [...r.querySelectorAll('.btn')].filter(b => b.offsetParent), names = r => seen(r).map(b => b.innerText);
+    const tap = (r, l) => seen(r).find(b => b.innerText === l).click(), box = () => document.querySelector('.new textarea'), typed = () => /^I applied/.test(box()?.value), fits = () => document.documentElement.scrollWidth <= innerWidth;
+    const link = r => { const a = r.querySelector('a.btn'); return [a.getAttribute('href'), a.target, a.rel, a.getAttribute('aria-label')]; }, big = r => seen(r).every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44); ${body} })()`).result;
+  const saved = async (ok, what) => { for (let i = 0; !ok(); i++) { assert.ok(i < 80, `the hub never saved it: ${what}`); await new Promise(r => setTimeout(r, 50)); } };
+  const href = n => new URL(JOB.replace('41', n)).href, applied = (what, n) => [`I applied to ${what} ${href(n)}`, 'new=jobs'];
+  ab('open', `${base}#/threads`);
+  for (const [w, h] of [['390', '844'], ['1280', '800']]) {
+    const phone = w === '390'; fill(); ab('set', 'viewport', w, h); page(`localStorage.removeItem('hub.opened'); location.hash = '#/threads';`); ab('reload');
+    // Coming up: Open on the two with a link, I applied only after it and only on the job
+    assert.deepEqual(page(`await until(() => row('dentist')); const g = row('Globex'), b = row('water'); const out = [[g, b, row('dentist')].map(names), link(g), g.querySelector('i'), ${!phone} || (big(g) && big(b)), fits()];
+      tap(g, 'Open'); tap(b, 'Open'); return [...out, names(g), names(b), ${!phone} || big(g), fits()];`),
+    [[['Open', 'Prepare answers'], ['Open', 'Do it'], ['Do it']], [href('41'), '_blank', 'noopener noreferrer', `Open careers.example.com: ${GLOBEX}`], null, true, true, ['Open', 'Prepare answers', 'I applied'], ['Open', 'Do it'], true, true], w);
+    ab('reload'); // an iPhone may have thrown the app out meanwhile
+    assert.deepEqual(page(`await until(() => row('Globex')); const out = names(row('Globex')); localStorage.setItem(${JSON.stringify(`hub.draft.${self}/new`)}, 'half a thought'); tap(row('Globex'), 'I applied'); await until(box);
+      return [out, box().value, location.hash.split('?')[1], document.querySelector('.toast')?.innerText.includes('Replaced the message')];`), [['Open', 'Prepare answers', 'I applied'], ...applied(GLOBEX.replace('Apply to ', ''), '41'), true], w);
+    await saved(() => read('upcoming.json').find(x => x.id === 'a').done, 'the tick in Coming up'); assert.equal((await fetch(`${base}api/threads`).then(r => r.json())).length, 0, 'typed, not sent');
+    // For you: a job, a question, a plain line, and an address that must never become a link
+    page(`location.hash = ${JSON.stringify(night)};`);
+    assert.deepEqual(page(`await until(() => row('Hooli')); const j = row('Hooli'), q = row('old bike'); const out = [[j, q, row('oven'), row('Read the page')].map(names), link(j)[3], ${!phone} || (big(j) && big(q)), fits()]; tap(j, 'Open'); tap(q, 'Open');
+      out.push(names(j), names(q), ${!phone} || big(j), fits()); tap(j, 'I applied'); await until(typed); return [...out, box().value, location.hash.split('?')[1]];`),
+    [[['Open', 'Prepare answers', 'Not now'], ['Open', 'Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it', 'Not now']], 'Open careers.example.com: Apply to Hooli', true, true, ['Open', 'Prepare answers', 'Not now', 'I applied'], ['Open', 'Yes', 'No', 'Not now'], true, true, ...applied('Hooli', '42')], w);
+    await saved(() => read(RUN).ticks?.['s:0'], 'the tick in the report');
+    // Loose ends: the row, then the same line as a card; I applied counts as Done there
+    page(`location.hash = ${JSON.stringify(night)};`);
+    assert.deepEqual(page(`const fold = () => [...document.querySelectorAll('.foryou details')].at(-1), card = () => document.querySelector('.sort'), btns = () => names(card().querySelector('.sort-b')); await until(fold); fold().querySelector('summary').click(); await until(() => fold().open);
+      const out = [names(row('Initech')), fits()]; fold().querySelector('[data-line="sort:start"]').click(); out.push(btns()); tap(card(), 'Open'); out.push(btns(), big(card().querySelector('.sort-b')), fits());
+      tap(card(), 'I applied'); await until(typed); return [...out, box().value, location.hash.split('?')[1]];`),
+    [['Open', 'Prepare answers', 'Not now'], true, ['Done', 'Not now', 'Keep', 'Prepare answers', 'Open'], ['Done', 'Not now', 'Keep', 'Prepare answers', 'Open', 'I applied'], true, true, ...applied('Initech', '43')], w);
+    await saved(() => read('loose.json').find(x => x.id === 'l1').done, 'the tick in Loose ends');
+  }
+  // refused: the line is open again and he is told; the message is still there to send
+  fill(); page(`location.hash = '#/threads';`); ab('reload');
+  assert.deepEqual(page(`await until(() => row('Globex')); const real = window.fetch; window.fetch = (u, o) => /upcoming\\/a$/.test(u) ? Promise.resolve(new Response('{"error":"test: the disk is full"}', { status: 500, headers: { 'content-type': 'application/json' } })) : real(u, o);
+    if (!names(row('Globex')).includes('I applied')) tap(row('Globex'), 'Open'); tap(row('Globex'), 'I applied'); await until(box); await until(() => /disk is full/.test(document.querySelector('.toast')?.innerText)); window.fetch = real; return [/disk is full/.test(document.querySelector('.toast')?.innerText), box().value.startsWith('I applied to Globex')];`), [true, true]);
+  assert.equal(read('upcoming.json').find(x => x.id === 'a').done, false);
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('Prepare answers instead of Do it on a job line, in Coming up, its closed row, For you, Loose ends and Sort them, on two phones and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 150_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-answers-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-answers-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
+  for (const d of [bin, jobs, path.join(state, 'night', key)]) fs.mkdirSync(d, { recursive: true });
+  for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, ODD = 'https://careers.example.com/jobs/41?ref=a&b="><i>x', put = (f, x) => fs.writeFileSync(path.join(state, f), JSON.stringify(x));
+  const near = 'Apply to Globex’s summer internship in Leeds', far = 'Apply to Umbrella’s internship in Boston', many = 'Apply first to Acme, Hooli and Initech; they show no deadline, so they could close any time', end = 'Apply to Vandelay soon';
+  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
+    .map(([id, action, n, link]) => ({ id, action, due: day(n), project: id === 'far' ? null : 'jobs', done: false, remindedAt: [], ...(link && { link }) })));
+  put('loose.json', [end, 'Call the plumber', 'Return the books', 'Oil the door', 'Paint the fence'].map((action, i) => ({ id: `l${i}`, action, also: [], repo: jobs, first: `2026-12-1${i}`, last: `2026-12-1${i}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...(!i && { link: ODD }) })));
+  const item = (i, action, over) => ({ id: `s:${i}`, action, repo: jobs, due: null, from: ['Look for jobs'], settledBy: null, lines: [`s:${i}`], ...over });
+  put(`night/${key}/run.json`, { key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [],
+    forYou: [item(0, many, { link: ODD }), item(1, 'Should a night task apply to Soylent’s internship (yes sends nothing)?'), item(2, 'Clean the oven'), item(3, 'Apply to Tyrell’s internship', { settledBy: 'Look for jobs' })] });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id, night = `#/d/${encodeURIComponent(self)}/night`, draft = `hub.draft.${self}/new`;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => { if (process.env.HUB_SHOTS) { page('await wait(600);'); ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); } }; // after the screen change has faded
+  // fine(): every button of that row is on screen, not cut, and on a phone big enough for a finger; go(): tap it and read the form it opens
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').textContent.includes(w)), seen = r => [...r.querySelectorAll('.btn')].filter(b => b.offsetParent), names = r => seen(r).map(b => b.textContent);
+    const fine = r => document.documentElement.scrollWidth <= innerWidth && seen(r).every(b => { const x = b.getBoundingClientRect(); return x.left >= 0 && x.right <= innerWidth && b.scrollWidth <= b.clientWidth && (innerWidth > 1000 || (x.height >= 44 && x.width >= 44)); });
+    const box = () => document.querySelector('.new textarea'), fold = i => [...document.querySelectorAll('.foryou details')].at(i), card = () => document.querySelector('.sort-b');
+    const go = async r => { const b = seen(r).find(b => b.textContent === 'Prepare answers'), label = b.getAttribute('aria-label'); b.click(); await until(() => box()?.value.startsWith('Prepare my answers')); return [label, box()?.value, location.hash.split('?')[1]]; }; ${body} })()`).result;
+  const opens = (action, link, project = 'jobs') => [`Prepare answers: ${action}`, answersText(action, link), `new=${project}`], JOB = 'Prepare answers';
+  ab('open', `${base}#/threads`); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
+  for (const [w, h] of [[320, 640], [390, 844], [1280, 800]]) {
+    ab('set', 'viewport', String(w), String(h)); page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = '#/threads';`); ab('reload');
+    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), fine(r)];`), [['Open', JOB], ['Do it', 'Practise first'], true], w);
+    page(`document.querySelector('.up-jobs summary').click(); await wait(300);`); shot(`answers-${w}-coming`);
+    assert.deepEqual(page(`const r = row('Umbrella'), out = [names(r), fine(r), ...await go(r)]; await wait(100); return [...out, box().scrollTop, box().offsetHeight > 200, document.documentElement.scrollWidth <= innerWidth];`), [[JOB], true, ...opens(far, null, ''), 0, true, true], `${w}: in the closed row, with no project`);
+    shot(`answers-${w}-form`);
+    // the message typed there and never sent is offered back; the address in the new one is text, on its own line
+    assert.deepEqual(page(`box().value = 'half a thought'; box().dispatchEvent(new Event('input', { bubbles: true })); location.hash = '#/threads'; await until(() => row('Globex')); const out = await go(row('Globex'));
+      const t = document.querySelector('.toast'); out.push(t.innerText.includes('Replaced the message')); [...t.querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); await until(() => box()?.value === 'half a thought'); return [...out, box().value];`),
+    [...opens(near, ODD), true, 'half a thought'], w);
+    page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); row('Hooli').scrollIntoView({ block: 'center' });`); shot(`answers-${w}-foryou`);
+    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
+      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, ...opens(many, ODD)], w);
+    page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => row('Vandelay')?.offsetParent);`);
+    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, ...opens(end, ODD)], w);
+    page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => document.querySelector('[data-line="sort:start"]')?.offsetParent); document.querySelector('[data-line="sort:start"]').click(); await until(card); card().scrollIntoView({ block: 'center' }); await wait(400);`); shot(`answers-${w}-sort`);
+    assert.deepEqual(page(`return [names(card()), fine(card()), ...await go(card())];`), [['Done', 'Not now', 'Keep', JOB, 'Open'], true, ...opens(end, ODD)], w);
+  }
+  assert.equal((await fetch(`${base}api/threads`).then(r => r.json())).length, 0, 'typed, never sent');
+  assert.equal(page(`let n = 0; const real = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') n += JSON.parse(o.body)['prepare-answers'] ?? 0; return real(u, o); }; location.hash = '#/threads'; await until(() => row('Globex')); await go(row('Globex'));
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; await wait(200); return n > 0;`), true, 'counted in What you use');
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
@@ -1029,12 +1351,19 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     ab('set', 'viewport', '390', '800'); // a phone: no sidebar to keep the icon's number right
     page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/s2`)}; await until(() => document.querySelector('#app .band.quiet'));
       window.told = []; window.icon = []; window.realFetch = window.fetch; window.realNow = Date.now;
-      window.fetch = (u, o) => { if (/threads\\/s2\\/seen$/.test(u)) told.push(JSON.parse(o.body)); return realFetch(u, o); };
+      window.lists = []; window.older = false; // older: a hub from before /api/all/unread
+      window.fetch = async (u, o) => { if (/threads\\/s2\\/seen$/.test(u)) told.push(JSON.parse(o.body)); if (/\\/all\\//.test(u)) lists.push(u); return older && /all\\/unread$/.test(u) ? new Response('{"error":"Not found"}', { status: 404 }) : realFetch(u, o); };
       navigator.setAppBadge = async n => { icon.push(n); }; navigator.clearAppBadge = async () => { icon.push(0); }; return 1;`);
     const reply = async () => { await work('s2'); assert.ok(page(`return until(() => document.querySelector('#app .band.running'));`)); await finish('s2'); return page(`await until(() => told.length && icon.length); await wait(100); return [told.splice(0), icon.splice(0).length > 0];`); };
     const { x, y } = page(`const r = document.querySelector('#app h1').getBoundingClientRect(); return { x: Math.round(r.x + 5), y: Math.round(r.y + 5) };`);
     ab('mouse', 'move', String(x), String(y)); ab('mouse', 'down'); ab('mouse', 'up');
     assert.deepEqual(await reply(), [[{ here: true }], true]);
+    // the number: from the small address, or from the full list on an older hub; the same either way
+    const number = async older => { page(`older = ${older}; lists.length = 0; return 1;`); await work('s2'); assert.ok(page(`return until(() => document.querySelector('#app .band.running'));`)); await finish('s2');
+      return page(`await until(() => icon.length); await wait(100); told.length = 0; const { unreadCount } = await import('/status.js'); return [lists.splice(0), icon.splice(0).at(-1) === unreadCount(await (await realFetch('/api/all/threads')).json())];`); };
+    assert.deepEqual(await number(false), [['/api/all/unread'], true]);
+    assert.deepEqual(await number(true), [['/api/all/unread', '/api/all/threads'], true]);
+    page(`older = false; return 1;`);
     page(`Date.now = () => realNow() + 61_000; document.documentElement.style.minHeight = '3000px'; scrollTo(0, 500); await wait(200); scrollTo(0, 0); await wait(200); return 1;`);
     assert.deepEqual(await reply(), [[{ here: false }], true]);
     ab('press', 'Shift'); assert.deepEqual(await reply(), [[{ here: true }], true], 'a key counts too');
@@ -1579,4 +1908,226 @@ test('the app reopens on the last section: never on a thread, a file, a form, a 
     }
   });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('a running thread grows on screen with nothing twice: the copy comes late, the connection drops, the reader has scrolled up, and a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const free = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const port = await free(), state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-grow-')), bin = path.join(state, 'bin'), session = `hub-grow-${process.pid}`, at = Date.now();
+  for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
+  fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there
+  fs.writeFileSync(path.join(state, 'fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+let text = '';
+for (let i = 0; !fs.existsSync('${state}/done') || i % 20; i++) {
+  text += 'w' + i + ' '; say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'w' + i + ' ' } } });
+  if (i % 20 === 19) { say({ type: 'assistant', message: { content: [{ type: 'text', text }] } }); text = ''; }
+  await new Promise(r => setTimeout(r, 25));
+}
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${state}/fake.mjs" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'threads', 'run.json'), JSON.stringify({ id: 'run', title: 'Growing', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
+    turns: [{ id: 'u0', role: 'user', text: 'Before', at }, { id: 'a0', role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'An older paragraph.\n\n'.repeat(60) }] }] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  // between the browser and the hub: `late` holds back the fetched copy, `older` plays a hub that knows neither ?snap=0, ?newturn=1 nor /status
+  let late = 0, older = false; const asked = [], streams = new Set();
+  const between = http.createServer((q, r) => {
+    const copy = /\/threads\/run$/.test(q.url) && q.method === 'GET'; asked.push(q.url);
+    if (older && /\/status$/.test(q.url)) { r.writeHead(404, { 'content-type': 'application/json' }); return r.end('{"error":"Not found"}'); }
+    const up = http.request({ host: '127.0.0.1', port, method: q.method, path: older ? q.url.replace(/[?&]snap=0&newturn=1/, '') : q.url, headers: q.headers }, async u => {
+      const parts = copy && late ? await u.toArray() : null; // the copy as it was then, handed over later
+      if (parts) await new Promise(ok => setTimeout(ok, late));
+      r.writeHead(u.statusCode, u.headers); r.flushHeaders();
+      if (parts) return r.end(Buffer.concat(parts));
+      u.on('error', () => r.destroy()); u.pipe(r);
+    });
+    if (/\/run\/events/.test(q.url)) { streams.add(r); r.on('close', () => streams.delete(r)); }
+    up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
+  });
+  await new Promise(ok => between.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${between.address().port}/`;
+  // the browser calls must not freeze this process: the traffic goes through it
+  const ab = (...args) => new Promise((ok, no) => { const c = spawn('agent-browser', ['--session', session, '--json', ...args]); let o = ''; c.stdout.on('data', d => { o += d; });
+    c.on('close', () => { let out; try { out = JSON.parse(o.trim().split('\n').at(-1)); } catch {} out?.success ? ok(out.data) : no(new Error(`agent-browser ${args[0]} failed: ${out?.error ?? o}`)); }); });
+  // words(): the numbers on screen in the running reply; good(l): 0, 1, 2 … each exactly once
+  const page = async body => (await ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (f, n = 80) => { for (let i = 0; i < n && !f(); i++) await wait(100); return !!f(); };
+    const words = () => { const x = [...document.querySelectorAll('.thread [data-id]')].at(-1); return [...[...(x?.querySelectorAll('.prose') ?? [])].map(p => p.textContent).join(' ').matchAll(/\\bw(\\d+)\\b/g)].map(m => +m[1]); }, good = l => l.length > 0 && l.every((n, i) => n === i);
+    const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140;
+    // every word order seen on each frame for ms
+    const watch = async ms => { let bad = null; const end = performance.now() + ms; while (performance.now() < end) { const l = words(); if (l.length && !good(l)) bad ??= l.join(' '); await new Promise(requestAnimationFrame); } return bad; }; ${body} })()`)).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); between.closeAllConnections(); between.close(); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/`).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, { headers: { 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = (await call('devices')).find(d => d.self).id, hash = `#/d/${encodeURIComponent(self)}/t/run`;
+  await call('threads/run/messages', { text: 'Go on' });
+  await ab('open', base); await ab('set', 'viewport', '390', '844');
+
+  late = 700; asked.length = 0;
+  let r = await page(`location.hash = ${JSON.stringify(hash)}; const bad = await watch(2500), a = words().length; await wait(700); return { bad, end: atEnd(), grew: words().length > a + 5, ok: good(words()) };`);
+  assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'opened midway, the copy 0.7 s late');
+  assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 1, 'fetched once');
+
+  // scrolled up, then the connection drops: the reply catches up and the reader stays where they were
+  r = page(`scrollBy(0, -400); await wait(200); const y = scrollY, a = words().length, bad = await watch(6000); return { bad, y: Math.abs(scrollY - y) < 2, grew: words().length > a + 60, ok: good(words()) };`);
+  await new Promise(ok => setTimeout(ok, 900)); for (const x of streams) x.destroy();
+  assert.deepEqual(await r, { bad: null, y: true, grew: true, ok: true }, 'after a dropped connection');
+  assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 2, 'fetched again');
+
+  older = true; asked.length = 0;
+  r = await page(`location.hash = '#/threads'; await wait(300); location.hash = ${JSON.stringify(hash)}; const bad = await watch(2000), a = words().length; await wait(700); return { bad, end: atEnd(), grew: words().length > a + 5, ok: good(words()) };`);
+  assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'a hub on older code');
+  assert.deepEqual(asked.filter(u => /threads\/run$/.test(u)), [], 'an older hub is not asked for a copy');
+
+  older = false; fs.writeFileSync(path.join(state, 'done'), '');
+  for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
+  const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
+  assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');
+});
+
+test('a new turn adds itself to the open pages and leaves the rest alone: two devices, a queue, Edit and Retry, a missed event, a lost connection, a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 180_000 }, async t => {
+  const free = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const port = await free(), T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-newturn-')), bin = path.join(T, 'bin'), home = path.join(T, 'home'), state = path.join(T, 'state'), session = `hub-newturn-${process.pid}`;
+  for (const d of [bin, path.join(home, '.claude-personal'), path.join(state, 'threads')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
+  // fake claude: "slow" in the message: a line every 50 ms until the file `go` is there; otherwise one short reply
+  fs.writeFileSync(path.join(T, 'fake.mjs'), `import fs from 'node:fs';
+const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
+if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
+if (!args.includes('--mcp-config')) { console.log('ok'); process.exit(); }
+let asked = ''; for await (const c of process.stdin) asked += c;
+say({ type: 'system', subtype: 'init', session_id: 's1' });
+let text = '';
+if (/slow \\d+$/.test(asked.trim())) for (let i = 0; !fs.existsSync('${T}/go'); i++) { text += 'Line ' + i + '.\\n\\n'; say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Line ' + i + '.\\n\\n' } } }); await new Promise(r => setTimeout(r, 50)); }
+say({ type: 'assistant', message: { content: [{ type: 'text', text: text || 'A short answer.' }] } });
+say({ type: 'result', is_error: false, result: 'ok' });
+`);
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${T}/fake.mjs" "$@"\n`, { mode: 0o755 });
+  // a long invented thread (about 400 KB). Its last message is a long paste, its last reply has steps to fold and a table of job links
+  const at = Date.now() - 1e6, job = n => `| ${n} | Acme ${n} | [Apply](https://jobs.example.com/careers/web-intern-${n}) |`;
+  const turns = Array.from({ length: 30 }, (_, i) => [{ id: `u${i}`, role: 'user', text: `Question ${i}`, at }, { id: `a${i}`, role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [
+    { kind: 'text', text: Array.from({ length: 6 }, (_, k) => `Paragraph ${k} of answer ${i}.`).join('\n\n') }, { kind: 'tool', id: `t${i}`, name: 'Bash', detail: `echo ${'x'.repeat(13_000)}` }, { kind: 'text', text: `End of answer ${i}.` }] }]).flat();
+  turns.at(-2).text = `\`\`\`\n${Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`).join('\n')}\n\`\`\``;
+  turns.at(-1).items.push({ kind: 'text', text: `| # | Company | Link |\n|---|---|---|\n${[1, 2, 3].map(job).join('\n')}` });
+  fs.writeFileSync(path.join(state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'Long', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: Date.now(), turns }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
+  // one way in per device, so each one's traffic is counted: bytes in the thread's stream, and copies of the thread fetched.
+  // down: its stream can't connect; miss: the next new turn's event gets lost; older: a hub that doesn't know the new parameters
+  const way = async () => {
+    const w = { bytes: 0, copies: 0, down: false, miss: false, older: false, streams: new Set() };
+    const s = w.server = http.createServer((q, r) => {
+      const stream = /\/threads\/long\/events/.test(q.url);
+      if (/\/threads\/long$/.test(q.url) && q.method === 'GET') w.copies++;
+      if (stream && w.down) return r.destroy();
+      const up = http.request({ host: '127.0.0.1', port, method: q.method, path: w.older ? q.url.replace('?snap=0&newturn=1', '') : q.url, headers: q.headers }, u => {
+        r.writeHead(u.statusCode, u.headers); r.flushHeaders(); u.on('error', () => r.destroy());
+        if (!stream) return u.pipe(r);
+        w.streams.add(r); r.on('close', () => w.streams.delete(r));
+        u.on('data', c => { if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
+      });
+      up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
+    });
+    await new Promise(ok => s.listen(0, '127.0.0.1', ok));
+    return w;
+  };
+  const phone = await way(), desk = await way(), both = [phone, desk];
+  const ab = (w, ...args) => new Promise((ok, no) => { const c = spawn('agent-browser', ['--session', `${session}-${both.indexOf(w)}`, '--json', ...args]); let o = ''; c.stdout.on('data', d => { o += d; });
+    c.on('close', () => { let out; try { out = JSON.parse(o.trim().split('\n').at(-1)); } catch {} out?.success ? ok(out.data) : no(new Error(`agent-browser ${args[0]} failed: ${out?.error ?? o}`)); }); });
+  t.after(async () => { for (const i of [0, 1]) spawnSync('agent-browser', ['--session', `${session}-${i}`, 'close'], { stdio: 'ignore', timeout: 15_000 }); for (const w of both) { w.server.closeAllConnections(); w.server.close(); } await stopAndRemove(T, hub); });
+  for (let i = 0; !(await fetch(`http://127.0.0.1:${port}/`).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const call = (p, body) => fetch(`http://127.0.0.1:${port}/api/${p}`, { headers: { 'content-type': 'application/json' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }).then(r => r.json());
+  const self = encodeURIComponent((await call('devices')).find(d => d.self).id);
+  const page = async (w, body) => (await ab(w, 'eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 100 && !f(); i++) await wait(50); return !!f(); };
+    const all = s => [...document.querySelectorAll('.thread .turns ' + s)], ids = () => all('[data-id]').map(x => x.dataset.id), atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 140, word = () => document.querySelector('.band b')?.textContent;
+    const box = () => document.querySelector('.composer textarea[aria-label="Message"]'), send = s => { box().value = s; box().dispatchEvent(new Event('input')); document.querySelector('.send').click(); }, btns = s => all('button').filter(b => b.textContent === s), chips = () => !document.querySelector('.next-steps:not(.job-words)').hidden;
+    const up = async () => { for (let i = 0; i < 4; i++) { scrollBy(0, -350); await wait(40); } }; ${body} })()`)).result;
+  const idle = async n => { for (let i = 0; ; i++) { const th = await call('threads/long'); if (th.status === 'idle' && !th.queue.length && (!n || th.turns.length === n)) return th; assert.ok(i < 150, 'never ended'); await new Promise(r => setTimeout(r, 100)); } };
+  // both pages show the hub's turns, in order, each once (as far back as they are drawn), in the state the hub has
+  const right = async why => {
+    const th = await idle(), want = th.turns.map(x => x.id);
+    for (const [i, w] of both.entries()) {
+      const got = await page(w, `await until(() => ids().at(-1) === '${want.at(-1)}' && word() === 'Done' && all('.ended').length === ids().length / 2); return [ids(), word(), btns('Retry').length, all('.acts.always').length, all('.live').length];`);
+      assert.deepEqual(got, [want.slice(-got[0].length), 'Done', 1, 1, 0], `${why}, page ${i}`);
+    }
+    return th;
+  };
+  const zero = () => { for (const w of both) w.bytes = w.copies = 0; };
+
+  for (const [w, ...size] of [[phone, 'device', 'iPhone 14'], [desk, 'viewport', '1280', '800']]) {
+    await ab(w, 'set', ...size); await ab(w, 'open', `http://127.0.0.1:${w.server.address().port}/#/d/${self}/t/long`);
+    assert.deepEqual(await page(w, `await until(() => btns('Retry').length && atEnd()); await wait(300); return [ids().length, btns('Pick rows').length, chips(), all('.msg-user').at(-1).textContent.split('\\n').length > 12, !!all('.act.go').find(b => !b.hidden)];`), [12, 1, true, true, true]);
+  }
+  zero();
+
+  await t.test('sent from the phone: a few KB to each page; the desktop, scrolled up, keeps its place, its open fold, its selection and the very same rows', async () => {
+    // the browser's own scroll correction is off, as in iPhone Safari
+    await page(desk, `document.documentElement.style.overflowAnchor = 'none'; all('details').at(-3).open = true; await wait(100); await up(); window.kept = all('.turn').slice(-3); window.line = all('.prose p').find(p => p.getBoundingClientRect().top > 150); getSelection().selectAllChildren(line); window.y0 = line.getBoundingClientRect().top; window.said = String(getSelection());`);
+    assert.deepEqual(await page(phone, `await up(); const away = !atEnd(); send('Go slow 1'); await until(() => word() === 'Working' && all('.live').length); await wait(300);
+      return [away, atEnd(), all('.msg-user').at(-1).textContent, all('.msg-user').at(-1).getBoundingClientRect().bottom < document.querySelector('.composer').getBoundingClientRect().top, all('.msg-user').at(-2).textContent.split('\\n').length, btns('Retry').length, btns('Pick rows').length, all('.act.go').length, all('.acts.always').length, chips()];`),
+    [true, true, 'Go slow 1', true, 32, 0, 0, 0, 1, false]);
+    assert.deepEqual(await page(desk, `await until(() => word() === 'Working'); await wait(500); return [ids().length, all('.msg-user').at(-1).textContent, line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, String(getSelection()) === said && said.length > 0, kept.every(x => x.isConnected), kept[0].querySelector('details').open, btns('Retry').length, all('.acts.always').length];`),
+      [14, 'Go slow 1', true, true, true, true, 0, 1]);
+    if (process.env.HUB_SHOTS) for (const [i, w] of both.entries()) await ab(w, 'screenshot', path.join(process.env.HUB_SHOTS, `newturn-${i}.png`));
+    for (const w of both) assert.ok(w.bytes > 500 && w.bytes < 12_000 && !w.copies, `${w.bytes} bytes, ${w.copies} copies`);
+  });
+  await t.test('a queued message starts by itself, on both pages, with nothing fetched', async () => {
+    await page(phone, `send('And then this'); await until(() => document.querySelector('.queue .q'));`);
+    fs.writeFileSync(path.join(T, 'go'), '');
+    const th = await right('queued'); assert.deepEqual([th.turns.length, th.turns.at(-2).text], [64, 'And then this']);
+    assert.deepEqual(both.map(w => w.copies), [0, 0]);
+    assert.deepEqual(await page(desk, `return [line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, document.querySelector('.queue').hidden, chips()];`), [true, true, true]);
+  });
+  await t.test('what it adds is drawn as a fresh opening draws it, with a long paste that is no longer the newest folded', async () => {
+    const html = `all('[data-id]').slice(-8).map(x => { const c = x.cloneNode(true); for (const y of [c, ...c.querySelectorAll('*')]) { y.classList.remove('enter'); y.removeAttribute('open'); } return c.outerHTML; })`;
+    await page(phone, `send(${JSON.stringify(Array.from({ length: 20 }, (_, i) => `const w${i} = { a: ${i} };`).join('\n'))}); await until(() => word() === 'Working');`); await idle(66); await right('a paste');
+    await page(phone, `send('After the paste');`); await idle(68); await right('after the paste');
+    const added = await page(phone, `await wait(300); return ${html};`); zero();
+    const fresh = await page(phone, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); await wait(300); return ${html};`);
+    assert.ok(added.some(x => x.includes('Show all 20 lines'))); assert.deepEqual(added, fresh); assert.equal(phone.copies, 1);
+  });
+  await t.test('Retry and Edit drop turns: each page fetches the thread again, once', async () => {
+    zero(); let was = (await idle()).turns.at(-1).id;
+    await page(phone, `btns('Retry')[0].click(); await until(() => !ids().includes('${was}'));`);
+    let th = await right('Retry'); assert.deepEqual([th.turns.length, both.map(w => w.copies)], [68, [1, 1]]);
+    zero(); was = th.turns.at(-4).id;
+    await page(phone, `const b = all('.msg-user-wrap').at(-2).querySelector('.msg-user'); b.click(); b.parentElement.querySelector('.acts .act:last-child').click(); send('Edited'); await until(() => !ids().includes('${was}')); return 1;`);
+    th = await right('Edit'); assert.deepEqual([th.turns.length, th.turns.at(-2).text, both.map(w => w.copies)], [66, 'Edited', [1, 1]]);
+  });
+  await t.test('a missed event, and a connection lost just before the turn started', async () => {
+    zero(); desk.miss = true;
+    await call('threads/long/messages', { text: 'Not seen there' }); await idle(68); assert.equal(desk.miss, false, 'one event was lost');
+    await call('threads/long/messages', { text: 'Seen' }); await idle(70); await right('missed one');
+    assert.deepEqual(both.map(w => w.copies), [0, 1], 'only the page that missed one fetches');
+    desk.down = true; for (const x of desk.streams) x.destroy();
+    await call('threads/long/messages', { text: 'While it was away' }); await idle(72);
+    desk.down = false; await right('lost connection');
+  });
+  await t.test('someone reading the last reply on the phone keeps their line, whether the message above it, which loses its buttons, is on screen or not', async () => {
+    fs.rmSync(path.join(T, 'go')); await call('threads/long/messages', { text: 'Go slow 2' }); await new Promise(r => setTimeout(r, 2500)); fs.writeFileSync(path.join(T, 'go'), ''); await right('a long reply');
+    const place = `[line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, atEnd(), getComputedStyle(all('.msg-user-wrap').at(-2).querySelector('.acts')).display]`;
+    await page(phone, `document.documentElement.style.overflowAnchor = 'none'; const l = all('.turn:last-child .prose p'); window.line = l[Math.floor(l.length / 2)]; for (let i = 0; i < 40 && line.getBoundingClientRect().top < 300; i++) { scrollBy(0, -100); await wait(20); } await wait(100); window.y0 = line.getBoundingClientRect().top;`);
+    zero(); await call('threads/long/messages', { text: 'From elsewhere' }); await right('from elsewhere');
+    assert.deepEqual(await page(phone, `return ${place};`), [true, false, 'none'], 'the message is further up');
+    // the message itself is on screen: its buttons stay, as if tapped open, so nothing under it jumps
+    await page(phone, `for (let i = 0; i < 100 && !atEnd(); i++) { scrollBy(0, 200); await wait(20); } for (let i = 0; i < 4; i++) { scrollBy(0, -50); await wait(40); } window.line = all('.turn:last-child .prose p').at(-1); window.y0 = line.getBoundingClientRect().top;`);
+    await call('threads/long/messages', { text: 'And again' }); await right('and again');
+    assert.deepEqual(await page(phone, `return ${place};`), [true, false, 'flex'], 'the message is on screen');
+    assert.deepEqual(both.map(w => w.copies), [0, 0]);
+  });
+  await t.test('leaving before the hub has answered doesn’t scroll the next screen', async () => {
+    assert.deepEqual(await page(phone, `const real = window.fetch; let answered = false; window.fetch = async (u, o) => { const r = await real(u, o); if (/messages$/.test(u)) { await wait(800); setTimeout(() => { answered = true; }, 100); } return r; };
+      send('Sent and gone'); await wait(100); location.hash = '#/threads'; await wait(400); document.documentElement.style.minHeight = '3000px'; scrollTo(0, 0); await until(() => answered); await wait(100); window.fetch = real; const y = scrollY; document.documentElement.style.minHeight = '';
+      location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); return [answered, y];`), [true, 0]);
+    await right('sent and gone');
+  });
+  await t.test('a hub on older code sends the whole thread, and the page shows it', async () => {
+    desk.older = true; zero(); await page(desk, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length);`);
+    await call('threads/long/messages', { text: 'From an older hub' }); await idle(82); await right('older hub');
+    assert.ok(desk.copies === 0 && desk.bytes > 800_000, `${desk.bytes} bytes, ${desk.copies} copies`);
+  });
+  for (const w of both) assert.deepEqual((await ab(w, 'errors')).errors.map(e => e.text.split('\n')[0]), []);
 });

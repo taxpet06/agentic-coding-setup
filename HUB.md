@@ -83,7 +83,7 @@ They work on Linux, macOS and Windows.
 In **Settings**. Each device, and each address you open the hub at, keeps its own choice.
 
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
-- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi and Calibre each have a light and a dark version. Aero and Orrery come in one.
+- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi, Calibre and Jacquard each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
@@ -92,6 +92,7 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 - **Settings → Memory** shows the long-term notes the night shift keeps about your preferences, decisions, people and projects, and open threads. Each line has its date and source thread.
 - The **×** on a line turns into a red **Delete** for 4 seconds. Tapping it removes that line and nothing else.
 - **Pick up** on an open thread reopens the thread it came from, or starts a new one with the line typed but not sent.
+- **Old Claude threads** keep their full memory for a year after you last used them. The conversations are plain text files on that computer; to keep them longer or shorter, change the number after `cleanupPeriodDays` in `claude/settings.json` (it counts days).
 
 ### What you use
 
@@ -189,13 +190,32 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Review and merge
 
 - **Review and merge** opens a thread that walks you through the branch and asks before merging.
+- Turn on **Merge by itself if the review finds nothing serious** above it, and the button says **Review, then merge**. The thread still reviews, tests and shows you everything, then merges and pushes without asking.
+  - It may fix small, clear bugs first and test again.
+  - It stops before merging and asks one yes-or-no question when something isn't right:
+    - two versions clash;
+    - tests keep failing or couldn't run;
+    - your own rows or files disappeared without a reason;
+    - it touches who can get in, permission prompts, pushing, sign-ins or a new package;
+    - a step you left out can't be taken out cleanly;
+    - it found a bigger bug, or it isn't sure.
+  - A question shows the thread as **Needs you** and sends a notification. Skipping it, or no answer within an hour, means no. If Codex did the review, it can't show a question card: the thread reads **Done**, and its message starts with `Not merged`.
+  - If one project is fine and another isn't, it merges the good one and asks about the other.
+  - Its last message starts with `Merged and pushed` or `Not merged` and the reason.
+  - The switch is off until you turn it on, and each device remembers its own.
 - Each step that changed code has a **Keep** switch. Turn one off and the review thread takes that step out before merging.
 - To leave out a step of an included older night, review that night first.
 - Ideas you turn down aren't proposed again unless the night can say what is different.
+- Under the merge check, one line answers whether you have to do anything on your computers:
+  - `Nothing to do on your computers after merging.`, or a closed line such as `After merging: 1 computer needs a command`. Tap it for a line per machine and a **Copy** button for the command. Run it in this repo's folder on that machine.
+  - Linux and Mac machines apply a new setup by themselves. Windows ones need `./bootstrap.sh` in Git Bash. A machine that is off is named too, since the hub couldn't ask it.
+  - After the merge the same place shows how each machine is really doing. A machine's line goes away once it has applied the new setup, and `Nothing to do on your computers.` means they all have.
+  - The review thread says the same at the end, and the PDF shows it as it was when the report was written.
 
 ### Does it still merge?
 
 - When a night ends, the hub tries the merge without touching main. The report says so for each repo, for example `Merges cleanly · 146 tests pass` or `Clashes with main in app.css, app.js`. Yellow means there is something to look at.
+- Clashes that are only in the code map (`graphify-out/`, which the computer makes and rebuilds) don't stop a merge. The night's copy of those files is used and the line says so: `Merges cleanly (8 code map files taken from the night)`. A clash in any other file is still a clash.
 - For the hub repo it also runs the tests on the merged result, when there is time before you wake up.
 - If 1 to 3 tests fail, it runs them all once more. When everything passes the second time, the line says which test needed it, for example `Merges cleanly · 268 tests pass (1 needed a second try: Coming up…)`, and **Merge now** stays available.
 - If anything fails the second time, every test that failed in either run counts as a failure.
@@ -204,6 +224,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Merges the night with one confirmation and no agent.
 - It shows only when the hub's own check says it is safe: every step is kept, everything merges cleanly and the hub's tests passed. Otherwise a grey line says why it's off.
+- Changes waiting in the live folder are saved first. If that makes code map files clash, it takes the night's copy of them and carries on. With any other clash it stops and leaves the live folder as it was.
 - It never forces, resets, stashes or deletes to get past a problem.
 
 ### Try it
@@ -213,8 +234,17 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### For you
 
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
-- **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
+- **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
+- A line that asks you to apply for a job has **Prepare answers** instead, here and in **Coming up**, **Loose ends** and **Sort them**. It opens a new thread in that line's project with a request typed in: find the form's questions, and write each answer ready to paste.
+  - You read it and press **Start**; nothing is sent before that. The box grows with the message, so you can read it first.
+  - The agent is told to use only what your project already knows about you, to say what is missing, and never to guess a date, a skill or a work-permission answer.
+  - It never makes an account, fills in the form or sends it. If the form sits behind a login, it asks you for screenshots of the questions.
+  - Each answer comes in its own quote with a [Copy button](#copy-a-drafted-answer), and is saved in the project for the next form.
+  - A line that names several jobs starts with the first one still open. A coding test keeps **Do it** and **Practise first**, and a line the night already sorted keeps **Do it**.
 - The tick box marks one done on every device.
+- A line about one page, such as a job posting, a form or a bill, has **Open**, which goes straight there in a new tab. It works the same in **Coming up**, **Loose ends** and **Sort them**.
+  - Once you've opened a job, the row also offers **I applied**. It ticks the line, so its reminders stop, and opens a new thread in that project with "I applied to …" and the link typed in. You send it, and the tracker knows too. It waits there for a day on that device.
+  - A line that names several jobs has no Open. Neither does one joined from lines with different links: **Split** gives each its own back.
 - Lines you can skip without losing anything, such as a tool to try, wait in a closed **Nice to do** list under the others, with the same buttons. They stay in that report and never join **Loose ends**. The PDF's first page only counts them; the lines come after it.
 - A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
   - **Yes** puts the job on the night list, in that line's project. It runs with the usual night rules: on the night branch, with no pushing, paying or installing.
@@ -230,19 +260,25 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- Job applications due in more than 2 days share one closed row, such as `24 job applications`, with the first one under it: `next: Globex’s internship in Leeds, in 5 days`. So a bill or an event isn't lost among them.
+  - Tap the row to open it. Every line inside has its usual buttons, and the row stays open until you close it or leave the screen.
+  - An application that is overdue or due within 2 days is in the list itself, with everything else.
+  - With fewer than 4 of them there is no row. A line the hub isn't sure about stays in the list.
+  - Reminders come as before.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 - **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
   - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
   - **Undo** puts a line back, reminders included, and no later night sorts that line again.
   - A line that names several jobs stays until every one is done. Sorted lines leave after 7 days, like ticked ones.
+  - It also looks for missing links, here and in **Loose ends**: when your job tracker has exactly one open job that a line can mean, the line gets its **Open**. A link that's already there is never changed.
 
 ### Loose ends
 
-- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
+- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** (or [**Prepare answers**](#for-you) for a job) and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
 - With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
-  - Each card has **Done**, **Not now**, **Keep** and **Do it**. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
+  - Each card has **Done**, **Not now**, **Keep** and **Do it** (**Prepare answers** for a job), and **Open** when the line has a link. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
   - **Keep** means you still need it: it goes to the back, and its 30 days start again.
   - **Undo** takes back your last answer. If the hub can't save one, that card comes back and says why.
   - **Stop** (or Escape) brings the list back. Next time it carries on with the ones you haven't answered. Do it opens a new thread, so it counts as a stop, and that line waits for you.
@@ -350,8 +386,9 @@ The labels are looked up again when a turn ends. If two lines say different thin
 
 ### Is it on GitHub?
 
-- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
-- A project with no GitHub address says `saved on this PC, not on GitHub` once everything in it is committed.
+- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all your work is pushed.
+- Files the code map rebuilds by itself (`graphify-out/`) aren't counted, so yellow always means your own work. They still go to GitHub with the next push.
+- A project with no GitHub address says `saved on this PC, not on GitHub` once all your work in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
 
 ### Are its GitHub runs failing?
@@ -360,13 +397,13 @@ When a project's GitHub Actions keep failing, its row says so in red, with **Fix
 
 ### Same code
 
-- A push of this repo reaches every other hub at once, and an open app reloads onto it by itself, never while you're typing.
+- A push of this repo reaches every other hub at once, and an open app reloads onto it by itself, never while you're typing, dictating or have attachments waiting to be sent.
 - Each machine card shows the version that hub runs, with a yellow `behind` when another machine has a newer one.
 
 ### Same setup
 
 - When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went, and names a step that failed.
-- Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`.
+- Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`, and so does the night's report ([Review and merge](#review-and-merge)).
 
 ### Same repos
 
@@ -481,7 +518,9 @@ A small dot marks a thread that finished or needs you since you last opened it. 
 
 ### Slow network
 
-On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last.
+On a bad signal, Hub opens from the copy saved on your phone after about 2 seconds, on the section you were in last. Threads and the thread list are sent compressed, so a long thread shows about twice as fast as before.
+
+Sending a message sends each open page only the new message, not the whole conversation again. In a long thread it shows in about a tenth of a second instead of more than a second. Sending takes you to the newest message, even if you had scrolled up. A message sent from another device doesn't move you, and folds you opened and text you selected stay as they are.
 
 ### No connection
 
@@ -638,7 +677,10 @@ After an update, the top of Threads lists what changed, in plain words. **Got it
 Once a day the main hub packs its own data into the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.
 
 - **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, the project list, and every project that has no GitHub address, with all its branches.
-- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores, and changes not committed yet.
+- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores.
+- **Projects without GitHub are saved first.** Right before packing, the hub commits what is new in each of them, by the same rules as after a turn, so notes you wrote by hand are in the backup too. Projects on GitHub are not touched.
+  - When it can't (a file that looks like a secret, a half-done merge, a failing check), the older version is still packed. `hub backup` says "packed, but without its newest changes, because …" with the fix, and `hub doctor` keeps a warning until a later backup has them. Your phone doesn't buzz for it.
+  - A project where a conversation is working at that moment is left alone. Its changes are saved when the turn ends and are in the next backup. This also holds when you run `hub backup` by hand, but the hub can't see a `claude` or `codex` you started yourself in a terminal.
 - **A project over 50 MB is left out.** `hub backup` and `hub doctor` name it, and any project git can't read, with a fix. Once a project is on GitHub, the normal push takes over and it leaves the backup.
 - **A deleted project** stays in the older backups for up to 7 days, and `hub doctor` says its folder is gone until the next rescan.
 - **What it survives**: a broken or deleted WSL disk. It does **not** survive this PC's drive dying, because the backup is on that same drive.

@@ -79,6 +79,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Metro and Metro dark: a transit map. Every section is a line with its own colour (`--l1` to `--l7`, in menu order). `paintNav` in `app.js` writes the open section to `data-nav` on `<html>`, which sets `--line`: the title's underline, the bottom edge of buttons, the sidebar's edge. In the menu the sections are stations on their own lines. The map behind the cards is drawn at a fixed size from the bottom right corner, so the interchange shows on a phone too, and the trains (`body::after`, `:root::before`) are placed by the same offsets: move one and you move the other. A new section needs a colour and a `data-nav` rule.
   - Koi and Koi dark: a garden pond from above, by sun and by moonlight. Three fixed layers: the tails (`:root::before`), the fish (`body::after`), then the surface with pads, ripples and light (`body::before`), so the koi pass under the pads. Both fish are in one drawing, on one circle, with their tail roots level with its middle: `rotate` swims them round and a small `skewX` sways them (more for the tails), so nothing is repainted. Keep the tail roots on that level if you redraw them, or the tails come loose. Cards are 90% opaque so a koi shows faintly under them. In the menu each section is a lily pad and the open one is a lotus.
   - Calibre and Calibre dark: the inside of a mechanical watch, in bright steel and gold or blackened steel and rose gold. Four fixed layers, bottom up: the great wheel (`:root::before`), the second wheel (`#app::before`), the steel plate with openings cut in it, its bridges, jewels and screws (`body::before`), then the balance (`body::after`). Everything is placed from the bottom right corner in plate units (`--x`, `--y`, `--w`) times `--k`, so to resize the whole watch change `--k` only: the plate drawing and the wheels move together. The wheels have 60 and 30 teeth, so one step is 6° and -12° (`--tooth`); `cal-train` steps both by one tooth each `--beat` and repeats after 12, a whole number of spokes on both. The balance starts half a beat early, so it passes its middle as they step. Only `rotate` moves. In the menu each section is a gold wheel and the open one holds the ruby.
+  - Jacquard and Jacquard dark: a silk loom weaving brocade along the bottom of the page. Four fixed layers, bottom up: the cloth (`:root::before`), the page with its warp threads, which covers the cloth above `--fell` (`body::before`), the reed (`#app::before`), then the shuttle with its thread (`body::after`). `--cloth` is one repeat of the pattern as a small PNG, 64 by 96 threads at 3 px each, so one `--beat` moves the cloth 3 px and it repeats after 96 beats. The cloth has two animations: `jac-count` steps its `translate` by one thread a beat and `jac-step` eases that step with `transform`. Keep `--fell` a whole number of threads (a multiple of 3 px), or the cloth's edge cuts a thread. Only `translate`, `transform`, `scale` and `opacity` move. Pages get extra room at the end so the last card stops above the cloth. The three punched cards under a title spell HUB, one letter a card, eight holes each. In the menu each section is a bobbin (`--c` is its silk) and the links are twisted yarn: the dash length in `path.flow` must fit `orbit-flow` a whole number of times.
   - The full list is `THEMES` in `status.js`.
 - Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
@@ -96,6 +97,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Pick up** opens the source thread when it's still on that machine, else the new-thread form with `Let's pick this up: <line>` typed but not sent.
 - It shows the machine you last opened, else this one. The chips are the ones Threads and Projects use.
 - `GET`/`DELETE /api/d/<machine>/memory`; `lib.mjs` `parseNotes`, `dropLine`.
+- **Old threads**: `cleanupPeriodDays` in `claude/settings.json` ([docs](https://code.claude.com/docs/en/settings-reference#cleanupperioddays); default 30, minimum 1). Claude Code deletes older session transcripts (`<config>/projects/<slug>/<id>.jsonl`) in the background after a session starts, without a message.
+  - With the transcript gone, `--resume` fails and `runProvider`'s `noSession` branch starts a fresh session from `lib.contextFor`: about the last 24,000 characters.
+  - One value covers every account, as `prepareProfile` links (Windows: copies) `~/.claude/settings.json` into each profile. It reaches a machine through `bootstrap.sh`, which the hub runs by itself except on Windows (see Same setup).
+  - `capture.sh` copies the live file back whole, so running it before `bootstrap.sh` would drop the key; a test in `test.mjs` fails then.
 
 ## What you use
 
@@ -233,16 +238,39 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Review and merge
 
 - The **Keep** choice is remembered per night on that device.
-- With switches off the button says `Review and merge (2 left out)`. The review thread takes those commits out with `git revert` before merging.
+- **Merge by itself**: the switch above the button is `hub.nightAuto` in that device's `localStorage`, one choice for every night. The button sends `auto: true` to `POST /api/night/review`; anything but a real `true` counts as off.
+  - It changes only the first message. `lib.mjs` `reviewPrompt` swaps the "ask me before merging" sentence for the owner's approval (this branch, these repos) and adds `autoRules` at the end: what it may fix, when it must stop, how it asks. With the switch off the message is word for word what it was. The hub itself checks none of these rules; the agent does.
+  - A stop is Claude's AskUserQuestion, so **Needs you** and the `Claude asks` notification come from [Questions](#questions). After an hour without an answer the turn goes on, and the rules say to leave that repo unmerged. The answer to **Skip** tells an agent to use its best judgment, so the rules say a skip is a no.
+  - Codex has no question tool. There the reason and the question start the last message, so the thread shows as done and unread, and the notification starts with `Not merged`.
+  - It pushes with `hub push`, which keeps the lock and `HUB_PUSH_ONLY`, because the usual push only runs when the turn ends and a question can hold the turn open.
+  - Counted as `review-auto`; `review-merge` counts only reviews that ask.
+- With switches off the button says `Review and merge (2 left out)`, or `Review, then merge (2 left out)`. The review thread takes those commits out with `git revert` before merging.
 - Each step records its commit range, `base..head`, in `run.json`.
 - Every repo it merges is pushed after each turn, not just the hub repo.
 - Turned-down ideas are an Up next task switched off in the report, or one of the agent's ideas deleted from Up next. The newest 40 are in `~/.claude/hub/night.json` under `refused` (`lib.mjs` `refusedAdd`, `refusedNote`).
+- **What to do on each computer**: `lib.mjs` `afterMerge` (words only) and `server.mjs` `computersFor` (the facts). `GET /api/night` sends the result as `computers`; the app, `reviewPrompt` and the PDF show that same text. `null`, so nothing is shown, when the night didn't touch the hub's repo.
+  - Does the night change the setup? The setup files of the merged result (`mergeCheck` `tree`) against main's, so an included older night counts and work main already has doesn't. On a clash, `git diff main...branch`. It reads the saved commits, so it still answers once the branch is deleted, and for reports made before this existed.
+  - Steps switched off with **Keep** still count; the review thread is told so. After the merge the machines' own state decides.
+  - Merged means main has the checked commit (`landed`), so **Merge now**, a review thread and a merge inside a newer night all count.
+  - After the merge a machine is done only when it answers, says `ok`, and its `setup.v` is that of the setup now on main. `ok` alone could be about the setup before. A Windows machine whose commit doesn't have the new files yet is told to wait for them, because `./bootstrap.sh` run too early applies the old ones.
+  - A hub too old to send `setup` gets the command too: when it updates, its first start takes the setup as applied without running it.
+  - If the night changed no setup file, only a machine still waiting for the command, or whose setup failed, from an earlier update is named.
+  - Which machines run a hub is kept in `~/.claude/hub/hubs.json` (id, system, last answer; 60 days), since the merge restarts the hub and a machine that is off would be forgotten. Phones and other devices never get in.
+  - No request loop of its own: the Night screen's 5-second poll and the shared device scan.
 
 ## Does it still merge?
 
 - If main or the branch moves later, the merge is tried again when you open the Night screen, and the test result says `before the latest change`.
 - `git merge-tree` works the result out beside the checkout. Nothing there is checked out, merged, committed or stashed.
-- One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
+- **Clashes only in the code map**: when every clashing path is inside the top-level `graphify-out/`, `mergeTreeOf` (`server.mjs`) takes the night branch's copy of each, a file it deleted included, and calls the merge clean. Map files that didn't clash merge as usual. The next normal refresh brings the map up to date; a merge never rebuilds it.
+  - The settled result is written with an index of its own in a temporary folder. Its `tree` has no clash markers, so the tests, `computersFor` and `landed` all see the finished merge. `map` in `mergeCheck` is how many files were taken.
+  - Every path git names in a `CONFLICT` message must be in there too, not only the clashing files: a folder whose new name is unclear clashes without naming a file. `graphify-out-notes.md` and `docs/graphify-out/x` are real clashes.
+  - Git follows renames, so a clash inside the map can hold an edit to a file outside it. `mapClash` (`lib.mjs`) compares each side of the clash with what that side has at that path. If they differ, the merge is tried once more with only identical files counted as renamed (`FLAT`), and stays a clash unless that comes out clean.
+  - The real merges go through `finishMerge`: the one that starts a night from an earlier unmerged night, and **Merge now**. When git stops only on map files, it puts `graphify-out/` as in the settled `tree`, checks that `git write-tree` gives exactly that `tree` (git refuses while anything is unmerged), and commits. Otherwise it throws and the caller takes the merge back. The test merge commits the `tree` directly.
+  - `landed` still wants a merge that would change nothing, the map included. A settled clash always changes something, so it never makes a night count as merged.
+  - A check saved as a clash in map files only, from before this existed, is worked out again.
+  - The review thread's message says how to settle those files, because its agent merges by hand and git stops there.
+- One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Merges cleanly (8 code map files taken from the night)`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
 - Hub repo only, merge clean and at least 12 minutes left before wake-up: `npm ci` and `npm test` on the merged result in a throwaway worktree, `~/.claude/hub/night/<date>/merge-check`, 10 minutes at most, always removed.
 - 1 to 3 failed tests (`tryAgain`): one more full `npm test` in the same worktree, without `npm ci`, only if there are still 12 minutes left before wake-up, with its own 10 minutes. More failures, a crash or a timeout: no second run.
   - The second run passes completely: the result counts as passed, `tests.again` holds the names that failed the first time, and the review thread is told so.
@@ -251,9 +279,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - While it works, `run.json` has `tests.first`, so a restart in the middle still names what failed. The run ends with the hub, and the next start removes the worktree.
 - The report and its notification don't wait. The line says `running the tests…`, then `running the tests a second time…`, and the report and PDF are written again with the result.
 - Saved in `run.json` as `mergeCheck` with both commit ids.
-- The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging.
+- The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging unless **Merge by itself** was on.
 - Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
-- `lib.mjs` `parseMergeTree`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
+- `lib.mjs` `parseMergeTree`, `mapClash`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
 
 ## Merge now
 
@@ -268,8 +296,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It won't start while a turn, push, install, setup, merge check or night is running. While it works the hub neither pulls nor restarts.
 - Then, one repo at a time:
   1. The live checkout must be on its main branch with no half-finished merge or rebase.
-  2. Changes already there are saved with the normal `hub push`. If main moved because of that, it goes on only when nothing but `graphify-out/` changed and the merge is still clean.
-  3. `git merge --no-ff`, taken back with `git merge --abort` if git stops.
+  2. Changes already there are saved with the normal `hub push`. If main moved because of that, it goes on only when nothing but `graphify-out/` changed and the merge is still clean, clashes only in the code map included ([Does it still merge?](#does-it-still-merge)).
+  3. `git merge --no-ff`. Clashes only in the code map get the night's copy and the merge is finished; if git stops on anything else, or the project's own commit check refuses, it is taken back with `git merge --abort`.
   4. The normal push. A refused push is reported, the merge stays.
   5. The worktree's `.night/*.md` under 1 MB are copied to `~/.claude/hub/night/<date>/notes/`.
   6. `git worktree remove` without `--force`, and `git branch -d`.
@@ -305,6 +333,32 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The app shows the open ones in a fold (`nice` in `forYou`, `app.js`), and its count drops with each tick or answer. The PDF has a count on the first page that links to the list after it, and it counts all of them. One that a later step settled goes under **Already sorted by the night** like any other.
 - `looseAdd` skips them. If an earlier night put the same line on Loose ends, that row is left as it was and still shows there (`looseShown`); `looseTwin` finds it, so a tick on either counts for both.
 
+**Open** (`[link: https://…]` on a line, `link` on the item, in For you, Coming up and Loose ends)
+
+- `stepPrompt` asks for the tag on a line about one page, copied from the source. A line about several jobs gets none: one line per job instead.
+- `taggedLine` takes it off first, because an address can hold brackets or what looks like another tag. `webLink` (`status.js`) decides: http or https, readable by `new URL`, no name or password, no spaces, up to 2,000 characters. Anything else is dropped and the line stays. Two different links on one line: neither.
+- One rule for every join: a row shows a link only when its wordings agree. With two different ones it has none, and each stays on its own wording, so Open can't go to the wrong job.
+  - For you (`linksOf`): such a line has `links` (`[{ action, link }]`) instead of `link`, for `looseAdd`.
+  - Coming up: the wordings in `also` hold them. `upcomingAdd` turns two look-alikes with different links into a joined row, where it would otherwise keep only the longer text.
+  - Loose ends: the wordings in `joined`. `looseAdd` does the same there.
+  - Split gives each its own back (`upcomingSplit`, `looseSplit`).
+- A line raised again fills in a missing link (`fillLink`), on the wording it was raised with. The same words with another link change nothing. On a line the owner typed or edited, only a missing link is filled in.
+- The API sends `link` as part of the item. An older hub or app ignores it and shows the line as before.
+- `linkButtons` (`app.js`) draws both buttons. It asks `webLink` again, since a line can come from another machine, and sets the address as an attribute, never as HTML.
+- **I applied** needs `looksLikeJob`. It uses the row's own tick (in Sort them the Done answer), then `prepare` with `appliedText`, which leaves out a second "Apply to". Not on a line a night already sorted.
+- What was opened is in localStorage `hub.opened` (`{ address: when }`) for a day, by address, so the same job offers it in every list and after an iPhone reloads the app.
+- Counted as `line-applied`.
+
+**Prepare answers** (instead of Do it on a line that asks to apply for a job)
+
+- `mainAct` (`app.js`) picks the main button for For you, Loose ends, Sort them and Coming up: Prepare answers when `isJobLine` (`status.js`) says yes and no night sorted the line, else Do it. In doubt `isJobLine` says no. A coding test is never a job line, and a line with Yes and No doesn't ask `mainAct` for its buttons.
+- `answersText` (`status.js`) makes the message from the line and its `link`. It asks `webLink` again, so a refused address is left out. The address has a line of its own. The hub never fetches the posting; the agent does, in the thread.
+- The words "job application" in it are for Auto: a line with no project finds the one whose `.hub/words.txt` lists them (`matchProject`). Its other words must not name a project or look like LeetCode; the test in `test.mjs` checks both.
+- It goes through `prepare` into the new-thread form, in the line's project, and is never sent.
+- In Coming up the button sits under the text, as with Open, so the sentence keeps the full width on a phone.
+- The form's box grows with its text up to 40% of the screen (`field-sizing`; a browser without it scrolls), and a prepared message starts at its first line (`openComposer`).
+- Counted as `prepare-answers`. Test: `screens.test.mjs`, 'Prepare answers instead of Do it'.
+
 **Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
 
 - `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
@@ -331,6 +385,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - The list shows up to 3 items, with **N more** for the rest.
 - An item goes away 7 days after its due date, or 7 days after it was ticked.
+- **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`) after **N more**. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
+  - 2 days matches the first reminder. Under 4 such lines, no row. The 3 shown and **N more** count only the lines outside it.
+  - `isJobLine` says no when in doubt, so the line stays in sight. `apply to` needs a name with a capital or a job word after it; `apply for` and a bare `and apply` need a job word. No for a visa, loan, university and the like, for a line that starts with cancel, check, register, renew or sign, and for one with a coding test, an interview or a second form in it.
+  - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. `reveal` opens it for a line just added, split or brought back by Undo. While a line inside is being changed, a tap on the row doesn't close it.
+  - A tick changes the count and `next:` at once (`sayJobs`); the ticked line leaves on the next load, like the others. Opening the row counts as `jobs-row` in [What you use](#what-you-use).
+- The Threads tab asks once a minute and redraws only when the answer changed (`upShown`), so a tap or the keyboard's place in the list isn't lost. The reply is compressed, and an unchanged one is a 304 (`tagged`).
 - Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days` in yellow.
 - Kept by the machine that ran the night in `~/.claude/hub/upcoming.json`, served at `GET /api/upcoming`, ticked with `POST /api/upcoming/<id>`.
 - The app asks every machine that's on through the per-machine route and shows them together. A tick counts on every device, and moving the night shift to another machine doesn't hide the old list.
@@ -355,6 +415,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Undo** is the same `POST /api/upcoming/<id>` with `{ done: false }` (`upcomingTick`). It clears those three and sets `noSettle`, which keeps every later night off that line. The mark survives a join, a split and a moved date. Typing the same line again with **Add a deadline** does the same as Undo.
 - Each night's report follows: `sortReports` writes `sorted` in `run.json` (`{ <line>: step title or false }`), and `forYouOf` reads it, so the app and the PDF put the line under **Already sorted by the night**, and Undo takes it out again.
 - A line raised again is treated like a ticked one: it stays sorted, and takes the new date. `doneNote` lists sorted lines (the newest 30) so nights don't raise them. From a thread, a later date makes a new open line. An open line and a sorted one that sound alike are never folded into one when the list is read, which would hide the open one.
+
+**Links for lines that have none** (`linkCheckNote`, `linksFrom`, `giveLinks`)
+
+- The same `audit` step is asked for `Link: <exact text> [link: …]`, for the lines it was given from both lists. Only when the project's own list or tracker has exactly one row that is that job and still open. The hub looks nothing up itself.
+- `finishStep` reads those lines for this step only, so another step's "Link: …" sentence stays in its summary.
+- `giveLinks` matches them as `upcomingSettle` does: only lines the step was given, by exact text or a joined wording. It gives nothing when there is a link already (also inside a joined row), when two lines could be meant, or when two answers disagree.
+- The lists in the prompt show the links that are there, so the step skips those.
 
 ## Loose ends
 
@@ -477,7 +544,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Clones of the same remote are one project however the remote is written (`git@github.com:a/b.git`, `https://github.com/A/b`, …).
 - Projects with no remote stay per machine.
 - With a machine chip picked, **Start on** isn't asked, and the rescan covers that machine only.
+- Rows are kept between refreshes, as on Threads (`allProjects`, `keptList`), so keyboard focus and a tap survive. A project's row, its line of buttons and its **Start on** choice are kept apart: a star, or a push starting, changes the buttons and leaves the row. Each has a signature holding everything it draws and its taps use; add to it when one shows something new, or the screen keeps showing the old value. Test: `screens.test.mjs`, 'Projects and Learning keep the rows'.
 - In the new-thread form, projects elsewhere are under *On other machines*. Picking one moves the draft to that machine.
+- `?new` always opens the form under Threads (`devTab`), whichever of the machine's tabs was open last.
+- Text the app types into the form for you (Do it, Prepare answers, Practise first, Fix with an agent, Ask the agent, Pick up) goes through `prepare`: a message you typed there and never sent comes back with **Undo**. Its own earlier text, untouched, is replaced without a word.
 
 ## Project status line
 
@@ -510,7 +580,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
-- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. A repo with a remote but no upstream still says `local only`.
+- `gitSync` (`lib.mjs`) splits the files: `changed` is the owner's own, `generated` is what sits in a `graphify-out/` at any depth. A file moved in or out of it is the owner's. `syncLine` and **Push now** use only `changed` and `ahead`. An older hub sends no `generated`: that reads as 0, and its `changed` still includes the map. `hub push` commits both, and `repoCheck` (`hub doctor`) counts both, because any file can block the update pull.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
 - **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?
@@ -532,6 +603,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Setup files, compared at HEAD: `bootstrap.sh`, `claude/`, `codex/`, `agents-skills/`, `mcp.md`.
 - It waits until no turn, push, `npm ci` or night shift is running. There is no terminal, so its sudo step skips itself. 15-minute limit.
 - Full output: `~/.claude/hub/bootstrap.log`. `~/.claude/hub/setup.json` remembers which setup was last tried and how it went, so a failed run isn't retried until the setup changes again.
+- `/api/info` sends it as `setup`: `state`, `at`, and `v`, a short hash of the setup files last tried, which the night's report compares with main's (see Review and merge).
 - The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
 - Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now". Not when a step below failed.
 - Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
@@ -629,6 +701,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `GET /api/d/<m>/learn/cards?path=` → the due cards, shuffled. `POST /api/d/<m>/learn/review` `{ path, id, right }` → the card's new `{ box, due }` and `was`, its entry from before (null: it had none). `{ path, id, restore: <that entry or null> }` instead of `right` puts it back (Undo, `lib.mjs` `learnRestore`); 400 unless `box` is a whole number from 0 to `LEARN_DAYS.length` and `due` a real `YYYY-MM-DD` date, and only those two are kept. Both routes refuse a path that isn't an indexed topic (`topicDir`).
 - `POST /api/d/<m>/learn` `{ title, icon?, path?, github? }` → `makeTopic`: copies `hub/templates/learning` without overwriting (`LEARNING.md`, `path.md`, `cards.md`), puts a line pointing at `@LEARNING.md` at the top of `CLAUDE.md` and `AGENTS.md` (made if missing), writes `.hub/learning.txt` if it has no name, then runs `hub project` (`--local` when `github` is false). No `path`: `~/learning/<slug>`, or `<slug>-2`, `-3`… when another title already has it; 409 if this title is already an indexed topic there (a half-made one is finished). The home folder is refused before anything is written: a `CLAUDE.md` there would steer every project.
 - `app.js`: `learnScreen` (`#/learn`), `learnReview` (`#/learn/review`, `?d=&p=` for one topic), `learnStart` sends the first message through `sendOrWait` with the project. The folder picker becomes "New topic" with `?learn=1` (`browse`).
+- The topic rows, the review line and the link under the form are kept between refreshes in the same way as Projects' rows, each topic with one signature.
 - Undo in `learnReview`: a card's saves run one after another (`c.saving`), so an Undo never overtakes its answer. `c.was` is kept until the hub has put it back; if that fails, it is sent again before the card's next answer. An answer that fails moves its card to the end of the round without redrawing the card on screen, unless it was taken back meanwhile (`c.n`).
 - Learning is the 8th menu bubble; Metro gives it line `--l8`.
 - `LEARNING.md` tells the agent to read `.hub/status.txt`, `path.md` and the newest journal page first, ask the graph before re-explaining, and at the end of a turn tick steps, add 1 to 5 cards, update notes, journal and `.hub/status.txt`, then run `hub graph "$PWD"` in the background.
@@ -716,6 +789,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Read state lives on the thread's machine: `seenAt`, set by `POST /api/d/<machine>/threads/<id>/seen`, so phone and laptop agree.
 - The icon count covers every machine each time the app paints the Threads list. Each push sets it too, but only counts the sending machine's threads until the app next opens.
 - A narrow window (no sidebar) also sets it from every machine's threads after each `seen`, because a reply watched to its end sends no push to correct it.
+- That number comes from `GET /api/all/unread` (`{ n }`, 7 bytes instead of the 56 KB list). The hub adds up `GET /api/unread` from every machine that is on. A machine without that address (404) is counted from its threads list, and the app itself falls back to `all/threads` when its own hub answers 404.
 - iOS shows the number only on the Home Screen app, and only with notifications turned on for it.
 - `isUnread`, `unreadCount` in `status.js`.
 
@@ -726,9 +800,39 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Opening waits about 2 seconds for the machine. With no answer, or a 502, 503 or 504, it opens from the saved copy.
 - The last section opens from the saved copy too, with no request first. The machine list is asked for behind it: a machine that isn't in it any more gives Machines, one that is only off stays open and says so.
 - The saved copy is always one complete version. It moves to newer code once that is fully downloaded.
-- Agent state itself is never saved.
+- The service worker never saves agent state. The browser's own cache may keep the last copy of a thread and of the list (`cache-control: no-cache`), and it shows one only after the hub has said it is unchanged (a 304).
 - What is typed or attached while a message is still going out stays in the box and its draft (`app.js` `emptyBox`, `clearTaken`).
 - Opening a thread mid-reply shows the reply from its first word: the snapshot carries what was written so far (`live`), later words come as `delta` events.
+- **First load**: event streams are never compressed (iPhone Safari may hold a compressed one back), so the big part is fetched by itself (`status.js` `firstLoad`).
+  - The app opens the stream with `?snap=0`. The hub's first event is then only `{ type: 'ready', rev, now }`, and the app fetches `GET /api/threads/<id>` or, for the thread list, `GET /api/status`. Both are gzipped and answer 304 when nothing changed (`server.mjs` `tagged`). `now` is there because a 304 brings back the old copy with its old clock, which would put a running timer wrong.
+  - Every event has a revision (`rev`), one per thread and one for the list, up by one each time. Events that arrive during the fetch wait; then only those above the fetched copy's `rev` are shown. A reconnect does the same.
+  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before.
+  - Old and new code mix: an app without `?snap=0` gets everything as the first event, and a hub that ignores it sends that too, which the app shows as is.
+  - A new turn sends only what is new, to a page that asks for it (next point).
+  - Measured 2026-12-29 on a copy of the real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 15 openings or more (other work on the machine made some slower):
+
+    | | Downloaded before | after | First turn drawn before | after |
+    |---|---|---|---|---|
+    | 905 KB thread | 908 KB | 268 KB | 2.6 s | 1.2 s |
+    | 632 KB thread | 634 KB | 195 KB | 2.1 s | 1.0 s |
+    | 19 KB thread | 19 KB | 7 KB | 0.9 s | 0.6 s |
+    | Coming back to the app (thread list) | 309 KB | 53 KB, nothing if unchanged | | |
+
+    The small thread gains too, because the thread list shares the line with it. The hub's own work for the 905 KB thread went from 7 to about 35 ms.
+- **A new turn**: a stream opened with `?newturn=1` gets `{ type: 'newTurn', after, turns, thread }` (`server.mjs` `startTurn`): the message and its empty reply, the id of the turn right before them, and the thread's own fields without turns.
+  - Any other page still gets the whole thread as a `snapshot`, so an app from before keeps working. A hub on older code ignores the parameter and sends snapshots, which the app shows as is, also through another machine.
+  - The app uses the event only if its `rev` is the very next one and `after` is the last turn on screen (`app.js` `onEvent`). Otherwise it fetches the thread again as opening does (`loading.event({ type: 'ready' })`). Edit and Retry always end up there, because they drop turns.
+  - `addTurn` draws the two turns and then everything that isn't a turn (`paintAround`, shared with `paintAll`). The rest of the page keeps its elements, so folds, a selection and pictures stay.
+  - What only the last turn has carries `data-last` (Retry, Pick rows, Go through these, Continue) and is taken off. New buttons of that kind need it too.
+  - The message that was the newest loses its Copy and Edit, unless it is on screen for someone who scrolled up. Its long paste folds only while the page follows the end, and not with a selection in it. Reopening the thread folds it anyway.
+  - When the thread's project changed, or its mode went to or from Bypass with a **Run again with full access** card in it, older turns depend on that and everything is drawn again.
+  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
+  - Measured 2026-12-29 on copies of two real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms, middle of 5 messages each. Time is from the tap on Send until the message and **Working** show; bytes are the thread's stream for a whole short turn:
+
+    | | Received before | after | Shown before | after |
+    |---|---|---|---|---|
+    | 641 KB thread, 58 turns | 615 KB | 3.9 KB | 1.27 s | 0.12 s |
+    | 500 KB thread, 62 turns | 487 KB | 3.9 KB | 1.05 s | 0.14 s |
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.
@@ -993,7 +1097,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **In it**: `threads/` (archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `loose.json`, `shortcuts.json`, `projects.tsv`.
 - **Projects with no remote**: `projects/<n>-<name>.bundle` (`git bundle create --all`) and `projects/list.json` with `file`, `name` and `path`. No such project: no `projects/` in the archive.
   - `cli.mjs` `localProjects` picks them, `backup.mjs` `bundleProjects` packs them in `~/.claude/hub/backup.<pid>.tmp`, removed at the end. One left by a killed run goes at the next backup.
-  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together, as the hub stops a daily backup after 15.
+  - Before packing, `cli.mjs` `saveProjects` commits what is new in each one through `push()`, so the rules of `pushOne` and the sync lock hold; `pushOne`'s `report` gives it the reason instead of `fail`, so nothing goes to `failed` or ntfy.
+    - A clean project is skipped. One with a running turn too: `turnIn` reads `status` and `project.path` in `threads/*.json`, which the hub writes at the start and end of a turn, so the command knows it by hand as well. With no hub alive (`agent.pid`), "running" is a leftover and doesn't count. Not seen: agents started in a terminal, and a turn that belongs to another project but edits this one.
+    - Limits: 1 minute each, waiting for the lock included, 4 minutes together. `until` cuts every git call short, except the reset that unstages.
+    - What stays out is kept as `behind` in `backup.json` (`hub doctor`: "is in it without its newest changes"). A running turn is only printed, not kept.
+    - The Projects screen asks git itself (`syncOf`, cached for a minute), so its line follows on its own. An older change card that says "not saved" is settled by the next turn's push, not by the backup.
+  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together with the commits, as the hub stops a daily backup after 15.
   - Skipped ones (too big, too slow, no commits, damaged, folder gone) are kept as `skipped` in `backup.json`; `hub doctor` gives each its own Backup WARN.
 - **Restore** takes only the names above, `projects/<n>-<safe name>.bundle` and the list, and no links or `..`. The clone goes to the original path, or `<path>-restored-<date>` when that exists.
   - The second printed command brings in the other branches and removes `origin`. A clone's `origin` is the bundle, and with a remote the hub would stop committing and packing the project.

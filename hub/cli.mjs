@@ -9,7 +9,7 @@
 //   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos; no remote at all: only commit
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
-//   hub backup [list]    copy the hub's conversations, notes, lists and local-only projects to the Windows side (WSL only); list: what is there
+//   hub backup [list]    copy the hub's conversations, notes, lists and local-only projects (committed first) to the Windows side (WSL only); list: what is there
 //   hub restore <date>   unpack one day's backup into a new folder and say how to swap it in
 //   hub doctor           check this machine's setup (read-only): one line per check, with its fix
 //   hub leetcode-history NeetCode 150 problems in this machine's threads: problem, date last worked on, thread ids (read-only)
@@ -39,10 +39,12 @@ const SECRETS = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|id_(rsa|ed25519).*|credenti
 // new files allowed in the public hub repo itself: lib.mjs PUBLIC_OK and MEDIA_OK (strayInPublicRepo), tested in test.mjs
 
 const run = (cmd, args, opts = {}) => {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000, ...opts });
+  const r = spawnSync(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000, maxBuffer: 64e6, ...opts });
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
 };
-const git = (cwd, args, timeout) => run('git', ['-C', cwd, ...args], timeout ? { timeout } : {});
+let until = Infinity; // while a backup commits a project (saveProjects): when git and the wait for the sync lock must end
+// a reset always gets its time: it takes back what a stopped commit had staged
+const git = (cwd, args, timeout = 60_000) => run('git', ['-C', cwd, ...args], { timeout: args[0] === 'reset' ? timeout : Math.max(1, Math.min(timeout, until - Date.now())) });
 
 async function fail(msg) {
   const line = `${new Date().toISOString().slice(0, 16).replace('T', ' ')} ${msg}`;
@@ -118,7 +120,9 @@ function localOnly(p) {
 // for a commit where git has no name and email of its own
 const ident = p => (git(p, ['config', 'user.email']).ok ? [] : ['-c', 'user.name=hub', '-c', 'user.email=hub@localhost']);
 
-async function pushOne(r) {
+// report(message, why, fix): why and fix are the same in words for `hub backup`, only where a local project can stop
+async function pushOne(r, report = fail) {
+  const g = `git -C ${shQuote(r)}`;
   if (!fs.existsSync(r)) return;
   const local = localOnly(r) && indexed().some(([, p]) => sameDir(real(p), real(r))); // committed here, then done
   if (!local) {
@@ -127,12 +131,12 @@ async function pushOne(r) {
     if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
   }
   const inGit = f => fs.existsSync(path.resolve(r, git(r, ['rev-parse', '--git-path', f]).out));
-  if (inGit('rebase-merge') || inGit('rebase-apply')) return fail(`${r}: mid-rebase, left alone`);
-  if (inGit('MERGE_HEAD')) return fail(`${r}: mid-merge, left alone`); // committing now would save the conflict markers
+  if (inGit('rebase-merge') || inGit('rebase-apply')) return report(`${r}: mid-rebase, left alone`, 'a rebase in it is half done', `${g} status shows how to finish it`);
+  if (inGit('MERGE_HEAD')) return report(`${r}: mid-merge, left alone`, 'a merge in it is half done', `${g} status shows how to finish it`); // committing now would save the conflict markers
   if (local && !git(r, ['symbolic-ref', '-q', 'HEAD']).ok) return; // on no branch: a commit here is easy to lose
   const isHub = !path.relative(path.resolve(r), path.resolve(HUB_DIR));
   if (git(r, ['status', '--porcelain']).out) {
-    if (!git(r, ['add', '-A']).ok && local) { git(r, ['reset', '-q']); return fail(`${r}: couldn't read every file, so nothing was committed`); }
+    if (!git(r, ['add', '-A']).ok && local) { git(r, ['reset', '-q']); return report(`${r}: couldn't read every file, so nothing was committed`, 'git couldn’t read every file in it', `${g} add -A shows which one`); }
     if (isHub) { // public repo: new files outside the setup's folders stay unstaged, the rest still syncs
       const stray = () => strayInPublicRepo(git(r, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=A', '-z']).out.split('\0').filter(Boolean));
       const held = stray();
@@ -142,9 +146,10 @@ async function pushOne(r) {
         await fail(`${r}: left out of the public repo: ${held.slice(0, 3).join(' ')} (move them, or add the folder to the allow-list)`);
       }
     }
-    const secret = git(r, ['diff', '--cached', '--name-only', '-z']).out.split('\0').filter(f => SECRETS.test(f));
-    if (secret.length) { git(r, ['reset', '-q']); return fail(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`); }
-    if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, [...(local ? ident(r) : []), 'commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return fail(`${r}: commit failed (pre-commit hook?)`); }
+    const staged = git(r, ['diff', '--cached', '--name-only', '-z']), secret = staged.out.split('\0').filter(f => SECRETS.test(f));
+    if (!staged.ok) { git(r, ['reset', '-q']); return report(`${r}: couldn't check it for secrets, so nothing was committed`, 'git couldn’t list its changes', `${g} status shows what is wrong`); }
+    if (secret.length) { git(r, ['reset', '-q']); return report(`${r}: secret-looking file would be committed (${secret.slice(0, 3).join(' ')}); gitignore it`, `it has a file that looks like a secret (${secret.slice(0, 3).join(' ')})`, `add that file to ${path.join(r, '.gitignore')}`); }
+    if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, [...(local ? ident(r) : []), 'commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return report(`${r}: commit failed (pre-commit hook?)`, 'its commit failed, probably at a check of its own (a pre-commit hook)', `${g} add -A && ${g} commit -m notes shows the reason`); }
   }
   if (local) return;
   if (!git(r, ['fetch', '-q'], 120_000).ok) return fail(`${r}: couldn't reach GitHub, will retry on the next push`);
@@ -168,7 +173,7 @@ async function pushOne(r) {
   // the hub's own repo: every hub pulls it now instead of within 5 minutes (the local hub passes it on)
   if (ahead && isHub) await fetch(`http://127.0.0.1:${PORT}/api/update`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => {});
 }
-const push = repos => locked(path.join(H, 'sync.lock.d'), async () => { for (const r of repos) await pushOne(r); });
+const push = (repos, report) => locked(path.join(H, 'sync.lock.d'), async () => { for (const r of repos) await pushOne(r, report); }, until);
 
 // ---------- remote control + the app agent ----------
 const pidOf = f => { try { return Number(fs.readFileSync(path.join(H, f), 'utf8')) || null; } catch { return null; } };
@@ -362,6 +367,37 @@ const localProjects = () => indexed().flatMap(([name, p, origin]) => {
   if (local === null) return origin === '-' ? [{ name, path: p, why: 'git can’t read it', fix: `git -C ${shQuote(p)} status shows what is wrong` }] : [];
   return local ? [{ name, path: p }] : [];
 });
+const readThreads = () => {
+  const dir = path.join(H, 'threads');
+  let files = []; try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch {} // no threads on this machine yet
+  return files.map(f => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } });
+};
+// is a Hub turn running in this project? The hub saves that in the thread's file when a turn starts and ends; with no hub alive, "running" is a leftover
+const turnIn = p => alive(pidOf('agent.pid')) && readThreads().some(t => t?.status === 'running' && t.project?.path && sameDir(real(t.project.path), real(p)));
+// before packing: commits what is new in each project, by the same rules as after a turn (push). Never throws. → the ones whose newest
+// changes stay out: [{ path, name, why, fix, busy? }]; busy: a turn is running there, and the commit after it takes care of them
+const SAVE_MS = 4 * 60_000, SAVE_ONE_MS = 60_000; // half of backup.mjs PROJECTS_MS, so packing always gets its share
+async function saveProjects(list) {
+  const behind = [], end = Date.now() + SAVE_MS;
+  for (const { name, path: p } of list) {
+    const g = `git -C ${shQuote(p)}`, slow = ['saving them took too long', `hub push ${shQuote(p)}`];
+    const miss = ([why, fix], busy) => behind.push({ name, path: p, why, fix: busy ? fix : `${fix}; then run hub backup`, ...(busy && { busy }) });
+    const dirty = () => { const s = git(p, ['status', '--porcelain', '--ignore-submodules=dirty'], 10_000); return !s.ok || !!s.out; }; // a repo inside it is a project of its own
+    if (Date.now() >= end) { miss(slow); continue; }
+    let told;
+    try {
+      if (!dirty()) continue;
+      if (turnIn(p)) { miss(['a conversation is working in it right now', 'nothing to do, they are saved when it ends and are in the next backup'], true); continue; }
+      until = Math.min(end, Date.now() + SAVE_ONE_MS);
+      await push([p], (_, why, fix) => { told = [why, fix]; });
+    } catch (e) { told = [e.message, `hub push ${shQuote(p)}`]; }
+    if (Date.now() >= until && told?.[0] !== 'another sync was still running') told = slow; // git was cut off, so any other reason is a guess
+    until = Infinity;
+    if (!dirty()) continue;
+    miss(told ?? (git(p, ['symbolic-ref', '-q', 'HEAD']).ok ? ['git couldn’t save all of them', `${g} status shows what is left`] : ['no branch is checked out in it', `${g} switch -c my-changes`]));
+  }
+  return behind;
+}
 const NO_BACKUP = 'Backup: not set up on this machine (it needs WSL on a Windows PC)';
 async function backup(arg) {
   if (arg && !['list', '--daily'].includes(arg)) throw new Error('usage: hub backup [list]');
@@ -372,13 +408,16 @@ async function backup(arg) {
     return console.log(all.length ? `${all.map(b => `${b.day}  ${sizeText(b.size)}`).join('\n')}\nin ${dir}` : `no backups yet in ${dir}`);
   }
   if (arg === '--daily' && listBackups(dir).some(b => b.day === today())) return; // the hub asks after every start
-  const r = makeBackup(H, dir, localProjects);
+  let behind = [];
+  const r = await makeBackup(H, dir, async () => { const list = localProjects(); behind = await saveProjects(list.filter(p => !p.why)); return list; });
   if (!r) return console.log('No conversations here, so there is nothing to back up.');
   const f = path.join(H, 'backup.json');
   let kept = {}; try { kept = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
-  writeJSON(f, { ...kept, skipped: r.skipped }); // for hub doctor
+  behind = behind.filter(b => r.packed.some(p => p.path === b.path)); // the others are in skipped
+  writeJSON(f, { ...kept, skipped: r.skipped, behind: behind.filter(b => !b.busy) }); // for hub doctor
   console.log(`Backup made: ${r.day}, ${sizeText(r.size)}, ${r.kept} kept in ${dir}. Attachments are not included.`);
   if (r.packed.length) console.log(`Projects without a GitHub address, packed too: ${r.packed.map(p => p.name).join(', ')}. Files that git ignores are not included.`);
+  for (const b of behind) console.log(`${b.name}: packed, but without its newest changes, because ${b.why}. Fix: ${b.fix}`);
   for (const s of r.skipped) console.log(`Not in this backup: ${s.name}, because ${s.why}. Fix: ${s.fix}`);
 }
 async function restore(day) {
@@ -532,9 +571,10 @@ const DOCTOR = [
     catch (e) { return res('warn', `can't read the backup folder on the Windows side (${e.message.split('\n')[0]})`, 'run wsl --shutdown in Windows, open WSL again, then hub backup'); }
     if (!all.length) return hasThreads(H) ? res('warn', 'none yet', 'hub backup') : res(true, 'no conversations to back up yet');
     const days = Math.round((Date.parse(today()) - Date.parse(all[0].day)) / 86_400_000);
-    let skipped; try { skipped = JSON.parse(fs.readFileSync(path.join(H, 'backup.json'), 'utf8')).skipped; } catch {}
+    let last = {}; try { last = JSON.parse(fs.readFileSync(path.join(H, 'backup.json'), 'utf8')); } catch {}
     return [res(days > 3 ? 'warn' : true, `${days === 0 ? 'today' : days === 1 ? 'yesterday' : days > 1 ? `${days} days ago` : all[0].day}, ${sizeText(all[0].size)}, ${all.length} kept`, 'hub backup'),
-      ...(skipped ?? []).map(s => res('warn', `the project ${s.name} is not in it, because ${s.why}`, s.fix))];
+      ...(last.behind ?? []).map(s => res('warn', `the project ${s.name} is in it without its newest changes, because ${s.why}`, s.fix)),
+      ...(last.skipped ?? []).map(s => res('warn', `the project ${s.name} is not in it, because ${s.why}`, s.fix))];
   }],
   ['Skills', async () => {
     // the Windows home, from the backup folder in it: that path is remembered, so Windows isn't asked every time
@@ -656,10 +696,7 @@ switch (cmd) {
     try { await (cmd === 'backup' ? backup : restore)(rest[0]); } catch (e) { console.error(e.message); process.exit(1); }
     break;
   case 'leetcode-history': { // for the practice folder's first turn (templates/leetcode/CLAUDE.md)
-    const dir = path.join(H, 'threads');
-    let files = []; try { files = fs.readdirSync(dir).filter(f => f.endsWith('.json')); } catch {} // no threads on this machine yet
-    const threads = files.map(f => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } });
-    const rows = leetcodeHistory(threads, problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8')));
+    const rows = leetcodeHistory(readThreads(), problemNames(fs.readFileSync(path.join(import.meta.dirname, 'templates', 'leetcode', 'progress.md'), 'utf8')));
     for (const r of rows) console.log([r.problem, today(new Date(r.at)), r.threads.join(' ')].join('\t'));
     if (!rows.length) console.log('No NeetCode 150 problems in the threads on this machine.');
     break;

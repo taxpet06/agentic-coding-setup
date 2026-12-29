@@ -78,7 +78,8 @@ test('the app starts in every theme at phone and desktop size, with no page erro
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-smoke-')); // never ~/.claude/hub
   const day = n => new Date(Date.now() + n * 86_400_000).toLocaleDateString('en-CA'); // Coming up shows on the Threads screen in every theme
-  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([[-2, 'Reply to the bounced IKEA email about the delivery date for the wardrobe order'], [1, 'Finish the Amazon application'], [11, 'Take the Snowflake coding test'], [20, 'Renew the domain']]
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([[-2, 'Reply to the bounced IKEA email about the delivery date for the wardrobe order'], [1, 'Finish the Amazon application'], [11, 'Take the Snowflake coding test'], [20, 'Renew the domain'],
+    ...['Acme’s software internship in Leeds, which needs a cover letter', 'Globex', 'Initech', 'Hooli'].map((x, i) => [12 + i, `Apply to ${x}`])]
     .map(([n, action], i) => ({ id: `t${i}`, action, due: day(n), repo: null, project: null, from: 'smoke', night: day(0), done: false, remindedAt: [], ...(i === 3 && { settledBy: 'Check every project', settledAt: Date.now(), settledWhy: 'The registrar’s page in the garden project says it renews by itself' }) }))));
   let log = '';
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: ['ignore', 'pipe', 'pipe'] });

@@ -380,14 +380,20 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: (lastText ?? '').slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
+const unread = () => lib.unreadCount([...threads.values()].map(summary));
 // live: the reply being written right now, which is no item yet
-const threadSnapshot = t => ({ ...t, quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
+const threadSnapshot = t => ({ ...t, rev: revOf(t.id), quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
   : { role: 'assistant', provider: t.provider, text: (t.items ?? []).filter(i => i.kind === 'text').map(i => i.text).join('\n\n') });
 
 // live streams per thread
 const watchers = new Map();
 const statusWatchers = new Set();
+// revisions: one up with every event sent, so an app that fetched the thread (or the list) by itself knows which events it already has.
+// In memory only, and they start at the clock: after a restart they are higher than any the last run gave out
+const REV0 = Date.now(), revs = new Map();
+let statusRev = REV0;
+const revOf = id => revs.get(id) ?? REV0;
 function statusSnapshot() {
   const list = [...threads.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt);
   const active = list.filter(t => t.status === 'running');
@@ -396,7 +402,7 @@ function statusSnapshot() {
     providers: ACCTS.map(({ id, family, label, short, color }) => ({ id, family, label, short, color })) } };
 }
 function publishStatus() {
-  selfStale = true;
+  selfStale = true; statusRev++;
   if (!statusWatchers.size) return;
   const snap = statusSnapshot(), now = summaryKeys(snap.threads);
   let full;
@@ -404,7 +410,7 @@ function publishStatus() {
     if (!res.sent) { send(res, full ??= `data: ${JSON.stringify(snap)}\n\n`); continue; } // an app from before ?delta=1
     const changed = snap.threads.filter(t => res.sent.get(t.id) !== now.get(t.id)), removed = [...res.sent.keys()].filter(id => !now.has(id));
     res.sent = now;
-    send(res, `data: ${JSON.stringify({ changed, removed, info: snap.info })}\n\n`);
+    send(res, `data: ${JSON.stringify({ rev: statusRev, changed, removed, info: snap.info })}\n\n`);
   }
 }
 async function archiveThread(t) {
@@ -433,9 +439,11 @@ function eventStream(req, res, clients, snapshot) {
   const ping = setInterval(() => send(res, ': ping\n\n'), 20_000);
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
-function emit(id, ev) {
-  for (const res of watchers.get(id) ?? []) send(res, `data: ${JSON.stringify(ev)}\n\n`);
-  if (['snapshot', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
+function emit(id, ev, whole) { // whole: makes the event for a page that didn't ask for ?newturn=1 (an app from before)
+  const rev = revOf(id) + 1, pages = [...watchers.get(id) ?? []]; revs.set(id, rev);
+  const old = whole && pages.some(res => !res.newTurn) ? whole() : ev; // before anything is sent: if it throws, no page has a turn that never started
+  for (const res of pages) send(res, `data: ${JSON.stringify({ ...(res.newTurn ? ev : old), rev })}\n\n`);
+  if (['newTurn', 'turn', 'queue'].includes(ev.type) || ['approval', 'question', 'seam'].includes(ev.item?.kind)) publishStatus();
 }
 function addItem(t, turn, item, extra) { turn.items.push(item); saveThread(t); emit(t.id, { type: 'item', turnId: turn.id, item, ...extra }); }
 function patchItem(t, turn, item) { saveThread(t); emit(t.id, { type: 'patch', turnId: turn.id, index: turn.items.indexOf(item), item }); }
@@ -460,7 +468,10 @@ async function syncOf(p) {
   const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
   if (!out) return out;
   const remote = p.origin ? 'origin' : await run('git', ['-C', p.path, 'remote'], { timeout: 5000 }).then(r => r.stdout.trim(), () => '?');
-  return { ...lib.gitSync(out.stdout), pushable: canPush(p), ...(!remote && { noRemote: true }) };
+  const st = lib.gitSync(out.stdout);
+  // no upstream (a branch never pushed, or no branch checked out) still says nothing about the commits: are they all on GitHub already?
+  const saved = !!remote && !st.upstream && await run('git', ['-C', p.path, 'rev-list', '-n', '1', 'HEAD', '--not', '--remotes'], { timeout: 5000 }).then(r => !r.stdout.trim(), () => false);
+  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }) };
 }
 const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
@@ -998,7 +1009,9 @@ function startTurn(t, text, force, images = [], files = [], attach, clientId) {
   if (t.auto && t.turns.length === 2) turn.items.push({ kind: 'note', text: t.project ? `Working in ${t.project.name}${via ? `, from the word “${via}”` : ''}` : 'No project named, so working from the hub repo. The agent will look the project up.' });
   t.status = 'running';
   saveThread(t, true);
-  emit(t.id, { type: 'snapshot', thread: threadSnapshot(t) });
+  // only what is new: the two turns, the id of the one right before them (the page checks that they fit) and the thread's own fields
+  emit(t.id, { type: 'newTurn', after: t.turns.at(-3)?.id ?? null, turns: t.turns.slice(-2), thread: { ...t, turns: undefined, gone: undefined, quiet: quietOf(t), serverNow: Date.now() } },
+    () => ({ type: 'snapshot', thread: threadSnapshot(t) }));
   const job = { child: null, stopped: false };
   running.set(t.id, job);
   (async () => {
@@ -1305,7 +1318,7 @@ async function syncSubs() { // catch up on phones that signed up while this mach
 }
 async function notify(payload) {
   log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
-  payload = { ...payload, badge: lib.unreadCount([...threads.values()].map(summary)) }; // the app icon's number (sw.js)
+  payload = { ...payload, badge: unread() }; // the app icon's number (sw.js)
   await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
@@ -1348,6 +1361,14 @@ async function info() {
 // at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
 let selfStale = false;
 const answeredHubs = new Set(); // peer ids that have answered /api/info in this process: they keep the full probe wait
+// peers known to run a hub, { id: { at, os } }: the merge itself restarts this hub, and a machine that is off then must still be named
+// (computersFor). Forgotten after 60 days without an answer
+const HUBSF = path.join(STATE, 'hubs.json');
+function knowHubs(peers, now = Date.now()) {
+  const was = readJSON(HUBSF, {}), next = Object.fromEntries(Object.entries(was).filter(([, x]) => now - x.at < 60 * 86_400_000));
+  for (const d of peers) if (d.hub && !(now - next[d.id]?.at < 86_400_000)) next[d.id] = { at: now, os: d.os }; // written once a day, not on every scan
+  if (JSON.stringify(next) !== JSON.stringify(was)) writeJSON(HUBSF, next, 0o600);
+}
 const devCache = lib.staleWhileRevalidate(scanDevices, 8000);
 async function devices(fresh = false) {
   const list = await devCache.get(fresh);
@@ -1366,16 +1387,17 @@ async function scanDevices() {
     }));
   } catch {}
   const prev = new Map((devCache.peek() ?? []).map(d => [d.id, d]));
+  knowHubs(peers);
   for (const d of peers) if (!d.hub && prev.get(d.id)?.info) d.lastInfo = prev.get(d.id).info ?? prev.get(d.id).lastInfo; // remember a hub that went offline
   return [self, ...peers];
 }
 
 // ---------- every machine at once (the shared address shows them all) ----------
 // only machines that answer: the app doesn't show what's on a machine that's off
-async function fanOut(what, mine) {
+async function fanOut(what, mine, older) { // older: the answer from a machine whose hub has no such address yet (404)
   return (await Promise.all((await devices()).filter(d => d.hub).map(async d => {
     if (d.self) return { device: d.id, online: true, data: mine() };
-    try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000) }; } catch { return null; }
+    try { return { device: d.id, online: true, data: await getJSON(`http://${d.ip}:${PORT}/api/${what}`, 4000).catch(e => { if (e.message === '404' && older) return older(d); throw e; }) }; } catch { return null; }
   }))).filter(Boolean);
 }
 
@@ -1497,8 +1519,9 @@ const nightReady = () => tonight ? Object.entries(nightRooms(tonight)).filter(([
 const IDEAS = '.night/ideas.json as [{"title": "...", "why": "...", "prompt": "complete instructions for an agent to build and test it"}] (add to the file if it exists)';
 // what 'Check every project' is asked about the owner's own lists: the lines startStep picked (step.checks, step.dueChecks)
 function checkNotes(step) {
-  const pick = (ids, list) => (ids ?? []).map(id => lib.upcomingFind(list, id)).filter(Boolean), old = lib.looseCheckNote(pick(step.checks, looseTry(loose, [])));
-  return old + lib.upcomingCheckNote(pick(step.dueChecks, upcoming()), old ? 6 : 5);
+  const pick = (ids, list) => (ids ?? []).map(id => lib.upcomingFind(list, id)).filter(Boolean), ends = pick(step.checks, looseTry(loose, [])), dated = pick(step.dueChecks, upcoming());
+  const old = lib.looseCheckNote(ends), both = old + lib.upcomingCheckNote(dated, old ? 6 : 5);
+  return both + lib.linkCheckNote([...ends, ...dated], old && dated.length ? 7 : 6);
 }
 const STEPS = {
   upkeep: { title: 'Update dependencies and skills', desc: 'Newer packages and skills, on the night branch; nothing installed on the machine', prompt: () => `Keep the setup current.
@@ -1560,6 +1583,7 @@ If something needs the owner, or an action outside the night branch (pushing, pa
 When an action has a real deadline (a date someone set, not a guess), put its day in ${r.tz} right after the action as (due YYYY-MM-DD); the hub keeps those on the owner's main screen and reminds them.
 When a line only makes sense for tonight's branch (merge it, run something after merging, try the new thing after merging), end it with [tonight only]: it shows in this report and isn't carried to the next nights.
 When nothing breaks or is lost if the owner never does a line, such as trying a tool, a cosmetic choice, or a job opening with no date someone set (it already belongs in the job tracker and the apply list), end it with [optional]: it goes in a closed list in this report and isn't carried either. Money, security, a real deadline, a login, a wrong or unsent application, and anything that stops work are never optional. Join lines of one kind into one, and leave the section out when only optional lines would be padding.
+When a line is about one specific page (a job posting, a form, a bill), end it with [link: <its full web address>], copied from where you found it, never guessed or shortened: the owner gets an Open button for it. A line about several jobs gets no link; when each job has its own, write one line per job instead of joining them, within the 5 lines.
 Any other line stays on the owner's list until it is done.
 When a plain yes or no would settle a line, write it as one plain question that says what happens on yes and ends in '?', like "Delete the three old skills (yes removes them from this repo)?": the owner gets Yes and No buttons, and a yes becomes a night task.
 After the required first sentence and before For you:, write Assumptions: followed by at most three short bullets for choices made because the owner was unavailable; write None. when there were no such choices.
@@ -1582,7 +1606,7 @@ async function includeNight(r, repo, dir) {
       const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), m = await mergeTreeOf(repo, live, at.sha);
       if (m.state !== 'clean') return { ...at, why: lib.mergeLine(m).text.replace('Clashes', 'it clashes') };
       await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, at.sha], { timeout: 120_000 });
-      await run('git', ['-C', dir, ...await gitWho(dir), '-c', 'core.hooksPath=/dev/null', 'merge', '-q', '--no-ff', '-m', `Merge main into ${r.branch}, which starts from ${x.branch}`, live], { timeout: 120_000 });
+      await finishMerge(dir, live, m, `Merge main into ${r.branch}, which starts from ${x.branch}`, ['-c', 'core.hooksPath=/dev/null']);
       const off = lib.stepsOff(x.steps.filter(s => (s.repo ?? HUB_DIR) === repo)) ?? x.included?.[repo]?.off;
       return { ...at, ...(off ? { off } : {}) };
     } catch (e) {
@@ -1774,7 +1798,8 @@ async function finishStep(r, step) {
   step.endedAt = Date.now();
   step.accounts = [...new Set(t?.turns.map(x => x.provider).filter(Boolean) ?? [])];
   step.spent = Object.fromEntries(Object.entries(lib.usageSpent(step.before, lib.usageSnap(effectiveAccounts()))).filter(([p]) => step.accounts.includes(p))); // the others were at work on other steps
-  const said = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const ending = stuck ?? t?.turns.filter(x => x.role === 'assistant').flatMap(x => x.items ?? []).filter(i => i.kind === 'text').at(-1)?.text ?? items.filter(i => i.kind === 'note').at(-1)?.text ?? '';
+  const links = step.checks || step.dueChecks ? lib.linksFrom(ending) : { text: ending, items: [] }, said = links.text; // only 'Check every project' is asked for 'Link:' lines
   const st = lib.settledFrom(said), fy = lib.forYouFrom(st.text), parsed = lib.parseAssumptions(fy.text); // before the cut: the lists sit at the very end
   const job = jobOf(step), task = step.taskId && job;
   if (step.wrapUp && step.status === 'done') { // the last turn wrote an ending: finished only if it says nothing is left
@@ -1796,6 +1821,11 @@ async function finishStep(r, step) {
       const x = lib.upcomingFind(ends, id); if (x) x.checkedAt = step.endedAt; }
     writeJSON(LOOSEF, ends);
   });
+  if ((step.status === 'done' || step.ranOut) && links.items.length) {
+    const list = upcoming();
+    if (lib.giveLinks(list, step.dueChecks, links.items)) writeJSON(UPCOMINGF, list);
+    looseTry(() => { const ends = loose(); if (lib.giveLinks(ends, step.checks, links.items)) writeJSON(LOOSEF, ends); });
+  }
   // raised again after the owner ticked it, or a night sorted it: Coming up or Loose ends keeps that, so the report starts with it too
   const ends = looseTry(loose, []), coming = upcoming();
   fy.items.forEach((x, i) => {
@@ -1852,14 +1882,49 @@ async function nextStep(r, now) {
 // out, merged, committed or stashed (git merge-tree writes loose objects only) ----
 const gitWhy = e => e.killed ? 'git took too long' : (String(e.stderr || e.message).trim().split('\n').find(l => /^(fatal|error):/.test(l)) ?? String(e.stderr || e.message).trim().split('\n')[0]).replace(/^(fatal|error): /, '');
 const mergeSeen = new Map(); // worktree + both commit ids → the check, so the polled Night screen redoes one only when a commit moved
-// the merge worked out beside the checkout → { state: 'clean' | 'conflict', … }; throws git's reason when it couldn't be tried
-async function mergeTreeOf(repo, live, branch) {
-  const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
+const FLAT = ['-X', 'find-renames=100%']; // only an identical file counts as renamed (git 2.43 ignores no-renames)
+// the merge worked out beside the checkout → { state: 'clean', tree } or { state: 'conflict', files }; throws git's reason when it
+// couldn't be tried. branch is the night's: clashes only in the generated graphify-out/ are settled with its copy, so tree is the
+// finished result. map: how many files that was. flat: it only works out with FLAT, so the real merge needs it too (finishMerge)
+async function mergeTreeOf(repo, live, branch, flat = false) {
+  const x = await git(repo, ['merge-tree', '--write-tree', '-z', ...(flat ? FLAT : []), live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
   const m = lib.parseMergeTree(x.code, x.stdout);
   if (!m) throw new Error(x.why ?? 'git gave no result');
-  return m;
+  if (m.state === 'clean') return { ...m, ...(flat ? { flat } : {}) };
+  const clash = { state: m.state, files: m.files };
+  if (!m.files.length || !lib.graphOnly(m.files)) return clash;
+  const [main, night] = await Promise.all([live, branch].map(async c => new Map((await git(repo, ['ls-tree', '-r', '-z', c, '--', 'graphify-out/'])).split('\0').filter(Boolean).map(l => {
+    const [, mode, id, f] = l.match(/^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s); return [f, `${mode} ${id}`];
+  }))));
+  const may = lib.mapClash(m, main, night);
+  if (may === 'moved' && !flat) { const again = await mergeTreeOf(repo, live, branch, true).catch(() => clash); return again.state === 'clean' ? again : clash; }
+  if (may !== 'yes') return clash;
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hub-merge-')), opts = { env: { ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') }, timeout: 30_000 }; // an index of its own: the checkout's is never touched
+  try {
+    await run('git', ['-C', repo, 'read-tree', m.tree], opts);
+    const put = run('git', ['-C', repo, 'update-index', '-z', '--index-info'], opts);
+    put.child.stdin.on('error', () => {}); // git stopped early: its own error is the one that counts
+    put.child.stdin.end(m.files.map(f => `${night.get(f) ?? `0 ${'0'.repeat(m.tree.length)}`}\t${f}\0`).join(''));
+    await put;
+    return { state: 'clean', tree: (await run('git', ['-C', repo, 'write-tree'], opts)).stdout.trim(), map: m.files.length, ...(flat ? { flat } : {}) };
+  } finally { await fsp.rm(dir, { recursive: true, force: true }); }
 }
-// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing
+// the real merge of sha into the checkout dir, ending on exactly the result m that mergeTreeOf worked out for these two commits.
+// Throws when git stops on anything else; the caller takes the unfinished merge back
+async function finishMerge(dir, sha, m, msg, cfg = [], flags = []) {
+  const at = ['-C', dir, ...await gitWho(dir), ...cfg], slow = { timeout: 120_000 };
+  try { return await run('git', [...at, 'merge', '-q', '--no-ff', ...(m.flat ? FLAT : []), ...flags, '-m', msg, sha], slow); }
+  catch (e) {
+    const left = m.map ? (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean) : [];
+    if (!left.length || !lib.graphOnly(left)) throw e;
+  }
+  await run('git', [...at, 'restore', `--source=${m.tree}`, '--staged', '--worktree', '--', 'graphify-out/'], slow);
+  if ((await git(dir, ['write-tree'])).trim() !== m.tree) throw new Error('the merge came out differently from the one that was checked'); // git refuses this too while anything is unmerged
+  await run('git', [...at, 'commit', '-q', '-m', msg], slow);
+  log(`${dir}: settled ${m.map} clashing code map files with the night's copy`);
+}
+// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing, code map included.
+// A settled clash never counts: the night's copy of that file isn't main's, so the tree differs
 const landedSeen = new Map(); // repo + both commit ids → answer, as the Night screen polls it
 async function landed(repo, sha) {
   const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), key = `${repo}\n${live}\n${sha}`;
@@ -1887,7 +1952,8 @@ async function tryMerge(repo, dir, branch, saved) {
   try {
     [c.live, c.branch] = (await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`])])).map(s => s.trim());
     if (!c.branch) { if (!fs.existsSync(dir)) return null; throw new Error(`the branch ${branch} is gone`); } // merged and cleaned up, or lost
-    if (saved && saved.state !== 'unknown' && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
+    const mapOnly = saved?.state === 'conflict' && saved.files.length && lib.graphOnly(saved.files); // saved before such clashes were settled: look again
+    if (saved && saved.state !== 'unknown' && !mapOnly && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
     const key = `${dir}\n${c.live}\n${c.branch}`;
     if (mergeSeen.has(key)) return mergeSeen.get(key);
     if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
@@ -1912,6 +1978,25 @@ async function mergeNow(r) {
     return [repo, c];
   }));
   return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
+}
+// 'do I have to do anything on my computers?' (lib.afterMerge) for a night as saved in run.json, as things stand now. null: the night
+// didn't touch this repo, or git can't tell. Which files changed comes from the saved commits, so it still works once the branch is gone
+async function computersFor(r) {
+  const saved = r?.mergeCheck?.[HUB_DIR];
+  if (!saved?.branch || saved.commits === 0) return null;
+  const now = await tryMerge(HUB_DIR, r.trees[HUB_DIR], r.branch, saved), c = now?.commits ? now : null;
+  try {
+    if (!c && !await landed(HUB_DIR, saved.branch)) return null;
+    const [changed, main, ds] = await Promise.all([setupChanged(c ?? saved), setupFingerprint(), devices()]), known = readJSON(HUBSF, {});
+    // an empty list is Tailscale not answering, not a machine that was removed
+    const all = ds.length > 1 ? ds : [...ds, ...Object.entries(known).map(([id, x]) => ({ id, os: x.os }))];
+    const hubs = await Promise.all(all.filter(d => d.hub || d.lastInfo || known[d.id]).map(async d => {
+      const info = d.info ?? d.lastInfo, sha = String(info?.code?.sha ?? '').split(' ')[0];
+      const has = c ? null : d.self || (/^[0-9a-f]{7,64}$/.test(sha) ? await setupFingerprint(sha).then(x => x === main, () => null) : null); // sha comes from another machine: never anything git could read as an option
+      return { name: d.id, win: d.self ? WIN : d.os === 'windows', on: !!d.hub, has, setup: info ? info.setup : null };
+    }));
+    return lib.afterMerge(changed, hubs, c ? null : setupVersion(main));
+  } catch (e) { log(`night shift ${r.key}: what to do on each machine: ${gitWhy(e)}`); return null; }
 }
 const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => { const p = projects().find(x => x.path === repo); return { path: repo, name: p?.name ?? path.basename(repo), push: !!p && canPush(p), ...lib.mergeLine(c) }; });
 // the earlier night this one holds, or why it doesn't: one line per repo
@@ -2077,12 +2162,11 @@ async function mergeRepo(r, repo, x) {
     if ((await git(repo, ['status', '--porcelain', '-uno'])).trim()) throw new Error('Files in the live checkout are changing right now. Try again in a minute.');
     const head = await gitHead(repo);
     if ((await git(repo, ['rev-parse', `refs/heads/${r.branch}`])).trim() !== x.branch) throw new Error('The night’s branch changed since the test. Use Review and merge.');
-    if (head !== x.live) {
-      const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean);
-      if (!lib.graphOnly(files) || (await mergeTreeOf(repo, head, x.branch)).state !== 'clean') throw new Error(MOVED);
-    }
+    if (head !== x.live && !lib.graphOnly((await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean))) throw new Error(MOVED);
+    const m = await mergeTreeOf(repo, head, x.branch);
+    if (m.state !== 'clean') throw new Error(MOVED);
     setMerge(r, x, { state: 'merging', before: head, was: await statusSum(repo) });
-    try { await run('git', ['-C', repo, ...await gitWho(repo), 'merge', '-q', '--no-ff', '--no-autostash', '-m', `Merge branch '${r.branch}'`, x.branch], { timeout: 120_000 }); }
+    try { await finishMerge(repo, x.branch, m, `Merge branch '${r.branch}'`, [], ['--no-autostash']); }
     catch (e) {
       if (!await undoMerge(repo, x) && !await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is not back as it was, so look at it first.`);
       if (!await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is back as it was.`);
@@ -2260,6 +2344,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
     const li = ran.map((s, i) => group(s) === g ? briefLi(s, i) : '').join('');
     return li && `<div${g ? '' : ' class="bad"'}><h3>${name}</h3><ul>${li}</ul></div>`;
   }).join('\n');
+  const computers = await computersFor(r);
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
@@ -2269,6 +2354,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 ${open.length ? `<h3>For you</h3><ul>${open.map(forYouLi).join('')}</ul>` : ''}
 ${nice.length ? `<p><a href="#nice">Nice to do (${nice.length})</a> <span class="meta">nothing is lost if you skip these; they are listed after this summary</span></p>` : ''}
 ${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
+${computers ? `<p class="merge">${esc(computers.text)}</p>${computers.lines.length ? `<ul>${computers.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}` : ''}
 ${groups}
 </section>
 ${nice.length ? `<section class="step" id="nice"><h3>Nice to do (${nice.length})</h3><ul>${nice.map(forYouLi).join('')}</ul></section>` : ''}
@@ -2479,7 +2565,7 @@ async function nightApi(req, res, [b, c]) {
     const runs = keys.map(nightRow);
     const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     v.retry = retry;
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
@@ -2665,7 +2751,7 @@ async function nightApi(req, res, [b, c]) {
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
     const now = await mergeNow(r);
     if (now.landed) throw new HttpError(409, 'That night is already merged.');
-    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR);
+    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR, await computersFor(r), q.auto);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn
@@ -2776,10 +2862,17 @@ const str = (v, max = 100_000) => (typeof v === 'string' && v.length <= max ? v 
 let doctorRun = null; // { at, p }: `hub doctor --json`, kept 5 minutes
 async function local(req, res, parts) {
   const [a, b, c] = parts, m = req.method;
+  // ?snap=0: the stream starts with { type: 'ready' } and the app fetches everything so far by itself, gzipped (a stream never is:
+  // iPhone Safari may hold a compressed one back). now: a 304 gives the app its old copy with its old clock. An app from before that sends no snap and gets it all as the first event
+  const asks = new URL(req.url, 'http://x').searchParams, bare = m === 'GET' && asks.get('snap') === '0';
   if (a === 'events' && !b && m === 'GET') { // ?delta=1: everything once, then only the threads that changed or went away
     const snap = statusSnapshot();
-    if (new URL(req.url, 'http://x').searchParams.has('delta')) res.sent = summaryKeys(snap.threads);
-    return eventStream(req, res, statusWatchers, snap);
+    if (asks.has('delta')) res.sent = summaryKeys(snap.threads);
+    return eventStream(req, res, statusWatchers, bare ? { type: 'ready', rev: statusRev, now: Date.now() } : snap);
+  }
+  if (a === 'status' && !b && m === 'GET') { // what that first event would have held; the clock sits outside info, where the etag skips it
+    const { threads: list, info: { now, ...info } } = statusSnapshot();
+    return tagged(req, res, { now, rev: statusRev, threads: list, info });
   }
   if (a === 'info' && m === 'GET') return json(res, 200, await info());
   if (a === 'transcribe' && !b && m === 'POST') return await transcribe(req, res);
@@ -3013,7 +3106,7 @@ async function local(req, res, parts) {
     try { return json(res, 201, await makeTopic(path.resolve(dir), title || path.basename(dir), icon, p.github)); }
     catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
-  if (a === 'commands' && m === 'GET') return json(res, 200, commands());
+  if (a === 'commands' && m === 'GET') return tagged(req, res, commands());
   if (a === 'changes' && !b && m === 'GET') { // What's new: the app's commits since this device last looked
     const since = new URL(req.url, 'http://x').searchParams.get('since') ?? '';
     if (since && !lib.SHA.test(since)) throw new HttpError(400, 'since must be a commit sha.');
@@ -3046,7 +3139,7 @@ async function local(req, res, parts) {
   if (a === 'upcoming' && !b && m === 'GET') {
     await accountsKnown; // before that, the lines it stands in for would show for a minute
     const list = [...upcoming().filter(x => !x.removed && notSignIn(x)), ...lib.signInLines(signIns(), me.id, { tz: nightZone(), win: WIN })];
-    return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
+    return tagged(req, res, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list); // asked again every minute
   }
   if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
     const p = await body(req), x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());
@@ -3150,6 +3243,7 @@ async function local(req, res, parts) {
     return json(res, 200, await findFiles(q));
   }
   if (a === 'notes' && b === 'recent' && m === 'GET') return json(res, 200, lib.recentNotes(threads.values(), 5)); // offered under the notes box
+  if (a === 'unread' && !b && m === 'GET') return json(res, 200, { n: unread() }); // this machine's part of /api/all/unread
   if (a === 'threads' && b === 'search' && m === 'GET') { // inside the messages; each hit carries its thread's summary, so one request is enough
     const p = new URL(req.url, 'http://x').searchParams, q = (p.get('q') ?? '').trim().slice(0, 200), all = [...threads.values()];
     const find = list => q.length < 3 ? [] : lib.searchThreads(list, q, 30).map(x => ({ ...x, thread: summary(threads.get(x.id)) }));
@@ -3176,7 +3270,7 @@ async function local(req, res, parts) {
   }
   const t = a === 'threads' && b ? threads.get(b) : null;
   if (a === 'threads' && b && !t) throw new HttpError(404, 'No such thread');
-  if (t && !c && m === 'GET') return json(res, 200, threadSnapshot(t));
+  if (t && !c && m === 'GET') return tagged(req, res, threadSnapshot(t));
   if (t && !c && m === 'PATCH') { // rename; a name you gave survives editing the first message
     const p = await body(req);
     if (typeof p.untilDone === 'boolean') { // the "Until it's done" switch, saved at once (not with the next message)
@@ -3315,7 +3409,8 @@ async function local(req, res, parts) {
   }
   if (t && c === 'events' && m === 'GET') {
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
-    return eventStream(req, res, watchers.get(t.id), { type: 'snapshot', thread: threadSnapshot(t) });
+    res.newTurn = asks.get('newturn') === '1'; // a new turn comes as { type: 'newTurn' }, not as the whole thread
+    return eventStream(req, res, watchers.get(t.id), bare ? { type: 'ready', rev: revOf(t.id), now: Date.now() } : { type: 'snapshot', thread: threadSnapshot(t) });
   }
   throw new HttpError(404, 'Not found');
 }
@@ -3390,6 +3485,10 @@ const server = http.createServer(async (req, res) => {
     if (parts[0] === 'all' && parts[1] === 'threads' && !parts[2] && req.method === 'GET') {
       const all = (await fanOut('threads', () => [...threads.values()].map(summary))).flatMap(r => r.data.map(t => ({ ...t, device: r.device })));
       return await tagged(req, res, all.sort((x, y) => y.updatedAt - x.updatedAt)); // polled every 5 s by the Threads screen
+    }
+    if (parts[0] === 'all' && parts[1] === 'unread' && !parts[2] && req.method === 'GET') { // the app icon's number alone, without every thread
+      const counts = await fanOut('unread', () => ({ n: unread() }), async d => ({ n: lib.unreadCount(await getJSON(`http://${d.ip}:${PORT}/api/threads`, 4000)) }));
+      return json(res, 200, { n: counts.reduce((sum, r) => sum + r.data.n, 0) });
     }
     if (parts[0] === 'd' && parts[1]) {
       if (parts[1] === me.id) return await local(req, res, parts.slice(2));
@@ -3568,13 +3667,18 @@ setInterval(async () => {
 // push, npm ci or night shift is running (lib.setupDue). setup.json holds the fingerprint last tried and how it went
 // (a failed one isn't retried until the setup changes again); bootstrap.log the whole output. Messages wait in their queue meanwhile.
 const BOOTSTRAP = process.env.HUB_BOOTSTRAP_SCRIPT || './bootstrap.sh'; // tests point it at a fake script
-const setupFingerprint = async () => (await git(HUB_DIR, ['ls-tree', 'HEAD', '--', 'bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md']))
+const SETUP_PATHS = ['bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md'];
+const setupFingerprint = async (at = 'HEAD') => (await git(HUB_DIR, ['ls-tree', at, '--', ...SETUP_PATHS]))
   .split('\n').filter(Boolean).map(l => l.split(/\s+/)[2]).join(' ') || null; // ls-tree skips paths that don't exist
-// the Machines line: { state: ok | running | failed | manual, at, tail (failed only) }
+function setupVersion(fingerprint) { return crypto.createHash('sha1').update(fingerprint ?? '').digest('hex').slice(0, 12); } // short, as it goes in every /api/info; hoisted, as /api/info answers before the end of the file has run
+// does merging this checked branch change them? The merged result when there is one: work that main already has doesn't count
+const setupChanged = async c => c.tree ? await setupFingerprint(c.tree) !== await setupFingerprint(c.live)
+  : !!(await git(HUB_DIR, ['diff', '--name-only', `${c.live}...${c.branch}`, '--', ...SETUP_PATHS])).trim();
+// the Machines line: { v: the setup last tried, state: ok | running | failed | manual, at, tail (failed only) }
 function setupBrief() {
   if (applying) return { state: 'running', at: applying };
   const s = readJSON(SETUPF, null);
-  return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, ...(s.ok ? {} : { tail: s.tail }) };
+  return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, v: setupVersion(s.applied), ...(s.ok ? {} : { tail: s.tail }) };
 }
 async function setupTick() {
   if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup
