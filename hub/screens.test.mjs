@@ -855,6 +855,57 @@ test('a new thread’s form: under Threads whatever was open last, and a typed m
     document.querySelector('[aria-label="Archive thread"]').click(); await until(() => title() === 'Threads'); return [location.hash, title()];`), ['#/threads', 'Threads']);
 });
 
+test('Projects and Learning keep the rows that didn’t change: focus stays through every refresh, and a change replaces only its own row', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-keptrows-')), session = `hub-keptrows-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self);
+  // the hub's answers about three made-up projects (one on two machines), which a test changes in place
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); }, self = ${JSON.stringify(self)};
+    if (!window.fake) {
+      const copy = (device, name) => ({ device, online: true, name, path: '/p/' + name, graph: null }), status = text => ({ text, at: Date.now() - 40 * 86_400_000 }), learn = (title, due) => ({ title, icon: null, cards: 3, due, steps: { done: 1, total: 4, next: 'Scales' } });
+      window.fake = { 'all/projects': [{ key: 'a', name: 'apple', origin: null, copies: [copy(self, 'apple')], status: status('Ripe'), learn: learn('Apple', 2) }, { key: 'b', name: 'berry', origin: null, copies: [copy(self, 'berry')], status: status('Red'), learn: learn('Berry', 0) },
+        { key: 'c', name: 'cherry', origin: 'x', copies: [copy(self, 'cherry'), copy('other', 'cherry')] }], sync: { '/p/berry': { changed: 1, ahead: 0, behind: 0, upstream: 'origin/main', pushable: true } }, stars: [{ device: self, path: '/p/apple/cv.pdf', name: 'cv.pdf' }] };
+      const realFetch = window.fetch; window.fetch = (u, o) => { const k = Object.keys(fake).find(k => String(u).endsWith('/' + k)); return k ? Promise.resolve(new Response(JSON.stringify(fake[k]), { headers: { 'content-type': 'application/json' } })) : realFetch(u, o); };
+      // the 15 s poll every 50 ms, each one 31 s later on the clock, so every poll draws the screen again
+      const realInterval = window.setInterval, now = Date.now; let later = 0; window.polls = 0; Date.now = () => now.call(Date) + later; window.setInterval = (f, ms) => ms === 15000 ? realInterval(() => { later += 31_000; polls++; f(); }, 50) : realInterval(f, ms);
+    }
+    const rows = () => [...document.querySelectorAll('#app .group:not(.learn-today) button.row')], polled = async () => { const n = polls; await until(() => polls > n + 8); await wait(100); }, kept = was => was.map(x => x.isConnected), focused = x => document.activeElement === x;
+    ${body} })()`).result;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+
+  await t.test('Projects: a row, its buttons and the ones under the list', () => {
+    assert.deepEqual(page(`location.hash = '#/projects'; await until(() => document.querySelector('.starred') && document.querySelector('.row-acts button.act')); const was = [...rows(), document.querySelector('.starred'), document.querySelector('.row-acts button.act'), ...document.querySelectorAll('.proj-foot > *')], out = [was.length];
+      for (const x of [was[0], was[3], was.at(-1)]) { x.focus(); await polled(); out.push(focused(x)); } return [...out, kept(was).every(Boolean)];`), [7, true, true, true, true]);
+  });
+  await t.test('Projects: a new status line and a removed star each replace only their own node', () => {
+    assert.deepEqual(page(`const was = rows(), star = document.querySelector('.starred'); was[0].focus(); fake['all/projects'][1].status.text = 'Blue'; await until(() => /Blue/.test(rows()[1].textContent)); const out = [kept(was), focused(was[0])];
+      const now = rows(); fake.stars = []; await until(() => !document.querySelector('.starred')); return [...out, kept(now), focused(now[0]), star.isConnected];`), [[true, false, true], true, [true, true, true], true, false]);
+  });
+  await t.test('Projects: “Start on” stays open and keeps the keyboard, and a push shows Pushing… and then why it failed', () => {
+    assert.deepEqual(page(`rows()[2].focus(); rows()[2].click(); const chip = document.querySelector('.group .pick .chip'), out = [rows()[2].getAttribute('aria-expanded'), focused(rows()[2])]; chip.focus(); await polled(); out.push(focused(chip)); rows()[2].click(); out.push(chip.isConnected);
+      const act = () => document.querySelector('.row-acts button.act'), was = rows(); let answer; const f = window.fetch; window.fetch = (u, o) => String(u).endsWith('/sync/push') ? new Promise(ok => { answer = () => ok(new Response(JSON.stringify({ state: fake.sync['/p/berry'], error: 'test: refused' }), { headers: { 'content-type': 'application/json' } })); }) : f(u, o);
+      act().click(); await polled(); out.push(act().textContent, act().disabled, kept(was)); answer(); await until(() => /refused/.test(rows()[1].textContent)); window.fetch = f;
+      return [...out, act().textContent, act().disabled, [...document.querySelectorAll('.row-acts button.act')].map(b => b.textContent), kept(was)];`),
+    ['true', true, true, false, 'Pushing…', true, [true, true, true], 'Push now', false, ['Push now', 'Fix with an agent'], [true, false, true]]);
+  });
+  await t.test('Learning: the same, with the review line and the link under the form', () => {
+    assert.deepEqual(page(`location.hash = '#/learn'; await until(() => document.querySelector('.learn-row')); const link = document.querySelector('.learn-new + .list-note a'), was = [...rows(), ...document.querySelectorAll('.row-acts > *'), document.querySelector('.learn-today a'), link], out = [was.length];
+      for (const x of [was[1], link]) { x.focus(); await polled(); out.push(focused(x)); } out.push(kept(was).every(Boolean));
+      const now = rows(); now[0].focus(); fake['all/projects'][1].learn.steps = { done: 2, total: 4, next: 'Chords' }; await until(() => /Chords/.test(rows()[1].textContent)); out.push(kept(now), focused(now[0]));
+      rows()[1].focus(); fake['all/projects'][1].learn.due = 1; await until(() => /Review 3 cards/.test(document.querySelector('.learn-today').textContent)); return [...out, focused(rows()[1]), document.querySelector('.learn-new + .list-note').textContent];`),
+    [11, true, true, true, [true, false], true, true, 'A new topic gets its own folder in ~/learning. Already have a folder? Use that folder.']);
+  });
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('Coming up: Practise first only on a coding test, and what it types, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-practise-')), bin = path.join(state, 'bin'), session = `hub-practise-${process.pid}`, base = `http://127.0.0.1:${port}/`;

@@ -1503,7 +1503,7 @@ async function allProjects() {
   const sub = h('p', { class: 'subtitle num' }, '');
   const tb = toolbar('Search projects', on, () => { open = null; list && paint(); });
   const rows = h('div', {}, h('div', { class: 'skel' }), h('div', { class: 'skel' }));
-  const foot = h('div', { class: 'proj-foot' });
+  const foot = h('div', { class: 'proj-foot' }), drawRows = keptList(rows), drawFoot = keptList(foot);
   mount(h('main', { class: 'screen' }, bar({ mid: 'Projects' }), h('h1', { class: 'title' }, 'Projects'), sub, tb.el, rows, foot));
   const start = c => { location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; };
   const inside = (f, d) => f.length > d.length + 1 && f.startsWith(d) && /[\\/]/.test(f[d.length]);
@@ -1514,45 +1514,51 @@ async function allProjects() {
       .filter(r => !s || r.name.toLowerCase().includes(s) || (r.origin ?? '').toLowerCase().includes(s));
     const total = list.filter(r => r.copies.some(c => c.online && (!m || c.device === m))).length;
     sub.textContent = `${total} ${total === 1 ? 'project' : 'projects'} · ${m || `${on.length} ${on.length === 1 ? 'machine' : 'machines'}`}`;
-    rows.replaceChildren(shown.length ? h('div', { class: 'group' }, shown.flatMap(r => {
+    drawRows(keep => [shown.length ? setKids(keep('group', 0, () => h('div', { class: 'group' })), shown.flatMap(r => {
       const choosing = open === r.key && r.live.length > 1;
       const multi = r.live.length > 1;
       const behind = r.live.map(c => { const st = sync[c.device]?.[c.path]; return { c, st, l: syncLine(st), err: pushErr[`${c.device}\n${c.path}`] }; }).filter(x => x.st && (x.l.text || x.err));
-      const row = h('button', { class: 'row', type: 'button', 'aria-expanded': r.live.length > 1 ? String(choosing) : null,
-        onclick: () => { if (r.live.length === 1) return start(r.live[0]); open = choosing ? null : r.key; paint(); } },
+      const pushable = behind.filter(x => x.st.pushable && x.st.upstream && (x.st.changed || x.st.ahead)).map(({ c }) => ({ c, k: `${c.device}\n${c.path}` }));
+      const failed = behind.filter(x => x.err);
+      // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
+      // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
+      const files = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3);
+      const graph = r.copies.some(c => c.graph), when = r.status && since(r.status.at), copies = r.live.map(c => [c.device, c.path, c.name]);
+      // each signature holds everything its node draws and its taps use: add to it when one shows something new
+      const row = keep(`row/${r.key}`, [r.name, !!r.origin, r.status?.text, when, copies, graph, !!m, choosing, behind.map(({ c, l, err }) => [c.device, l, err])], () => h('button', { class: 'row', type: 'button', 'aria-expanded': multi ? String(choosing) : null,
+        onclick: () => { if (!multi) return start(r.live[0]); open = choosing ? null : r.key; paint(); } },
         h('div', { class: 'body' }, h('div', { class: 'name' }, short(r.name)),
-          r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, `updated ${since(r.status.at)}`)) : null,
+          r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, `updated ${when}`)) : null,
           h('div', { class: 'meta' }, r.origin ? r.key : r.live[0].path),
           behind.map(({ c, l, err }) => h('div', { class: `meta wrap${err ? ' bad' : l.warn ? ' warn' : ''}` }, `${multi ? `${c.device}: ` : ''}${err ? `Push failed: ${pushWhy(err)}` : l.text}`)),
           m ? null : h('div', { class: 'mchips' }, r.live.map(c => h('span', { class: 'mchip' }, icon('machine', 'xs'), c.device)))),
-        r.copies.some(c => c.graph) ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
-        icon(r.live.length > 1 ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`));
-      const pushes = behind.filter(x => x.st.pushable && x.st.upstream && (x.st.changed || x.st.ahead)).map(({ c }) => h('button', { class: 'act', type: 'button', onclick: async e => {
-        const k = `${c.device}\n${c.path}`; busy.add(k); paint();
+        graph ? h('span', { title: 'Has a graphify graph', 'aria-label': 'has graph' }, icon('graph', 'sm')) : null,
+        icon(multi ? 'chev' : 'plus', `chev${choosing ? ' down' : ''}`)));
+      const push = ({ c, k }) => h('button', { class: 'act', type: 'button', onclick: async () => {
+        busy.add(k); paint();
         try {
           const { state, error } = await api(`${dev(c.device)}sync/push`, { method: 'POST', body: { path: c.path } });
           (sync[c.device] ??= {})[c.path] = state;
           if (error) pushErr[k] = error; else { delete pushErr[k]; toast(`Pushed ${short(r.name)}${multi ? ` on ${c.device}` : ''}`); }
         } catch (err) { pushErr[k] = err.message; }
         busy.delete(k); if (!closed) paint();
-      }, disabled: busy.has(`${c.device}\n${c.path}`) }, busy.has(`${c.device}\n${c.path}`) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']));
-      // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
-      // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
-      const starred = r.live.flatMap(c => (stars[c.device] ?? []).filter(f => !f.gone && starHome(f.path, c.device) === c)).slice(0, 3)
-        .map(f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name)));
-      const acts = [...(r.ci ? ciActs(r.ci, r.live[0]) : []), ...pushes, ...behind.filter(x => x.err).map(({ c, err }) => fixPush(c.device, c, err, 'act')), ...starred];
-      const line = acts.length ? h('div', {}, row, h('div', { class: 'row-acts' }, acts)) : row; // a wrapper, so no seam between the row and its action
-      return choosing ? [line, h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device)))] : [line];
-    })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.'));
+      }, disabled: busy.has(k) }, busy.has(k) ? 'Pushing…' : [icon('send', 'sm'), multi ? `Push ${c.device}` : 'Push now']);
+      const star = f => h('a', { class: 'act starred', href: `#/d/${encodeURIComponent(f.device)}/file?path=${encodeURIComponent(f.path)}&back=${encodeURIComponent(location.hash)}`, 'aria-label': `Open ${f.name}` }, icon('star', 'sm star-ic'), h('span', {}, f.name));
+      const line = !(r.ci || pushable.length || failed.length || files.length) ? row
+        : setKids(keep(`line/${r.key}`, 0, () => h('div')), [row, // a wrapper, so no seam between the row and its action
+          keep(`acts/${r.key}`, [r.name, copies, r.ci, pushable.map(({ k }) => [k, busy.has(k)]), failed.map(({ c, err }) => [c.device, c.path, err]), files.map(f => [f.device, f.path, f.name])], () => h('div', { class: 'row-acts' },
+            r.ci ? ciActs(r.ci, r.live[0]) : null, pushable.map(push), failed.map(({ c, err }) => fixPush(c.device, c, err, 'act')), files.map(star)))]);
+      return choosing ? [line, keep(`pick/${r.key}`, copies, () => h('div', { class: 'pick' }, h('span', { class: 'pick-l' }, 'Start on'), r.live.map(c => h('button', { class: 'chip', type: 'button', onclick: () => start(c) }, c.device))))] : [line];
+    })) : h('p', { class: 'list-note' }, s ? `No project matches “${tb.q.value.trim()}”.` : m ? `No projects on ${m}. Rescan it, or start one from a folder.` : 'No projects yet. Rescan, or start one from a folder.')]);
     const where = m ? [m] : on;
-    foot.replaceChildren(
-      where.length === 1 ? h('a', { class: 'btn quiet wide', href: `#/d/${encodeURIComponent(where[0])}/new-project` }, icon('folder', 'sm'), `New project from a folder${on.length > 1 ? ` on ${where[0]}` : ''}`)
-        : h('div', { class: 'pick top' }, h('span', { class: 'pick-l' }, icon('folder', 'sm'), 'New project from a folder on'), where.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d)}/new-project` }, d))),
-      h('button', { class: 'btn quiet wide', type: 'button', onclick: async e => {
+    drawFoot(keep => [
+      keep('new', [where, on.length > 1], () => where.length === 1 ? h('a', { class: 'btn quiet wide', href: `#/d/${encodeURIComponent(where[0])}/new-project` }, icon('folder', 'sm'), `New project from a folder${on.length > 1 ? ` on ${where[0]}` : ''}`)
+        : h('div', { class: 'pick top' }, h('span', { class: 'pick-l' }, icon('folder', 'sm'), 'New project from a folder on'), where.map(d => h('a', { class: 'chip', href: `#/d/${encodeURIComponent(d)}/new-project` }, d)))),
+      keep('rescan', [where, m], () => h('button', { class: 'btn quiet wide', type: 'button', onclick: async e => {
         const b = e.currentTarget; b.disabled = true;
         await Promise.all(where.map(d => api(`${dev(d)}scan`, { method: 'POST' }).catch(() => {})));
         await load(); toast(`Rescanned ${where.length === 1 ? where[0] : `${where.length} machines`}`); b.disabled = false;
-      } }, icon('refresh', 'sm'), m ? `Rescan ${m}` : 'Rescan every machine'));
+      } }, icon('refresh', 'sm'), m ? `Rescan ${m}` : 'Rescan every machine'))]);
   }
   const same = sameAsLast();
   async function load() {
@@ -1590,6 +1596,7 @@ async function learnScreen() {
   const what = h('input', { type: 'text', placeholder: 'What to learn next?', 'aria-label': 'What do you want to learn?', enterkeyhint: 'go' });
   const make = h('button', { class: 'btn', type: 'submit' }, icon('plus', 'sm'), 'Start');
   const where = h('p', { class: 'list-note' });
+  const drawToday = keptList(today), drawRows = keptList(rows), drawWhere = keptList(where);
   const form = h('form', { class: 'learn-new', onsubmit: async e => {
     e.preventDefault();
     if (busy) return; if (!what.value.trim()) return what.focus();
@@ -1607,28 +1614,32 @@ async function learnScreen() {
   function paint() {
     const ts = topics(), due = ts.reduce((n, r) => n + r.learn.due, 0);
     sub.textContent = `${ts.length} ${ts.length === 1 ? 'topic' : 'topics'}${due ? ` · ${due} ${due === 1 ? 'card' : 'cards'} to review today` : ''}`;
-    today.replaceChildren(...(due ? [h('div', { class: 'group learn-today' }, h('a', { class: 'row', href: '#/learn/review' },
+    const dueBy = ts.filter(r => r.learn.due).map(r => `${r.learn.title}: ${r.learn.due}`).join(' · ');
+    drawToday(keep => due ? [keep('today', [due, dueBy], () => h('div', { class: 'group learn-today' }, h('a', { class: 'row', href: '#/learn/review' },
       h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, icon('check', 'sm')),
       h('div', { class: 'body' }, h('div', { class: 'name' }, `Review ${due} ${due === 1 ? 'card' : 'cards'}`),
-        h('div', { class: 'meta' }, ts.filter(r => r.learn.due).map(r => `${r.learn.title}: ${r.learn.due}`).join(' · '))), icon('chev', 'chev')))] : []));
-    rows.replaceChildren(ts.length ? h('div', { class: 'group' }, ts.map(r => {
-      const { learn: l, c } = r, s = l.steps, pct = s.total ? Math.round(100 * s.done / s.total) : 0;
-      const row = h('button', { class: 'row top learn-row', type: 'button', onclick: () => learnStart(c, l) },
-        h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, l.icon ?? [...l.title][0].toUpperCase()),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, l.title),
-          r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, since(r.status.at))) : null,
-          h('div', { class: 'meta wrap num' }, s.total ? `Step ${Math.min(s.done + 1, s.total)} of ${s.total}${s.next ? `: ${s.next}` : ' · all done'}` : 'No learning path yet. Tap to set one up.'),
-          s.total ? h('div', { class: 'track', role: 'progressbar', 'aria-label': `${s.done} of ${s.total} steps`, 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('div', { class: 'fill', style: { '--w': `${pct}%` } })) : null),
-        icon('chev', 'chev'));
-      const acts = [
-        h('button', { class: 'act', type: 'button', onclick: () => learnStart(c, l) }, icon('send', 'sm'), s.total ? 'Continue' : 'Start'),
-        l.due ? h('a', { class: 'act', href: `#/learn/review?d=${encodeURIComponent(c.device)}&p=${encodeURIComponent(c.path)}` }, icon('check', 'sm'), `Review ${l.due}`) : null,
-        h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}` }, icon('chat', 'sm'), 'Ask something'),
-        h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}/files?path=${encodeURIComponent(c.path)}` }, icon('folder', 'sm'), 'Notes')].filter(Boolean);
-      return h('div', {}, row, h('div', { class: 'row-acts' }, acts));
-    })) : h('div', { class: 'empty' }, h('p', { class: 'big' }, 'Nothing here yet'), h('p', {}, 'Type what you want to learn below. Each topic gets its own folder, notes and graph.')));
-    where.replaceChildren(`A new topic gets its own folder in ~/learning${on.length > 1 ? ` on ${machine()}` : ''}. Already have a folder? `,
-      h('a', { href: `#/d/${encodeURIComponent(machine())}/new-project?learn=1` }, 'Use that folder'), '.');
+        h('div', { class: 'meta' }, dueBy)), icon('chev', 'chev'))))] : []);
+    drawRows(keep => [ts.length ? setKids(keep('group', 0, () => h('div', { class: 'group' })), ts.map(r => {
+      const { learn: l, c } = r, s = l.steps, pct = s.total ? Math.round(100 * s.done / s.total) : 0, when = r.status && since(r.status.at);
+      // everything the row draws or its buttons use: add to it when a row shows something new
+      return keep(`row/${r.key}`, [l.title, l.icon, s, l.due, r.status?.text, when, c.device, c.path, c.name], () => {
+        const row = h('button', { class: 'row top learn-row', type: 'button', onclick: () => learnStart(c, l) },
+          h('span', { class: 'learn-ic', 'aria-hidden': 'true' }, l.icon ?? [...l.title][0].toUpperCase()),
+          h('div', { class: 'body' }, h('div', { class: 'name' }, l.title),
+            r.status ? h('div', { class: 'meta wrap' }, `${r.status.text} · `, h('span', { class: 'when' }, when)) : null,
+            h('div', { class: 'meta wrap num' }, s.total ? `Step ${Math.min(s.done + 1, s.total)} of ${s.total}${s.next ? `: ${s.next}` : ' · all done'}` : 'No learning path yet. Tap to set one up.'),
+            s.total ? h('div', { class: 'track', role: 'progressbar', 'aria-label': `${s.done} of ${s.total} steps`, 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('div', { class: 'fill', style: { '--w': `${pct}%` } })) : null),
+          icon('chev', 'chev'));
+        const acts = [
+          h('button', { class: 'act', type: 'button', onclick: () => learnStart(c, l) }, icon('send', 'sm'), s.total ? 'Continue' : 'Start'),
+          l.due ? h('a', { class: 'act', href: `#/learn/review?d=${encodeURIComponent(c.device)}&p=${encodeURIComponent(c.path)}` }, icon('check', 'sm'), `Review ${l.due}`) : null,
+          h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}` }, icon('chat', 'sm'), 'Ask something'),
+          h('a', { class: 'act', href: `#/d/${encodeURIComponent(c.device)}/files?path=${encodeURIComponent(c.path)}` }, icon('folder', 'sm'), 'Notes')].filter(Boolean);
+        return h('div', {}, row, h('div', { class: 'row-acts' }, acts));
+      });
+    })) : h('div', { class: 'empty' }, h('p', { class: 'big' }, 'Nothing here yet'), h('p', {}, 'Type what you want to learn below. Each topic gets its own folder, notes and graph.'))]);
+    drawWhere(keep => [new Text(`A new topic gets its own folder in ~/learning${on.length > 1 ? ` on ${machine()}` : ''}. Already have a folder? `),
+      keep('folder', machine(), () => h('a', { href: `#/d/${encodeURIComponent(machine())}/new-project?learn=1` }, 'Use that folder')), new Text('.')]);
   }
   const same = sameAsLast();
   async function load() {
