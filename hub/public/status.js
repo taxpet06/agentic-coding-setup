@@ -23,11 +23,11 @@ export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', 
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
 // a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
-export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false } = {}) {
+export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false } = {}) {
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   if (noRemote) return { text: changed ? `${n(changed, 'file')} not committed, local only` : 'saved on this PC, not on GitHub', warn: true }; // its upstream can only be another local branch
-  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && 'local only'].filter(Boolean).join(', ');
-  return { text, warn: !!(changed || ahead || !upstream) };
+  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && !saved && 'local only'].filter(Boolean).join(', ');
+  return { text, warn: !!(changed || ahead || !(upstream || saved)) }; // saved: no upstream, yet every commit is on GitHub
 }
 // why a push failed (hub/cli.mjs's line in ~/.claude/hub/failed) in one plain sentence; a line it doesn't know is shown as it is
 const PUSH_WHY = [

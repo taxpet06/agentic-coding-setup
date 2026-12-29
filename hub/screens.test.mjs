@@ -783,6 +783,55 @@ test('a night task from a thread: the line opens the Night tab, Undo takes it of
   assert.equal(saved().tasks.length, 2);
 });
 
+test('a new thread’s form: under Threads whatever was open last, and a typed message survives Do it; archiving lands on Threads; Coming up stays put', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-newform-')), session = `hub-newform-${process.pid}`, base = `http://127.0.0.1:${port}/`;
+  fs.mkdirSync(path.join(state, 'threads'));
+  fs.writeFileSync(path.join(state, 'threads', 'bills.json'), JSON.stringify({ id: 'bills', title: 'College bills', status: 'idle', provider: 'personal', queue: [], sessions: {}, createdAt: 1, updatedAt: 2, turns: [{ id: 'u', role: 'user', text: 'hi' }, { id: 'a', role: 'assistant', provider: 'personal', status: 'done', endedAt: 2, items: [] }] }));
+  fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify(['Send the form', 'Book the train'].map((action, i) => ({ id: `i${i}`, action, due: new Date(Date.now() + (i + 2) * 86_400_000).toLocaleDateString('en-CA'), done: false, remindedAt: [] }))));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { id: self } = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self), d = `#/d/${encodeURIComponent(self)}`;
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const d = ${JSON.stringify(d)}, title = () => document.querySelector('#app h1')?.textContent, box = () => document.querySelector('form.new textarea')?.value, go = async (hash, f) => { location.hash = hash; return await until(f); };
+    const doIt = i => document.querySelectorAll('.coming button[aria-label^="Do it"]')[i].click(), said = () => document.querySelector('.toast')?.textContent ?? ''; ${body} })()`).result;
+  ab('open', base); ab('set', 'viewport', '390', '844');
+  // a minute of polls in 1.2 s: the same answer leaves the row and the keyboard's place alone, a new one is drawn
+  assert.deepEqual(page(`const real = window.setInterval; window.setInterval = (f, ms) => real(f, ms === 5000 ? 50 : ms);
+    await go('#/threads', () => document.querySelector('.coming .check input')); const row = document.querySelector('.coming .check input'); row.focus(); await wait(1500);
+    const out = [row.isConnected, document.activeElement === row]; await fetch('/api/upcoming/i1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":true}' });
+    out.push(await until(() => document.querySelectorAll('.coming .check').length === 1)); await fetch('/api/upcoming/i1', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"done":false}' });
+    out.push(await until(() => document.querySelectorAll('.coming .check').length === 2)); window.setInterval = real; return out;`), [true, true, true, true]);
+  // Accounts open last: the form still comes up under Threads, from its address and from +, and an unsent message never sits on top of Accounts
+  assert.deepEqual(page(`await go(d + '?tab=accounts', () => title() === 'Accounts'); await go(d + '?new=', () => box() !== undefined); const out = [title()];
+    const a = document.querySelector('form.new textarea'); a.value = 'my own words'; a.dispatchEvent(new Event('input', { bubbles: true }));
+    await go(d + '?tab=accounts', () => title() === 'Accounts'); await wait(600); out.push(box() === undefined);
+    [...document.querySelectorAll('#app .bar [aria-label="New thread"]')].at(-1).click(); await until(() => box() !== undefined); return [...out, title(), box()];`), ['Threads', true, 'Threads', 'my own words']);
+  // Do it says when it takes the place of a typed message, and Undo brings that back; replacing its own untouched text says nothing
+  assert.deepEqual(page(`await go('#/threads', () => document.querySelector('.coming .check')); doIt(0); await until(() => box() === 'Send the form'); const out = [said()];
+    document.querySelector('.toast button').click(); await until(() => box() === 'my own words'); out.push(box()); document.querySelector('.toast')?.remove();
+    localStorage.removeItem('hub.draft.' + decodeURIComponent(d.slice(4)) + '/new');
+    for (const i of [0, 1]) { await go('#/threads', () => document.querySelector('.coming .check')); doIt(i); await until(() => box() !== undefined); } return [...out, box(), said()];`),
+  ['Replaced the message you hadn’t sentUndo', 'my own words', 'Book the train', '']);
+  // the hub restarted onto new code: no reload while an attachment waits in the form, and one as soon as it's gone
+  assert.deepEqual(page(`await go(d + '?new=', () => document.querySelector('form.new input[type=file]')); window.kept = true; const real = window.fetch, { code } = await (await real('/api/version')).json(); let pending = true;
+    window.fetch = (u, o) => String(u) === '/api/version' ? Promise.resolve(new Response(JSON.stringify({ code, pending, waitingOn: 0 }))) : real(u, o);
+    const f = document.querySelector('form.new input[type=file]'), dt = new DataTransfer(); dt.items.add(new File(['a'], 'notes.txt', { type: 'text/plain' })); f.files = dt.files; f.dispatchEvent(new Event('change'));
+    await until(() => document.querySelector('.thumb')); document.activeElement.blur(); const look = () => document.dispatchEvent(new Event('visibilitychange'));
+    look(); await wait(300); pending = false; look(); await wait(500); const out = [window.kept, document.querySelectorAll('.thumb').length];
+    document.querySelector('.thumb .rm').click(); setTimeout(look, 300); return out;`), [true, 1]);
+  await new Promise(r => setTimeout(r, 1500));
+  assert.equal(page(`await until(() => document.querySelector('#app h1')); return window.kept === undefined;`), true);
+  assert.deepEqual(page(`await go(d + '?tab=accounts', () => title() === 'Accounts'); await go(d + '/t/bills', () => document.querySelector('[aria-label="Archive thread"]')?.disabled === false && document.querySelector('.turn'));
+    document.querySelector('[aria-label="Archive thread"]').click(); await until(() => title() === 'Threads'); return [location.hash, title()];`), ['#/threads', 'Threads']);
+});
+
 test('Coming up: Practise first only on a coding test, and what it types, on a phone and a desktop, light and dark', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-practise-')), bin = path.join(state, 'bin'), session = `hub-practise-${process.pid}`, base = `http://127.0.0.1:${port}/`;

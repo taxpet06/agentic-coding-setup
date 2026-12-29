@@ -215,6 +215,14 @@ const saved = {
   get: k => { try { return localStorage.getItem(`hub.draft.${k}`) ?? ''; } catch { return ''; } },
   set: (k, v) => { try { v.trim() ? localStorage.setItem(`hub.draft.${k}`, v) : localStorage.removeItem(`hub.draft.${k}`); } catch {} },
 };
+// a prepared message (Do it, Fix with an agent, …) for the new-thread form. A message typed there and never sent comes back with Undo
+const prepared = new Map(); // machine → the last one put there: replacing that one, untouched, loses nothing
+function prepare(device, text) {
+  const k = `${device}/new`, was = saved.get(k);
+  saved.set(k, text);
+  if (was.trim() && was !== text && was !== prepared.get(device)) toast('Replaced the message you hadn’t sent', { label: 'Undo', onclick: () => { saved.set(k, was); if (/\?new/.test(location.hash)) route(); } });
+  prepared.set(device, text);
+}
 
 // ---------- data ----------
 async function api(path, { method = 'GET', body, timeout } = {}) {
@@ -568,7 +576,7 @@ function deviceRow(d, behind) {
 // like the Files viewer's Ask the agent: the new-thread form on this machine, in the hub's own repo (Auto runs there too), text typed but not sent
 async function askInHubRepo(id, text) {
   const [projects, i] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), infoOf(id)?.hubDir ? infoOf(id) : api(`${dev(id)}info`).catch(() => ({}))]);
-  saved.set(`${id}/new`, text);
+  prepare(id, text);
   location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(projects.find(p => p.path === i.hubDir)?.name ?? '')}`;
 }
 // ./bootstrap.sh, run by the hub itself when a merge changes the setup files (server.mjs 'same setup'): quiet when applied,
@@ -685,6 +693,7 @@ async function device(id, params) {
   paintWait(); onOutbox(() => { paintWait(); if (outbox.list().some(e => e.sent && !e.tid)) load(); });
 
   function openComposer(project, focus = true) {
+    if (tab !== 'threads') return void (location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(project ?? '')}`); // the form belongs to Threads, not above the accounts
     // projects used by recent threads lead the picker
     const recent = [...new Set((threads ?? []).map(t => t.project?.name).filter(Boolean))].slice(0, 5);
     composerSlot.replaceChildren(newThreadForm(id, projects ?? [], project, () => { saved.set(`${id}/new`, ''); composerSlot.replaceChildren(); }, recent));
@@ -754,7 +763,7 @@ async function device(id, params) {
   });
   onShowNight(() => tab === 'threads' && paint());
   if (params.get('new') != null) { [projects, threads] = await Promise.all([api(`${dev(id)}projects`).catch(() => []), api(`${dev(id)}threads`).catch(() => null)]); openComposer(params.get('new') || undefined); } // threads: for the Recent group
-  else if (saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
+  else if (tab === 'threads' && saved.get(`${id}/new`)) { projects = await api(`${dev(id)}projects`).catch(() => []); openComposer(undefined, false); } // an unsent new thread is waiting
   load(); every(5000, load);
 }
 // ---------- night shift: when it runs, what's next, and the morning report ----------
@@ -1005,7 +1014,7 @@ function nightScreen(id, params) {
     };
     const declinedOf = x => (data.declined ?? []).find(d => sameLine(d, x)), isDeclined = x => !!declinedOf(x);
     const yesOf = x => x.settledBy ? null : (data.yes ?? []).find(d => sameLine(d, x));
-    const doIt = x => { used('do-it'); saved.set(`${id}/new`, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
+    const doIt = x => { used('do-it'); prepare(id, x.action); location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent((projects ?? []).find(p => p.path === x.repo)?.name ?? '')}`; };
     const setDeclined = async (e, x, days) => {
       e.target.disabled = true;
       if (days) used('not-now');
@@ -1317,16 +1326,18 @@ async function allThreads() {
   // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
   // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
   // upSorted: the lines a night found done (settledBy; an older hub has none), in a closed row at the end. sortedOpen outlives a repaint.
-  let upList = [], upSorted = [], sortedOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false;
+  let upList = [], upSorted = [], sortedOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false, upShown = ''; // upShown: the answer on screen; '' after a change made here
   async function loadComing() {
     const ask = ++upAsk;
     const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
       canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
     if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
+    const sig = JSON.stringify([per, mine, localDay()]);
+    if (sig === upShown) return; // nothing new: a redraw would take the keyboard's place in the list
     canAdd = mine;
     const left = per.flat().filter(x => !x.done);
     upList = left.filter(x => !x.settledBy); upSorted = left.filter(x => x.settledBy).sort((a, b) => b.settledAt - a.settledAt || a.due.localeCompare(b.due));
-    paintComing();
+    paintComing(); upShown = sig;
   }
   const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
   function editComing(x) { upForm = x; paintComing(); coming.querySelector(x === 'add' ? '.up-form input' : '.up-form input[type="date"]')?.focus(); }
@@ -1375,6 +1386,7 @@ async function allThreads() {
       } }, 'Undo'))));
   }
   function paintComing() {
+    upShown = '';
     coming.hidden = !upList.length && !upSorted.length && !canAdd;
     upList.sort((a, b) => a.due.localeCompare(b.due));
     const now = Date.parse(localDay());
@@ -1386,12 +1398,12 @@ async function allThreads() {
       if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
           h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
-      const write = (text, project) => { saved.set(`${x.device}/new`, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
+      const write = (text, project) => { prepare(x.device, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
       const doIt = h('button', { class: 'btn quiet sm', 'aria-label': `Do it: ${x.action}`, onclick: () => { used('do-it'); write(x.action, x.project); } }, 'Do it'), test = isCodingTest(x.action);
       return h('div', { class: `row top${x.done ? ' dim' : ''}` },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: async e => {
           const done = e.target.checked, el = e.target.closest('.row');
-          el.classList.toggle('dim', done);
+          upAsk++; el.classList.toggle('dim', done);
           try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; if (done) used('coming-tick'); }
           catch (err) { toast(err.message); e.target.checked = !done; el.classList.toggle('dim', !done); }
         } })),
@@ -1461,11 +1473,11 @@ function ciActs(ci, c) {
   const ask = `The GitHub Actions workflow ${ci.workflow} has failed ${ci.failing} times in a row since ${day} (${ci.url}). Find out why (gh run view --log-failed), explain it in plain words, and fix it if the fix is inside this repo. If it needs me (a secret, a setting on GitHub, a decision), say exactly what to do.`;
   return [
     h('a', { class: 'act bad', href: ci.url, target: '_blank', rel: 'noopener' }, icon('alert', 'sm'), `GitHub runs failing ×${ci.failing} since ${day}`),
-    h('button', { class: 'act', type: 'button', onclick: () => { saved.set(`${c.device}/new`, ask); location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; } }, 'Fix with an agent')];
+    h('button', { class: 'act', type: 'button', onclick: () => { prepare(c.device, ask); location.hash = `#/d/${encodeURIComponent(c.device)}?new=${encodeURIComponent(c.name)}`; } }, 'Fix with an agent')];
 }
 // a push that failed: a new thread in that project with the ask typed in, not sent (a changes card, a Projects row)
 const fixPush = (device, { name, path }, error, cls) => h('button', { class: cls, type: 'button', onclick: () => {
-  saved.set(`${device}/new`, `Pushing ${name} (${path}) to GitHub failed${error ? `: ${error}` : ', and no reason was recorded'}. Find out why, explain it to me in plain words, and fix it. Keep all the work from both sides and never force-push. If both sides changed the same lines, ask me before choosing between the two versions.`);
+  prepare(device, `Pushing ${name} (${path}) to GitHub failed${error ? `: ${error}` : ', and no reason was recorded'}. Find out why, explain it to me in plain words, and fix it. Keep all the work from both sides and never force-push. If both sides changed the same lines, ask me before choosing between the two versions.`);
   location.hash = `#/d/${encodeURIComponent(device)}?new=${encodeURIComponent(name)}`;
 } }, 'Fix with an agent');
 // projects on every machine that's on; clones of the same remote are one project, started on whichever machine you pick
@@ -2400,7 +2412,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   } }, titleEl);
   const stopTurn = async () => { stop.disabled = true; try { await api(`${dev(id)}threads/${tid}/stop`, { method: 'POST' }); } catch (e) { toast(e.message); stop.disabled = false; } };
   const archive = navIcon('archive', 'Archive thread', async () => {
-    try { await api(`${dev(id)}threads/${tid}`, { method: 'DELETE' }); location.hash = `#/d/${encodeURIComponent(id)}`; } catch (e) { toast(e.message); }
+    try { await api(`${dev(id)}threads/${tid}`, { method: 'DELETE' }); location.hash = '#/threads'; } catch (e) { toast(e.message); }
   });
 
   // composer: settings, queue, input, send (which turns into Stop while a turn runs and nothing is typed)
@@ -2510,7 +2522,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const home = list.filter(x => x.project?.name === 'leetcode' && x.id !== tid).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (att.count()) toast('Attachments stay here; add them again there');
     input.value = ''; saved.set(dkey, ''); grow(); paintSend();
-    saved.set(`${id}/${home?.id ?? 'new'}`, text);
+    const k = `${id}/${home?.id ?? 'new'}`, was = saved.get(k).trimEnd(); // under what was already typed there
+    saved.set(k, was ? `${was}\n${text}` : text);
     location.hash = `#/d/${encodeURIComponent(id)}${home ? `/t/${home.id}` : `?new=${projs.some(p => p.name === 'leetcode') ? 'leetcode' : ''}`}`;
   }
   async function submit(again) {
@@ -3442,7 +3455,7 @@ function fileView(id, params) {
   }
   async function askAgent(text = `About \`${shown}\`: `) { // a new thread in the project that holds this file, with its path already typed
     const projects = await api(`${dev(id)}projects`).catch(() => []);
-    saved.set(`${id}/new`, text);
+    prepare(id, text);
     location.hash = `#/d/${encodeURIComponent(id)}?new=${encodeURIComponent(fileProject(projects, shown, params.get('repo'))?.name ?? '')}`;
   }
   async function pdfView(f) {
@@ -3786,7 +3799,7 @@ async function memoryScreen() {
   mount(h('main', { class: 'screen' }, bar({ back: { href: '#/settings', label: 'Settings' }, mid: 'Memory' }), h('h1', { class: 'title' }, 'What the hub remembers'), sub, chips, content));
   const pickUp = l => {
     if (l.thread) { location.hash = `#/d/${encodeURIComponent(pick)}/t/${l.thread.id}`; return; }
-    saved.set(`${pick}/new`, `Let's pick this up: ${l.text}`);
+    prepare(pick, `Let's pick this up: ${l.text}`);
     location.hash = `#/d/${encodeURIComponent(pick)}?new`;
   };
   async function drop(l) {
@@ -3828,6 +3841,7 @@ const navHref = (k, d) => k === 'threads' || k === 'projects' || k === 'settings
 const devHref = (k, d) => k === 'threads' || k === 'projects' ? `#/d/${encodeURIComponent(d)}?tab=${k}` : navHref(k, d);
 function devTab(id, params) {
   const t = params.get('tab');
+  if (!t && params.has('new')) return 'threads'; // a new thread's form, whichever tab was open last
   if (['threads', 'projects', 'accounts'].includes(t)) { try { sessionStorage.setItem(`hub.tab.${id}`, t); } catch {} return t; }
   try { return sessionStorage.getItem(`hub.tab.${id}`) ?? 'threads'; } catch { return 'threads'; }
 }
@@ -4002,10 +4016,12 @@ if (/iPhone/.test(navigator.userAgent) && standalone) {
   heal();
 }
 
-// ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing) ----------
+// ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing, attaching or dictating) ----------
 // a page opened from the saved copy knows its version from its own address (sw.js); one straight from the hub takes the first answer
 let codeSeen = import.meta.url.match(/\/@(\w+)\//)?.[1] ?? null, updateWait = false, updateHidden = false;
-const typingNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]');
+// what a reload would lose: a field being typed in, attachments not sent yet, a dictation that is recording or being written out
+const busyNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]')
+  || !!document.querySelector('.thumbs:not([hidden]), .mic[aria-pressed="true"], .mic[aria-busy="true"]');
 // new hub code on disk restarts the hub only once no turn runs there; say so, or it looks like the update never came
 const updateNote = h('div', { class: 'note-card update-note', role: 'status', hidden: true }, icon('refresh', 'sm'), h('span', { class: 'hint' }),
   h('button', { type: 'button', class: 'qb', 'aria-label': 'Dismiss', onclick: () => { updateHidden = updateNote.hidden = true; } }, icon('x', 'sm')));
@@ -4020,7 +4036,7 @@ async function checkCode() {
     // reload only once the new code is saved: on a slow network an earlier reload would open the same old copy again, and again
     const ready = !moved || !worker || await (await caches.match('/@now'))?.text() === code;
     if (!ready) worker.postMessage('save');
-    else if ((moved || restarted) && !typingNow()) return location.reload(); // drafts are already saved
+    else if ((moved || restarted) && !busyNow()) return location.reload(); // drafts are already saved
     codeSeen ??= code;
     updateWait = !!pending || restarted; // typing through the restart: reload on a later check
     updateNote.hidden = updateHidden || !pending || !(waitingOn > 0);

@@ -213,7 +213,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### For you
 
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
-- **Do it** opens a new thread already filled in. Nothing is sent until you tap Start.
+- **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
 - The tick box marks one done on every device.
 - Lines you can skip without losing anything, such as a tool to try, wait in a closed **Nice to do** list under the others, with the same buttons. They stay in that report and never join **Loose ends**. The PDF's first page only counts them; the lines come after it.
 - A line that a plain yes or no settles has **Yes**, **No** and **Not now** instead, here and in **Loose ends**. **Ask about it** opens the filled-in thread.
@@ -350,7 +350,7 @@ The labels are looked up again when a turn ends. If two lines say different thin
 
 ### Is it on GitHub?
 
-- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only`. Nothing extra means all pushed.
+- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all pushed.
 - A project with no GitHub address says `saved on this PC, not on GitHub` once everything in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
 
@@ -360,7 +360,7 @@ When a project's GitHub Actions keep failing, its row says so in red, with **Fix
 
 ### Same code
 
-- A push of this repo reaches every other hub at once, and an open app reloads onto it by itself, never while you're typing.
+- A push of this repo reaches every other hub at once, and an open app reloads onto it by itself, never while you're typing, dictating or have attachments waiting to be sent.
 - Each machine card shows the version that hub runs, with a yellow `behind` when another machine has a newer one.
 
 ### Same setup

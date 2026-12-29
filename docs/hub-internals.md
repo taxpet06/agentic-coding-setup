@@ -332,6 +332,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - The list shows up to 3 items, with **N more** for the rest.
 - An item goes away 7 days after its due date, or 7 days after it was ticked.
+- The Threads tab asks once a minute and redraws only when the answer changed (`upShown`), so a tap or the keyboard's place in the list isn't lost. The reply is compressed, and an unchanged one is a 304 (`tagged`).
 - Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days` in yellow.
 - Kept by the machine that ran the night in `~/.claude/hub/upcoming.json`, served at `GET /api/upcoming`, ticked with `POST /api/upcoming/<id>`.
 - The app asks every machine that's on through the per-machine route and shows them together. A tick counts on every device, and moving the night shift to another machine doesn't hide the old list.
@@ -479,6 +480,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Projects with no remote stay per machine.
 - With a machine chip picked, **Start on** isn't asked, and the rescan covers that machine only.
 - In the new-thread form, projects elsewhere are under *On other machines*. Picking one moves the draft to that machine.
+- `?new` always opens the form under Threads (`devTab`), whichever of the machine's tabs was open last.
+- Text the app types into the form for you (Do it, Practise first, Fix with an agent, Ask the agent, Pick up) goes through `prepare`: a message you typed there and never sent comes back with **Undo**. Its own earlier text, untouched, is replaced without a word.
 
 ## Project status line
 
@@ -511,7 +514,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
-- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. A repo with a remote but no upstream still says `local only`.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
 - **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?

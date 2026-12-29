@@ -460,7 +460,10 @@ async function syncOf(p) {
   const out = await run('git', ['-C', p.path, 'status', '--porcelain', '-b'], { timeout: 5000, maxBuffer: 16 << 20, env: GIT_RO }).catch(() => null);
   if (!out) return out;
   const remote = p.origin ? 'origin' : await run('git', ['-C', p.path, 'remote'], { timeout: 5000 }).then(r => r.stdout.trim(), () => '?');
-  return { ...lib.gitSync(out.stdout), pushable: canPush(p), ...(!remote && { noRemote: true }) };
+  const st = lib.gitSync(out.stdout);
+  // no upstream (a branch never pushed, or no branch checked out) still says nothing about the commits: are they all on GitHub already?
+  const saved = !!remote && !st.upstream && await run('git', ['-C', p.path, 'rev-list', '-n', '1', 'HEAD', '--not', '--remotes'], { timeout: 5000 }).then(r => !r.stdout.trim(), () => false);
+  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }) };
 }
 const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
@@ -3013,7 +3016,7 @@ async function local(req, res, parts) {
     try { return json(res, 201, await makeTopic(path.resolve(dir), title || path.basename(dir), icon, p.github)); }
     catch (e) { throw new HttpError(400, (e.stderr || e.message || 'Setup failed').trim().split('\n').at(-1)); }
   }
-  if (a === 'commands' && m === 'GET') return json(res, 200, commands());
+  if (a === 'commands' && m === 'GET') return tagged(req, res, commands());
   if (a === 'changes' && !b && m === 'GET') { // What's new: the app's commits since this device last looked
     const since = new URL(req.url, 'http://x').searchParams.get('since') ?? '';
     if (since && !lib.SHA.test(since)) throw new HttpError(400, 'since must be a commit sha.');
@@ -3046,7 +3049,7 @@ async function local(req, res, parts) {
   if (a === 'upcoming' && !b && m === 'GET') {
     await accountsKnown; // before that, the lines it stands in for would show for a minute
     const list = [...upcoming().filter(x => !x.removed && notSignIn(x)), ...lib.signInLines(signIns(), me.id, { tz: nightZone(), win: WIN })];
-    return json(res, 200, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list);
+    return tagged(req, res, new URL(req.url, 'http://x').searchParams.get('v') === '2' ? { list, edit: true } : list); // asked again every minute
   }
   if (a === 'upcoming' && !b && m === 'POST') { // the owner's own deadline
     const p = await body(req), x = lib.checkDeadline({ action: p.action ?? '', due: p.due ?? '' }, zoneToday());

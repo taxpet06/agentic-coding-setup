@@ -723,6 +723,8 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   assert.deepEqual(syncLine(local), { text: '1 file not committed, local only', warn: true });
   assert.deepEqual(syncLine({ ...gitSync('## idea...main [ahead 2]\n'), noRemote: true }), { text: 'saved on this PC, not on GitHub', warn: true }, 'a local upstream is not GitHub');
   assert.equal(syncLine({ ...local, noRemote: true }).text, '1 file not committed, local only');
+  assert.deepEqual(syncLine({ ...gitSync('## HEAD (no branch)\n'), saved: true }), { text: '', warn: false }, 'no branch checked out, every commit on GitHub');
+  assert.deepEqual(syncLine({ ...local, saved: true }), { text: '1 file not committed', warn: true });
   assert.equal(gitSync('## main...origin/main [gone]\n').upstream, null);
   assert.equal(gitSync('## No commits yet on main\n').upstream, null);
 });
@@ -2763,6 +2765,8 @@ test('the app is gzipped and sent once per version; another machine’s file and
   assert.equal((await fetch(`${base}app.js`, { headers: { 'if-none-match': etag } })).status, 304);
   const plain = await fetch(`${base}app.js`, { headers: { 'accept-encoding': 'identity' } });
   assert.equal(plain.headers.get('content-encoding'), null); await plain.body.cancel();
+  const coming = await fetch(`${base}api/upcoming?v=2`); await coming.body.cancel(); // asked every minute: unchanged costs nothing
+  assert.equal((await fetch(`${base}api/upcoming?v=2`, { headers: { 'if-none-match': coming.headers.get('etag') } })).status, 304);
 
   assert.ok((await fetch(`${base}api/devices?fresh=1`).then(r => r.json())).find(d => d.id === 'two')?.hub, 'the fake second hub was found');
   assert.equal((await fetch(`${base}api/d/two/fs/raw?path=/a.svg`)).headers.get('content-security-policy'), csp);
@@ -2828,7 +2832,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const read = f => { try { return fs.readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
   const file = path.join(state, 'night.json'), json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
   fs.writeFileSync(file, JSON.stringify({ recurring: [], tasks: tasks.map(w => ({ id: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, source: 'you', status: 'queued', at: 1 })),
-    settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, ...settings } }));
+    settings: { skip: ['upkeep', 'bugs', 'research', 'audit', 'memory', 'ideas'], tz: 'UTC', tzAuto: false, cap: 100, sleep: settings.wake === '00:30' ? '00:31' : '00:30', ...settings } })); // the same time twice is refused: a wake-up counted from now is 00:30 one minute a day
   let h, base;
   const stop = () => stopHub(h);
   t.after(async () => {
@@ -4884,6 +4888,23 @@ test('a local-only project’s card says saved, or why not, never pushed; the ne
   work('rm .env; echo more >> new.txt\n'); const ok = await turn();
   assert.deepEqual([ok.card.push, ok.card.saved, ok.card.pushError], ['local', true, undefined]);
   const old = await get(held.id); assert.deepEqual([old.push, old.saved, old.pushError], ['local', true, undefined]);
+});
+
+test('a repo on no branch is "local only" just while it holds a commit GitHub hasn’t', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), n = await nightHub(t, { main: true });
+  const git = (d, ...a) => assert.equal(spawnSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]).status, 0, a.join(' '));
+  const far = path.join(n.T, 'far.git'), state = {};
+  for (const name of ['level', 'extra']) {
+    const d = state[name] = path.join(n.T, name); fs.mkdirSync(d);
+    git(d, 'init', '-q', '-b', 'main'); git(d, 'commit', '-q', '--allow-empty', '-m', name);
+    fs.rmSync(far, { recursive: true, force: true }); git(n.T, 'init', '-q', '--bare', far);
+    git(d, 'remote', 'add', 'origin', far); git(d, 'push', '-q', '-u', 'origin', 'main'); git(d, 'checkout', '-q', '--detach');
+  }
+  git(state.extra, 'commit', '-q', '--allow-empty', '-m', 'only here');
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), Object.entries(state).map(([k, d]) => `${k}\t${d}\t${far}\t-\n`).join(''));
+  await n.start();
+  const all = await n.call('sync');
+  assert.deepEqual([all[state.level].upstream, all[state.level].saved, all[state.extra].saved], [null, true, undefined]);
 });
 
 // ---------- clientId: the app may send a message twice when it never got the first answer ----------
