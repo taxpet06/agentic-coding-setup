@@ -235,6 +235,12 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
+- A line that asks you to apply for a job has **Prepare answers** instead, here and in **Coming up**, **Loose ends** and **Sort them**. It opens a new thread in that line's project with a request typed in: find the form's questions, and write each answer ready to paste.
+  - You read it and press **Start**; nothing is sent before that. The box grows with the message, so you can read it first.
+  - The agent is told to use only what your project already knows about you, to say what is missing, and never to guess a date, a skill or a work-permission answer.
+  - It never makes an account, fills in the form or sends it. If the form sits behind a login, it asks you for screenshots of the questions.
+  - Each answer comes in its own quote with a [Copy button](#copy-a-drafted-answer), and is saved in the project for the next form.
+  - A line that names several jobs starts with the first one still open. A coding test keeps **Do it** and **Practise first**, and a line the night already sorted keeps **Do it**.
 - The tick box marks one done on every device.
 - A line about one page, such as a job posting, a form or a bill, has **Open**, which goes straight there in a new tab. It works the same in **Coming up**, **Loose ends** and **Sort them**.
   - Once you've opened a job, the row also offers **I applied**. It ticks the line, so its reminders stop, and opens a new thread in that project with "I applied to …" and the link typed in. You send it, and the tracker knows too. It waits there for a day on that device.
@@ -269,10 +275,10 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Loose ends
 
-- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** and **Not now**, or **Yes** and **No** when it's a question.
+- For-you items without a date carry over too (all but the **Nice to do** ones), in a closed **Loose ends** section on the Night tab. Each has a tick, **Do it** (or [**Prepare answers**](#for-you) for a job) and **Not now**, or **Yes** and **No** when it's a question.
 - A ticked item isn't reopened for 14 days. One nobody touches leaves after 30.
 - With 5 or more open, **Sort them** at the top of the section goes through them one at a time, the one you haven't seen for longest first.
-  - Each card has **Done**, **Not now**, **Keep** and **Do it**, and **Open** when the line has a link. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
+  - Each card has **Done**, **Not now**, **Keep** and **Do it** (**Prepare answers** for a job), and **Open** when the line has a link. A question also has **Yes** and **No**, and **Ask about it** instead of Do it.
   - **Keep** means you still need it: it goes to the back, and its 30 days start again.
   - **Undo** takes back your last answer. If the hub can't save one, that card comes back and says why.
   - **Stop** (or Escape) brings the list back. Next time it carries on with the ones you haven't answered. Do it opens a new thread, so it counts as a stop, and that line waits for you.

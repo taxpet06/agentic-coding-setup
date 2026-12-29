@@ -155,6 +155,20 @@ export function isJobLine(text) {
   const what = m[3] ?? m[1]; // what he applies to; for a bare 'apply', the words before it
   return !NOT_A_JOB.test(what) && (JOB_WORD.test(what) || m[2]?.toLowerCase() === 'to' && /^(the )?[A-Z0-9]/.test(what));
 }
+// 'Prepare answers' on such a line: what it types. The address has its own line, so nothing sticks to it. 'job application' is there for Auto:
+// it is what a project's topic words look for (lib.mjs matchProject), as a third of these lines name no project
+export function answersText(action, link) {
+  const url = webLink(link)?.href;
+  return `Prepare my answers for this job application: ${action.trim()}${url ? `\nThe posting: ${url}` : ''}
+
+${url ? 'Open' : 'Find'} the posting and its form, and list every question in order, with any length limit. If I named several jobs, start with the first one still open and name the others.
+
+Write each answer ready to paste, each piece alone in its own quote. Put the simple fields (name, email, school) in one short list at the top. Use only facts from this project's profile, resume and saved answers, and follow its own rules for answers. Say which facts are missing and never guess one: no invented club, date, skill or work-permission answer.
+
+If the form needs an account or a security check, say so, don't work around it, and ask me for screenshots of the questions. Never create an account, fill in the form or send it.
+
+Save the answers in a file in this project, so I can reuse them.`;
+}
 // a link to a job posting: an application site or an employer's careers pages, by address only (tapping one in a thread offers 'did you apply?').
 // go.vansh.nyc is the short link the internship lists use. GitHub and documentation have jobs of their own (CI, cron), so never those
 const JOB_HOST = /careers\.|(^|[.-])(career|jobs?|greenhouse|lever|ashbyhq|myworkday(jobs|site)|smartrecruiters|icims|workable|ultipro|avature|taleo|applytojob|joinhandshake|pinpointhq|lifeattiktok)\.|\.jobs$|^go\.vansh\.nyc$|^higher\.gs\.com$/;
@@ -420,7 +434,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'review-auto': 'Review, then merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up', 'jobs-row': 'Job applications row in Coming up', 'line-applied': 'I applied on a to-do line',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'prepare-answers': 'Prepare answers', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'review-auto': 'Review, then merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up', 'jobs-row': 'Job applications row in Coming up', 'line-applied': 'I applied on a to-do line',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,

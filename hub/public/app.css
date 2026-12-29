@@ -277,7 +277,7 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--a
 
 .new { background: var(--panel); border-radius: var(--r-row); padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 8px; }
 .field.span2 { grid-column: 1 / -1; }
-.new textarea { min-height: 96px; }
+.new textarea { min-height: 118px; max-height: 40dvh; field-sizing: content; } /* a prepared message can be read before Start; a browser without field-sizing scrolls it */
 .new-acts { display: flex; gap: 8px; align-items: center; }
 .new-acts .grow { flex: 1; }
 .new-acts:has(> .new-end) { flex-wrap: wrap; } /* a 320 px phone: Cancel and Start go under the icons together */

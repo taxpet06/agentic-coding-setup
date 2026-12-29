@@ -273,6 +273,25 @@ test('job applications row: which Coming up lines ask to apply for a job, and in
     assert.equal(isJobLine(no), false, String(no));
 });
 
+test('Prepare answers: what it types, with and without a link, and Auto finds the project by its topic word', async () => {
+  const { answersText } = await import('./public/status.js');
+  const plain = answersText(' Apply to Globex’s internship in Leeds '), many = answersText('Apply first to Acme, Globex and Hooli; they show no deadline');
+  assert.match(plain, /^Prepare my answers for this job application: Apply to Globex’s internship in Leeds\n\nFind the posting and its form/);
+  assert.equal(plain.includes('The posting:'), false);
+  assert.match(many, /application: Apply first to Acme, Globex and Hooli; they show no deadline\n/); assert.match(many, /several jobs, start with the first one still open and name the others/);
+  for (const must of [/every question in order, with any length limit/, /alone in its own quote/, /\(name, email, school\) in one short list at the top/, /only facts from this project's profile, resume and saved answers/, /follow its own rules/, /which facts are missing and never guess/,
+    /don't work around it, and ask me for screenshots/, /Never create an account, fill in the form or send it/, /Save the answers in a file in this project/]) assert.match(plain, must);
+  assert.ok(plain.length < 1000, 'short enough to read on a phone');
+  // the address has a line of its own; quotes and brackets in it are escaped, and one the Open button would refuse is left out
+  assert.match(answersText('Apply to Acme', 'https://jobs.example.com/1?a="><i>x&b=\'2'), /Acme\nThe posting: https:\/\/jobs\.example\.com\/1\?a=%22%3E%3Ci%3Ex&b=%272\n\nOpen the posting/);
+  for (const bad of ['javascript:alert(1)', 'https://me:pw@example.com/', 'https://example.com/a b', 'not a link', '', null, undefined]) assert.equal(answersText('Apply to Acme', bad), answersText('Apply to Acme'), String(bad));
+  const W = [...P, { name: 'work-hunt', path: '/home/u/work-hunt', words: topicWords('# invented\njob application, recruiter') }];
+  for (const text of [plain, many, answersText('Apply to Initech', 'https://jobs.example.com/2')]) {
+    assert.deepEqual([matchProject(text, W)?.name, matchProject(text, W)?.word], ['work-hunt', 'job application']);
+    assert.equal(matchProject(text, P), null, 'its own words name no project'); assert.equal(looksLikeLeetCode(text), false);
+  }
+});
+
 test('a mock test sent on Auto makes ~/leetcode with the rules for both agents, and never overwrites one that is there', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), { practiseText } = await import('./public/status.js');
   const n = await nightHub(t, {}), dir = path.join(n.home, 'leetcode'), read = f => fs.readFileSync(path.join(dir, f), 'utf8');

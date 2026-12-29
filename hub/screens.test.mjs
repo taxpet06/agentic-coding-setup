@@ -8,7 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { textSize } from './public/status.js';
+import { answersText, textSize } from './public/status.js';
 import { learnCards } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
@@ -1054,23 +1054,23 @@ test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; 
     // Coming up: Open on the two with a link, I applied only after it and only on the job
     assert.deepEqual(page(`await until(() => row('dentist')); const g = row('Globex'), b = row('water'); const out = [[g, b, row('dentist')].map(names), link(g), g.querySelector('i'), ${!phone} || (big(g) && big(b)), fits()];
       tap(g, 'Open'); tap(b, 'Open'); return [...out, names(g), names(b), ${!phone} || big(g), fits()];`),
-    [[['Open', 'Do it'], ['Open', 'Do it'], ['Do it']], [href('41'), '_blank', 'noopener noreferrer', `Open careers.example.com: ${GLOBEX}`], null, true, true, ['Open', 'Do it', 'I applied'], ['Open', 'Do it'], true, true], w);
+    [[['Open', 'Prepare answers'], ['Open', 'Do it'], ['Do it']], [href('41'), '_blank', 'noopener noreferrer', `Open careers.example.com: ${GLOBEX}`], null, true, true, ['Open', 'Prepare answers', 'I applied'], ['Open', 'Do it'], true, true], w);
     ab('reload'); // an iPhone may have thrown the app out meanwhile
     assert.deepEqual(page(`await until(() => row('Globex')); const out = names(row('Globex')); localStorage.setItem(${JSON.stringify(`hub.draft.${self}/new`)}, 'half a thought'); tap(row('Globex'), 'I applied'); await until(box);
-      return [out, box().value, location.hash.split('?')[1], document.querySelector('.toast')?.innerText.includes('Replaced the message')];`), [['Open', 'Do it', 'I applied'], ...applied(GLOBEX.replace('Apply to ', ''), '41'), true], w);
+      return [out, box().value, location.hash.split('?')[1], document.querySelector('.toast')?.innerText.includes('Replaced the message')];`), [['Open', 'Prepare answers', 'I applied'], ...applied(GLOBEX.replace('Apply to ', ''), '41'), true], w);
     await saved(() => read('upcoming.json').find(x => x.id === 'a').done, 'the tick in Coming up'); assert.equal((await fetch(`${base}api/threads`).then(r => r.json())).length, 0, 'typed, not sent');
     // For you: a job, a question, a plain line, and an address that must never become a link
     page(`location.hash = ${JSON.stringify(night)};`);
     assert.deepEqual(page(`await until(() => row('Hooli')); const j = row('Hooli'), q = row('old bike'); const out = [[j, q, row('oven'), row('Read the page')].map(names), link(j)[3], ${!phone} || (big(j) && big(q)), fits()]; tap(j, 'Open'); tap(q, 'Open');
       out.push(names(j), names(q), ${!phone} || big(j), fits()); tap(j, 'I applied'); await until(typed); return [...out, box().value, location.hash.split('?')[1]];`),
-    [[['Open', 'Do it', 'Not now'], ['Open', 'Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it', 'Not now']], 'Open careers.example.com: Apply to Hooli', true, true, ['Open', 'Do it', 'Not now', 'I applied'], ['Open', 'Yes', 'No', 'Not now'], true, true, ...applied('Hooli', '42')], w);
+    [[['Open', 'Prepare answers', 'Not now'], ['Open', 'Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it', 'Not now']], 'Open careers.example.com: Apply to Hooli', true, true, ['Open', 'Prepare answers', 'Not now', 'I applied'], ['Open', 'Yes', 'No', 'Not now'], true, true, ...applied('Hooli', '42')], w);
     await saved(() => read(RUN).ticks?.['s:0'], 'the tick in the report');
     // Loose ends: the row, then the same line as a card; I applied counts as Done there
     page(`location.hash = ${JSON.stringify(night)};`);
     assert.deepEqual(page(`const fold = () => [...document.querySelectorAll('.foryou details')].at(-1), card = () => document.querySelector('.sort'), btns = () => names(card().querySelector('.sort-b')); await until(fold); fold().querySelector('summary').click(); await until(() => fold().open);
       const out = [names(row('Initech')), fits()]; fold().querySelector('[data-line="sort:start"]').click(); out.push(btns()); tap(card(), 'Open'); out.push(btns(), big(card().querySelector('.sort-b')), fits());
       tap(card(), 'I applied'); await until(typed); return [...out, box().value, location.hash.split('?')[1]];`),
-    [['Open', 'Do it', 'Not now'], true, ['Done', 'Not now', 'Keep', 'Do it', 'Open'], ['Done', 'Not now', 'Keep', 'Do it', 'Open', 'I applied'], true, true, ...applied('Initech', '43')], w);
+    [['Open', 'Prepare answers', 'Not now'], true, ['Done', 'Not now', 'Keep', 'Prepare answers', 'Open'], ['Done', 'Not now', 'Keep', 'Prepare answers', 'Open', 'I applied'], true, true, ...applied('Initech', '43')], w);
     await saved(() => read('loose.json').find(x => x.id === 'l1').done, 'the tick in Loose ends');
   }
   // refused: the line is open again and he is told; the message is still there to send
@@ -1078,6 +1078,62 @@ test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; 
   assert.deepEqual(page(`await until(() => row('Globex')); const real = window.fetch; window.fetch = (u, o) => /upcoming\\/a$/.test(u) ? Promise.resolve(new Response('{"error":"test: the disk is full"}', { status: 500, headers: { 'content-type': 'application/json' } })) : real(u, o);
     if (!names(row('Globex')).includes('I applied')) tap(row('Globex'), 'Open'); tap(row('Globex'), 'I applied'); await until(box); await until(() => /disk is full/.test(document.querySelector('.toast')?.innerText)); window.fetch = real; return [/disk is full/.test(document.querySelector('.toast')?.innerText), box().value.startsWith('I applied to Globex')];`), [true, true]);
   assert.equal(read('upcoming.json').find(x => x.id === 'a').done, false);
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('Prepare answers instead of Do it on a job line, in Coming up, its closed row, For you, Loose ends and Sort them, on two phones and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 150_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-answers-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-answers-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
+  for (const d of [bin, jobs, path.join(state, 'night', key)]) fs.mkdirSync(d, { recursive: true });
+  for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, ODD = 'https://careers.example.com/jobs/41?ref=a&b="><i>x', put = (f, x) => fs.writeFileSync(path.join(state, f), JSON.stringify(x));
+  const near = 'Apply to Globex’s summer internship in Leeds', far = 'Apply to Umbrella’s internship in Boston', many = 'Apply first to Acme, Hooli and Initech; they show no deadline, so they could close any time', end = 'Apply to Vandelay soon';
+  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
+    .map(([id, action, n, link]) => ({ id, action, due: day(n), project: id === 'far' ? null : 'jobs', done: false, remindedAt: [], ...(link && { link }) })));
+  put('loose.json', [end, 'Call the plumber', 'Return the books', 'Oil the door', 'Paint the fence'].map((action, i) => ({ id: `l${i}`, action, also: [], repo: jobs, first: `2026-12-1${i}`, last: `2026-12-1${i}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...(!i && { link: ODD }) })));
+  const item = (i, action, over) => ({ id: `s:${i}`, action, repo: jobs, due: null, from: ['Look for jobs'], settledBy: null, lines: [`s:${i}`], ...over });
+  put(`night/${key}/run.json`, { key, state, branch: 'x', status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps: [],
+    forYou: [item(0, many, { link: ODD }), item(1, 'Should a night task apply to Soylent’s internship (yes sends nothing)?'), item(2, 'Clean the oven'), item(3, 'Apply to Tyrell’s internship', { settledBy: 'Look for jobs' })] });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id, night = `#/d/${encodeURIComponent(self)}/night`, draft = `hub.draft.${self}/new`;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => { if (process.env.HUB_SHOTS) { page('await wait(600);'); ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`)); } }; // after the screen change has faded
+  // fine(): every button of that row is on screen, not cut, and on a phone big enough for a finger; go(): tap it and read the form it opens
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').textContent.includes(w)), seen = r => [...r.querySelectorAll('.btn')].filter(b => b.offsetParent), names = r => seen(r).map(b => b.textContent);
+    const fine = r => document.documentElement.scrollWidth <= innerWidth && seen(r).every(b => { const x = b.getBoundingClientRect(); return x.left >= 0 && x.right <= innerWidth && b.scrollWidth <= b.clientWidth && (innerWidth > 1000 || (x.height >= 44 && x.width >= 44)); });
+    const box = () => document.querySelector('.new textarea'), fold = i => [...document.querySelectorAll('.foryou details')].at(i), card = () => document.querySelector('.sort-b');
+    const go = async r => { const b = seen(r).find(b => b.textContent === 'Prepare answers'), label = b.getAttribute('aria-label'); b.click(); await until(() => box()?.value.startsWith('Prepare my answers')); return [label, box()?.value, location.hash.split('?')[1]]; }; ${body} })()`).result;
+  const opens = (action, link, project = 'jobs') => [`Prepare answers: ${action}`, answersText(action, link), `new=${project}`], JOB = 'Prepare answers';
+  ab('open', `${base}#/threads`); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
+  for (const [w, h] of [[320, 640], [390, 844], [1280, 800]]) {
+    ab('set', 'viewport', String(w), String(h)); page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = '#/threads';`); ab('reload');
+    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), fine(r)];`), [['Open', JOB], ['Do it', 'Practise first'], true], w);
+    page(`document.querySelector('.up-jobs summary').click(); await wait(300);`); shot(`answers-${w}-coming`);
+    assert.deepEqual(page(`const r = row('Umbrella'), out = [names(r), fine(r), ...await go(r)]; await wait(100); return [...out, box().scrollTop, box().offsetHeight > 200, document.documentElement.scrollWidth <= innerWidth];`), [[JOB], true, ...opens(far, null, ''), 0, true, true], `${w}: in the closed row, with no project`);
+    shot(`answers-${w}-form`);
+    // the message typed there and never sent is offered back; the address in the new one is text, on its own line
+    assert.deepEqual(page(`box().value = 'half a thought'; box().dispatchEvent(new Event('input', { bubbles: true })); location.hash = '#/threads'; await until(() => row('Globex')); const out = await go(row('Globex'));
+      const t = document.querySelector('.toast'); out.push(t.innerText.includes('Replaced the message')); [...t.querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); await until(() => box()?.value === 'half a thought'); return [...out, box().value];`),
+    [...opens(near, ODD), true, 'half a thought'], w);
+    page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); row('Hooli').scrollIntoView({ block: 'center' });`); shot(`answers-${w}-foryou`);
+    assert.deepEqual(page(`const r = row('Hooli'); fold(0).open = true; await wait(100); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
+      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, ...opens(many, ODD)], w);
+    page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => row('Vandelay')?.offsetParent);`);
+    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, ...opens(end, ODD)], w);
+    page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => document.querySelector('[data-line="sort:start"]')?.offsetParent); document.querySelector('[data-line="sort:start"]').click(); await until(card); card().scrollIntoView({ block: 'center' }); await wait(400);`); shot(`answers-${w}-sort`);
+    assert.deepEqual(page(`return [names(card()), fine(card()), ...await go(card())];`), [['Done', 'Not now', 'Keep', JOB, 'Open'], true, ...opens(end, ODD)], w);
+  }
+  assert.equal((await fetch(`${base}api/threads`).then(r => r.json())).length, 0, 'typed, never sent');
+  assert.equal(page(`let n = 0; const real = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') n += JSON.parse(o.body)['prepare-answers'] ?? 0; return real(u, o); }; location.hash = '#/threads'; await until(() => row('Globex')); await go(row('Globex'));
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; await wait(200); return n > 0;`), true, 'counted in What you use');
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 

@@ -349,6 +349,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - What was opened is in localStorage `hub.opened` (`{ address: when }`) for a day, by address, so the same job offers it in every list and after an iPhone reloads the app.
 - Counted as `line-applied`.
 
+**Prepare answers** (instead of Do it on a line that asks to apply for a job)
+
+- `mainAct` (`app.js`) picks the main button for For you, Loose ends, Sort them and Coming up: Prepare answers when `isJobLine` (`status.js`) says yes and no night sorted the line, else Do it. In doubt `isJobLine` says no. A coding test is never a job line, and a line with Yes and No doesn't ask `mainAct` for its buttons.
+- `answersText` (`status.js`) makes the message from the line and its `link`. It asks `webLink` again, so a refused address is left out. The address has a line of its own. The hub never fetches the posting; the agent does, in the thread.
+- The words "job application" in it are for Auto: a line with no project finds the one whose `.hub/words.txt` lists them (`matchProject`). Its other words must not name a project or look like LeetCode; the test in `test.mjs` checks both.
+- It goes through `prepare` into the new-thread form, in the line's project, and is never sent.
+- In Coming up the button sits under the text, as with Open, so the sentence keeps the full width on a phone.
+- The form's box grows with its text up to 40% of the screen (`field-sizing`; a browser without it scrolls), and a prepared message starts at its first line (`openComposer`).
+- Counted as `prepare-answers`. Test: `screens.test.mjs`, 'Prepare answers instead of Do it'.
+
 **Yes and No** (`POST /api/night/answer` with `{ key, id, answer }`: a report's line, or `{ id, answer }` for a Loose ends one; `answer` is `yes`, `no` or `null` to take it back)
 
 - `status.js` `yesNo` decides which lines get the buttons: one that ends in `?` or starts with `Decide whether to`, `Decide if you want`, `Say if I should` or `Say whether I should`. A line with an `or`, a second `whether`, two questions, or one that asks for a fact (`which`, `did you`) doesn't. In doubt it says no, and the row keeps **Do it**. `stepPrompt` asks agents to write such lines as one plain question.
@@ -537,7 +547,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Rows are kept between refreshes, as on Threads (`allProjects`, `keptList`), so keyboard focus and a tap survive. A project's row, its line of buttons and its **Start on** choice are kept apart: a star, or a push starting, changes the buttons and leaves the row. Each has a signature holding everything it draws and its taps use; add to it when one shows something new, or the screen keeps showing the old value. Test: `screens.test.mjs`, 'Projects and Learning keep the rows'.
 - In the new-thread form, projects elsewhere are under *On other machines*. Picking one moves the draft to that machine.
 - `?new` always opens the form under Threads (`devTab`), whichever of the machine's tabs was open last.
-- Text the app types into the form for you (Do it, Practise first, Fix with an agent, Ask the agent, Pick up) goes through `prepare`: a message you typed there and never sent comes back with **Undo**. Its own earlier text, untouched, is replaced without a word.
+- Text the app types into the form for you (Do it, Prepare answers, Practise first, Fix with an agent, Ask the agent, Pick up) goes through `prepare`: a message you typed there and never sent comes back with **Undo**. Its own earlier text, untouched, is replaced without a word.
 
 ## Project status line
 
