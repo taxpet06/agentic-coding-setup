@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { syncClock, serverNow, ago, since } from './public/clock.js';
 import { stateOf, providerOf, askAboutThread, behindHubs, looksLikeCode, looksLikeJob, jobName, showNextSteps, unchecked, placeholderAt, filePathIn, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentsText, commentQuote, saveNotesText, visibleThemes, isUnread, unreadCount } from './public/status.js';
-import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, upcomingToCheck, upcomingCheckNote, upcomingSettle, giveLinks, linksFrom, linkCheckNote, upcomingTick, upcomingOpen, LOOSE_MAX, mergeReady, parseMergeTree, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
+import { nightWhen, leetcodeHistory, problemNames, looseLive, looseKeep, looseAdd, looseTwin, looseTick, looseSettle, looseFill, looseNote, looseDeclined, looseRepeats, looseRepeatPrompt, looseJoin, looseSplit, looseToCheck, looseCheckNote, upcomingToCheck, upcomingCheckNote, upcomingSettle, giveLinks, linksFrom, linkCheckNote, upcomingTick, upcomingOpen, LOOSE_MAX, mergeReady, parseMergeTree, mapClash, parseTap, mergeLine, tryAgain, bothTries, MODELS, pickProvider, matchProject, limitResetFrom, claudeSlug, parseClaude, parseCodex, contextFor, commandMenu, skillDescription, codexCommand, ownerOf, trustedPeer, repoKey, mergeProjects, mergeSubs, staleWhileRevalidate, probeTimeout, withNotes, NOTES_MAX, isDuplicate, sandboxBlock, unwrapLinks, strayInPublicRepo, quietFor, searchThreads, recentNotes, editShortcuts, SHORTCUTS_MAX, editStars, STARS_MAX, etagOf, builtTitles, trimTasks, reviewPrompt, droppedSteps, refusedAdd, refusedNote, REFUSED_MAX, previewFile, titleOf, cleanTitle, wantsAutoName, tonightTask, prefsFrom, forYouFrom, parseNotes, dropLine, memoryGraphs, declinedLive, decline, declinedNote, sayNo, unanswer, noNote, doneNote, openNote, tonightNote, settledFrom, parseAssumptions, forYouList, forYouOf, tidyPrompt, tickItem, dayKey, upcomingTwin, upcomingFind, upcomingJoin, upcomingSplit, repeatItems, repeatPrompt, repeatGroups, upcomingPut, upcomingEdit, upcomingRemove, checkDeadline, dueDay, DECLINED_MAX, upcomingId, upcomingAdd, similarAction, doneMatches, upcomingLive, upcomingReminders, whatsNew, SHA, looksLikeLeetCode, cleanQuestions, recentFiles, mdDoc, previousVersion, fileVersions, lineDiff, DIFF_MAX, statusLine, findFiles, topicWords, linkList, linkLabel, LINKS_LINES, sameDir, leftoverGraphs, removeCommand, untilDoneNext, replyStatus, UNTIL_DONE_NOTE, PROGRESS_NOTE, standing, KEEP_GOING } from './lib.mjs';
 import { stopHub, stopAndRemove } from './testhub.mjs';
 
 const { removedRecords } = await import('./lib.mjs');
@@ -1679,7 +1679,14 @@ test('a test’s hub keeps idle connections for 10 minutes, so a long browser ca
 test('the merge the hub tried: git’s answer, the test run’s output, and the report’s line', () => {
   const id = 'a'.repeat(40);
   assert.deepEqual(parseMergeTree(0, `${id}\0`), { state: 'clean', tree: id });
-  assert.deepEqual(parseMergeTree(1, `${id}\0hub/app.css\0a b é.txt\0`), { state: 'conflict', files: ['hub/app.css', 'a b é.txt'] });
+  const a = 'a'.repeat(40), b = 'b'.repeat(40), side = (n, f, x = a) => `100644 ${x} ${n}\t${f}\0`;
+  assert.deepEqual(parseMergeTree(1, `${id}\0${side(1, 'hub/app.css')}${side(2, 'hub/app.css', b)}${side(3, 'a b\té\n.txt')}\0` + '1\0hub/app.css\0Auto-merging\0Auto-merging hub/app.css\n\0' + '2\0x\0y\0CONFLICT (rename/rename)\0text\n\0' + '1\0s\0CONFLICT(directory rename unclear split)\0text\n\0'),
+    { state: 'conflict', tree: id, files: ['hub/app.css', 'a b\té\n.txt'], stages: { 'hub/app.css': { 1: `100644 ${a}`, 2: `100644 ${b}` }, 'a b\té\n.txt': { 3: `100644 ${a}` } }, told: ['x', 'y', 's'] });
+  const g = 'graphify-out/graph.json', clash = (over = {}) => ({ files: [g], stages: { [g]: { 1: 'o', 2: 'm', 3: 'n' } }, told: [g], ...over }), has = v => new Map(v ? [[g, v]] : []);
+  assert.equal(mapClash(clash(), has('m'), has('n')), 'yes');
+  assert.equal(mapClash(clash({ stages: { [g]: { 1: 'o', 2: 'm' } } }), has('m'), has()), 'yes', 'deleted by the night');
+  assert.equal(mapClash(clash(), has('m'), has()), 'moved', 'the night has no such file: git brought that content from another path');
+  for (const over of [{ files: [] }, { files: [g, 'a.js'] }, { told: [g, 'a.js'] }, { told: ['graphify-out'] }]) assert.equal(mapClash(clash(over), has('m'), has('n')), 'no');
   for (const [code, out] of [[1, ''], [128, ''], [null, undefined], [129, `${id}\0`]]) assert.equal(parseMergeTree(code, out), null, 'no answer is never clean, and exit 1 alone is no clash');
 
   const bad = (name, why, pad = '') => `${pad}not ok 1 - ${name}\n${pad}  ---\n${pad}  duration_ms: 1\n${pad}  type: 'test'\n${pad}  location: 'x'\n${pad}  failureType: '${why}'\n${pad}  ...\n`;
@@ -1690,6 +1697,8 @@ test('the merge the hub tried: git’s answer, the test run’s output, and the 
 
   const line = (c, o) => { const x = mergeLine({ files: [], uncommitted: [], ...c }, o); return [x.text, x.warn]; };
   assert.deepEqual(line({ state: 'clean' }), ['Merges cleanly', false]);
+  assert.deepEqual(line({ state: 'clean', map: 8, tests: { pass: 146, fail: 0, names: [] } }), ['Merges cleanly (8 code map files taken from the night) · 146 tests pass', false]);
+  assert.deepEqual(line({ state: 'clean', map: 1 }), ['Merges cleanly (1 code map file taken from the night)', false]);
   assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [] } }), ['Merges cleanly · 146 tests pass', false]);
   assert.deepEqual(line({ state: 'clean', tests: { pass: 146, fail: 0, names: [], old: true } }), ['Merges cleanly · 146 tests passed before the latest change', false]);
   assert.deepEqual(line({ state: 'clean', tests: { pass: 145, fail: 1, names: ['x y'] } }), ['Merges cleanly · 1 test fails: x y', true]);
@@ -1724,6 +1733,7 @@ test('the merge the hub tried: git’s answer, the test run’s output, and the 
   assert.match(say(['a']), /covered the full branch, including the steps I left out/); assert.doesNotMatch(say(), /second/);
   Object.assign(r.mergeCheck['/h'], { state: 'clean', files: [], tests: saved });
   assert.ok(say().includes(`268 tests pass (1 needed a second try: ${long})`)); assert.match(say(), /no need to look into it from the start/);
+  assert.doesNotMatch(say(), /code map/); r.mergeCheck['/h'].map = 2; assert.match(say(), /taken from the night[\s\S]*Git will stop on those code map files: .* take the night branch's copy of each/);
 });
 
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
@@ -4079,7 +4089,7 @@ echo "$PWD" >> '${n.T}/tested'; env | grep '^HUB_' > '${n.T}/hubenv'; ls > '${n.
   commit(n.repo, 'hub/app.css', 'one\n'); commit(n.repo, 'hub/app.js', 'one\n');
   const night = path.join(n.state, 'night', '2026-12-20'), tree = path.join(night, 'work', 'repo-1');
   git(n.repo, 'worktree', 'add', '-q', '-b', 'night/2026-12-20', tree);
-  work({ n, tree, put: (f, x) => put(tree, f, x), commit: (f, x) => commit(tree, f, x), live: (f, x) => commit(n.repo, f, x) });
+  work({ n, fs, cp: { spawnSync }, tree, put: (f, x) => put(tree, f, x), commit: (f, x) => commit(tree, f, x), live: (f, x) => commit(n.repo, f, x) });
   // the owner's half-done work in the live checkout: one file staged, one not
   put(n.repo, 'staged.txt', 's'); git(n.repo, 'add', 'staged.txt'); put(n.repo, 'loose.txt', 'l');
   const trees = { [n.repo]: tree }, broken = path.join(n.T, 'broken');
@@ -4190,6 +4200,58 @@ test('a night’s end names clashing and uncommitted files, and a private copy n
   assert.deepEqual(clash.saved().files, ['hub/app.css', 'hub/app.js']); assert.deepEqual(clash.tested(), []);
   assert.equal((await copy.lines())[0], 'Merges cleanly'); assert.deepEqual(copy.tested(), [], 'a copy never starts npm test');
   assert.equal((await left.lines())[0], '1 file was never committed: jobs.csv', 'no commits, but files left behind');
+});
+
+// 40 lines, so git takes a moved copy with a few changes for a rename
+const longText = (...more) => [...Array.from({ length: 40 }, (_, i) => `line ${i}`), ...more, ''].join('\n');
+test('clashes only in the code map are settled with the night’s copy; any other clash, or a real file git followed into the map, stays one', { skip: process.platform === 'win32', timeout: 180_000 }, async t => {
+  const M = 'graphify-out/', both = (x, f) => { x.commit(f, 'night\n'); x.live(f, 'day\n'); };
+  const gone = (x, dir, ...f) => { x.git(dir, 'rm', '-q', ...f); x.git(dir, 'commit', '-qm', 'gone'); };
+  const move = (x, dir, a, b, text) => { x.git(dir, 'mv', a, b); x.put2(dir, b, text); x.git(dir, 'add', '-A'); x.git(dir, 'commit', '-qm', 'move'); };
+  // f: what main holds before the two sides part
+  const go = (base, work, more = {}) => mergeNight(t, { ...more, work: x => {
+    const { spawnSync } = x.cp, git = x.git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+    x.put2 = (dir, f, text) => x.fs.writeFileSync(`${dir}/${f}`, text);
+    for (const [f, text] of Object.entries(base)) x.live(f, text);
+    git(x.tree, 'merge', '-q', '--ff-only', git(x.n.repo, 'rev-parse', 'HEAD').trim());
+    work(x);
+  } });
+  const [map, mixed, names, trap, inside, split] = await Promise.all([
+    // both changed, deleted by the night, deleted by main, added by both; and one only main touched, which stays main's
+    go({ [M + 'graph.json']: 'one\n', [M + 'a é.md']: 'one\n', [M + 'b.md']: 'one\n', [M + 'main.md']: 'one\n' }, x => {
+      both(x, M + 'graph.json'); both(x, M + 'new.md'); x.live(M + 'main.md', 'day\n'); x.commit('hub/app.css', 'night\n');
+      gone(x, x.tree, M + 'a é.md'); x.live(M + 'a é.md', 'day\n'); x.commit(M + 'b.md', 'night\n'); gone(x, x.n.repo, M + 'b.md');
+    }, { suite: `cat ../graphify-out/graph.json ../graphify-out/new.md ../graphify-out/b.md ../graphify-out/main.md > "$T/maps"; ls ../graphify-out > "$T/names"; echo "# pass 1"` }),
+    go({}, x => { both(x, M + 'graph.json'); both(x, 'hub/app.js'); }),
+    go({}, x => { both(x, 'graphify-out-notes.md'); both(x, 'docs/graphify-out/x'); }),
+    // main moves a real file into the map, the night edits it where it was: git reports a clash in graphify-out/ only
+    go({ 'guide.md': longText('end'), [M + 'graph.json']: 'one\n' }, x => { both(x, M + 'graph.json'); move(x, x.n.repo, 'guide.md', M + 'guide.md', longText('day')); x.commit('guide.md', longText('night')); }),
+    // the same inside the map: nothing real is involved, and the night's file is still there under its own name
+    go({ [M + 'old.json']: longText('end') }, x => { move(x, x.n.repo, M + 'old.json', M + 'dated.json', longText('day')); x.commit(M + 'old.json', longText('night')); }),
+    // main splits a folder in two and the night adds to it: git calls that a clash without naming a file
+    go({ 's/1': longText('1'), 's/2': longText('2'), 's/3': longText('3'), 's/4': longText('4'), [M + 'graph.json']: 'one\n' }, x => {
+      both(x, M + 'graph.json'); x.commit('s/new', 'n\n');
+      for (const d of ['p', 'q']) x.fs.mkdirSync(`${x.n.repo}/${d}`);
+      x.git(x.n.repo, 'mv', 's/1', 's/2', 'p'); x.git(x.n.repo, 'mv', 's/3', 's/4', 'q'); x.git(x.n.repo, 'commit', '-qm', 'split');
+    }),
+  ]);
+  assert.equal((await map.lines())[0], 'Merges cleanly (4 code map files taken from the night) · 1 test passes');
+  assert.match(map.report(), /Merges cleanly \(4 code map files taken from the night\)/);
+  assert.deepEqual(map.n.read('maps'), ['night', 'night', 'night', 'day'], 'the tests ran on the settled files, without clash markers');
+  assert.deepEqual(map.n.read('names').sort(), ['b.md', 'graph.json', 'main.md', 'new.md'], 'the one the night deleted is gone');
+  assert.equal((await map.n.call('night?key=2026-12-20')).run.landed, false, 'not merged yet');
+  assert.match((await mixed.lines())[0], /^Clashes with main in /); assert.deepEqual(mixed.saved().files.sort(), ['graphify-out/graph.json', 'hub/app.js']); assert.equal(mixed.saved().tree, undefined);
+  assert.deepEqual(names.saved().files.sort(), ['docs/graphify-out/x', 'graphify-out-notes.md']);
+  assert.match((await trap.lines())[0], /^Clashes with main in /);
+  assert.equal((await inside.lines())[0].split(' · ')[0], 'Merges cleanly (1 code map file taken from the night)');
+  assert.equal(inside.git(inside.n.repo, 'show', `${inside.saved().tree}:graphify-out/old.json`), longText('night'));
+  assert.match((await split.lines())[0], /^Clashes with main in graph\.json/);
+  // main takes the night's code but keeps its own map: still not merged, since the night's map isn't there. With that in too, it is
+  const view = () => map.n.call('night?key=2026-12-20'), g = (...a) => map.git(map.n.repo, ...a);
+  g('commit', '-qm', 'the owner’s own'); g('checkout', '-q', 'night/2026-12-20', '--', 'hub/app.css'); g('commit', '-qm', 'by hand');
+  assert.equal((await view()).run.landed, false);
+  g('checkout', '-q', 'night/2026-12-20', '--', 'graphify-out/graph.json', 'graphify-out/new.md', 'graphify-out/b.md'); g('rm', '-q', M + 'a é.md'); g('commit', '-qm', 'the map too');
+  assert.equal((await view()).run.landed, true);
 });
 
 // ---- Merge now: real git repos and a bare remote, all in a throwaway folder with a throwaway home (nightHub), so nothing here can reach a real one
@@ -4348,6 +4410,17 @@ test('a night starts from the newest earlier night that isn’t merged, and from
   }
 });
 
+test('a night starts from an unmerged one that clashes with main only in the code map: the older night’s map, no clash markers', { skip: process.platform === 'win32', timeout: 120_000 }, async t => {
+  const map = (x, dir, f, text) => { x.fs.mkdirSync(x.path.join(dir, 'graphify-out'), { recursive: true }); x.fs.writeFileSync(x.path.join(dir, 'graphify-out', f), text); x.git(dir, 'add', '-A'); x.git(dir, 'commit', '-qm', f); };
+  const clash = x => { map(x, x.tree, 'graph.json', 'older night\n'); map(x, x.repo, 'graph.json', 'main\n'); map(x, x.repo, 'main.md', 'main\n'); };
+  const [x, real] = await Promise.all([stackedNight(t, { before: clash }), stackedNight(t, { before: x => { clash(x); x.commit('app.txt', 'by the owner\n'); } })]);
+  assert.deepEqual(x.lines, ['Also contains the night of Dec 19, not merged yet']);
+  assert.deepEqual(['graphify-out/graph.json', 'graphify-out/main.md', 'app.txt'].map(f => x.git(x.dir, 'show', `HEAD:${f}`)), ['older night', 'main', 'older night']);
+  assert.equal(x.git(x.dir, 'status', '--porcelain'), ''); assert.equal(x.git(x.dir, 'log', '--merges', '--format=%s'), `Merge main into ${x.v.run.branch}, which starts from ${x.branch}`);
+  assert.match(x.v.merge[0].text, /^Merges cleanly/); assert.equal((await x.old()).run.landed, false, 'being included is not being merged');
+  assert.ok(!real.has('older.txt')); assert.match(real.lines[0], /it clashes with main in/); assert.equal(real.git(real.dir, 'show', 'HEAD:graphify-out/graph.json'), 'main');
+});
+
 const isWin = process.platform === 'win32'; // the fake claude and the git hooks here are shell scripts
 
 test('Merge now: two repos, a double tap, a changed graph and a held-back file: merged, pushed, notes kept, tidied', { skip: isWin, timeout: 120_000 }, async t => {
@@ -4376,6 +4449,43 @@ test('Merge now: two repos, a double tap, a changed graph and a held-back file: 
   for (let i = 0; !x.n.read('ran').length; i++) { assert.ok(i < 100, `the waiting message never ran: ${JSON.stringify(th)}`); await settled(100); }
   let last; for (let i = 0; /^A push is running/.test((last = await x.tap()).error); i++) { assert.ok(i < 100, 'that message’s push never ended'); await settled(100); }
   assert.equal(last.error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
+});
+
+test('Merge now settles clashes that are only in the code map, also ones that appear when it saves the live checkout; anything else stops with the checkout as it was', { skip: isWin, timeout: 120_000 }, async t => {
+  const G = 'graphify-out/graph.json', night = { files: [G] }, unsaved = x => x.put(x.n.repo, G, '{"live":1}\n');
+  const [x, renamed, both, hooked] = await Promise.all([
+    landNight(t, { ...night, check: { state: 'conflict', files: [G] } /* as saved before such clashes were settled */, setup: x => { unsaved(x); x.commit(x.trees[x.other], G, 'night\n'); x.git(x.other, 'rm', '-q', G); x.git(x.other, 'commit', '-qm', 'gone'); } }), // recipes: deleted on main, changed by the night
+    landNight(t, { setup: x => { // recipes: main renames a map file and changes it, the night changes it under its old name
+      const old = 'graphify-out/old.json', tree = x.trees[x.other];
+      x.commit(x.other, old, longText('end')); x.git(tree, 'merge', '-q', '--no-edit', x.git(x.other, 'rev-parse', 'HEAD'));
+      x.commit(tree, old, longText('night')); x.git(x.other, 'mv', old, 'graphify-out/dated.json'); x.put(x.other, 'graphify-out/dated.json', longText('day')); x.git(x.other, 'commit', '-qam', 'move');
+    } }),
+    landNight(t, { ...night, setup: x => { unsaved(x); x.put(x.n.repo, 'hub/night.js', 'by the owner\n'); } }),
+    landNight(t, { ...night, setup: unsaved }),
+  ]);
+  assert.deepEqual((await x.view()).merge.map(m => m.text), ['Merges cleanly · 146 tests pass', 'Merges cleanly (1 code map file taken from the night)'], 'the hub’s own clash isn’t there before the map is saved');
+  assert.equal((await x.tap()).error, undefined);
+  for (const [i, e] of (await x.ended()).entries()) {
+    const repo = [x.n.repo, x.other][i];
+    assert.deepEqual([e.state, e.pushed, e.kept], ['done', true, undefined], JSON.stringify(e));
+    assert.equal(x.git(repo, 'show', `HEAD:${G}`), 'night'); assert.equal(x.fs.readFileSync(x.path.join(repo, G), 'utf8'), 'night\n'); assert.equal(x.git(repo, 'show', 'HEAD:hub/night.js'), 'night');
+    assert.equal(x.git(repo, 'log', '-1', '--format=%s'), "Merge branch 'night/2026-12-20'"); assert.equal(x.git(repo, 'log', '-1', '--format=%P').split(' ').length, 2);
+    assert.equal(x.git(repo, 'status', '--porcelain'), ''); assert.equal(x.remote(repo), x.git(repo, 'rev-parse', 'HEAD')); assert.ok(!x.fs.existsSync(x.trees[repo]));
+  }
+  assert.equal((await renamed.tap()).error, undefined); const [, r] = await renamed.ended();
+  assert.deepEqual([r.state, r.pushed], ['done', true], JSON.stringify(r));
+  assert.deepEqual(['old', 'dated'].map(f => renamed.fs.readFileSync(renamed.path.join(renamed.other, `graphify-out/${f}.json`), 'utf8')), [longText('night'), longText('day')]);
+  // a real clash beside the map's
+  assert.equal((await both.tap()).error, undefined); const [a, other] = await both.ended();
+  assert.deepEqual([a.state, a.why, other.state], ['failed', 'Main changed since the test. Use Review and merge.', 'done']);
+  // the project's own check refuses the finished merge: taken back, settled files included
+  hooked.hook(hooked.path.join(hooked.n.repo, '.git'), 'pre-commit', '[ ! -f .git/MERGE_HEAD ] || { echo "the project check failed" >&2; exit 1; }');
+  assert.equal((await hooked.tap()).error, undefined); const [b] = await hooked.ended();
+  assert.deepEqual([b.state, b.why], ['failed', 'Git stopped: the project check failed. The live checkout is back as it was.']);
+  for (const y of [both, hooked]) {
+    assert.equal(y.git(y.n.repo, 'status', '--porcelain'), ''); assert.ok(!y.fs.existsSync(y.path.join(y.n.repo, '.git', 'MERGE_HEAD'))); assert.ok(y.fs.existsSync(y.tree));
+    assert.equal(y.fs.readFileSync(y.path.join(y.n.repo, G), 'utf8'), '{"live":1}\n'); assert.match(y.git(y.n.repo, 'log', '-1', '--format=%s'), /^auto-sync/);
+  }
 });
 
 test('Merge now refuses, with the reason, and touches nothing', { skip: isWin, timeout: 120_000 }, async t => {

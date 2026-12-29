@@ -1603,7 +1603,7 @@ async function includeNight(r, repo, dir) {
       const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), m = await mergeTreeOf(repo, live, at.sha);
       if (m.state !== 'clean') return { ...at, why: lib.mergeLine(m).text.replace('Clashes', 'it clashes') };
       await run('git', ['-C', repo, 'worktree', 'add', '-q', '-B', r.branch, dir, at.sha], { timeout: 120_000 });
-      await run('git', ['-C', dir, ...await gitWho(dir), '-c', 'core.hooksPath=/dev/null', 'merge', '-q', '--no-ff', '-m', `Merge main into ${r.branch}, which starts from ${x.branch}`, live], { timeout: 120_000 });
+      await finishMerge(dir, live, m, `Merge main into ${r.branch}, which starts from ${x.branch}`, ['-c', 'core.hooksPath=/dev/null']);
       const off = lib.stepsOff(x.steps.filter(s => (s.repo ?? HUB_DIR) === repo)) ?? x.included?.[repo]?.off;
       return { ...at, ...(off ? { off } : {}) };
     } catch (e) {
@@ -1879,14 +1879,49 @@ async function nextStep(r, now) {
 // out, merged, committed or stashed (git merge-tree writes loose objects only) ----
 const gitWhy = e => e.killed ? 'git took too long' : (String(e.stderr || e.message).trim().split('\n').find(l => /^(fatal|error):/.test(l)) ?? String(e.stderr || e.message).trim().split('\n')[0]).replace(/^(fatal|error): /, '');
 const mergeSeen = new Map(); // worktree + both commit ids → the check, so the polled Night screen redoes one only when a commit moved
-// the merge worked out beside the checkout → { state: 'clean' | 'conflict', … }; throws git's reason when it couldn't be tried
-async function mergeTreeOf(repo, live, branch) {
-  const x = await git(repo, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
+const FLAT = ['-X', 'find-renames=100%']; // only an identical file counts as renamed (git 2.43 ignores no-renames)
+// the merge worked out beside the checkout → { state: 'clean', tree } or { state: 'conflict', files }; throws git's reason when it
+// couldn't be tried. branch is the night's: clashes only in the generated graphify-out/ are settled with its copy, so tree is the
+// finished result. map: how many files that was. flat: it only works out with FLAT, so the real merge needs it too (finishMerge)
+async function mergeTreeOf(repo, live, branch, flat = false) {
+  const x = await git(repo, ['merge-tree', '--write-tree', '-z', ...(flat ? FLAT : []), live, branch]).then(stdout => ({ code: 0, stdout }), e => ({ ...e, why: gitWhy(e) }));
   const m = lib.parseMergeTree(x.code, x.stdout);
   if (!m) throw new Error(x.why ?? 'git gave no result');
-  return m;
+  if (m.state === 'clean') return { ...m, ...(flat ? { flat } : {}) };
+  const clash = { state: m.state, files: m.files };
+  if (!m.files.length || !lib.graphOnly(m.files)) return clash;
+  const [main, night] = await Promise.all([live, branch].map(async c => new Map((await git(repo, ['ls-tree', '-r', '-z', c, '--', 'graphify-out/'])).split('\0').filter(Boolean).map(l => {
+    const [, mode, id, f] = l.match(/^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s); return [f, `${mode} ${id}`];
+  }))));
+  const may = lib.mapClash(m, main, night);
+  if (may === 'moved' && !flat) { const again = await mergeTreeOf(repo, live, branch, true).catch(() => clash); return again.state === 'clean' ? again : clash; }
+  if (may !== 'yes') return clash;
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hub-merge-')), opts = { env: { ...process.env, GIT_INDEX_FILE: path.join(dir, 'index') }, timeout: 30_000 }; // an index of its own: the checkout's is never touched
+  try {
+    await run('git', ['-C', repo, 'read-tree', m.tree], opts);
+    const put = run('git', ['-C', repo, 'update-index', '-z', '--index-info'], opts);
+    put.child.stdin.on('error', () => {}); // git stopped early: its own error is the one that counts
+    put.child.stdin.end(m.files.map(f => `${night.get(f) ?? `0 ${'0'.repeat(m.tree.length)}`}\t${f}\0`).join(''));
+    await put;
+    return { state: 'clean', tree: (await run('git', ['-C', repo, 'write-tree'], opts)).stdout.trim(), map: m.files.length, ...(flat ? { flat } : {}) };
+  } finally { await fsp.rm(dir, { recursive: true, force: true }); }
 }
-// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing
+// the real merge of sha into the checkout dir, ending on exactly the result m that mergeTreeOf worked out for these two commits.
+// Throws when git stops on anything else; the caller takes the unfinished merge back
+async function finishMerge(dir, sha, m, msg, cfg = [], flags = []) {
+  const at = ['-C', dir, ...await gitWho(dir), ...cfg], slow = { timeout: 120_000 };
+  try { return await run('git', [...at, 'merge', '-q', '--no-ff', ...(m.flat ? FLAT : []), ...flags, '-m', msg, sha], slow); }
+  catch (e) {
+    const left = m.map ? (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean) : [];
+    if (!left.length || !lib.graphOnly(left)) throw e;
+  }
+  await run('git', [...at, 'restore', `--source=${m.tree}`, '--staged', '--worktree', '--', 'graphify-out/'], slow);
+  if ((await git(dir, ['write-tree'])).trim() !== m.tree) throw new Error('the merge came out differently from the one that was checked'); // git refuses this too while anything is unmerged
+  await run('git', [...at, 'commit', '-q', '-m', msg], slow);
+  log(`${dir}: settled ${m.map} clashing code map files with the night's copy`);
+}
+// is this commit's work in the live checkout already? Merged, or squash-merged: merging it would change nothing, code map included.
+// A settled clash never counts: the night's copy of that file isn't main's, so the tree differs
 const landedSeen = new Map(); // repo + both commit ids → answer, as the Night screen polls it
 async function landed(repo, sha) {
   const live = (await git(repo, ['rev-parse', 'HEAD'])).trim(), key = `${repo}\n${live}\n${sha}`;
@@ -1914,7 +1949,8 @@ async function tryMerge(repo, dir, branch, saved) {
   try {
     [c.live, c.branch] = (await Promise.all([git(repo, ['rev-parse', 'HEAD']), git(repo, ['for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`])])).map(s => s.trim());
     if (!c.branch) { if (!fs.existsSync(dir)) return null; throw new Error(`the branch ${branch} is gone`); } // merged and cleaned up, or lost
-    if (saved && saved.state !== 'unknown' && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
+    const mapOnly = saved?.state === 'conflict' && saved.files.length && lib.graphOnly(saved.files); // saved before such clashes were settled: look again
+    if (saved && saved.state !== 'unknown' && !mapOnly && saved.commits != null && saved.live === c.live && saved.branch === c.branch) return saved;
     const key = `${dir}\n${c.live}\n${c.branch}`;
     if (mergeSeen.has(key)) return mergeSeen.get(key);
     if (fs.existsSync(dir)) c.uncommitted = (await git(dir, ['status', '--porcelain', '-z', '--no-renames'])).split('\0').filter(Boolean).map(l => l.slice(3));
@@ -2123,12 +2159,11 @@ async function mergeRepo(r, repo, x) {
     if ((await git(repo, ['status', '--porcelain', '-uno'])).trim()) throw new Error('Files in the live checkout are changing right now. Try again in a minute.');
     const head = await gitHead(repo);
     if ((await git(repo, ['rev-parse', `refs/heads/${r.branch}`])).trim() !== x.branch) throw new Error('The night’s branch changed since the test. Use Review and merge.');
-    if (head !== x.live) {
-      const files = (await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean);
-      if (!lib.graphOnly(files) || (await mergeTreeOf(repo, head, x.branch)).state !== 'clean') throw new Error(MOVED);
-    }
+    if (head !== x.live && !lib.graphOnly((await git(repo, ['diff', '--name-only', '--no-renames', '-z', x.live, head])).split('\0').filter(Boolean))) throw new Error(MOVED);
+    const m = await mergeTreeOf(repo, head, x.branch);
+    if (m.state !== 'clean') throw new Error(MOVED);
     setMerge(r, x, { state: 'merging', before: head, was: await statusSum(repo) });
-    try { await run('git', ['-C', repo, ...await gitWho(repo), 'merge', '-q', '--no-ff', '--no-autostash', '-m', `Merge branch '${r.branch}'`, x.branch], { timeout: 120_000 }); }
+    try { await finishMerge(repo, x.branch, m, `Merge branch '${r.branch}'`, [], ['--no-autostash']); }
     catch (e) {
       if (!await undoMerge(repo, x) && !await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is not back as it was, so look at it first.`);
       if (!await isMerged(repo, x.branch)) throw new Error(`Git stopped: ${gitWhy(e)}. The live checkout is back as it was.`);

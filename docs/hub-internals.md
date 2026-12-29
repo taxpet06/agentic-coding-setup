@@ -262,7 +262,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - If main or the branch moves later, the merge is tried again when you open the Night screen, and the test result says `before the latest change`.
 - `git merge-tree` works the result out beside the checkout. Nothing there is checked out, merged, committed or stashed.
-- One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
+- **Clashes only in the code map**: when every clashing path is inside the top-level `graphify-out/`, `mergeTreeOf` (`server.mjs`) takes the night branch's copy of each, a file it deleted included, and calls the merge clean. Map files that didn't clash merge as usual. The next normal refresh brings the map up to date; a merge never rebuilds it.
+  - The settled result is written with an index of its own in a temporary folder. Its `tree` has no clash markers, so the tests, `computersFor` and `landed` all see the finished merge. `map` in `mergeCheck` is how many files were taken.
+  - Every path git names in a `CONFLICT` message must be in there too, not only the clashing files: a folder whose new name is unclear clashes without naming a file. `graphify-out-notes.md` and `docs/graphify-out/x` are real clashes.
+  - Git follows renames, so a clash inside the map can hold an edit to a file outside it. `mapClash` (`lib.mjs`) compares each side of the clash with what that side has at that path. If they differ, the merge is tried once more with only identical files counted as renamed (`FLAT`), and stays a clash unless that comes out clean.
+  - The real merges go through `finishMerge`: the one that starts a night from an earlier unmerged night, and **Merge now**. When git stops only on map files, it puts `graphify-out/` as in the settled `tree`, checks that `git write-tree` gives exactly that `tree` (git refuses while anything is unmerged), and commits. Otherwise it throws and the caller takes the merge back. The test merge commits the `tree` directly.
+  - `landed` still wants a merge that would change nothing, the map included. A settled clash always changes something, so it never makes a night count as merged.
+  - A check saved as a clash in map files only, from before this existed, is worked out again.
+  - The review thread's message says how to settle those files, because its agent merges by hand and git stops there.
+- One line per repo above Review and merge: `Merges cleanly · 146 tests pass`, `Merges cleanly (8 code map files taken from the night)`, `Clashes with main in app.css, app.js`, `2 files were never committed: …`, `Merges cleanly · 1 test fails: <name>`, or `Not checked: <reason>`.
 - Hub repo only, merge clean and at least 12 minutes left before wake-up: `npm ci` and `npm test` on the merged result in a throwaway worktree, `~/.claude/hub/night/<date>/merge-check`, 10 minutes at most, always removed.
 - 1 to 3 failed tests (`tryAgain`): one more full `npm test` in the same worktree, without `npm ci`, only if there are still 12 minutes left before wake-up, with its own 10 minutes. More failures, a crash or a timeout: no second run.
   - The second run passes completely: the result counts as passed, `tests.again` holds the names that failed the first time, and the review thread is told so.
@@ -273,7 +281,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Saved in `run.json` as `mergeCheck` with both commit ids.
 - The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging unless **Merge by itself** was on.
 - Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
-- `lib.mjs` `parseMergeTree`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
+- `lib.mjs` `parseMergeTree`, `mapClash`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
 
 ## Merge now
 
@@ -288,8 +296,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It won't start while a turn, push, install, setup, merge check or night is running. While it works the hub neither pulls nor restarts.
 - Then, one repo at a time:
   1. The live checkout must be on its main branch with no half-finished merge or rebase.
-  2. Changes already there are saved with the normal `hub push`. If main moved because of that, it goes on only when nothing but `graphify-out/` changed and the merge is still clean.
-  3. `git merge --no-ff`, taken back with `git merge --abort` if git stops.
+  2. Changes already there are saved with the normal `hub push`. If main moved because of that, it goes on only when nothing but `graphify-out/` changed and the merge is still clean, clashes only in the code map included ([Does it still merge?](#does-it-still-merge)).
+  3. `git merge --no-ff`. Clashes only in the code map get the night's copy and the merge is finished; if git stops on anything else, or the project's own commit check refuses, it is taken back with `git merge --abort`.
   4. The normal push. A refused push is reported, the merge stays.
   5. The worktree's `.night/*.md` under 1 MB are copied to `~/.claude/hub/night/<date>/notes/`.
   6. `git worktree remove` without `--force`, and `git branch -d`.

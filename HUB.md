@@ -215,6 +215,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Does it still merge?
 
 - When a night ends, the hub tries the merge without touching main. The report says so for each repo, for example `Merges cleanly · 146 tests pass` or `Clashes with main in app.css, app.js`. Yellow means there is something to look at.
+- Clashes that are only in the code map (`graphify-out/`, which the computer makes and rebuilds) don't stop a merge. The night's copy of those files is used and the line says so: `Merges cleanly (8 code map files taken from the night)`. A clash in any other file is still a clash.
 - For the hub repo it also runs the tests on the merged result, when there is time before you wake up.
 - If 1 to 3 tests fail, it runs them all once more. When everything passes the second time, the line says which test needed it, for example `Merges cleanly · 268 tests pass (1 needed a second try: Coming up…)`, and **Merge now** stays available.
 - If anything fails the second time, every test that failed in either run counts as a failure.
@@ -223,6 +224,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Merges the night with one confirmation and no agent.
 - It shows only when the hub's own check says it is safe: every step is kept, everything merges cleanly and the hub's tests passed. Otherwise a grey line says why it's off.
+- Changes waiting in the live folder are saved first. If that makes code map files clash, it takes the night's copy of them and carries on. With any other clash it stops and leaves the live folder as it was.
 - It never forces, resets, stashes or deletes to get past a problem.
 
 ### Try it

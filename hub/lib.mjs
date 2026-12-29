@@ -543,12 +543,30 @@ export function parseIdeas(text) {
     .map(x => ({ title: cut(x.title.trim().replace(/\s+/g, ' '), 120), why: cut(String(x.why ?? '').trim(), 600), prompt: cut(String(x.prompt ?? '').trim(), 4000) }));
 }
 // ---- the merge the hub tries when a night ends (server.mjs tryMerge, testMerge), without touching the live checkout ----
-// `git merge-tree --write-tree -z --name-only --no-messages`: the merged tree's id, then the clashing files, NUL-separated.
+// `git merge-tree --write-tree -z`: the merged tree's id, '<mode> <id> <stage>\t<path>' per side of each clashing file, an empty
+// one, then git's messages as <how many paths>, the paths, the kind, the text; all NUL-separated.
 // Exit 1 also means "no such commit" (nothing printed then), so only a tree id proves the merge was really tried.
+// On a clash: files; stages: path → { 1: base, 2: main, 3: the night } as '<mode> <id>'; told: every path a CONFLICT message names
 export function parseMergeTree(code, out) {
-  const [tree, ...files] = String(out ?? '').split('\0');
+  const [tree, ...rest] = String(out ?? '').split('\0');
   if ((code !== 0 && code !== 1) || !/^[0-9a-f]{40,64}$/.test(tree)) return null;
-  return code ? { state: 'conflict', files: files.filter(Boolean) } : { state: 'clean', tree };
+  if (!code) return { state: 'clean', tree };
+  const stages = {}, told = [];
+  let i = 0;
+  for (; rest[i]; i++) { const [, id, side, f] = rest[i].match(/^(\d+ [0-9a-f]+) ([123])\t(.*)$/s); (stages[f] ??= {})[side] = id; }
+  for (i++; Number(rest[i]) >= 0 && rest[i] !== ''; ) {
+    const end = i + 1 + Number(rest[i]);
+    if (/^CONFLICT/.test(rest[end])) told.push(...rest.slice(i + 1, end)); // a clash can be told here only, as when a folder's new name is unclear
+    i = end + 2;
+  }
+  return { state: 'conflict', files: Object.keys(stages), tree, stages, told };
+}
+// may these clashes be settled with the night's copy? main, night: path → '<mode> <id>', what each side has in graphify-out/.
+// 'no': one is outside the code map. 'moved': git followed a renamed file, so a clash holds the content of another path, which
+// may be a real file's, and taking the night's copy of this one would lose it
+export function mapClash({ files, stages, told }, main, night) {
+  if (!files.length || !graphOnly([...files, ...told])) return 'no';
+  return files.every(f => stages[f][2] === main.get(f) && stages[f][3] === night.get(f)) ? 'yes' : 'moved';
 }
 // `node --test`'s TAP output (one or more runs) → what npm test counts as passed, and the tests that failed themselves
 // (not the parent that only failed because of them, nor the ones cancelled with it)
@@ -596,7 +614,7 @@ export function mergeLine(c, { full = false, now = Date.now() } = {}) {
   let t = c.tests;
   if (t?.running && now - t.running >= (MERGE_TEST_MIN + 5) * 60_000) t = t.first ? { ...t.first, old: t.old, second: 'the hub restarted' } : { error: 'the hub restarted' };
   let warn = c.state !== 'clean' && c.state !== 'none';
-  if (c.state === 'clean') parts.push('Merges cleanly');
+  if (c.state === 'clean') parts.push(`Merges cleanly${c.map ? ` (${n(c.map, 'code map file', 'code map files')} taken from the night)` : ''}`);
   else if (c.state === 'conflict') parts.push(`Clashes with main${c.files.length ? ` in ${list(c.files)}` : ''}`);
   else if (c.state !== 'none') parts.push(`Not checked: ${c.error}`);
   if (c.state === 'clean' && t) {
@@ -681,7 +699,7 @@ export function reviewPrompt(r, trees, drop, hubDir, computers, auto) { // compu
   const held = Object.entries(r.included ?? {}).map(([repo, x]) => [repo, x, includedLine(x).text]).filter(([, , t]) => t);
   if (held.length) text += `\n\nEarlier nights:\n${held.map(([repo, x, t]) => `- ${repo}: ${t} (branch ${x.branch})`).join('\n')}\nWhere it contains one that isn't merged, merging this branch merges that night too, so summarise its commits as well.`;
   const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
-  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${Object.values(r.mergeCheck).some(c => c.tests?.again) ? ' A test that needed a second try failed once and then passed in a second full run on the same commits: tell me which one, there is no need to look into it from the start.' : ''}${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
+  if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${Object.values(r.mergeCheck).some(c => c.tests?.again) ? ' A test that needed a second try failed once and then passed in a second full run on the same commits: tell me which one, there is no need to look into it from the start.' : ''}${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}${Object.values(r.mergeCheck).some(c => c.map) ? ' Git will stop on those code map files: when every clash is inside the top-level graphify-out/, take the night branch\'s copy of each, a file it deleted included, and finish the merge.' : ''}`;
   if (computers) text += `\n\nEnd your last message before the merge, and the one after it, with one or two sentences on what I have to do on my own computers, without being asked. What the hub knows now: ${[computers.text.replace(/\.$/, ''), ...computers.lines].join('. ')}. Never call a computer up to date if the hub couldn't ask it.${out.length ? ' This covers the full branch: if the steps I left out were the only ones that changed the setup files (bootstrap.sh, claude/, codex/, agents-skills/, mcp.md), the merge itself needs no command.' : ''}`;
   if (!out.length) return text + rules;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
