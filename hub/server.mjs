@@ -1351,6 +1351,14 @@ async function info() {
 // at once while a rescan runs behind them. A status change only refreshes this machine's own entry.
 let selfStale = false;
 const answeredHubs = new Set(); // peer ids that have answered /api/info in this process: they keep the full probe wait
+// peers known to run a hub, { id: { at, os } }: the merge itself restarts this hub, and a machine that is off then must still be named
+// (computersFor). Forgotten after 60 days without an answer
+const HUBSF = path.join(STATE, 'hubs.json');
+function knowHubs(peers, now = Date.now()) {
+  const was = readJSON(HUBSF, {}), next = Object.fromEntries(Object.entries(was).filter(([, x]) => now - x.at < 60 * 86_400_000));
+  for (const d of peers) if (d.hub && !(now - next[d.id]?.at < 86_400_000)) next[d.id] = { at: now, os: d.os }; // written once a day, not on every scan
+  if (JSON.stringify(next) !== JSON.stringify(was)) writeJSON(HUBSF, next, 0o600);
+}
 const devCache = lib.staleWhileRevalidate(scanDevices, 8000);
 async function devices(fresh = false) {
   const list = await devCache.get(fresh);
@@ -1369,6 +1377,7 @@ async function scanDevices() {
     }));
   } catch {}
   const prev = new Map((devCache.peek() ?? []).map(d => [d.id, d]));
+  knowHubs(peers);
   for (const d of peers) if (!d.hub && prev.get(d.id)?.info) d.lastInfo = prev.get(d.id).info ?? prev.get(d.id).lastInfo; // remember a hub that went offline
   return [self, ...peers];
 }
@@ -1916,6 +1925,25 @@ async function mergeNow(r) {
   }));
   return { ...r, mergeCheck: Object.fromEntries(now.filter(([, c]) => c)) };
 }
+// 'do I have to do anything on my computers?' (lib.afterMerge) for a night as saved in run.json, as things stand now. null: the night
+// didn't touch this repo, or git can't tell. Which files changed comes from the saved commits, so it still works once the branch is gone
+async function computersFor(r) {
+  const saved = r?.mergeCheck?.[HUB_DIR];
+  if (!saved?.branch || saved.commits === 0) return null;
+  const now = await tryMerge(HUB_DIR, r.trees[HUB_DIR], r.branch, saved), c = now?.commits ? now : null;
+  try {
+    if (!c && !await landed(HUB_DIR, saved.branch)) return null;
+    const [changed, main, ds] = await Promise.all([setupChanged(c ?? saved), setupFingerprint(), devices()]), known = readJSON(HUBSF, {});
+    // an empty list is Tailscale not answering, not a machine that was removed
+    const all = ds.length > 1 ? ds : [...ds, ...Object.entries(known).map(([id, x]) => ({ id, os: x.os }))];
+    const hubs = await Promise.all(all.filter(d => d.hub || d.lastInfo || known[d.id]).map(async d => {
+      const info = d.info ?? d.lastInfo, sha = String(info?.code?.sha ?? '').split(' ')[0];
+      const has = c ? null : d.self || (/^[0-9a-f]{7,64}$/.test(sha) ? await setupFingerprint(sha).then(x => x === main, () => null) : null); // sha comes from another machine: never anything git could read as an option
+      return { name: d.id, win: d.self ? WIN : d.os === 'windows', on: !!d.hub, has, setup: info ? info.setup : null };
+    }));
+    return lib.afterMerge(changed, hubs, c ? null : setupVersion(main));
+  } catch (e) { log(`night shift ${r.key}: what to do on each machine: ${gitWhy(e)}`); return null; }
+}
 const mergeLines = r => Object.entries(r?.mergeCheck ?? {}).map(([repo, c]) => { const p = projects().find(x => x.path === repo); return { path: repo, name: p?.name ?? path.basename(repo), push: !!p && canPush(p), ...lib.mergeLine(c) }; });
 // the earlier night this one holds, or why it doesn't: one line per repo
 const includedLines = r => Object.entries(r?.included ?? {}).map(([repo, x]) => ({ path: repo, name: projects().find(p => p.path === repo)?.name ?? path.basename(repo), ...lib.includedLine(x) })).filter(x => x.text);
@@ -2263,6 +2291,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
     const li = ran.map((s, i) => group(s) === g ? briefLi(s, i) : '').join('');
     return li && `<div${g ? '' : ' class="bad"'}><h3>${name}</h3><ul>${li}</ul></div>`;
   }).join('\n');
+  const computers = await computersFor(r);
   const html = `<!doctype html><meta charset="utf-8"><title>Night shift ${esc(r.key)}</title>
 <style>${REPORT_CSS}</style>
 <h1>Night shift, ${esc(new Date(r.startAt).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: r.tz }))}</h1>
@@ -2272,6 +2301,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
 ${open.length ? `<h3>For you</h3><ul>${open.map(forYouLi).join('')}</ul>` : ''}
 ${nice.length ? `<p><a href="#nice">Nice to do (${nice.length})</a> <span class="meta">nothing is lost if you skip these; they are listed after this summary</span></p>` : ''}
 ${[...includedLines(r), ...mergeLines(r)].map(x => `<p class="merge${x.warn ? ' warn' : ''}"><b>${esc(x.name)}</b>: ${esc(x.text)}</p>`).join('\n')}
+${computers ? `<p class="merge">${esc(computers.text)}</p>${computers.lines.length ? `<ul>${computers.lines.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}` : ''}
 ${groups}
 </section>
 ${nice.length ? `<section class="step" id="nice"><h3>Nice to do (${nice.length})</h3><ul>${nice.map(forYouLi).join('')}</ul></section>` : ''}
@@ -2482,7 +2512,7 @@ async function nightApi(req, res, [b, c]) {
     const runs = keys.map(nightRow);
     const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     v.retry = retry;
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
@@ -2668,7 +2698,7 @@ async function nightApi(req, res, [b, c]) {
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
     const now = await mergeNow(r);
     if (now.landed) throw new HttpError(409, 'That night is already merged.');
-    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR);
+    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR, await computersFor(r));
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn
@@ -3571,13 +3601,18 @@ setInterval(async () => {
 // push, npm ci or night shift is running (lib.setupDue). setup.json holds the fingerprint last tried and how it went
 // (a failed one isn't retried until the setup changes again); bootstrap.log the whole output. Messages wait in their queue meanwhile.
 const BOOTSTRAP = process.env.HUB_BOOTSTRAP_SCRIPT || './bootstrap.sh'; // tests point it at a fake script
-const setupFingerprint = async () => (await git(HUB_DIR, ['ls-tree', 'HEAD', '--', 'bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md']))
+const SETUP_PATHS = ['bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md'];
+const setupFingerprint = async (at = 'HEAD') => (await git(HUB_DIR, ['ls-tree', at, '--', ...SETUP_PATHS]))
   .split('\n').filter(Boolean).map(l => l.split(/\s+/)[2]).join(' ') || null; // ls-tree skips paths that don't exist
-// the Machines line: { state: ok | running | failed | manual, at, tail (failed only) }
+function setupVersion(fingerprint) { return crypto.createHash('sha1').update(fingerprint ?? '').digest('hex').slice(0, 12); } // short, as it goes in every /api/info; hoisted, as /api/info answers before the end of the file has run
+// does merging this checked branch change them? The merged result when there is one: work that main already has doesn't count
+const setupChanged = async c => c.tree ? await setupFingerprint(c.tree) !== await setupFingerprint(c.live)
+  : !!(await git(HUB_DIR, ['diff', '--name-only', `${c.live}...${c.branch}`, '--', ...SETUP_PATHS])).trim();
+// the Machines line: { v: the setup last tried, state: ok | running | failed | manual, at, tail (failed only) }
 function setupBrief() {
   if (applying) return { state: 'running', at: applying };
   const s = readJSON(SETUPF, null);
-  return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, ...(s.ok ? {} : { tail: s.tail }) };
+  return s && { state: s.manual ? 'manual' : s.ok ? 'ok' : 'failed', at: s.at, v: setupVersion(s.applied), ...(s.ok ? {} : { tail: s.tail }) };
 }
 async function setupTick() {
   if (applying || !MAIN_HUB) return; // a copy running a night worktree's bootstrap would install unreviewed changes into the live setup

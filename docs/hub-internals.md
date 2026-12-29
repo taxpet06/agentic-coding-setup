@@ -238,6 +238,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Each step records its commit range, `base..head`, in `run.json`.
 - Every repo it merges is pushed after each turn, not just the hub repo.
 - Turned-down ideas are an Up next task switched off in the report, or one of the agent's ideas deleted from Up next. The newest 40 are in `~/.claude/hub/night.json` under `refused` (`lib.mjs` `refusedAdd`, `refusedNote`).
+- **What to do on each computer**: `lib.mjs` `afterMerge` (words only) and `server.mjs` `computersFor` (the facts). `GET /api/night` sends the result as `computers`; the app, `reviewPrompt` and the PDF show that same text. `null`, so nothing is shown, when the night didn't touch the hub's repo.
+  - Does the night change the setup? The setup files of the merged result (`mergeCheck` `tree`) against main's, so an included older night counts and work main already has doesn't. On a clash, `git diff main...branch`. It reads the saved commits, so it still answers once the branch is deleted, and for reports made before this existed.
+  - Steps switched off with **Keep** still count; the review thread is told so. After the merge the machines' own state decides.
+  - Merged means main has the checked commit (`landed`), so **Merge now**, a review thread and a merge inside a newer night all count.
+  - After the merge a machine is done only when it answers, says `ok`, and its `setup.v` is that of the setup now on main. `ok` alone could be about the setup before. A Windows machine whose commit doesn't have the new files yet is told to wait for them, because `./bootstrap.sh` run too early applies the old ones.
+  - A hub too old to send `setup` gets the command too: when it updates, its first start takes the setup as applied without running it.
+  - If the night changed no setup file, only a machine still waiting for the command, or whose setup failed, from an earlier update is named.
+  - Which machines run a hub is kept in `~/.claude/hub/hubs.json` (id, system, last answer; 60 days), since the merge restarts the hub and a machine that is off would be forgotten. Phones and other devices never get in.
+  - No request loop of its own: the Night screen's 5-second poll and the shared device scan.
 
 ## Does it still merge?
 
@@ -536,6 +545,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Setup files, compared at HEAD: `bootstrap.sh`, `claude/`, `codex/`, `agents-skills/`, `mcp.md`.
 - It waits until no turn, push, `npm ci` or night shift is running. There is no terminal, so its sudo step skips itself. 15-minute limit.
 - Full output: `~/.claude/hub/bootstrap.log`. `~/.claude/hub/setup.json` remembers which setup was last tried and how it went, so a failed run isn't retried until the setup changes again.
+- `/api/info` sends it as `setup`: `state`, `at`, and `v`, a short hash of the setup files last tried, which the night's report compares with main's (see Review and merge).
 - The card says `Setup applied 2h ago`, `Applying the new setup…` or **Setup update failed**.
 - Running `./bootstrap.sh` by hand clears that line: it deletes `setup.json`, which the hub then reads as "applied now". Not when a step below failed.
 - Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.

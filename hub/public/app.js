@@ -1153,6 +1153,17 @@ function nightScreen(id, params) {
     if (sorting) sorting.draw = drawEnds;
     return groups.length ? [h('h2', { class: 'section' }, 'For you'), ...groups.map((g, i) => h('div', { class: `group foryou${i ? ' gap' : ''}` }, g))] : [];
   }
+  // 'do I have to do anything on my computers?' (lib.mjs afterMerge): a plain sentence, or one closed line that opens to a line per machine
+  function computersPart(c) {
+    if (!c) return null;
+    const cls = `merge-ln num${c.warn ? ' warn' : ''}`;
+    if (!c.lines.length) return h('p', { class: cls }, c.text);
+    const copy = c.cmd ? copyButton('./bootstrap.sh') : null, d = h('details', { class: 'nstep computers', open: open.has('computers'), ontoggle: () => (d.open ? open.add('computers') : open.delete('computers')) },
+      h('summary', { class: `row ${cls}`, 'data-line': 'computers' }, h('div', { class: 'body' }, c.text), icon('chev', 'chev')),
+      h('ul', {}, c.lines.map(l => h('li', {}, l))), copy ? h('div', { class: 'fix' }, h('code', {}, './bootstrap.sh'), copy) : null);
+    if (copy) copy.dataset.line = 'computers:copy'; // both keep focus through a repaint (heldTick), so a machine that is done leaves while you look
+    return d;
+  }
   function report(r, alone = false) { // alone: an earlier night's own screen, whose title already names the day
     if (!r) return [];
     const live = r.status === 'running', done = r.steps.filter(s => s.status === 'done').length;
@@ -1213,6 +1224,7 @@ function nightScreen(id, params) {
       ...(live ? [] : data.merge ?? []).filter(x => !job || !job.repos[x.path] || (!busy && job.repos[x.path].state === 'failed')).map(x => h('p', { class: `merge-ln num${x.warn ? ' warn' : ''}` }, h('b', {}, short(x.name)), `: ${x.text}`)),
       // Merge now, while it works and after (also after the reload the merge itself causes)
       job ? h('div', { role: 'status' }, Object.entries(job.repos).map(([p, x]) => { const l = mergeResult(x); return h('p', { class: `merge-ln num${l.warn ? ' warn' : ''}` }, h('b', {}, short(((projects ?? []).find(y => y.path === p)?.name ?? p).split(/[\\/]/).pop())), `: ${l.text}`); })) : null,
+      computersPart(live ? null : data.computers),
       reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}`, onclick: () => used('pdf') }, icon('file', 'sm'), 'PDF') : null) : null,
       ...(reviewBtn ? [nowOff, nowBox] : []),
       spentOn.length ? h('div', { class: 'group gap' }, spentOn.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },
@@ -1238,12 +1250,12 @@ function nightScreen(id, params) {
       ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
   // a For you tick box or Yes / No button keeps focus after a tap, and must still take what another device did
-  const heldTick = () => document.activeElement?.closest?.('.foryou [data-line]')?.dataset.line;
+  const heldTick = () => document.activeElement?.closest?.(':is(.foryou, .computers) [data-line]')?.dataset.line;
   function repaint() {
     const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
     paint();
-    const at = k => content.querySelector(`.foryou [data-line="${CSS.escape(k)}"]`);
-    if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) ?? (held.startsWith('sort:') ? content.querySelector('.sort .btn') : null) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
+    const at = k => content.querySelector(`:is(.foryou, .computers) [data-line="${CSS.escape(k)}"]`);
+    if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) ?? (held.startsWith('sort:') ? content.querySelector('.sort .btn') : held.startsWith('computers') ? at('computers') : null) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
   }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
   async function load(now = false) {

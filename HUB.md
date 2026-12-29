@@ -192,6 +192,11 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 - Each step that changed code has a **Keep** switch. Turn one off and the review thread takes that step out before merging.
 - To leave out a step of an included older night, review that night first.
 - Ideas you turn down aren't proposed again unless the night can say what is different.
+- Under the merge check, one line answers whether you have to do anything on your computers:
+  - `Nothing to do on your computers after merging.`, or a closed line such as `After merging: 1 computer needs a command`. Tap it for a line per machine and a **Copy** button for the command. Run it in this repo's folder on that machine.
+  - Linux and Mac machines apply a new setup by themselves. Windows ones need `./bootstrap.sh` in Git Bash. A machine that is off is named too, since the hub couldn't ask it.
+  - After the merge the same place shows how each machine is really doing. A machine's line goes away once it has applied the new setup, and `Nothing to do on your computers.` means they all have.
+  - The review thread says the same at the end, and the PDF shows it as it was when the report was written.
 
 ### Does it still merge?
 
@@ -366,7 +371,7 @@ When a project's GitHub Actions keep failing, its row says so in red, with **Fix
 ### Same setup
 
 - When an update changes the setup files, the hub runs `./bootstrap.sh` once by itself, when nothing else is running. The machine card says how it went, and names a step that failed.
-- Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`.
+- Windows hubs don't run it. The card says `New setup: run ./bootstrap.sh in Git Bash`, and so does the night's report ([Review and merge](#review-and-merge)).
 
 ### Same repos
 

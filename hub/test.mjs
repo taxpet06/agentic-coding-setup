@@ -1542,6 +1542,36 @@ test('what the owner turned down at Review and merge: deduped, newest first, cap
   assert.ok(refusedNote(refusedAdd([], Array.from({ length: 40 }, (_, i) => ({ title: `${i}`.padEnd(120, 'x') })), 1)).length < 1500, 'long titles stay under ~1500 chars');
 });
 
+test('what is left to do on each computer: before the merge, after it, and never a guess about a machine that couldn’t be asked', async () => {
+  const { afterMerge } = await import('./lib.mjs'), V = 'new', ok = { state: 'ok', v: 'was' }, done = { state: 'ok', v: V };
+  const pc = (name, x = {}) => ({ name, win: false, on: true, has: null, setup: ok, ...x }), win = (name, x) => pc(name, { win: true, ...x });
+  const NOTHING = 'Nothing to do on your computers after merging.';
+  // before
+  assert.deepEqual(afterMerge(false, [pc('desk'), win('laptop'), pc('attic', { on: false })]), { text: NOTHING, lines: [], cmd: false, warn: false }, 'no setup file changed');
+  assert.deepEqual(afterMerge(true, [pc('desk'), win('laptop')]), { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], cmd: true, warn: false });
+  assert.deepEqual(afterMerge(true, [pc('desk'), pc('mac')]), { text: 'Nothing to do on your computers after merging: they apply the new setup by themselves.', lines: [], cmd: false, warn: false }, 'only Linux and Mac');
+  const off = afterMerge(true, [pc('desk'), pc('attic', { on: false }), win('laptop', { on: false, setup: null })]);
+  assert.equal(off.text, 'After merging: 1 computer needs a command');
+  assert.deepEqual(off.lines, ['attic is off or not answering. It catches up by itself once it’s on', 'laptop is off or not answering. Once it’s on and has the new version, run ./bootstrap.sh in Git Bash', 'The others do it by themselves']);
+  assert.equal(afterMerge(true, [pc('desk'), pc('attic', { on: false })]).text, 'After merging: 1 computer is off');
+  assert.equal(afterMerge(true, [win('a'), win('b')]).text, 'After merging: 2 computers need a command');
+  assert.deepEqual(afterMerge(true, [pc('desk'), pc('old', { setup: undefined })]).lines[0], 'old: run ./bootstrap.sh there, because its Hub is too old to report its setup');
+  assert.deepEqual(afterMerge(false, [win('laptop', { setup: { state: 'manual', v: 'was' } })]), { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash'], cmd: true, warn: false }, 'an earlier update still waits');
+  // after
+  const after = (...hubs) => afterMerge(true, hubs, V), lines = (...hubs) => after(...hubs).lines;
+  assert.deepEqual(after(pc('desk', { setup: done }), win('laptop', { setup: done })), { text: 'Nothing to do on your computers.', lines: [], cmd: false, warn: false }, 'every line left');
+  const wait = { state: 'manual', v: V };
+  assert.deepEqual(after(pc('desk', { setup: done }), win('laptop', { has: true, setup: wait })), { text: '1 computer still needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash'], cmd: true, warn: true });
+  assert.deepEqual(lines(win('laptop', { has: false })), ['laptop: once it has the new version, run ./bootstrap.sh in Git Bash'], 'run too early, it would apply the old setup');
+  assert.deepEqual(lines(pc('desk', { setup: { state: 'running' } })), ['desk is applying the new setup now']);
+  assert.deepEqual(lines(pc('desk')), ['desk applies the new setup by itself once nothing is running there'], 'ok, but for the setup before this one');
+  assert.deepEqual(after(pc('desk', { setup: { state: 'failed', v: V } })), { text: 'The setup failed on 1 computer', lines: ['desk: the setup update failed. Machines shows why'], cmd: false, warn: true });
+  assert.equal(after(pc('desk', { setup: { state: 'failed', v: 'was' } })).text, '1 computer is still applying the new setup', 'an older failure is tried again');
+  assert.deepEqual(lines(pc('desk', { setup: null }), pc('old', { setup: undefined, has: false })), ['desk hasn’t said yet how its setup went', 'old: once it has the new version, run ./bootstrap.sh there, because its Hub is too old to report its setup']);
+  assert.deepEqual(after(pc('attic', { on: false, setup: done })), { text: '1 computer is off', lines: ['attic is off or not answering. It catches up by itself once it’s on'], cmd: false, warn: false }, 'its last word from before it went off is not proof');
+  assert.equal(after(win('laptop', { setup: wait }), pc('desk', { setup: { state: 'failed', v: V } })).text, '1 computer still needs a command, the setup failed on 1 computer');
+});
+
 test('Review and merge lists the steps the owner left out, with their commit ranges, and ignores anything else', () => {
   const hub = '/h/hub', tree = '/n/work/hub-1', other = '/n/work/app-2';
   const r = { key: '2026-12-16', branch: 'night/2026-12-16', report: '/n/report.html', trees: { [hub]: tree, '/h/app': other }, steps: [
@@ -1554,6 +1584,10 @@ test('Review and merge lists the steps the owner left out, with their commit ran
   const plain = reviewPrompt(r, trees, undefined, hub);
   assert.match(plain, /^Review the night shift's work from 2026-12-16: the branch night\/2026-12-16 in \/h\/hub \(worktree \/n\/work\/hub-1\) and \/h\/app/);
   assert.doesNotMatch(plain, /left these steps out|revert/);
+  assert.doesNotMatch(plain, /my own computers/, 'the night didn’t touch the hub: nothing about the machines');
+  const pcs = { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'] };
+  assert.match(reviewPrompt(r, trees, [], hub, pcs), /one or two sentences on what I have to do on my own computers.*What the hub knows now: After merging: 1 computer needs a command\. laptop: run \.\/bootstrap\.sh in Git Bash\. The others do it by themselves\. Never call a computer up to date if the hub couldn't ask it\.$/);
+  assert.match(reviewPrompt(r, trees, ['a'], hub, pcs), /This covers the full branch: .*needs no command\.\n\nI left these steps out:/);
   assert.equal(reviewPrompt(r, trees, [], hub), plain, 'no drops: unchanged');
   assert.equal(reviewPrompt(r, trees, ['zzz', 'd', 42], hub), plain, 'unknown ids, no-change steps and non-strings are ignored');
   assert.equal(reviewPrompt(r, trees, 'a', hub), plain, 'not an array: ignored');
@@ -3996,7 +4030,7 @@ test('a night’s end names clashing and uncommitted files, and a private copy n
 });
 
 // ---- Merge now: real git repos and a bare remote, all in a throwaway folder with a throwaway home (nightHub), so nothing here can reach a real one
-async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check = {}, run = {} } = {}) {
+async function landNight(t, { main = true, mode = 'ok', setup = () => {}, files = [], check = {}, run = {} } = {}) { // files: more that the night adds to the hub's repo
   const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
   const n = await nightHub(t, { main, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) });
   const git = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -4010,6 +4044,7 @@ async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check 
     const tree = trees[repo] = path.join(night, 'work', `${name}-1`);
     git(repo, 'worktree', 'add', '-q', '-b', `night/${key}`, tree); fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '.night/\n');
     commit(tree, 'hub/night.js', 'night\n'); commit(tree, 'hub/night2.js', 'night\n');
+    if (repo === n.repo) for (const f of files) commit(tree, f, 'night\n');
     put(tree, '.night/audit.md', `notes of ${name}`); put(tree, '.night/big.md', 'x'.repeat(1_000_001)); put(tree, '.night/shot.png', 'x');
   }
   fs.writeFileSync(path.join(n.state, 'projects.tsv'), [n.repo, other].map(p => `${path.basename(p)}\t${p}\t${git(p, 'remote', 'get-url', 'origin')}\t-\n`).join(''));
@@ -4028,6 +4063,47 @@ async function landNight(t, { main = true, mode = 'ok', setup = () => {}, check 
   const hook = (dir, name, text) => { const f = path.join(dir, 'hooks', name); fs.writeFileSync(f, `#!/bin/sh\n${text}\n`, { mode: 0o755 }); return f; };
   return { ...x, fs, path, view, tap, repos, ended, untouched, remote, hook, key };
 }
+test('the report says what each computer needs: from the merged files, then from what each hub reports, and a machine that went off stays named', { skip: process.platform === 'win32', timeout: 120_000 }, async t => {
+  const http = await import('node:http');
+  const node = (name, ip, OS, on = true) => ({ DNSName: `${name}.x.ts.net.`, TailscaleIPs: [ip], OS, Online: on, UserID: 1 });
+  const x = await landNight(t, { files: ['claude/rules.md'] });
+  const { n, git, fs, path } = x, v = async () => (await x.view()).computers, fresh = () => n.call('devices?fresh=1');
+  const status = (...peers) => fs.writeFileSync(path.join(n.T, 'status.json'), JSON.stringify({ Self: node('desk', '127.0.0.1', 'linux'), User: { 1: { LoginName: 'a@example.com' } }, Peer: Object.fromEntries(peers.map((p, i) => [i, p])) }));
+  assert.equal((await v()).text, 'Nothing to do on your computers after merging: they apply the new setup by themselves.', 'only this machine, and it is Linux');
+  // a Windows hub joins, and a phone that runs none
+  const old = git(n.repo, 'rev-parse', '--short', 'HEAD'), laptop = { id: 'laptop', code: { sha: old, at: 1 }, setup: { state: 'ok', at: 1, v: 'was' }, accounts: {}, runningThreads: [] };
+  const peer = http.createServer((q, s) => { s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(laptop)); });
+  await new Promise(ok => peer.listen(Number(new URL(n.base()).port), '127.0.0.2', ok)); t.after(() => { peer.closeAllConnections(); peer.close(); });
+  status(node('laptop', '127.0.0.2', 'windows'), node('phone', '127.0.0.3', 'iOS'));
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), `#!/bin/sh\n[ "$1" = status ] && exec cat '${path.join(n.T, 'status.json')}'\nexit 1\n`, { mode: 0o755 });
+  await fresh();
+  assert.deepEqual(await v(), { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], cmd: true, warn: false });
+  // the merge: neither has it yet
+  await x.tap(); const [hub] = await x.ended(); assert.equal(hub.state, 'done', JSON.stringify(hub));
+  await fresh();
+  assert.deepEqual((await v()).lines.at(-1), 'laptop: once it has the new version, run ./bootstrap.sh in Git Bash');
+  laptop.code.sha = git(n.repo, 'rev-parse', '--short', 'HEAD'); await fresh();
+  assert.deepEqual((await v()).lines.at(-1), 'laptop: run ./bootstrap.sh in Git Bash');
+  // this machine has applied it: its line leaves. The laptop's too, once it reports the same setup
+  const print = git(n.repo, 'ls-tree', 'HEAD', '--', 'bootstrap.sh', 'claude', 'codex', 'agents-skills', 'mcp.md').split('\n').map(l => l.split(/\s+/)[2]).join(' ');
+  fs.writeFileSync(path.join(n.state, 'setup.json'), JSON.stringify({ applied: print, at: 1, ok: true }));
+  const mine = (await fresh()).find(d => d.self).info.setup; assert.equal(mine.state, 'ok');
+  assert.deepEqual((await v()).lines, ['laptop: run ./bootstrap.sh in Git Bash']);
+  laptop.setup = { state: 'ok', at: 2, v: mine.v }; await fresh();
+  assert.deepEqual(await v(), { text: 'Nothing to do on your computers.', lines: [], cmd: false, warn: false });
+  // off, and this hub restarted since: still known, never called done. Tailscale not answering at all is no different
+  await n.stop(); status(node('laptop', '127.0.0.2', 'windows', false)); await n.start();
+  const gone = 'laptop is off or not answering. Once it’s on and has the new version, run ./bootstrap.sh in Git Bash';
+  assert.deepEqual((await v()).lines, [gone]);
+  fs.writeFileSync(path.join(n.bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); await fresh();
+  assert.deepEqual((await v()).lines, [gone]);
+});
+test('a night that never touched the hub’s repo says nothing about the computers, and one without setup files says there is nothing to do', { skip: process.platform === 'win32', timeout: 60_000 }, async t => {
+  const none = await landNight(t), away = await landNight(t);
+  assert.deepEqual((await none.view()).computers, { text: 'Nothing to do on your computers after merging.', lines: [], cmd: false, warn: false });
+  await away.n.stop(); away.n.edit(away.path.join(away.night, 'run.json'), r => { delete r.mergeCheck[away.n.repo]; delete r.trees[away.n.repo]; }); await away.n.start();
+  assert.equal((await away.view()).computers, null);
+});
 // a night started on top of an earlier one: that night's branch has two commits, before() then decides what happened to it, and tonight's one step adds tonight.txt
 async function stackedNight(t, { main = true, before = () => {}, over = {}, older = true, pruned = false } = {}) {
   const fs = await import('node:fs'), path = await import('node:path'), { spawnSync } = await import('node:child_process');
@@ -4062,7 +4138,7 @@ test('a night starts from the newest earlier night that isn’t merged, and from
   const squash = x => { x.git(x.repo, 'merge', '-q', '--squash', x.branch); x.git(x.repo, 'commit', '-qm', 'squashed'); };
   const [none, one, merged, squashed, clash, moved, broken, copy, flagged] = await Promise.all([
     stackedNight(t, { older: false }),
-    stackedNight(t),
+    stackedNight(t, { before: x => { x.fs.writeFileSync(x.path.join(x.tree, 'mcp.md'), 'm\n'); x.git(x.tree, 'add', 'mcp.md'); x.git(x.tree, 'commit', '-qm', 'setup'); } }),
     stackedNight(t, { pruned: true, before: x => x.git(x.repo, 'merge', '-q', '--no-ff', '--no-edit', x.branch) }),
     stackedNight(t, { before: x => { squash(x); x.commit('later.txt', 'l'); } }),
     stackedNight(t, { before: x => x.commit('app.txt', 'by the owner\n') }),
@@ -4080,6 +4156,9 @@ test('a night starts from the newest earlier night that isn’t merged, and from
     assert.match(x.prompt, /also contains the night of Dec 19 \(branch night\/2026-12-19\)/);
   }
   assert.ok(moved.has('later.txt'), 'and what the owner did since');
+  // what to do on each computer counts the older night too: only its setup file changed here
+  const applies = 'Nothing to do on your computers after merging: they apply the new setup by themselves.', nothing = 'Nothing to do on your computers after merging.';
+  for (const [x, text] of [[one, applies], [moved, nothing], [none, nothing]]) { assert.equal(x.v.computers.text, text); assert.ok(x.report.includes(`<p class="merge">${text}</p>`)); }
   assert.ok(!clash.has('older.txt')); assert.equal(clash.git(clash.dir, 'show', 'HEAD:app.txt'), 'by the owner');
   assert.deepEqual(clash.lines, ['Doesn’t contain the night of Dec 19, which isn’t merged yet: it clashes with main in app.txt']);
   assert.match(clash.prompt, /couldn't be included here: it clashes with main in app\.txt.*git show night\/2026-12-19:<path>/);
@@ -4089,7 +4168,7 @@ test('a night starts from the newest earlier night that isn’t merged, and from
 
   // the review thread is told; then the newer night is merged: the older one has nothing left to offer, and is cleaned up
   const review = await one.n.call('night/review', 'POST', { key: one.v.run.key });
-  assert.match((await one.n.call(`threads/${review.id}`)).turns[0].text, /- .*repo: Also contains the night of Dec 19, not merged yet \(branch night\/2026-12-19\)/);
+  assert.match((await one.n.call(`threads/${review.id}`)).turns[0].text, /- .*repo: Also contains the night of Dec 19, not merged yet \(branch night\/2026-12-19\)[\s\S]*What the hub knows now: Nothing to do on your computers after merging: they apply/);
   assert.equal((await one.old()).run.landed, false);
   one.git(one.repo, 'merge', '-q', '--no-ff', '--no-edit', one.v.run.branch);
   const old = await one.old(); assert.equal(old.run.landed, true); assert.deepEqual(old.merge, []);

@@ -108,6 +108,27 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
       } finally { window.fetch = real; }`), [true, true, true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
   });
+  await t.test('phone: what each computer needs is one closed line with a command to copy, and its lines leave while you look', () => {
+    ab('set', 'viewport', '390', '844');
+    assert.deepEqual(page(`const real = window.fetch, clip = navigator.clipboard.writeText, copied = []; navigator.clipboard.writeText = async x => { copied.push(x); };
+      const run = { key: '2026-01-04', branch: 'night/2026-01-04', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, forYou: [], steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: 'Done.' }], mergeCheck: { '/r/hub': { state: 'clean', commits: 2, tests: { pass: 146, fail: 0 } } } };
+      let merge = [{ path: '/r/hub', name: 'hub', push: true, text: 'Merges cleanly' }], computers = { text: 'After merging: 1 computer needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], cmd: true, warn: false };
+      window.fetch = async (u, o) => /night\\?key=/.test(u) ? new Response(JSON.stringify({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge, computers, preview: false, declined: [], now: 1 }), { headers: { 'content-type': 'application/json' } }) : real(u, o);
+      try {
+        location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-04`)};
+        const fold = () => document.querySelector('#app main details.computers'), head = () => fold()?.querySelector('summary'), text = () => document.querySelector('#app main').innerText, items = () => [...fold().querySelectorAll('li')].map(x => x.textContent);
+        if (!await until(fold)) return 'no fold';
+        const out = [fold().open, head().textContent, head().offsetHeight >= 44, document.documentElement.scrollWidth];
+        head().focus(); head().click(); await until(() => fold().open); const copy = () => fold().querySelector('.fix .act'); out.push(items(), copy().offsetHeight >= 44, document.documentElement.scrollWidth); copy().click(); await until(() => copied.length); out.push(copied[0]);
+        // merged: the same place, still open and with focus where it was
+        head().focus(); merge = []; run.landed = true; computers = { text: '1 computer still needs a command', lines: ['laptop: run ./bootstrap.sh in Git Bash'], cmd: true, warn: true };
+        await until(() => /still needs/.test(head()?.textContent)); out.push(fold().open, document.activeElement === head(), items().length, document.documentElement.scrollWidth);
+        computers = { text: 'Nothing to do on your computers.', lines: [], cmd: false, warn: false }; const at = location.hash; location.hash = '#/threads'; await wait(200); location.hash = at; await until(() => text().includes('Nothing to do')); out.push(!!fold(), text().includes('Nothing to do on your computers.'));
+        return out;
+      } finally { window.fetch = real; navigator.clipboard.writeText = clip; }`),
+    [false, 'After merging: 1 computer needs a command', true, 390, ['laptop: run ./bootstrap.sh in Git Bash', 'The others do it by themselves'], true, 390, './bootstrap.sh', true, true, 1, 390, false, true]);
+    ab('set', 'viewport', '1280', '800');
+  });
   await t.test('What changed shows the two versions and nothing else', () => {
     const v = ['one', 'two'].map(x => { const f = path.join(state, `${x}.md`); fs.writeFileSync(f, `${x}\n`); return encodeURIComponent(f); });
     assert.deepEqual(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/file?path=${v[1]}&diff=${v[0]}&v=2&was=1`)};

@@ -609,6 +609,33 @@ export function mergeLine(c, { full = false, now = Date.now() } = {}) {
   if (c.uncommitted?.length) { parts.push(`${n(c.uncommitted.length, 'file was', 'files were')} never committed: ${list(c.uncommitted)}`); warn = true; }
   return { text: parts.join(' · '), warn };
 }
+// 'Do I have to do anything on my computers?' for one night's merge (server.mjs computersFor): { text, lines, cmd, warn }.
+// changed: the night changes the setup files. merged: null before the merge, then the version (setupBrief's v) of the setup now on main.
+// hubs: one { name, win, on, has, setup } per machine known to run the hub. on: it answered. has: it has the merged setup files (null: can't tell).
+// setup: its own report; undefined: a hub too old to send one, null: nothing to report yet. cmd: show the command to copy.
+export function afterMerge(changed, hubs, merged = null) {
+  const say = h => {
+    const s = h.setup, old = s === undefined, name = h.name;
+    if (!changed) return s?.state === 'manual' ? ['cmd', `${name}: run ./bootstrap.sh in Git Bash`] : h.on && s?.state === 'failed' ? ['failed', `${name}: its last setup update failed. Machines shows why`] : null; // left from an earlier update
+    if (merged && h.on && s?.state === 'ok' && s.v === merged) return null; // done
+    const run = `run ./bootstrap.sh ${h.win ? 'in Git Bash' : 'there'}`;
+    if (!h.on) return h.win || old ? ['cmd', `${name} is off or not answering. Once it’s on and has the new version, ${run}`] : ['off', `${name} is off or not answering. It catches up by itself once it’s on`];
+    if (merged && s === null) return ['busy', `${name} hasn’t said yet how its setup went`];
+    if (h.win || old) return ['cmd', `${name}: ${merged && h.has === false ? 'once it has the new version, ' : ''}${run}${h.win ? '' : ', because its Hub is too old to report its setup'}`];
+    if (!merged) return ['self'];
+    if (s.state === 'running') return ['busy', `${name} is applying the new setup now`];
+    if (s.state === 'failed' && s.v === merged) return ['failed', `${name}: the setup update failed. Machines shows why`];
+    return ['busy', `${name} applies the new setup by itself once nothing is running there`];
+  };
+  const said = hubs.map(say).filter(Boolean), n = kind => said.filter(([k]) => k === kind).length, pc = k => `${k} ${k === 1 ? 'computer' : 'computers'}`;
+  const cmd = n('cmd'), failed = n('failed'), busy = n('busy'), off = n('off'), lines = said.map(([, l]) => l).filter(Boolean);
+  if (!lines.length) return { text: merged ? 'Nothing to do on your computers.' : `Nothing to do on your computers after merging${n('self') ? ': they apply the new setup by themselves' : ''}.`, lines, cmd: false, warn: false };
+  if (n('self')) lines.push('The others do it by themselves');
+  const parts = [cmd ? `${pc(cmd)} ${merged ? 'still ' : ''}${cmd === 1 ? 'needs' : 'need'} a command` : null, failed ? `the setup failed on ${pc(failed)}` : null].filter(Boolean);
+  if (!parts.length) parts.push(busy ? `${pc(busy)} ${busy === 1 ? 'is' : 'are'} still applying the new setup` : `${pc(off)} ${off === 1 ? 'is' : 'are'} off`);
+  const text = parts.join(', ');
+  return { text: merged ? text[0].toUpperCase() + text.slice(1) : `After merging: ${text}`, lines, cmd: cmd > 0, warn: !!failed || (!!merged && cmd > 0) };
+}
 // the earlier, unmerged night a new one started from (run.json included[repo], server.mjs includeNight; merged: as things stand now)
 // → the report's line { text, warn }; no text when there is nothing left to say
 export function includedLine({ key, why, merged }) {
@@ -630,13 +657,14 @@ export function droppedSteps(r, drop) {
   const ids = new Set(Array.isArray(drop) ? drop.slice(0, DROP_MAX).filter(x => typeof x === 'string') : []);
   return (r.steps ?? []).filter(s => ids.has(s.id) && s.commit?.commits > 0);
 }
-export function reviewPrompt(r, trees, drop, hubDir) {
+export function reviewPrompt(r, trees, drop, hubDir, computers) { // computers: afterMerge's answer, null when the night didn't touch the hub's repo
   let text = `Review the night shift's work from ${r.key}: the branch ${r.branch} in ${trees.map(([repo, d]) => `${repo} (worktree ${d})`).join(' and ')}. The report is ${r.report}. Summarise each commit in plain words, run the tests, and show me anything visual. Then ask me before merging into main. After the merge, remove the worktree and delete the branch.`;
   const out = droppedSteps(r, drop), sha = x => x ? x.slice(0, 10) : 'unknown';
   const held = Object.entries(r.included ?? {}).map(([repo, x]) => [repo, x, includedLine(x).text]).filter(([, , t]) => t);
   if (held.length) text += `\n\nEarlier nights:\n${held.map(([repo, x, t]) => `- ${repo}: ${t} (branch ${x.branch})`).join('\n')}\nWhere it contains one that isn't merged, merging this branch merges that night too, so summarise its commits as well.`;
   const checks = Object.entries(r.mergeCheck ?? {}).map(([repo, c]) => `- ${repo} (main at ${sha(c.live)}, night branch at ${sha(c.branch)}): ${mergeLine(c, { full: true }).text}`);
   if (checks.length) text += `\n\nThe hub already tried this merge without touching main:\n${checks.join('\n')}\nStart from this, and only check again what has changed since those commits. Where no tests are mentioned, none were run on the merged result.${Object.values(r.mergeCheck).some(c => c.tests?.again) ? ' A test that needed a second try failed once and then passed in a second full run on the same commits: tell me which one, there is no need to look into it from the start.' : ''}${out.length ? ' It covered the full branch, including the steps I left out below, so check the merge and run the tests again once they are out.' : ''}`;
+  if (computers) text += `\n\nEnd your last message before the merge, and the one after it, with one or two sentences on what I have to do on my own computers, without being asked. What the hub knows now: ${[computers.text.replace(/\.$/, ''), ...computers.lines].join('. ')}. Never call a computer up to date if the hub couldn't ask it.${out.length ? ' This covers the full branch: if the steps I left out were the only ones that changed the setup files (bootstrap.sh, claude/, codex/, agents-skills/, mcp.md), the merge itself needs no command.' : ''}`;
   if (!out.length) return text;
   const where = s => r.trees?.[s.repo ?? hubDir] ?? s.repo ?? hubDir;
   return `${text}\n\nI left these steps out:\n${out.map(s => `- ${s.title} (worktree ${where(s)}): ${s.commit.head ? `commits ${s.base}..${s.commit.head}` : `find its commits by the subject line 'night: ${s.title}'`}`).join('\n')}\nBefore merging, take these out of the branch with git revert (newest first), resolve any conflicts in favour of the kept work, and run the tests again. Tell me if a dropped change can't be taken out cleanly.`;
