@@ -524,6 +524,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
+- `gitSync` (`lib.mjs`) splits the files: `changed` is the owner's own, `generated` is what sits in a `graphify-out/` at any depth. A file moved in or out of it is the owner's. `syncLine` and **Push now** use only `changed` and `ahead`. An older hub sends no `generated`: that reads as 0, and its `changed` still includes the map. `hub push` commits both, and `repoCheck` (`hub doctor`) counts both, because any file can block the update pull.
 - `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
 - **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
 

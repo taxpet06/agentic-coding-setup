@@ -705,21 +705,27 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   const { gitSync } = await import('./lib.mjs');
   const { syncLine } = await import('./public/status.js');
   const clean = gitSync('## main...origin/main\n');
-  assert.deepEqual(clean, { changed: 0, ahead: 0, behind: 0, upstream: 'origin/main' });
+  assert.deepEqual(clean, { changed: 0, generated: 0, ahead: 0, behind: 0, upstream: 'origin/main' });
   assert.deepEqual(syncLine(clean), { text: '', warn: false });
   const dirty = gitSync('## main...origin/main\n M a.js\n?? b.txt\n?? graphify-out/\n');
-  assert.equal(dirty.changed, 3);
-  assert.deepEqual(syncLine(dirty), { text: '3 files not committed', warn: true });
-  assert.deepEqual(gitSync('## main...origin/main [ahead 2]\n'), { changed: 0, ahead: 2, behind: 0, upstream: 'origin/main' });
+  assert.deepEqual([dirty.changed, dirty.generated], [2, 1]);
+  assert.deepEqual(syncLine(dirty), { text: '2 files not committed', warn: true }, 'the code map is not counted');
+  const map = gitSync('## main...origin/main\n M graphify-out/graph.json\n?? sub/graphify-out/\n?? "graphify-out/caf\\303\\251.md"\nR  graphify-out/a.md -> graphify-out/b.md\n');
+  assert.deepEqual([map.changed, map.generated, syncLine(map)], [0, 4, { text: '', warn: false }], 'only the code map: nothing to say');
+  assert.equal(syncLine({ ...map, ahead: 1 }).text, '1 commit not pushed');
+  const own = gitSync('## main...origin/main\n M my-graphify-out/a.js\n M graphify-out.md\nR  graphify-out/a.md -> notes/a.md\nR  b.md -> graphify-out/b.md\n');
+  assert.deepEqual([own.changed, own.generated], [4, 0], 'alike names, and files moved in or out of the map, are the owner’s');
+  assert.equal(syncLine({ changed: 3, ahead: 0, behind: 0, upstream: 'origin/main' }).text, '3 files not committed', 'an older hub sends no generated');
+  assert.deepEqual(gitSync('## main...origin/main [ahead 2]\n'), { changed: 0, generated: 0, ahead: 2, behind: 0, upstream: 'origin/main' });
   assert.equal(syncLine(gitSync('## main...origin/main [ahead 1]\n')).text, '1 commit not pushed');
   const behind = gitSync('## main...origin/main [behind 4]\n');
-  assert.deepEqual(behind, { changed: 0, ahead: 0, behind: 4, upstream: 'origin/main' });
+  assert.deepEqual(behind, { changed: 0, generated: 0, ahead: 0, behind: 4, upstream: 'origin/main' });
   assert.deepEqual(syncLine(behind), { text: 'behind by 4', warn: false }, 'behind alone: nothing is at risk');
   const both = gitSync('## dev...origin/dev [ahead 1, behind 2]\n M x\n');
-  assert.deepEqual(both, { changed: 1, ahead: 1, behind: 2, upstream: 'origin/dev' });
+  assert.deepEqual(both, { changed: 1, generated: 0, ahead: 1, behind: 2, upstream: 'origin/dev' });
   assert.equal(syncLine(both).text, '1 file not committed, 1 commit not pushed, behind by 2');
   const local = gitSync('## night/x\n?? y\n');
-  assert.deepEqual(local, { changed: 1, ahead: 0, behind: 0, upstream: null });
+  assert.deepEqual(local, { changed: 1, generated: 0, ahead: 0, behind: 0, upstream: null });
   assert.deepEqual(syncLine(local), { text: '1 file not committed, local only', warn: true });
   assert.deepEqual(syncLine({ ...gitSync('## idea...main [ahead 2]\n'), noRemote: true }), { text: 'saved on this PC, not on GitHub', warn: true }, 'a local upstream is not GitHub');
   assert.equal(syncLine({ ...local, noRemote: true }).text, '1 file not committed, local only');
@@ -758,6 +764,7 @@ test('night readiness: disk, accounts and the hub repo turn into ok, warn or fai
   assert.equal(repoCheck('## main...origin/main [ahead 1, behind 2]\n').ok, false, 'diverged: --ff-only fails');
   const dirty = repoCheck('## main...origin/main\n M hub/app.js\n?? notes.txt\n');
   assert.deepEqual(dirty, { ok: 'warn', detail: '2 uncommitted changes, which can block the update pull' });
+  assert.match(repoCheck('## main...origin/main\n M a.js\n M graphify-out/graph.json\n').detail, /^2 uncommitted changes/, 'the code map can block the pull too');
   assert.match(repoCheck('## night/x\n').detail, /^The branch night\/x doesn’t track a remote branch/);
   assert.match(repoCheck('## main...origin/main [gone]\n').detail, /remote branch that is gone/);
 });
@@ -4984,6 +4991,23 @@ test('a repo on no branch is "local only" just while it holds a commit GitHub ha
   await n.start();
   const all = await n.call('sync');
   assert.deepEqual([all[state.level].upstream, all[state.level].saved, all[state.extra].saved], [null, true, undefined]);
+});
+
+test('GET /api/sync counts code-map files apart from the owner’s own', { timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), { syncLine } = await import('./public/status.js'), n = await nightHub(t, { main: true });
+  const git = (d, ...a) => assert.equal(spawnSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]).status, 0, a.join(' '));
+  const files = { map: ['graphify-out/graph.json', 'graphify-out/new.md'], own: ['a.js'], both: ['graphify-out/graph.json', 'a.js', 'b.js'] }, at = {};
+  for (const [name, change] of Object.entries(files)) {
+    const d = at[name] = path.join(n.T, name), far = `${d}.git`; fs.mkdirSync(path.join(d, 'graphify-out'), { recursive: true });
+    for (const f of ['graphify-out/graph.json', 'a.js']) fs.writeFileSync(path.join(d, f), 'base\n');
+    git(n.T, 'init', '-q', '--bare', far); git(d, 'init', '-q', '-b', 'main'); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'base');
+    git(d, 'remote', 'add', 'origin', far); git(d, 'push', '-q', '-u', 'origin', 'main');
+    for (const f of change) fs.writeFileSync(path.join(d, f), 'changed\n');
+  }
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), Object.entries(at).map(([k, d]) => `${k}\t${d}\t${d}.git\t-\n`).join(''));
+  await n.start();
+  const all = await n.call('sync');
+  assert.deepEqual(Object.values(at).map(d => [all[d].changed, all[d].generated, syncLine(all[d]).text]), [[0, 2, ''], [1, 0, '1 file not committed'], [2, 1, '2 files not committed']]);
 });
 
 // ---------- clientId: the app may send a message twice when it never got the first answer ----------

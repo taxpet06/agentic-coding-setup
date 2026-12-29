@@ -44,6 +44,7 @@ export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', 
 // the draft "Ask about this thread" types into a new thread, so the agent knows which thread, where, and where its record lives
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
 // a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
+// st.generated (code-map files, missing from an older hub) is left out on purpose: a rebuilt map isn't the owner's work
 export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false } = {}) {
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   if (noRemote) return { text: changed ? `${n(changed, 'file')} not committed, local only` : 'saved on this PC, not on GitHub', warn: true }; // its upstream can only be another local branch

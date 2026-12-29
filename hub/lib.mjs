@@ -1479,12 +1479,15 @@ export function accountChecks(list, clock, wakeAt) {
 }
 // `git status --porcelain -b` of the hub repo → { ok, detail }. The hub updates itself with `git pull --ff-only`:
 // a diverged branch can't fast-forward, and uncommitted changes can block it.
-// `git status --porcelain -b` → { changed, ahead, behind, upstream } (upstream null: no tracking branch, or it's gone).
+// `git status --porcelain -b` → { changed, generated, ahead, behind, upstream } (upstream null: no tracking branch, or it's gone).
+// generated: changes inside a graphify-out/ (the code map, rebuilt by itself), so `changed` is only the owner's own files
 // shortcut: an untracked folder counts as one change (git's default listing); -uall would count its files but is slow on big trees
 export function gitSync(text) {
-  const [head = '', ...rest] = String(text).split('\n');
+  const [head = '', ...lines] = String(text).split('\n'), rest = lines.filter(Boolean);
+  // a rename lists both paths ("old -> new"): a file moved in or out of the map is still the owner's
+  const generated = rest.filter(l => l.slice(3).split(' -> ').every(f => /^"?(.*\/)?graphify-out\//.test(f))).length;
   const upstream = /\[gone\]/.test(head) ? null : head.match(/\.\.\.(\S+)/)?.[1] ?? null;
-  return { changed: rest.filter(Boolean).length, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
+  return { changed: rest.length - generated, generated, ahead: Number(head.match(/ahead (\d+)/)?.[1] ?? 0), behind: Number(head.match(/behind (\d+)/)?.[1] ?? 0), upstream };
 }
 // a project's `.hub/status.txt` → its first non-empty line, cut to max characters with an ellipsis; null when there's none
 export function statusLine(text, max = 120) {
@@ -1536,7 +1539,7 @@ export function ciSummary(runs) {
 export const pushOnly = () => new RegExp(process.env.HUB_PUSH_ONLY || 'github\\.com[:/]taxpet06/');
 export function repoCheck(text) {
   const head = String(text).split('\n')[0];
-  const { changed: dirty, ahead, behind, upstream: up } = gitSync(text);
+  const { changed, generated, ahead, behind, upstream: up } = gitSync(text), dirty = changed + generated; // any file can block the pull
   const gone = /\[gone\]/.test(head), branch = head.replace(/^## /, '').split('...')[0].split(' ')[0];
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   const parts = [];

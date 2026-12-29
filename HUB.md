@@ -355,8 +355,9 @@ The labels are looked up again when a turn ends. If two lines say different thin
 
 ### Is it on GitHub?
 
-- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all pushed.
-- A project with no GitHub address says `saved on this PC, not on GitHub` once everything in it is committed.
+- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all your work is pushed.
+- Files the code map rebuilds by itself (`graphify-out/`) aren't counted, so yellow always means your own work. They still go to GitHub with the next push.
+- A project with no GitHub address says `saved on this PC, not on GitHub` once all your work in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
 
 ### Are its GitHub runs failing?
