@@ -8,7 +8,7 @@ import { HOME, alive, isWsl, winFolder, writeJSON } from './platform.mjs';
 
 const ITEMS = ['threads', 'memory/notes.md', 'night.json', 'upcoming.json', 'loose.json', 'shortcuts.json', 'projects.tsv'];
 const KEEP = 7;
-const BUNDLE_MAX = 50e6, BUNDLES_MS = 8 * 60_000; // the time is for all bundles together: the hub stops a daily backup after 15 minutes
+const BUNDLE_MAX = 50e6, PROJECTS_MS = 8 * 60_000; // the time is for all projects together, committing (cli.mjs saveProjects) and packing: the hub stops a daily backup after 15 minutes
 const LIST = 'projects/list.json', BUNDLE = /^projects\/\d+-[\w.-]*\.bundle$/, STAGE = /^backup\.(\d+)\.tmp$/;
 export const shQuote = s => `'${s.replace(/'/g, `'\\''`)}'`;
 const DAY = /^\d{4}-\d\d-\d\d$/, NAME = /^hub-(\d{4}-\d\d-\d\d)\.tar\.gz$/, TEMP = /^hub-\d{4}-\d\d-\d\d\.tar\.gz\.(\d+)\.tmp$/;
@@ -45,8 +45,8 @@ export const hasThreads = state => { try { return fs.readdirSync(path.join(state
 
 // One git bundle per project, every branch in it, plus the list of what is what, all in <stage>/projects. A project that can't be
 // packed is skipped with its reason and the rest go on. → { packed: [{ file, name, path }], skipped: [{ name, why, fix }] }
-function bundleProjects(projects, stage) {
-  const packed = [], skipped = [], end = Date.now() + BUNDLES_MS;
+function bundleProjects(projects, stage, end) {
+  const packed = [], skipped = [];
   fs.mkdirSync(path.join(stage, 'projects'), { recursive: true, mode: 0o700 });
   for (const { name, path: p, why, fix } of projects) {
     const skip = (w, f) => skipped.push({ name, why: w, fix: f });
@@ -68,8 +68,8 @@ function bundleProjects(projects, stage) {
   return { packed, skipped };
 }
 
-// Makes today's backup and returns { day, size, kept, packed, skipped }. projects(): the ones with no remote (cli.mjs localProjects). null: no conversations, so an emptied hub never pushes out good backups.
-export function makeBackup(state, dir, projects = () => []) {
+// Makes today's backup and returns { day, size, kept, packed, skipped }. projects(): the ones with no remote (cli.mjs localProjects), committed first; it may take a while. null: no conversations, so an emptied hub never pushes out good backups.
+export async function makeBackup(state, dir, projects = () => []) {
   if (!hasThreads(state)) return null;
   // not recursive: when the Windows drive isn't mounted this fails, instead of making a look-alike folder on the Linux disk
   try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; }
@@ -81,7 +81,8 @@ export function makeBackup(state, dir, projects = () => []) {
   const stage = path.join(state, `backup.${process.pid}.tmp`);
   let done;
   try {
-    done = bundleProjects(projects(), stage);
+    const end = Date.now() + PROJECTS_MS;
+    done = bundleProjects(await projects(), stage, end);
     if (done.packed.length) items.push('-C', stage, 'projects');
     // Exit 1: a file changed or went away while tar read it. The hub swaps in whole files (writeJSON), so tar still has a complete
     // one; the retries are for what other programs write in place (notes.md, projects.tsv).

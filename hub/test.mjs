@@ -5245,6 +5245,59 @@ test('hub backup / restore: local-only projects come back as clones with every b
   assert.deepEqual([fs.existsSync(path.join(b.state, 'projects')), fs.existsSync(path.join(b.state, 'threads', 'a.json')), fs.existsSync(path.join(b.state, 'memory', 'notes.md'))], [false, true, true]);
 });
 
+test('hub backup commits what is new in local-only projects first; what it can’t commit is named until it can, and stops nothing', { skip: noTar, timeout: 180_000 }, async t => {
+  const b = await localBox(t), { fs, git } = b, doctor = () => JSON.parse(b.hub('doctor', '--json').out).filter(c => c.label === 'Backup' && c.ok !== true);
+  const [notes, secret, merge, hook, loose, busy] = ['Paper Boats/notes', 'secret', 'merge', 'hook', 'loose', 'busy'].map(n => b.repo(n)), stuck = [secret, merge, hook, loose];
+  const online = b.repo('online', { origin: 'https://example.com/me/online.git' }), unlisted = b.repo('unlisted', { list: false }); git(online, 'remote', 'add', 'origin', 'https://example.com/me/online.git');
+  git(b.home, 'init', '-q', '-b', 'main'); b.rows.push(['home', b.home, '-', '-'].join('\t')); b.index();
+  const all = [notes, ...stuck, busy, online, unlisted], old = new Map(all.map(d => [d, b.head(d)])); all.forEach(b.change);
+  b.put(path.join(notes, 'a.txt'), 'one, changed\n'); b.put(path.join(notes, '.gitignore'), 'big.wav\n'); b.put(path.join(notes, 'big.wav'), 'x');
+  b.put(path.join(secret, '.env'), 'K=not-a-real-key\n'); b.put(path.join(merge, '.git', 'MERGE_HEAD'), `${b.head(merge)}\n`); git(loose, 'checkout', '-q', '--detach');
+  const pre = path.join(hook, '.git', 'hooks', 'pre-commit'); b.put(pre, '#!/bin/sh\nexit 1\n'); fs.chmodSync(pre, 0o755);
+  const turn = status => b.put(path.join(b.state, 'threads', 'b.json'), JSON.stringify({ id: 'b', status, project: { name: 'busy', path: busy }, turns: [] })); turn('running');
+  // what a restore of today's backup gives for a project
+  let n = 0; const inBackup = d => {
+    const out = path.join(b.T, `out${n++}`); fs.mkdirSync(out); assert.equal(b.spawnSync('tar', ['-xzf', b.file(b.day), '-C', out]).status, 0);
+    const { file } = JSON.parse(fs.readFileSync(path.join(out, 'projects', 'list.json'), 'utf8')).find(p => p.path === d);
+    git(b.T, 'clone', '-q', path.join(out, 'projects', file), path.join(out, 'back')); return path.join(out, 'back');
+  };
+
+  let r = b.hub('backup', '--daily'); assert.equal(r.code, 0, r.err);
+  const back = inBackup(notes);
+  assert.deepEqual(['a.txt', 'new.txt'].map(f => fs.readFileSync(path.join(back, f), 'utf8')), ['one, changed\n', 'two\n']); assert.equal(fs.existsSync(path.join(back, 'big.wav')), false);
+  assert.deepEqual([b.dirty(notes), git(notes, 'remote'), git(notes, 'rev-parse', 'HEAD~1')], ['', '', old.get(notes)]);
+  for (const [name, why] of [['secret', 'it has a file that looks like a secret \\(\\.env\\)'], ['merge', 'a merge in it is half done'], ['hook', 'its commit failed'], ['loose', 'no branch is checked out in it'], ['busy', 'a conversation is working in it right now']])
+    assert.match(r.out, new RegExp(`^${name}: packed, but without its newest changes, because ${why}.*\\. Fix: `, 'm'));
+  assert.doesNotMatch(r.out, /Not in this backup|online|unlisted/);
+  for (const d of [...stuck, busy]) assert.deepEqual([b.head(d), b.head(inBackup(d))], [old.get(d), old.get(d)], d);
+  for (const d of [online, unlisted]) assert.deepEqual([b.head(d), b.dirty(d)], [old.get(d), '?? new.txt'], d);
+  assert.equal(b.spawnSync('git', ['-C', b.home, 'rev-parse', '-q', '--verify', 'HEAD'], { env: b.env }).status, 1, 'the home folder was committed');
+  assert.deepEqual(doctor().map(l => [l.ok, l.detail.split(',')[0]]), stuck.map(d => ['warn', `the project ${path.basename(d)} is in it without its newest changes`]), 'a running turn is no warning');
+  assert.equal(b.failed(), '', 'no sync failure is written, so nothing is sent to the phone');
+
+  // the Projects screen reads git, so its line follows by itself
+  const { gitSync } = await import('./lib.mjs'), { syncLine } = await import('./public/status.js'), row = d => syncLine({ ...gitSync(git(d, 'status', '--porcelain', '-b')), noRemote: true }).text;
+  assert.deepEqual([row(notes), row(hook)], ['saved on this PC, not on GitHub', '1 file not committed, local only']);
+
+  // a second run that day: no empty commit, the same warnings
+  const saved = b.head(notes); assert.equal(b.hub('backup').code, 0); assert.equal(b.head(notes), saved); assert.equal(doctor().length, 4);
+  // fixed (the detached one with the printed command): committed, packed, and the warnings are gone
+  fs.rmSync(path.join(secret, '.env')); fs.rmSync(path.join(merge, '.git', 'MERGE_HEAD')); fs.rmSync(pre); turn('idle');
+  assert.equal(b.spawnSync('bash', ['-c', doctor().find(l => /loose/.test(l.detail)).fix.split(';')[0]], { env: b.env }).status, 0);
+  r = b.hub('backup'); assert.equal(r.code, 0, r.err); assert.doesNotMatch(r.out, /without its newest/); assert.deepEqual(doctor(), []);
+  for (const d of [...stuck, busy]) assert.deepEqual([b.dirty(d), fs.readFileSync(path.join(inBackup(d), 'new.txt'), 'utf8')], ['', 'two\n'], d);
+  // with no hub alive, a thread left at "running" holds nothing back
+  turn('running'); b.put(path.join(b.state, 'agent.pid'), String(b.spawnSync(process.execPath, ['-e', '']).pid)); b.put(path.join(busy, 'c.txt'), 'x\n'); b.hub('backup'); assert.equal(b.dirty(busy), '');
+});
+
+test('the sync lock: someone else’s is waited for only until the given time, and left in place', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), { locked } = await import('./platform.mjs'), T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-lock-')), lock = path.join(T, 'l');
+  t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
+  await assert.rejects(locked(lock, () => assert.fail('ran without the lock'), Date.now() + 100), /another sync was still running/); assert.ok(fs.existsSync(lock));
+  fs.rmSync(lock, { recursive: true }); assert.equal(await locked(lock, () => 'ran', Date.now() - 1), 'ran', 'a free lock is taken even with no time left to wait');
+});
+
 test('hub restore: a backup from before projects were in it still works; odd names under projects/ are refused', { skip: noTar }, async t => {
   const b = await localBox(t), { fs } = b, src = path.join(b.T, 'src');
   b.put(path.join(src, 'threads', 'x.json'), '{}'); b.put(path.join(src, 'projects.tsv'), ''); fs.mkdirSync(b.dest);

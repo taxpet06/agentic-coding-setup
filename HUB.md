@@ -677,7 +677,10 @@ After an update, the top of Threads lists what changed, in plain words. **Got it
 Once a day the main hub packs its own data into the `HubBackup` folder of your Windows user's `%LOCALAPPDATA%`, and keeps the newest 7.
 
 - **In it**: conversations, the hub's memory notes, the night list, deadlines and loose ends, shortcuts, the project list, and every project that has no GitHub address, with all its branches.
-- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores, and changes not committed yet.
+- **Not in it**: attachments (photos and files sent in conversations), night folders, keys and sign-ins, logs, graphs. From those projects: files that git ignores.
+- **Projects without GitHub are saved first.** Right before packing, the hub commits what is new in each of them, by the same rules as after a turn, so notes you wrote by hand are in the backup too. Projects on GitHub are not touched.
+  - When it can't (a file that looks like a secret, a half-done merge, a failing check), the older version is still packed. `hub backup` says "packed, but without its newest changes, because …" with the fix, and `hub doctor` keeps a warning until a later backup has them. Your phone doesn't buzz for it.
+  - A project where a conversation is working at that moment is left alone. Its changes are saved when the turn ends and are in the next backup. This also holds when you run `hub backup` by hand, but the hub can't see a `claude` or `codex` you started yourself in a terminal.
 - **A project over 50 MB is left out.** `hub backup` and `hub doctor` name it, and any project git can't read, with a fix. Once a project is on GitHub, the normal push takes over and it leaves the backup.
 - **A deleted project** stays in the older backups for up to 7 days, and `hub doctor` says its folder is gone until the next rescan.
 - **What it survives**: a broken or deleted WSL disk. It does **not** survive this PC's drive dying, because the backup is on that same drive.

@@ -1097,7 +1097,12 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **In it**: `threads/` (archived ones too), `memory/notes.md`, `night.json`, `upcoming.json`, `loose.json`, `shortcuts.json`, `projects.tsv`.
 - **Projects with no remote**: `projects/<n>-<name>.bundle` (`git bundle create --all`) and `projects/list.json` with `file`, `name` and `path`. No such project: no `projects/` in the archive.
   - `cli.mjs` `localProjects` picks them, `backup.mjs` `bundleProjects` packs them in `~/.claude/hub/backup.<pid>.tmp`, removed at the end. One left by a killed run goes at the next backup.
-  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together, as the hub stops a daily backup after 15.
+  - Before packing, `cli.mjs` `saveProjects` commits what is new in each one through `push()`, so the rules of `pushOne` and the sync lock hold; `pushOne`'s `report` gives it the reason instead of `fail`, so nothing goes to `failed` or ntfy.
+    - A clean project is skipped. One with a running turn too: `turnIn` reads `status` and `project.path` in `threads/*.json`, which the hub writes at the start and end of a turn, so the command knows it by hand as well. With no hub alive (`agent.pid`), "running" is a leftover and doesn't count. Not seen: agents started in a terminal, and a turn that belongs to another project but edits this one.
+    - Limits: 1 minute each, waiting for the lock included, 4 minutes together. `until` cuts every git call short, except the reset that unstages.
+    - What stays out is kept as `behind` in `backup.json` (`hub doctor`: "is in it without its newest changes"). A running turn is only printed, not kept.
+    - The Projects screen asks git itself (`syncOf`, cached for a minute), so its line follows on its own. An older change card that says "not saved" is settled by the next turn's push, not by the backup.
+  - A bundle goes through memory with a 50 MB cap, so a huge project never fills the disk. Limits: 2 minutes each, 8 minutes together with the commits, as the hub stops a daily backup after 15.
   - Skipped ones (too big, too slow, no commits, damaged, folder gone) are kept as `skipped` in `backup.json`; `hub doctor` gives each its own Backup WARN.
 - **Restore** takes only the names above, `projects/<n>-<safe name>.bundle` and the list, and no links or `..`. The clone goes to the original path, or `<path>-restored-<date>` when that exists.
   - The second printed command brings in the other branches and removes `origin`. A clone's `origin` is the bundle, and with a remote the hub would stop committing and packing the project.
