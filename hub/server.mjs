@@ -2713,7 +2713,7 @@ async function nightApi(req, res, [b, c]) {
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
     const now = await mergeNow(r);
     if (now.landed) throw new HttpError(409, 'That night is already merged.');
-    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR, await computersFor(r));
+    const text = lib.reviewPrompt(now, trees, q.drop, HUB_DIR, await computersFor(r), q.auto);
     const proj = projects().find(x => x.path === HUB_DIR);
     const t = newThread(`Review night shift ${key}`, { name: proj?.name ?? 'hub', path: HUB_DIR });
     // each worktree's live checkout, so the merges it makes there get pushed after every turn

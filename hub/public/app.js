@@ -1192,12 +1192,14 @@ function nightScreen(id, params) {
     // steps switched off before Review and merge, remembered per night on this device; the review thread reverts them
     const dropKey = `hub.nightDrop.${r.key}`, changed = new Set(r.steps.filter(s => s.commit?.commits > 0).map(s => s.id));
     const drop = new Set((() => { try { return JSON.parse(localStorage.getItem(dropKey)) ?? []; } catch { return []; } })().filter(x => changed.has(x)));
-    const reviewLabel = () => drop.size ? `Review and merge (${drop.size} left out)` : 'Review and merge';
+    // on: the review thread merges by itself when it finds nothing serious (lib.mjs autoRules); one choice for every night, on this device
+    const auto = h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: store.get('hub.nightAuto', '') === 'on', onchange: () => { store.set('hub.nightAuto', auto.checked ? 'on' : ''); reviewBtn.textContent = reviewLabel(); } });
+    const reviewLabel = () => `${auto.checked ? 'Review, then merge' : 'Review and merge'}${drop.size ? ` (${drop.size} left out)` : ''}`;
     // job: Merge now's own record (run.json mergeRun); merged: it did every repo, or main has it all some other way (r.landed), so nothing is left to review or keep
     const job = r.mergeRun, busy = !!job && !job.endedAt, merged = !busy && (!!r.landed || (!!job && Object.values(job.repos).every(x => x.state === 'done') && !(data.merge ?? []).length));
     const reviewBtn = !live && !merged && Object.keys(r.trees ?? {}).length ? h('button', { class: 'btn sm', disabled: busy, onclick: async e => {
-      e.target.disabled = true; used('review-merge');
-      try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop] } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
+      e.target.disabled = true; if (auto.checked) used('review-auto'); else used('review-merge');
+      try { const t = await api(`${dev(id)}night/review`, { method: 'POST', body: { key: r.key, drop: [...drop], ...(auto.checked && { auto: true }) } }); location.hash = `#/d/${encodeURIComponent(id)}/t/${t.id}`; } catch (err) { toast(err.message); e.target.disabled = false; }
     } }, reviewLabel()) : null;
     // 'Merge now': the same merge without an agent, only when status.js mergeReady allows it; one tap shows what it will do, the next does it
     const nowBtn = h('button', { class: 'btn quiet sm', type: 'button', 'aria-expanded': 'false', onclick: () => { asking = asking === r.key ? null : r.key; showNow(); if (asking) nowBox.querySelector('.btn')?.focus({ preventScroll: true }); } }, 'Merge now');
@@ -1243,6 +1245,7 @@ function nightScreen(id, params) {
       // Merge now, while it works and after (also after the reload the merge itself causes)
       job ? h('div', { role: 'status' }, Object.entries(job.repos).map(([p, x]) => { const l = mergeResult(x); return h('p', { class: `merge-ln num${l.warn ? ' warn' : ''}` }, h('b', {}, short(((projects ?? []).find(y => y.path === p)?.name ?? p).split(/[\\/]/).pop())), `: ${l.text}`); })) : null,
       computersPart(live ? null : data.computers),
+      reviewBtn ? h('div', { class: 'group gap' }, h('label', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'name wrap' }, 'Merge by itself if the review finds nothing serious'), h('div', { class: 'meta wrap' }, 'If something isn’t right, it stops and asks you.')), auto)) : null,
       reviewBtn || r.pdf || tryIt ? h('div', { class: 'acts-row night-acts' }, reviewBtn, reviewBtn ? nowBtn : null, tryIt, r.pdf ? h('a', { class: 'btn quiet sm', href: `#/d/${encodeURIComponent(id)}/file?path=${encodeURIComponent(r.pdf)}&back=${encodeURIComponent(location.hash)}`, onclick: () => used('pdf') }, icon('file', 'sm'), 'PDF') : null) : null,
       ...(reviewBtn ? [nowOff, nowBox] : []),
       spentOn.length ? h('div', { class: 'group gap' }, spentOn.map(([p, x]) => h('div', { class: 'acct', style: { '--c': acctColor(p) } },

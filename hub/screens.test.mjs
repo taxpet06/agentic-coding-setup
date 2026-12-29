@@ -109,6 +109,28 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         return [...out, posts.length, text().includes('Merged 28 commits and pushed'), !!btn('Review and merge')];
       } finally { window.fetch = real; }`), [true, true, true, true, true, false, true, 'No agent looks at it first. / 28 commits · 146 tests passed · will be pushed to GitHub / 1 commit · no tests were run · stays on this machine', 0, 1, true, false]);
   });
+  await t.test('phone and desktop: the switch above Review and merge changes the button and what it sends, is remembered, and is gone when there is nothing to review', () => {
+    const at = JSON.stringify(`#/d/${encodeURIComponent(self)}/night?key=2026-01-05`);
+    // sent[]: what the button posted. The post is refused, so the page stays where it is
+    const setup = `const real = window.fetch, sent = [], run = { key: '2026-01-05', branch: 'night/2026-01-05', status: 'reported', startAt: 1, wakeAt: 2, endedAt: 2, tz: 'UTC', trees: { '/r/hub': '/w/1' }, forYou: [], steps: [{ id: 'a', title: 'A step', status: 'done', commit: { commits: 1 }, summary: 'Done.' }], mergeCheck: {} };
+      const reply = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => /night\\/review$/.test(u) ? (sent.push(JSON.parse(o.body)), reply({ error: 'test: not now' }, 409)) : /night\\?key=/.test(u) ? reply({ settings: {}, brief: { state: 'off' }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge: [], preview: false, declined: [], now: 1 }) : real(u, o);
+      const sw = () => document.querySelector('label.row:has(.switch)'), auto = () => sw()?.querySelector('.switch'), review = () => [...document.querySelectorAll('.night-acts .btn')].find(b => b.textContent.startsWith('Review')), keep = () => document.querySelector('.switch[aria-label="Keep A step"]');
+      const send = async () => { const n = sent.length; review().click(); await until(() => sent.length > n && !review().disabled); return sent.at(-1); };
+      location.hash = '#/threads'; await wait(200); location.hash = ${at};`;
+    for (const [w, h] of [['390', '844'], ['1280', '800']]) {
+      ab('set', 'viewport', w, h);
+      assert.deepEqual(page(`${setup} try { if (!await until(review)) return 'no button';
+        const out = [auto().checked, sw().innerText.split('\\n')[0], sw().offsetHeight >= 44, sw().getBoundingClientRect().bottom <= review().getBoundingClientRect().top, sw().querySelector('.name').scrollWidth <= sw().querySelector('.name').clientWidth, document.documentElement.scrollWidth, review().textContent, await send()];
+        sw().click(); out.push(auto().checked, review().textContent, await send()); keep().click(); out.push(review().textContent, await send()); keep().click(); return out;
+      } finally { window.fetch = real; }`),
+      [false, 'Merge by itself if the review finds nothing serious', true, true, true, Number(w), 'Review and merge', { key: '2026-01-05', drop: [] }, true, 'Review, then merge', { key: '2026-01-05', drop: [], auto: true }, 'Review, then merge (1 left out)', { key: '2026-01-05', drop: ['a'], auto: true }], w);
+      ab('reload');
+      assert.deepEqual(page(`${setup} try { if (!await until(review)) return 'no button'; const out = [auto().checked, review().textContent]; sw().click(); out.push(auto().checked, review().textContent);
+        run.landed = true; location.hash = '#/threads'; await wait(200); location.hash = ${at}; await until(() => document.querySelector('#app main').innerText.includes('Already merged.')); return [...out, !!sw(), !!review()];
+      } finally { window.fetch = real; }`), [true, 'Review, then merge', false, 'Review and merge', false, false], `${w} after a reload`);
+    }
+  });
   await t.test('phone: what each computer needs is one closed line with a command to copy, and its lines leave while you look', () => {
     ab('set', 'viewport', '390', '844');
     assert.deepEqual(page(`const real = window.fetch, clip = navigator.clipboard.writeText, copied = []; navigator.clipboard.writeText = async x => { copied.push(x); };

@@ -190,6 +190,19 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Review and merge
 
 - **Review and merge** opens a thread that walks you through the branch and asks before merging.
+- Turn on **Merge by itself if the review finds nothing serious** above it, and the button says **Review, then merge**. The thread still reviews, tests and shows you everything, then merges and pushes without asking.
+  - It may fix small, clear bugs first and test again.
+  - It stops before merging and asks one yes-or-no question when something isn't right:
+    - two versions clash;
+    - tests keep failing or couldn't run;
+    - your own rows or files disappeared without a reason;
+    - it touches who can get in, permission prompts, pushing, sign-ins or a new package;
+    - a step you left out can't be taken out cleanly;
+    - it found a bigger bug, or it isn't sure.
+  - A question shows the thread as **Needs you** and sends a notification. Skipping it, or no answer within an hour, means no. If Codex did the review, it can't show a question card: the thread reads **Done**, and its message starts with `Not merged`.
+  - If one project is fine and another isn't, it merges the good one and asks about the other.
+  - Its last message starts with `Merged and pushed` or `Not merged` and the reason.
+  - The switch is off until you turn it on, and each device remembers its own.
 - Each step that changed code has a **Keep** switch. Turn one off and the review thread takes that step out before merging.
 - To leave out a step of an included older night, review that night first.
 - Ideas you turn down aren't proposed again unless the night can say what is different.

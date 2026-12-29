@@ -238,7 +238,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Review and merge
 
 - The **Keep** choice is remembered per night on that device.
-- With switches off the button says `Review and merge (2 left out)`. The review thread takes those commits out with `git revert` before merging.
+- **Merge by itself**: the switch above the button is `hub.nightAuto` in that device's `localStorage`, one choice for every night. The button sends `auto: true` to `POST /api/night/review`; anything but a real `true` counts as off.
+  - It changes only the first message. `lib.mjs` `reviewPrompt` swaps the "ask me before merging" sentence for the owner's approval (this branch, these repos) and adds `autoRules` at the end: what it may fix, when it must stop, how it asks. With the switch off the message is word for word what it was. The hub itself checks none of these rules; the agent does.
+  - A stop is Claude's AskUserQuestion, so **Needs you** and the `Claude asks` notification come from [Questions](#questions). After an hour without an answer the turn goes on, and the rules say to leave that repo unmerged. The answer to **Skip** tells an agent to use its best judgment, so the rules say a skip is a no.
+  - Codex has no question tool. There the reason and the question start the last message, so the thread shows as done and unread, and the notification starts with `Not merged`.
+  - It pushes with `hub push`, which keeps the lock and `HUB_PUSH_ONLY`, because the usual push only runs when the turn ends and a question can hold the turn open.
+  - Counted as `review-auto`; `review-merge` counts only reviews that ask.
+- With switches off the button says `Review and merge (2 left out)`, or `Review, then merge (2 left out)`. The review thread takes those commits out with `git revert` before merging.
 - Each step records its commit range, `base..head`, in `run.json`.
 - Every repo it merges is pushed after each turn, not just the hub repo.
 - Turned-down ideas are an Up next task switched off in the report, or one of the agent's ideas deleted from Up next. The newest 40 are in `~/.claude/hub/night.json` under `refused` (`lib.mjs` `refusedAdd`, `refusedNote`).
@@ -265,7 +271,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - While it works, `run.json` has `tests.first`, so a restart in the middle still names what failed. The run ends with the hub, and the next start removes the worktree.
 - The report and its notification don't wait. The line says `running the tests…`, then `running the tests a second time…`, and the report and PDF are written again with the result.
 - Saved in `run.json` as `mergeCheck` with both commit ids.
-- The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging.
+- The review thread starts from the same facts, is told the check covered the full branch when steps were left out, and still asks before merging unless **Merge by itself** was on.
 - Only the machine's real hub runs the tests. They start private hub copies that end nights of their own, so a copy that tested too would never stop.
 - `lib.mjs` `parseMergeTree`, `parseTap`, `tryAgain`, `bothTries`, `mergeLine`; `server.mjs` `tryMerge`, `testMerge`. Tests swap the command, for both runs, with `HUB_MERGE_TEST`.
 
