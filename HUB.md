@@ -92,6 +92,7 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 - **Settings → Memory** shows the long-term notes the night shift keeps about your preferences, decisions, people and projects, and open threads. Each line has its date and source thread.
 - The **×** on a line turns into a red **Delete** for 4 seconds. Tapping it removes that line and nothing else.
 - **Pick up** on an open thread reopens the thread it came from, or starts a new one with the line typed but not sent.
+- **Old Claude threads** keep their full memory for a year after you last used them. The conversations are plain text files on that computer; to keep them longer or shorter, change the number after `cleanupPeriodDays` in `claude/settings.json` (it counts days).
 
 ### What you use
 

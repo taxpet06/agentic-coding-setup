@@ -97,6 +97,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Pick up** opens the source thread when it's still on that machine, else the new-thread form with `Let's pick this up: <line>` typed but not sent.
 - It shows the machine you last opened, else this one. The chips are the ones Threads and Projects use.
 - `GET`/`DELETE /api/d/<machine>/memory`; `lib.mjs` `parseNotes`, `dropLine`.
+- **Old threads**: `cleanupPeriodDays` in `claude/settings.json` ([docs](https://code.claude.com/docs/en/settings-reference#cleanupperioddays); default 30, minimum 1). Claude Code deletes older session transcripts (`<config>/projects/<slug>/<id>.jsonl`) in the background after a session starts, without a message.
+  - With the transcript gone, `--resume` fails and `runProvider`'s `noSession` branch starts a fresh session from `lib.contextFor`: about the last 24,000 characters.
+  - One value covers every account, as `prepareProfile` links (Windows: copies) `~/.claude/settings.json` into each profile. It reaches a machine through `bootstrap.sh`, which the hub runs by itself except on Windows (see Same setup).
+  - `capture.sh` copies the live file back whole, so running it before `bootstrap.sh` would drop the key; a test in `test.mjs` fails then.
 
 ## What you use
 

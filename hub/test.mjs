@@ -75,6 +75,12 @@ test('every Opus and Sonnet in the picker has its own effort level: newer Claude
   for (const id of MODELS.filter(m => /opus|sonnet/.test(m))) assert.ok(modelSettings[id]?.effortLevel, `add ${id} to modelSettings in claude/settings.json`);
 });
 
+test('old threads keep their memory: Claude Code deletes conversations unused for 30 days unless told otherwise', async () => {
+  const fs = await import('node:fs');
+  const { cleanupPeriodDays: days } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'claude', 'settings.json'), 'utf8'));
+  assert.ok(Number.isInteger(days) && days >= 365, `cleanupPeriodDays in claude/settings.json is ${days}; it must be a whole number of at least 365`);
+});
+
 test('unread: a reply finished after the owner last opened the thread, or an agent waits on them; never night threads', () => {
   const done = { id: 'a', status: 'idle', lastStatus: 'done', waiting: 0, endedAt: 2000, seenAt: null, night: false };
   assert.equal(isUnread(done), true, 'never opened, reply finished');
