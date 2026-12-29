@@ -143,6 +143,18 @@ export function looksLikeLeetCode(text) {
 // 'Practise first' on a Coming up row that names a coding test, and what it types (Auto reads it as LeetCode)
 export const isCodingTest = text => /\b(coding (test|assessment)|online assessment|hackerrank|codesignal|codility|coderpad)/i.test(text ?? '');
 export const practiseText = action => `LeetCode mock test, like the real one: ${action.trim().replace(/[.!?]+$/, '')}. Ask me how long it is if you don't know, then start.`;
+// a Coming up line that asks to apply for a job or internship: the far-off ones share one closed row, so in doubt it says no and the line stays in sight.
+// 'apply to X' counts for a name (a capital) or a job word; 'apply for …' and a bare 'and apply' only with a job word
+const JOB_WORD = /\b(intern(ship)?s?|jobs?|summer stay|traineeships?|trainee|apprenticeships?|graduate (programme|program|role|scheme)|new[- ]grad|working student)\b/i;
+const NOT_A_JOB = /\b(visas?|permits?|passports?|licen[cs]es?|loans?|grants?|scholarships?|fellowships?|aid|housing|dorms?|flats?|apartments?|cards?|refunds?|insurance|universit(y|ies)|college|masters?|master['’]s|phd|courses?|school|exchange|conferences?|hackathons?|council|committee|clubs?)\b/i;
+const OTHER_TASK = /^(optional: )?(cancel|check|confirm|make sure|renew|register|log ?in|sign)\b|\b(interviews?|second form|register for|(not|never|\w+n['’]t) apply)\b/i;
+const APPLY = /^(.*?)\bapply\b(?: (?:first|early|soon|now|today|online))?(?: (to|for) ([^;,.]+)|(?=[;,.!]|$| (?:if|before|by|once|when|through|early|soon|now|today|online)\b))/is;
+export function isJobLine(text) {
+  const s = String(text ?? '').trim(), m = isCodingTest(s) || OTHER_TASK.test(s) ? null : APPLY.exec(s);
+  if (!m) return false;
+  const what = m[3] ?? m[1]; // what he applies to; for a bare 'apply', the words before it
+  return !NOT_A_JOB.test(what) && (JOB_WORD.test(what) || m[2]?.toLowerCase() === 'to' && /^(the )?[A-Z0-9]/.test(what));
+}
 // a link to a job posting: an application site or an employer's careers pages, by address only (tapping one in a thread offers 'did you apply?').
 // go.vansh.nyc is the short link the internship lists use. GitHub and documentation have jobs of their own (CI, cron), so never those
 const JOB_HOST = /careers\.|(^|[.-])(career|jobs?|greenhouse|lever|ashbyhq|myworkday(jobs|site)|smartrecruiters|icims|workable|ultipro|avature|taleo|applytojob|joinhandshake|pinpointhq|lifeattiktok)\.|\.jobs$|^go\.vansh\.nyc$|^higher\.gs\.com$/;
@@ -408,7 +420,7 @@ export const FEATURES = {
   'new-thread': 'Starting a new thread', search: 'Search threads', history: 'Threads by History', dictation: 'Dictation', shortcut: 'Shortcuts', 'quick-actions': 'Quick actions in the / menu',
   'follow-up': 'Quick follow-ups under a reply', fork: 'Fork thread', 'ask-thread': 'Ask about this thread', tonight: 'Do it tonight', 'save-notes': 'Save as notes', 'until-done': 'Until it’s done', 'agent-notes': 'Notes for the agent',
   'pick-rows': 'Pick rows', 'copy-draft': 'Copy a drafted answer', 'job-link': 'Did you apply?', 'go-through': 'Go through these', star: 'Star a file', comment: 'Comments on a document', pdf: 'PDF button', 'file-search': 'Find a file',
-  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'review-auto': 'Review, then merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up', 'line-applied': 'I applied on a to-do line',
+  'report-problem': 'Report a problem', 'do-it': 'Do it', practise: 'Practise first', 'not-now': 'Not now', 'yes-no': 'Yes or No on a question', 'sort-them': 'Sort them', 'review-merge': 'Review and merge', 'review-auto': 'Review, then merge', 'merge-now': 'Merge now', 'try-it': 'Try it', 'coming-tick': 'Tick in Coming up', 'jobs-row': 'Job applications row in Coming up', 'line-applied': 'I applied on a to-do line',
   ...Object.fromEntries(Object.entries(THEMES).map(([k, [name]]) => [`theme:${k}`, `${name} theme`])),
 };
 // a night step's result as one plain sentence, from its summary: the first real sentence, without headings, labels, tables,

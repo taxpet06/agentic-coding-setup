@@ -260,6 +260,19 @@ test('Practise first: which Coming up rows name a coding test, and what the butt
   assert.equal(looksLikeLeetCode(practiseText('Do the Acme online assessment')), true, 'Auto sends it to ~/leetcode');
 });
 
+test('job applications row: which Coming up lines ask to apply for a job, and in doubt it is no', async () => {
+  const { isJobLine } = await import('./public/status.js');
+  for (const yes of ['Apply to Acme’s software internship in Leeds', 'Apply to Globex. New: an older copy of the ad was only for students at one university, so it may still be a no', 'Apply to Initech, Hooli and Umbrella, with Hooli first because it fills early',
+    'Apply first to Acme and Globex; they show no deadline', 'apply to the summer job at Hooli', 'Ask Hooli in Nice if a summer stay is possible, and apply if it is', 'Pick one Globex internship, Rome or London, and apply; they allow one application per person',
+    'Decide on Initech’s internship and apply if you want it; it needs a UK visa', 'Ask a professor for a reference letter, then apply to Umbrella', 'Ask the college if work abroad counts, then apply to Acme in Tokyo', 'Apply for the trainee role at Globex', 'Apply to D. E. Example’s studio'])
+    assert.equal(isJobLine(yes), true, yes);
+  for (const no of ['Cancel the music trial before the first charge', 'Do the Acme HackerRank coding test and the Globex voice interview', 'Do the Acme voice interview, then apply to Globex', 'Take the online assessment, then apply to Acme’s internship',
+    'Send Acme’s second form to complete your application', 'Check that your earlier Acme application arrived, and apply to the Leeds internship if it didn’t', 'Sign in again to Claude personal', 'Register for the chess club’s online session if you want to run',
+    'Optional: pick one active application as your December favourite', 'Don’t apply to Acme before Friday', 'Apply for a visa for the internship', 'Apply to the bank for a loan', 'Apply to Example University', 'Apply for housing', 'Apply to renew your passport',
+    'Apply the update to the internship tracker', 'Ask about a visa for the internship and apply', 'Decide if you want to apply', 'Reply to Acme about the internship', 'You applied to Acme', 'Pay the electricity bill', '', null, undefined])
+    assert.equal(isJobLine(no), false, String(no));
+});
+
 test('a mock test sent on Auto makes ~/leetcode with the rules for both agents, and never overwrites one that is there', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), { practiseText } = await import('./public/status.js');
   const n = await nightHub(t, {}), dir = path.join(n.home, 'leetcode'), read = f => fs.readFileSync(path.join(dir, f), 'utf8');

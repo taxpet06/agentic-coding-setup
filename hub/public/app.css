@@ -177,6 +177,9 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .foryou .up-meta { overflow: visible; white-space: normal; } /* .meta clips, which cut the focus ring on '3 joined' */
 .up-meta .warn { color: var(--warn); }
 .up-meta a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-next { display: flex; column-gap: 4px; } /* the days stay in sight when the name is cut */
+.up-next > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.up-next > :last-child { flex: none; }
 .up-form { display: grid; gap: 10px; padding: 14px; }
 .up-also { font-size: 14px; color: var(--text-2); }
 .up-also p { margin: 0; }

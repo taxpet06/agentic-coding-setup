@@ -960,6 +960,60 @@ test('Coming up: Practise first only on a coding test, and what it types, on a p
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
+test('Coming up: far-off job applications share one closed row, with the count, the first one and every button inside, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-jobsrow-')), session = `hub-jobsrow-${process.pid}`, base = `http://127.0.0.1:${port}/`, file = path.join(state, 'upcoming.json');
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, read = id => JSON.parse(fs.readFileSync(file, 'utf8')).find(x => x.id === id);
+  const long = 'Globex’s summer internship in Leeds, with the cover letter and the signed form from the college', stay = 'Ask Hooli if a summer stay is possible, and apply if it is';
+  const list = [['near', 'Apply to Initech’s internship in Oslo', 2], ['long', `Apply to ${long}`, 3], ['stay', stay, 5], ['trial', 'Cancel the music trial before it charges', 6], ['ship', 'Apply to Umbrella’s internship in Boston', 8],
+    ['chess', 'Register for the chess club evening', 9], ['bill', 'Pay the electricity bill', 12], ['rome', 'Apply to Vandelay’s internship in Rome', 20]].map(([id, action, n]) => ({ id, action, due: day(n), done: false, remindedAt: [] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`));
+  // main(): the lines outside the row; said(): the row's two lines; inside(): name and days of each line in it; again(): what another device's change does, without the minute's wait
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const box = () => document.querySelector('.up-jobs'), head = () => box().querySelector('summary'), text = x => x?.textContent, main = () => [...document.querySelectorAll('.coming .group > .row')].map(r => text(r.querySelector('.name') ?? r));
+    const said = () => [...head().querySelectorAll('.name, .meta')].map(text), inside = () => [...box().querySelectorAll(':scope > div.row')].map(r => text(r.querySelector('.name')).split(' ')[2] + ' ' + text(r.querySelector('.up-meta')));
+    const line = s => [...document.querySelectorAll('.coming .row')].find(r => text(r.querySelector('.name'))?.includes(s)), btn = s => [...document.querySelectorAll('.up-form button')].find(b => b.textContent === s);
+    const again = async () => { const old = document.querySelector('.coming .group'); line('music trial').querySelector('.up-meta button').click(); btn('Cancel').click(); await wait(500); return document.querySelector('.coming .group') !== old; };
+    const posts = window.posts ??= []; if (!window.realFetch) { window.realFetch = window.fetch; window.fetch = (u, o) => { if (u === '/api/used' && o?.method === 'POST') posts.push(JSON.parse(o.body)); return realFetch(u, o); }; } ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  ab('open', base); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
+  for (const [k, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
+    fs.writeFileSync(file, JSON.stringify(list)); ab('set', 'viewport', String(w), String(h)); ab('open', `${base}?${k}#/threads`);
+    // closed at first: due in 2 days stays with the others, due in 3 is in the row, and 'more' counts only the lines outside it; the days show although the name is cut
+    assert.deepEqual(page(`await until(box); const days = head().querySelector('.up-next > :last-child').getBoundingClientRect(), r = head().getBoundingClientRect();
+      return [main(), box().open, said(), days.right <= r.right && days.width > 0, r.height >= 44, box() === box().parentNode.lastChild, document.documentElement.scrollWidth <= innerWidth];`),
+    [['Apply to Initech’s internship in Oslo', 'Cancel the music trial before it charges', 'Register for the chess club evening', '1 more'], false, ['4 job applications', `next: ${long}, in 3 days`], true, true, true, true], k);
+    shot(`jobs-${k}-closed`);
+    // open: every line with its tick, date and Do it; still open after a redraw, and one opening is counted once
+    assert.deepEqual(page(`head().click(); await wait(300); const out = [inside(), [...box().querySelectorAll(':scope > div.row')].every(r => r.querySelector('.check input') && r.querySelector('.btn'))];
+      out.push(await again(), box().open, main().length); Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState;
+      await wait(100); return [...out, posts.map(p => p['jobs-row'] ?? 0).reduce((a, b) => a + b, 0)];`), [['Globex’s in 3 days', 'if in 5 days', 'Umbrella’s in 8 days', 'Vandelay’s in 20 days'], true, true, true, 4, 1], k);
+    shot(`jobs-${k}-open`);
+    // changing a date happens in place; a tap on the row can't fold the form away
+    assert.deepEqual(page(`line('Umbrella').querySelector('.up-meta button').click(); const out = [!!box().querySelector('.up-form')]; head().click(); await wait(100); out.push(box().open);
+      document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(4))}; btn('Save').click(); await until(() => line('Umbrella')?.innerText.includes('in 4 days')); return [...out, box().open, inside()];`),
+    [true, true, true, ['Globex’s in 3 days', 'Umbrella’s in 4 days', 'if in 5 days', 'Vandelay’s in 20 days']], k);
+    assert.equal(read('ship').due, day(4), k);
+    // a tick changes the count and the first one at once, and unticking brings them back
+    assert.deepEqual(page(`const b = line('Globex').querySelector('.check input'); b.click(); await until(() => said()[0].startsWith('3')); const out = [said(), box().open]; b.click(); await until(() => said()[0].startsWith('4')); return [...out, said()[1]];`),
+      [['3 job applications', 'next: Umbrella’s internship in Boston, in 4 days'], true, `next: ${long}, in 3 days`], k);
+    // moved to 2 days from now it leaves the row; the three left are too few for one, so the list is as before
+    assert.deepEqual(page(`line('Umbrella').querySelector('.up-meta button').click(); document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(2))}; btn('Save').click(); await until(() => !box()); return [!!box(), main()];`),
+      [false, ['Apply to Initech’s internship in Oslo', 'Apply to Umbrella’s internship in Boston', `Apply to ${long}`, '5 more']], k);
+  }
+  // a far-off job typed in as the fourth makes the row, already open, so what was added is on screen
+  assert.deepEqual(page(`[...document.querySelectorAll('.coming button')].find(b => b.textContent === 'Add a deadline').click(); document.querySelector('.up-form input[type=text]').value = 'Apply to Wonka’s internship';
+    document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(30))}; btn('Add').click(); await until(box); return [box().open, inside().at(-1), said()[0]];`), [true, 'Wonka’s in 30 days', '4 job applications']);
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; after it I applied ticks the line and types the message, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-open-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-open-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';

@@ -254,6 +254,11 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- Job applications due in more than 2 days share one closed row, such as `24 job applications`, with the first one under it: `next: Globex’s internship in Leeds, in 5 days`. So a bill or an event isn't lost among them.
+  - Tap the row to open it. Every line inside has its usual buttons, and the row stays open until you close it or leave the screen.
+  - An application that is overdue or due within 2 days is in the list itself, with everything else.
+  - With fewer than 4 of them there is no row. A line the hub isn't sure about stays in the list.
+  - Reminders come as before.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
 - A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
 - **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
