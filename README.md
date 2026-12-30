@@ -109,7 +109,7 @@ hub doctor                  # read-only setup check: OK / WARN / FAIL per item, 
 - **Secrets never get committed.** A repo is skipped and reported if a commit would include `.env*`, keys, certificates, credential files or SQLite databases.
 - **No history rewriting.** Pulls are fast-forward only, pushes rebase your commits onto new remote ones (or merge, if you have merged something locally), conflicts abort and get reported, and nothing is ever force-pushed. Concurrent syncs queue behind one lock.
 - **Files from disk never run in the app.** The viewer serves them sandboxed, with no scripts.
-- **Night work waits for you.** It lives on branches without an upstream, so the sync never pushes it, and overnight permission prompts are declined rather than left waiting.
+- **Night work waits for you.** It lives on `night/<date>` branches in their own worktrees, which the sync never pushes, and overnight permission prompts are declined rather than left waiting.
 
 Failures land in `~/.claude/hub/failed` and are shown at the start of the next session (and on your phone through ntfy, if you set `HUB_NTFY_TOPIC`).
 

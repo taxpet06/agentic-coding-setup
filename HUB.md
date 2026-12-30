@@ -393,7 +393,7 @@ The labels are looked up again when a turn ends. If two lines say different thin
 
 ### Is it on GitHub?
 
-- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all your work is pushed.
+- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed`, `branch new-menu not pushed` (that branch was never on GitHub) or `local only` (some commits aren't on GitHub at all, and the hub won't push them by itself). Nothing extra means all your work is pushed.
 - Files the code map rebuilds by itself (`graphify-out/`) aren't counted, so yellow always means your own work. They still go to GitHub with the next push.
 - A project with no GitHub address says `saved on this PC, not on GitHub` once all your work in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
@@ -599,7 +599,9 @@ In Codex threads, a connector call (Notion, a calendar and so on) shows while it
 
 ### Change summary
 
-- Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
+- Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only. On a side branch it names it: **Pushed to new-menu**.
+- **Side branches are saved too.** When an agent works on a new branch in one of your own projects, the hub commits it and puts the branch on GitHub after the turn. Main isn't touched. Night branches still wait for your review.
+- If GitHub already has a different branch with that name, nothing is overwritten: the card says so, and your work stays saved on this machine.
 - A project with no GitHub address is committed on this PC instead, and the card says **Saved on this PC, not on GitHub**. If that didn't work it says **Not committed**, with the reason.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
 - If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
@@ -701,8 +703,9 @@ Once a day the main hub packs its own data into the `HubBackup` folder of your W
 
 ## Safety rails (deliberate)
 
-- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
+- Only **your own repos** are committed and pushed, side branches included: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
 - A repo is skipped and reported if a commit would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json` or `*.sqlite`.
+- Never put on GitHub by itself: night branches, a new side branch of this public repo, and a branch this machine knows was deleted on GitHub.
 - It never force-pushes. Real conflicts stop and are reported. A repo in the middle of a rebase or merge is left alone.
 - This repo is public, so new files outside its known folders are held back from the automatic commit.
 - Agents in threads with no project save your own files under `~/hub-files/<topic>`, not in this repo.

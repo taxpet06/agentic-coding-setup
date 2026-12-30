@@ -243,7 +243,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Nothing lands on main by itself
 
-- Worktrees are under `~/.claude/hub/night/<date>/work/`, on the branch `night/<date>`, with no upstream, so the hooks never push it.
+- Worktrees are under `~/.claude/hub/night/<date>/work/`, on the branch `night/<date>`. `hub push` leaves both a linked worktree and any `night/*` branch alone (`neverPushed` in `platform.mjs`).
 - Per repo, a new night starts from the newest earlier night whose work isn't in main yet, with main merged on top, so it also has what the owner did since. Merged and squash-merged nights are skipped.
 - The report (Night tab and PDF), the review thread and the night's agents are told about the included night. After the newer night is merged, the older report says `Already merged`. Merging the older one first works too.
 - If the older night clashes with main, or git fails, the new one starts from main and the line says why.
@@ -621,8 +621,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
 - `gitSync` (`lib.mjs`) splits the files: `changed` is the owner's own, `generated` is what sits in a `graphify-out/` at any depth. A file moved in or out of it is the owner's. `syncLine` and **Push now** use only `changed` and `ahead`. An older hub sends no `generated`: that reads as 0, and its `changed` still includes the map. `hub push` commits both, and `repoCheck` (`hub doctor`) counts both, because any file can block the update pull.
-- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
-- **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `branch <name> not pushed` when `hub push` may put that branch on GitHub (`first`, from `neverPushed`), else `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
+- **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. With no upstream it shows only when there is a `first`. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?
 
@@ -1014,7 +1014,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Change summary
 
-- `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`, or the branch when it isn't the default one (`side`, from `onMain`); **Local only** means no upstream and nothing `hub push` may push.
 - With no remote at all, `pushState` adds `saved` to `push: 'local'`: true (all committed) reads **Saved on this PC, not on GitHub**, false reads **Not committed**, with `pushError`. The next `settleCards` in that repo settles the false ones too. Older apps ignore `saved` and show Local only.
 - Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. Rows are matched by their first cell (JSONL: `id`, or the whole line), so edited and moved rows don't count; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
 - Excel comparison reads worksheet XML and `xl/sharedStrings.xml` directly from the ZIP with Node's built-in zlib; no package is added. Only files already in the diff are opened, and binary history uses `git show` with a buffer.
@@ -1027,6 +1027,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
 - **No remote at all**: `hub push` commits and stops (`cli.mjs` `localOnly`, `pushOne`): no fetch, no push, no remote made. The guards are the same: mid-rebase, mid-merge, `SECRETS`, a failing hook. Without a git email the commit is by `hub <hub@localhost>`.
   - Left alone: a repo with any remote, one not in `projects.tsv`, a detached HEAD, a linked worktree (its `.git` is a file), the hub repo, the home folder.
+- **A branch GitHub never had** (`platform.mjs` `neverPushed`; `pushOne`, `pushState` and `syncOf` all ask it): same guards and commit as main, a fetch, then `git push -u origin HEAD:refs/heads/<branch>`, never forced.
+  - `git config branch.<name>.merge` tells it from a branch that was pushed once and deleted on GitHub: that one stays gone. Git only knows it is gone after a `git fetch --prune`; until then new work on it is pushed as on any tracked branch, which makes it again.
+  - Clean with every commit on some remote branch: nothing is pushed, and the card says Pushed with the sha.
+  - Left alone: a linked worktree or submodule (`.git` is a file), `night/*`, the hub repo, the home folder, an origin off the allow-list, a detached HEAD, a repo not in `projects.tsv`.
+  - Refused because GitHub has other work under that name: `a different <branch> is already on GitHub` in `failed`. The commit stays here.
+  - Only the checked-out branch is looked at.
+- Cards keep their `branch`. A push settles another branch's "Not pushed" card only when that branch has no commit GitHub lacks (`settleCards`).
 - **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
 - It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
 - It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
@@ -1166,6 +1173,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Safety rails (deliberate)
 
 - The default for `HUB_PUSH_ONLY` is the repo owner's GitHub account (`pushOnly` in `lib.mjs`).
+- A side branch's first push: see *Change summary*.
 - Pull at session start is `--ff-only`. When it can't, it says whether GitHub was unreachable, both sides have new commits, or something local is in the way.
 - Push fetches first. Unreachable is reported as that and retried on the next push. With nothing new on GitHub it pushes straight away.
 - Otherwise it does `pull --rebase --autostash`, or a normal merge (`pull --no-rebase`) when the unpushed commits include a merge, so conflicts settled in it stay settled.

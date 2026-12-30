@@ -15,7 +15,7 @@ import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
 import { writePrintCopy } from './shrink.mjs';
-import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
+import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked, neverPushed } from './platform.mjs';
 import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
@@ -470,9 +470,12 @@ async function syncOf(p) {
   const remote = p.origin ? 'origin' : await run('git', ['-C', p.path, 'remote'], { timeout: 5000 }).then(r => r.stdout.trim(), () => '?');
   const st = lib.gitSync(out.stdout);
   // no upstream (a branch never pushed, or no branch checked out) still says nothing about the commits: are they all on GitHub already?
-  const saved = !!remote && !st.upstream && await run('git', ['-C', p.path, 'rev-list', '-n', '1', 'HEAD', '--not', '--remotes'], { timeout: 5000 }).then(r => !r.stdout.trim(), () => false);
-  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }) };
+  const saved = !!remote && !st.upstream && await onGitHub(p.path, 'HEAD').catch(() => false);
+  const first = !!remote && !st.upstream && (st.changed || !saved) && await newBranch(p.path); // Push now saves it for the first time
+  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }), ...(first && { first }) };
 }
+const onGitHub = async (cwd, ref) => !(await git(cwd, ['rev-list', '-n', '1', ref, '--not', '--remotes'])).trim(); // is every commit of ref there?
+const newBranch = cwd => neverPushed(cwd, args => git(cwd, args).then(s => s.trim(), () => null), projects().map(p => p.path), HUB_DIR);
 const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
 function syncStates() {
@@ -606,10 +609,13 @@ function watchFailed(where) {
 async function settleCards(where, reason, ...cards) {
   const unsafe = x => x.push === 'unpushed' || x.saved === false; // saved: only on local-only repos, is everything committed?
   const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
-  Object.assign(st, { saved: st.saved, pushError: unsafe(st) ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
-  for (const t of threads.values()) {
-    if ((t.project?.path ?? HUB_DIR) !== where) continue;
-    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && unsafe(i))).map(i => [turn, i]));
+  Object.assign(st, { saved: st.saved, branch: st.branch, side: st.side, pushError: unsafe(st) ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
+  // a card from another branch waits while that branch has work GitHub hasn't: pushing this one didn't save it
+  const mine = [...threads.values()].filter(t => (t.project?.path ?? HUB_DIR) === where), waits = new Set();
+  for (const b of new Set(mine.flatMap(t => t.turns.flatMap(x => x.items ?? [])).filter(i => i.kind === 'changes' && unsafe(i) && i.branch && i.branch !== st.branch).map(i => i.branch)))
+    if (!await onGitHub(where, `refs/heads/${b}`).catch(() => true)) waits.add(b); // the branch is gone here: nothing left to wait for
+  for (const t of mine) {
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && unsafe(i) && !waits.has(i.branch))).map(i => [turn, i]));
     if (!hits.length) continue;
     for (const [, i] of hits) Object.assign(i, st);
     saveThread(t, true, false);
@@ -1133,8 +1139,13 @@ async function pushState(cwd) {
   const dirty = (await git(cwd, ['status', '--porcelain']).catch(() => 'x')).trim();
   if (!(await git(cwd, ['remote']).catch(() => '?')).trim()) return { push: 'local', head, saved: !dirty }; // before the upstream: that can be another local branch
   const ahead = await git(cwd, ['rev-list', '--count', '@{u}..HEAD']).catch(() => null);
-  if (ahead == null) return { push: 'local', head }; // no upstream, nothing to push to
-  return { push: Number(ahead) === 0 && !dirty ? 'pushed' : 'unpushed', head };
+  const [ref, main] = (await Promise.all(['HEAD', 'refs/remotes/origin/HEAD'].map(r => git(cwd, ['symbolic-ref', '-q', r]).catch(() => '')))).map(s => s.trim().replace(/^refs\/(heads|remotes)\//, ''));
+  if (ahead == null) {
+    const branch = await newBranch(cwd);
+    if (!branch) return { push: 'local', head }; // no upstream, nothing to push to
+    return { push: !dirty && await onGitHub(cwd, 'HEAD').catch(() => false) ? 'pushed' : 'unpushed', head, branch };
+  }
+  return { push: Number(ahead) === 0 && !dirty ? 'pushed' : 'unpushed', head, branch: ref, side: !lib.onMain(ref, main) || undefined }; // side: the card names the branch
 }
 
 // ---------- approvals: Claude's permission prompts, answered from the phone ----------

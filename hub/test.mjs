@@ -790,6 +790,7 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   assert.equal(syncLine({ ...local, noRemote: true }).text, '1 file not committed, local only');
   assert.deepEqual(syncLine({ ...gitSync('## HEAD (no branch)\n'), saved: true }), { text: '', warn: false }, 'no branch checked out, every commit on GitHub');
   assert.deepEqual(syncLine({ ...local, saved: true }), { text: '1 file not committed', warn: true });
+  assert.deepEqual(syncLine({ ...local, first: 'idea' }), { text: '1 file not committed, branch idea not pushed', warn: true }); assert.equal(syncLine({ ...local, saved: true, first: 'idea' }).text, '1 file not committed');
   assert.equal(gitSync('## main...origin/main [gone]\n').upstream, null);
   assert.equal(gitSync('## No commits yet on main\n').upstream, null);
 });
@@ -5316,18 +5317,99 @@ test('hub push leaves alone: any other remote, an unlisted repo, a detached HEAD
   const b = await localBox(t), { git } = b;
   const foreign = b.repo('foreign', { origin: 'https://example.com/other/thing.git' }); git(foreign, 'remote', 'add', 'origin', 'https://example.com/other/thing.git');
   const odd = b.repo('odd-remote'); git(odd, 'remote', 'add', 'upstream', 'https://example.com/other/thing.git'); // no origin: the index says "-"
-  const mine = b.repo('mine-no-upstream'); git(mine, 'remote', 'add', 'origin', 'https://example.com/me/x.git');
   const unlisted = b.repo('unlisted', { list: false });
   const loose = b.repo('loose'); git(loose, 'checkout', '-q', '--detach');
   const tree = path.join(b.home, 'tree'); git(b.repo('main-copy'), 'worktree', 'add', '-q', tree, '-b', 'side'); b.rows.push(['tree', tree, '-', '-'].join('\t')); b.index();
   const hubRepo = b.repo('hubrepo');
-  const all = [foreign, odd, mine, unlisted, loose, tree, hubRepo], heads = all.map(b.head); all.forEach(b.change);
+  const all = [foreign, odd, unlisted, loose, tree, hubRepo], heads = all.map(b.head); all.forEach(b.change);
   b.env.HUB_DIR = hubRepo;
   b.hub('push', ...all);
   assert.deepEqual(all.map(b.head), heads); for (const d of all) assert.equal(b.dirty(d), '?? new.txt', d);
   git(b.home, 'init', '-q', '-b', 'main'); b.rows.push(['home', b.home, '-', '-'].join('\t')); b.index(); b.hub('push', b.home);
   assert.equal(b.spawnSync('git', ['-C', b.home, 'rev-parse', '-q', '--verify', 'HEAD'], { env: b.env }).status, 1, 'the home folder was committed');
   assert.equal(b.failed(), '');
+});
+
+// a clone of its own bare "GitHub" with main pushed; the owner's are under T/mine, the only place HUB_PUSH_ONLY allows
+async function sideBox(t) {
+  const b = await localBox(t), { git } = b; b.env.HUB_PUSH_ONLY = `^${b.T}/mine/`;
+  const clone = (name, { under = 'mine', list = true } = {}) => {
+    const far = path.join(b.T, under, `${name}.git`), d = b.repo(name, { list, origin: far });
+    git(b.T, 'init', '-q', '--bare', '-b', 'main', far); git(d, 'config', 'user.name', 't'); git(d, 'config', 'user.email', 't@t');
+    git(d, 'remote', 'add', 'origin', far); git(d, 'push', '-q', '-u', 'origin', 'main');
+    return { d, far, refs: () => git(far, 'for-each-ref', '--format=%(refname) %(objectname)') };
+  };
+  const push = (...d) => { b.fs.rmSync(path.join(b.state, 'failed'), { force: true }); assert.equal(b.hub('push', ...d).code, 0); return b.failed(); };
+  return { ...b, clone, push };
+}
+
+test('hub push: a side branch GitHub never had is committed and pushed under its own name, with the same guards as main', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git, fs } = b, { d, far, refs } = b.clone('app'), main = b.head(d), at = ref => git(far, 'rev-parse', ref);
+  git(d, 'switch', '-qc', 'feat/battle-pass'); b.change(d);
+  const stopped = why => { const was = refs(), head = b.head(d); assert.match(b.push(d), why); assert.deepEqual([refs(), b.head(d)], [was, head]); assert.match(b.dirty(d), /new\.txt/); };
+  b.put(path.join(d, '.env'), 'K=not-a-real-key\n'); stopped(/secret-looking file would be committed \(\.env\)/); fs.rmSync(path.join(d, '.env'));
+  b.put(path.join(d, '.git', 'MERGE_HEAD'), `${main}\n`); stopped(/mid-merge, left alone/); fs.rmSync(path.join(d, '.git', 'MERGE_HEAD'));
+  fs.mkdirSync(path.join(d, '.git', 'rebase-apply')); stopped(/mid-rebase, left alone/); fs.rmdirSync(path.join(d, '.git', 'rebase-apply'));
+  const hook = path.join(d, '.git', 'hooks', 'pre-commit'); b.put(hook, '#!/bin/sh\nexit 1\n'); fs.chmodSync(hook, 0o755); stopped(/commit failed/); fs.rmSync(hook);
+
+  fs.renameSync(far, `${far}.away`); assert.match(b.push(d), /couldn't reach GitHub/); fs.renameSync(`${far}.away`, far);
+  assert.deepEqual([b.dirty(d), git(d, 'rev-parse', 'HEAD~1')], ['', main], 'offline: committed here, pushed next time');
+  assert.equal(b.push(d), '');
+  assert.deepEqual([at('feat/battle-pass'), at('main'), git(d, 'rev-parse', '--abbrev-ref', '@{u}')], [b.head(d), main, 'origin/feat/battle-pass']);
+  b.put(path.join(d, 'more.txt'), 'x\n'); assert.equal(b.push(d), ''); assert.deepEqual([at('feat/battle-pass'), b.dirty(d)], [b.head(d), ''], 'from then on like any pushed branch');
+});
+
+test('hub push: a branch name GitHub has with other work is refused with its reason; neither side loses anything', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git } = b, { d, refs } = b.clone('app'), { pushWhy } = await import('./public/status.js');
+  git(d, 'switch', '-qc', 'theirs'); b.put(path.join(d, 'theirs.txt'), 'x\n'); b.commit(d, 'theirs'); git(d, 'push', '-q', 'origin', 'theirs:idea'); git(d, 'update-ref', '-d', 'refs/remotes/origin/idea');
+  git(d, 'switch', '-qc', 'idea', 'main'); b.change(d); const was = refs(), base = b.head(d);
+  for (const again of [false, true]) {
+    const said = b.push(d); assert.match(said, /app: a different idea is already on GitHub\n$/);
+    assert.equal(pushWhy(said.split('app: ')[1].trim()), 'GitHub already has a different branch called idea. Your work is saved on this machine.');
+    assert.deepEqual([refs(), git(d, 'rev-parse', 'HEAD~1'), git(d, 'show', 'HEAD:new.txt'), b.dirty(d)], [was, base, 'two', ''], String(again));
+  }
+});
+
+test('hub push never makes a branch on GitHub for: night work, a linked worktree, the hub repo, an origin off the list, no branch, an unlisted repo, one deleted there, one with nothing new', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git } = b, on = (name, branch, o) => { const c = b.clone(name, o); if (branch) git(c.d, 'switch', '-qc', branch); return c; };
+  const base = b.clone('base'), tree = { ...base, d: path.join(b.home, 'tree') }; git(base.d, 'worktree', 'add', '-q', tree.d, '-b', 'side'); b.rows.push(['tree', tree.d, base.far, '-'].join('\t')); b.index();
+  const hub = on('hubrepo', 'side'), loose = b.clone('loose'); git(loose.d, 'checkout', '-q', '--detach'); b.env.HUB_DIR = hub.d;
+  const gone = on('gone', 'merged'); git(gone.d, 'push', '-q', '-u', 'origin', 'merged'); git(gone.far, 'branch', '-D', 'merged'); git(gone.d, 'fetch', '-q', '--prune');
+  const all = [tree, hub, loose, gone, on('nightly', 'night/2026-12-30'), on('foreign', 'side', { under: 'other' }), on('unlisted', 'side', { list: false })];
+  all.forEach(c => b.change(c.d));
+  const level = on('level', 'side'), were = [...all, level].map(c => [b.head(c.d), b.dirty(c.d), c.refs()]);
+  assert.equal(b.push(...[...all, level].map(c => c.d)), '');
+  assert.deepEqual([...all, level].map(c => [b.head(c.d), b.dirty(c.d), c.refs()]), were);
+  // the same repos on an ordinary branch do go: it is the rule that stopped them, not the setup
+  git(all[4].d, 'switch', '-qc', 'day'); b.change(level.d); assert.equal(b.push(all[4].d, level.d), '');
+  assert.match(all[4].refs(), /refs\/heads\/day/); assert.match(level.refs(), /refs\/heads\/side/);
+});
+
+test('a side branch’s first push: the card and the Projects row agree while it fails and after Try again; pushing main settles no card of it', { timeout: 60_000, skip: noTar }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), { syncLine } = await import('./public/status.js'), n = await nightHub(t, { main: true, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) });
+  const git = (d, ...a) => { const r = spawnSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const app = path.join(n.T, 'app'), far = `${app}.git`, tree = path.join(n.T, 'tree'), no = path.join(far, 'hooks', 'pre-receive'), refuse = () => fs.writeFileSync(no, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.mkdirSync(app); git(n.T, 'init', '-q', '--bare', '-b', 'main', far); git(app, 'init', '-q', '-b', 'main'); git(app, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(app, 'remote', 'add', 'origin', far); git(app, 'push', '-q', '-u', 'origin', 'main'); git(app, 'worktree', 'add', '-q', tree, '-b', 'night/x'); git(app, 'switch', '-qc', 'battle-pass');
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `app\t${app}\t${far}\t-\ntree\t${tree}\t${far}\t-\n`);
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'date +%s%N >> new.txt\n'); // never the same text twice: two equal commits in one second are one commit, and then main does save the branch
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const card = async id => { const c = (await n.call(`threads/${id}`)).turns.at(-1).items?.find(i => i.kind === 'changes'); return c && [c.push, c.pushError, c.pushTo?.name, c.side && c.branch]; };
+  const turn = async project => { const { id } = await n.call('threads', 'POST', { text: 'do it', project }); await until('settled', async () => { const c = await card(id); return c && c[0] !== 'pending'; }); return id; };
+  const retry = () => n.call('sync/push', 'POST', { path: app });
+  n.mode('ok'); refuse(); await n.start();
+
+  const first = await turn('app'); assert.deepEqual(await card(first), ['unpushed', 'push rejected', 'app', undefined]);
+  let r = await retry(); assert.deepEqual([r.error, r.state.first, r.state.pushable, syncLine(r.state)], ['push rejected', 'battle-pass', true, { text: 'branch battle-pass not pushed', warn: true }]);
+  // main goes out; the side branch is still only here, so its card must not say Pushed
+  git(app, 'switch', '-q', 'main'); fs.rmSync(no); const second = await turn('app');
+  assert.deepEqual([await card(second), await card(first)], [['pushed', undefined, undefined, undefined], ['unpushed', 'push rejected', 'app', undefined]]);
+  git(app, 'switch', '-q', 'battle-pass'); r = await retry();
+  assert.deepEqual([r.error, r.state.first, syncLine(r.state)], [null, undefined, { text: '', warn: false }]);
+  assert.deepEqual([await card(first), git(far, 'rev-parse', 'battle-pass')], [['pushed', undefined, undefined, 'battle-pass'], git(app, 'rev-parse', 'HEAD')]);
+  // night work in a linked worktree: as before, nothing offered and nothing sent
+  const night = await turn('tree'); assert.deepEqual(await card(night), ['local', undefined, undefined, undefined]);
+  const all = await n.call('sync'); assert.equal(all[tree]?.first, undefined); assert.equal(spawnSync('git', ['-C', far, 'rev-parse', '-q', '--verify', 'night/x']).status, 1);
 });
 
 test('hub backup / restore: local-only projects come back as clones with every branch; a broken, gone or huge one is named and stops nothing', { skip: noTar, timeout: 180_000 }, async t => {

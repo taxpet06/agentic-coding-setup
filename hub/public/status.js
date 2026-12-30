@@ -45,10 +45,10 @@ export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', 
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
 // a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
 // st.generated (code-map files, missing from an older hub) is left out on purpose: a rebuilt map isn't the owner's work
-export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false } = {}) {
+export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false, first = null } = {}) {
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   if (noRemote) return { text: changed ? `${n(changed, 'file')} not committed, local only` : 'saved on this PC, not on GitHub', warn: true }; // its upstream can only be another local branch
-  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && !saved && 'local only'].filter(Boolean).join(', ');
+  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && !saved && (first ? `branch ${first} not pushed` : 'local only')].filter(Boolean).join(', ');
   return { text, warn: !!(changed || ahead || !(upstream || saved)) }; // saved: no upstream, yet every commit is on GitHub
 }
 // why a push failed (hub/cli.mjs's line in ~/.claude/hub/failed) in one plain sentence; a line it doesn't know is shown as it is
@@ -56,6 +56,7 @@ const PUSH_WHY = [
   [/^pull conflicts with remote/, 'GitHub has different changes to the same lines, so the two versions need combining.'],
   [/^couldn't reach GitHub/, 'GitHub couldn’t be reached.'],
   [/^push rejected/, 'GitHub refused the push.'],
+  [/^a different (.*) is already on GitHub/, 'GitHub already has a different branch called $1. Your work is saved on this machine.'],
   [/^secret-looking file would be committed \((.*)\)/, 'Held back because a file looks like it holds a password or key: $1.'],
   [/^commit failed/, 'The changes couldn’t be saved as a commit, maybe because a check in the project stopped it.'],
   [/^mid-(?:rebase|merge)/, 'An earlier attempt to combine changes was left half finished.'],

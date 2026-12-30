@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pushOnly, sameDir } from './lib.mjs';
 
 export const WIN = process.platform === 'win32';
 export const HOME = os.homedir();
@@ -92,6 +93,17 @@ export async function locked(lock, f, until = Infinity) { // until: when to stop
     }
   }
   try { fs.writeFileSync(pid, String(process.pid)); return await f(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
+// The branch checked out in dir when GitHub has never had it and `hub push` may put it there, else null. hub push, the change card and
+// the Projects row all ask this, so they agree. git(args) → its trimmed output, null when it fails; listed: the paths in projects.tsv.
+// Never a linked worktree (.git is a file there: night work) or night/*, the hub's public repo, or the home folder.
+export async function neverPushed(dir, git, listed, hub) {
+  const real = p => { try { return fs.realpathSync.native(p); } catch { return p; } }, is = p => sameDir(real(p), real(dir));
+  if (is(HOME) || is(hub) || !listed.some(is) || !fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory()) return null;
+  const branch = (await git(['--git-dir=.git', 'symbolic-ref', '-q', 'HEAD']))?.replace('refs/heads/', ''); // --git-dir: with a damaged .git, git would answer for a repo further up
+  if (!branch || branch.startsWith('night/') || !pushOnly().test(await git(['remote', 'get-url', 'origin']) ?? '')) return null;
+  // set once it was pushed: with no copy on GitHub now, someone merged and deleted it there, so it stays gone
+  return (await git(['config', '--default', '', '--get', `branch.${branch}.merge`])) === '' ? branch : null;
 }
 export const alive = pid => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 

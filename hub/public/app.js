@@ -1563,7 +1563,7 @@ async function allProjects() {
       const choosing = open === r.key && r.live.length > 1;
       const multi = r.live.length > 1;
       const behind = r.live.map(c => { const st = sync[c.device]?.[c.path]; return { c, st, l: syncLine(st), err: pushErr[`${c.device}\n${c.path}`] }; }).filter(x => x.st && (x.l.text || x.err));
-      const pushable = behind.filter(x => x.st.pushable && x.st.upstream && (x.st.changed || x.st.ahead)).map(({ c }) => ({ c, k: `${c.device}\n${c.path}` }));
+      const pushable = behind.filter(x => x.st.pushable && (x.st.upstream ? x.st.changed || x.st.ahead : x.st.first)).map(({ c }) => ({ c, k: `${c.device}\n${c.path}` }));
       const failed = behind.filter(x => x.err);
       // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
       // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
@@ -2416,13 +2416,13 @@ function copyButton(text) {
 const retrying = new Set(); // 'device\npath' of each Try again in flight, so a repaint keeps the button busy
 function changesCard(it, device, repaint) {
   const n = it.files.length + (it.more ?? 0);
-  const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), `Pushed${it.head ? ` ${it.head}` : ''}`],
+  const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), it.side ? `Pushed to ${it.branch}` : `Pushed${it.head ? ` ${it.head}` : ''}`],
     unpushed: ['Not pushed'], local: [it.saved ? 'Saved on this PC, not on GitHub' : it.saved === false ? 'Not committed' : 'Local only'] }[it.push] ?? [];
   const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
   const card = h('details', { class: 'changes', open: it.files.length <= 4 },
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
-      h('span', { class: `ps ${it.push}${it.saved === false ? ' unpushed' : ''}` }, push)),
+      h('span', { class: `ps ${it.push}${it.saved === false ? ' unpushed' : ''}${it.side ? ' side' : ''}` }, push)),
     it.removed?.map(x => h('p', { class: 'removed' }, `Removed ${x.count} rows from ${x.path}`)),
     h('div', { class: 'files' }, it.files.map(f => h('div', { class: 'f' },
       h('span', { class: 'p' }, h('span', { class: 'dir' }, dir(f.path)), base(f.path)),

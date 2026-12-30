@@ -6,7 +6,7 @@
 //   hub project <folder> [--local] [--json]   make a folder a project: git, private GitHub repo, index, graph
 //   hub graph <folder>   build or refresh one project's graphify graph
 //   hub pull             fast-forward every repo that has an upstream
-//   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos; no remote at all: only commit
+//   hub push <repo>...   commit (auto-sync msg) + bring in GitHub's new commits + push those repos (a side branch too); no remote at all: only commit
 //   hub serve            start `claude remote-control` for the hub in the background
 //   hub app [stop|logs]  run the Hub app agent as a service and publish it at https://<host>.<tailnet>.ts.net
 //   hub backup [list]    copy the hub's conversations, notes, lists and local-only projects (committed first) to the Windows side (WSL only); list: what is there
@@ -20,7 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync, spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, background, writeJSON } from './platform.mjs';
+import { WIN, HOME, isRepo, which, command, widenPath, killPid, alive, locked, neverPushed, background, writeJSON } from './platform.mjs';
 import { repoCheck, doctorReport, windowsCheckout, skillSigns, moduleSign, skillsCheck, strayInPublicRepo, pushOnly, toolsCheck, browserCheck, whisperCommand, whisperInstall, popplerInstall, authStatus, codexConfigError, signInEnds, signInCommand, sameDir, leftoverGraphs, removeCommand, leetcodeHistory, problemNames } from './lib.mjs';
 import { backupDir, listBackups, makeBackup, restoreBackup, hasThreads, sizeText, today, shQuote } from './backup.mjs';
 
@@ -125,8 +125,12 @@ async function pushOne(r, report = fail) {
   const g = `git -C ${shQuote(r)}`;
   if (!fs.existsSync(r)) return;
   const local = localOnly(r) && indexed().some(([, p]) => sameDir(real(p), real(r))); // committed here, then done
+  let first = null; // the branch, when this is its first push
   if (!local) {
-    if (!git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) return; // no upstream: nothing to push to
+    if (!git(r, ['rev-parse', '-q', '--verify', '@{u}']).ok) {
+      first = await neverPushed(r, a => { const x = git(r, a); return x.ok ? x.out : null; }, indexed().map(([, p]) => p), HUB_DIR);
+      if (!first) return; // no upstream: nothing to push to
+    }
     // only auto-commit to your own repos; shared/org/third-party clones are pull-only
     if (!pushOnly().test(git(r, ['remote', 'get-url', 'origin']).out)) return;
   }
@@ -152,7 +156,14 @@ async function pushOne(r, report = fail) {
     if (!git(r, ['diff', '--cached', '--quiet']).ok && !git(r, [...(local ? ident(r) : []), 'commit', '-qm', `auto-sync from ${os.hostname()}`]).ok) { git(r, ['reset', '-q']); return report(`${r}: commit failed (pre-commit hook?)`, 'its commit failed, probably at a check of its own (a pre-commit hook)', `${g} add -A && ${g} commit -m notes shows the reason`); }
   }
   if (local) return;
+  if (first && !git(r, ['rev-list', '-n', '1', 'HEAD', '--not', '--remotes']).out) return; // every commit is on GitHub: no empty copy of the branch
   if (!git(r, ['fetch', '-q'], 120_000).ok) return fail(`${r}: couldn't reach GitHub, will retry on the next push`);
+  if (first) {
+    // shortcut: a clone made with --single-branch never sees the new upstream, so only this first push happens there; widen remote.origin.fetch if one turns up
+    if (git(r, ['push', '-q', '-u', 'origin', `HEAD:refs/heads/${first}`], 120_000).ok) return;
+    const other = git(r, ['rev-list', '-n', '1', `refs/remotes/origin/${first}`, '--not', 'HEAD']).out; // commits there that aren't here
+    return fail(`${r}: ${other ? `a different ${first} is already on GitHub` : 'push rejected'}`);
+  }
   // nothing new on GitHub: straight to the push, a rebase here would replay local merges and their settled conflicts
   if (git(r, ['rev-list', '--count', 'HEAD..@{u}']).out !== '0') {
     const merge = Number(git(r, ['rev-list', '--count', '--merges', '@{u}..HEAD']).out) > 0, how = merge ? 'merge' : 'rebase';
