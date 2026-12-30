@@ -698,6 +698,19 @@ test('night shift: window, budget, spend, ideas', async () => {
   assert.deepEqual(nightPick(steps, {}, at2, rooms({}, at2), cut), { step: steps[0], p: 'personal' });
   assert.deepEqual(nightPick([{ status: 'queued', account: 'work' }], {}, at2, rooms({}, at2), cut), { step: null, wait: null }, 'an account not on this machine never runs it');
   assert.equal(nightPick([{ status: 'queued' }], {}, at2, rooms({}, at2), cut).p, 'personal', 'unpinned steps pick as before');
+  // the account with the least of its week used goes first; the 90% rule, a step's own account and Codex last still hold
+  const week = u => ({ weekly: { utilization: u, resetsAt: t('2026-12-20', '00:00') } }), one = [{ status: 'queued' }];
+  const picks = (x, opts, list = one) => nightPick(list, x, at2, Object.fromEntries(['personal', 'school', 'codex'].map(p => [p, nightRoom(x[p], at2, wakeT, 0.75)])), cut, opts).p;
+  assert.equal(picks({ personal: week(0.74), school: {} }), 'school', 'no weekly reading counts as 0');
+  assert.equal(picks({}), 'personal', 'no readings: today’s order');
+  assert.equal(picks({ personal: week(0.2), school: week(0.2) }), 'personal', 'a tie: today’s order');
+  assert.equal(picks({ personal: week(0.1), school: week(0.4) }), 'personal');
+  assert.equal(picks({ personal: week(0.4), school: { utilization: 0.92, resetsAt: resetP } }), 'personal', 'school is over 90% of its 5-hour window');
+  assert.equal(picks({ personal: week(0.4) }, {}, [{ status: 'queued', account: 'personal' }]), 'personal', 'a step tied to an account stays there');
+  assert.equal(picks({ personal: week(0.4), school: week(0.3), codex: week(0) }), 'school', 'Codex is last even with its week unused');
+  assert.equal(picks({ personal: week(0.4) }, { busy: ['school'] }), 'personal', 'school is at work: personal, not Codex');
+  assert.equal(picks({ personal: week(0.8), school: week(0.76) }), 'codex', 'no Claude account has room');
+  assert.equal(pickProvider({ personal: week(0.7), school: {} }, at2, { installed: all }), 'personal', 'daytime threads keep the fixed order');
   // side by side: one step per project and per account, so a long step never holds up the other projects
   const lanes = [{ id: 'jobs', status: 'running', repo: '/jobs' }, { id: 'jobs2', status: 'queued', repo: '/jobs' }, { id: 'hub', status: 'queued' }, { id: 'hub2', status: 'queued', repo: '/hub' }, { id: 'music', status: 'queued', repo: '/music' }];
   const beside = busy => nightPick(lanes, {}, at2, rooms({}, at2), cut, { home: '/hub', busy });

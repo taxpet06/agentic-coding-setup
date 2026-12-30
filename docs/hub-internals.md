@@ -233,6 +233,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Usage
 
+- A night step without its own account goes to the idle Claude account with the least of its week used (`lib.mjs` `nightPick`), unless that one is at 90% of its 5-hour window. Codex still comes last.
+  - The school account never reports a weekly reading, so it counts as 0 and goes first whenever it is idle.
+  - The choice is made once, when the step starts. A running step moves only when its account runs out, and then `runTurn` uses the daytime order.
+  - Why: replaying the six nights from December 23 to 29, 2026, personal's share fell from 1,582 to 838 minutes. Before, personal went first while school sat idle.
 - With every account capped, the night stops early if no reset comes before morning.
 - A task that requires one account runs only there. Other steps go first while that account is full, and it starts as soon as the account resets.
 - If it never gets room, the report shows it as waiting for that account and it stays queued for the next night.
@@ -667,6 +671,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `pickProvider`: personal → school → Codex. Claude's stream reports each account's 5-hour usage (`rate_limit_event`).
 - Codex is used only when every Claude account is out.
+- Night steps: `nightPick` hands `pickProvider` the idle accounts sorted by weekly use, least first; no reading counts as 0 and a tie keeps the order above. Daytime threads keep the fixed order. See [Usage](#usage).
 - Switching between Claude accounts copies the session transcript (`<config>/projects/<slug>/<id>.jsonl`) to the other profile and resumes the same session id.
 - The hub sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` on its Claude runs. Claude Code 2.1.341 and later otherwise refuses to resume another account's session.
 - Switching to or from Codex hands over a transcript of the turns the new agent missed, plus any partial work.
