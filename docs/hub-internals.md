@@ -649,7 +649,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
 - `put_rules` in `bootstrap.sh` installs `claude/CLAUDE.md` and `codex/AGENTS.md`: the repo's file, then the lines that are only on this machine, under `# Added on this machine` unless they start with a heading of their own. `<file>.setup` beside each is what the last run installed, so a line the repo drops goes instead of being taken for the owner's. `capture.sh` copies the live files back whole, so run it after `bootstrap.sh`, not before: from an older setup it would take newer rules out of the repo (`git diff` shows it).
 - `codex/config-merge.mjs` puts the tables of `codex/config.portable.toml` into `~/.codex/config.toml`, going by their headers. The marker comment it used to look for is dropped when GSD rewrites the file, so every later run added the tables again, and Codex and GSD refuse a doubled file.
-- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
+- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. A top-level line that is exactly `model = "gpt-5.6-luna"`, the default this setup wrote until December 2026, becomes `gpt-6.2-sol`; any other model line stays. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
 
 ## Same repos
 
@@ -749,7 +749,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Model and effort
 
-- Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model and gets `model_reasoning_effort`.
+- Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model (`codex/config-merge.mjs` writes `gpt-6.2-sol` when there is none) unless the thread has a model picked by hand (`t.codexModel`, sent as `-c model=`), and gets `model_reasoning_effort`.
 - Default means the account's own settings, or `HUB_CLAUDE_MODEL` if the unit sets it.
 
 ## Permissions

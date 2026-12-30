@@ -5600,7 +5600,7 @@ test('Codex settings: the portable tables land in config.toml once, and doubled 
   const start = (text, mode = 0o600) => { for (const x of [f, kept]) fs.rmSync(x, { force: true }); if (text != null) fs.writeFileSync(f, text, { mode }); };
   const once = s => { for (const h of tables.match(/^\[.*\]$/gm)) assert.equal(count(s, h), 1, `${h} in:\n${s}`); };
   const thrice = () => { const first = setup(); once(first); assert.equal(setup(), first); assert.equal(setup(), first); return first; };
-  const model = 'model = "gpt-5.6-luna"\nmodel_reasoning_effort = "medium"\n';
+  const model = 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n';
 
   start(null); assert.equal(go('repair').code, 0); assert.ok(!fs.existsSync(f), 'repair makes no file');
   const fresh = thrice(); assert.equal(fresh, `${model}\n${portable}`); assert.ok(!fs.existsSync(kept), 'nothing to repair, no backup');
@@ -5633,6 +5633,17 @@ test('Codex settings: the portable tables land in config.toml once, and doubled 
   assert.ok(!fs.existsSync(kept));
   // the owner's own effort isn't set a second time
   start(`model_reasoning_effort = "high"\n`); assert.equal(count(thrice(), 'model_reasoning_effort'), 1);
+
+  // the default this setup used to write becomes the new one, once; the file before it is kept
+  const old = `model = "gpt-5.6-luna"\nmodel_reasoning_effort = "high"\n\n${gsd}\n${tables}`, now = old.replace('5.6-luna', '6.2-sol');
+  start(old); assert.match(go('repair').out, /gpt-5\.6-luna.*gpt-6\.2-sol/);
+  assert.equal(fs.readFileSync(f, 'utf8'), now, 'only that line'); assert.equal(fs.readFileSync(kept, 'utf8'), old);
+  assert.equal(go('repair').out, '', 'a second run has nothing to do'); assert.equal(thrice(), now); assert.equal(fs.readFileSync(kept, 'utf8'), old);
+  start(old.replaceAll('\n', '\r\n')); go('repair'); assert.equal(fs.readFileSync(f, 'utf8'), now.replaceAll('\n', '\r\n'), 'Windows line ends');
+  // any other line is the owner's: another model, a note beside it, the same line in a table
+  for (const mine of ['model = "gpt-6-luna"\n', 'model = "gpt-5.6-luna" # on purpose\n', '# model = "gpt-5.6-luna"\nmodel = "mine"\n', 'model = "mine"\n\n[profiles.quick]\nmodel = "gpt-5.6-luna"\n']) {
+    start(`${mine}\n${tables}`); assert.equal(thrice(), `${mine}\n${tables}`); assert.ok(!fs.existsSync(kept), mine);
+  }
 });
 
 test('setup scripts: the shared instructions reach a machine, its own lines stay, and capture.sh brings them back', { skip: process.platform === 'win32' && 'needs rsync' }, async t => {
