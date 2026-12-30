@@ -201,6 +201,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Quiet
 
 - The only notification besides the morning report is the warning before bedtime that Claude can't start.
+- **The morning report's text** is `lib.mjs` `morningNote`, which only turns facts into words. `server.mjs` `morningText` collects them when `nightTick` sends it:
+  - Due: open Coming up lines (`upcomingOpen`) up to today in the night's zone, plus the hub's own sign-in lines (`signInLines`) due by then. Lines due today come before overdue ones, which are then only counted. Only this hub's list is read.
+  - Needs you: `forYouOpen`, the same rule as the report's rows (`app.js` `isOpen`), minus lines that match a due one (`upcomingTwin`). Loose ends of earlier nights aren't counted.
+  - The machine's name is added when `hubs.json` has another hub from the last 60 days, also when that one is off.
+  - About 150 characters: only the reason and the first due line are cut, at a whole word, so the counts always fit.
+  - It says nothing about merging, because the merge test is still running then.
+- `notified` is saved in `run.json` before it is sent, so a restart never sends it twice. If the text can't be made, it still goes out as `It is ready to read.` A private copy of the hub never sends it.
 
 ## Usage
 

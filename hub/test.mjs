@@ -3003,6 +3003,107 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
 }
 
+test('the morning notification: what is due, a night that couldn’t work, what needs the owner, what failed, or one good line', async () => {
+  const { morningNote, forYouOpen, forYouList, CANT_START } = await import('./lib.mjs'), today = '2026-03-10';
+  const steps = (done, ...rest) => [...Array.from({ length: done }, (_, i) => ({ id: `s${i}`, title: `Job ${i}`, status: 'done' })), ...rest];
+  const say = (r, due = [], more = {}) => morningNote({ r: { why: 'Every step is done.', ...r }, due: due.map(([action, d = today]) => ({ action, due: d })), today, ...more });
+  const failed = { status: 'failed', summary: 'The site refused the login. More about it.' }, ranOut = { status: 'failed', ranOut: true, summary: 'Half of it is done.' };
+  const lines = (...forYou) => steps(2).map((s, i) => i ? s : { ...s, forYou }), needs = (r, answered) => ({ open: forYouOpen({ forYou: forYouList(r.steps), ...r }, answered) });
+
+  assert.equal(say({ steps: steps(12) }), 'All 12 jobs finished. Nothing needs you.');
+  assert.equal(say({ steps: steps(1) }), 'The one job finished. Nothing needs you.');
+  assert.equal(say({ steps: steps(25, ...Array(5).fill({ status: 'skipped' })), why: 'Wake-up time.' }), '25 of 30 jobs finished. Nothing needs you.');
+  assert.equal(say({ steps: [] }), 'There were no jobs to do. Nothing needs you.');
+  assert.equal(say({ steps: steps(3, { status: 'stopped' }), why: 'Stopped from the app.', stop: true }), '3 of 4 jobs finished before you stopped the night. Nothing needs you.');
+  assert.equal(say({ steps: [{ status: 'stopped' }], why: 'Stopped from the app.', stop: true }), 'You stopped the night before a job finished.');
+
+  assert.equal(say({ steps: steps(3) }, [['Send the Globex form.']]), 'Due today: Send the Globex form.');
+  assert.equal(say({ steps: steps(3) }, [['Send the Globex form'], ['Pay the rent'], ['Call Initech']]), 'Due today: Send the Globex form and 2 more.');
+  assert.equal(say({ steps: steps(3) }, [['Pay the rent', '2026-03-08']]), 'Overdue: Pay the rent.');
+  assert.equal(say({ steps: steps(3) }, [['Pay the rent', '2026-03-08'], ['Send the Globex form']]), 'Due today: Send the Globex form. 1 overdue.', 'today’s own first');
+  assert.equal(say({ steps: steps(3) }, [['Is the form sent?']]), 'Due today: Is the form sent?');
+
+  // the lines of the report: only the open ones count, and never one the due part already covers
+  const all = lines({ action: 'Water the plants' }, { action: 'Paint the fence' }, { action: 'Try the new kettle', optional: true }, { action: 'Order the paper' }, { action: 'Send the Globex form', due: today });
+  assert.equal(say({ steps: all }, [], needs({ steps: all })), '4 things need you.');
+  assert.equal(say({ steps: all }, [['Send the Globex form']], needs({ steps: all })), 'Due today: Send the Globex form. 3 more things need you.');
+  assert.equal(say({ steps: all }, [], needs({ steps: all, ticks: { 's0:0': 1 } }, [{ action: 'Paint the fence', until: 1 }])), '2 things need you.', 'one ticked, one put off');
+  all[1] = { ...all[1], endedAt: 2, settled: [{ action: 'Order the paper' }] }; all[0].endedAt = 1;
+  assert.equal(say({ steps: all }, [], needs({ steps: all, ticks: { 's0:0': 1, 's0:1': 1 } })), '1 thing needs you.', 'one sorted by a later step');
+  const nice = lines({ action: 'Try the new kettle', optional: true });
+  assert.equal(say({ steps: nice }, [], needs({ steps: nice })), 'All 2 jobs finished. Nothing needs you.', 'nice to do isn’t counted');
+
+  assert.equal(say({ steps: steps(3, failed, failed, ranOut) }), '2 jobs failed, 1 ran out of time.');
+  assert.equal(say({ steps: steps(3, ranOut) }), '1 job ran out of time.');
+  assert.equal(say({ steps: steps(3, failed) }, [['Pay the rent']]), 'Due today: Pay the rent. 1 job failed.');
+
+  const blocked = { steps: [{ status: 'skipped' }], why: `${CANT_START}settings.json: Settings file could not be read.` };
+  assert.equal(say(blocked), 'Claude couldn’t start: settings.json: Settings file could not be read.');
+  assert.equal(say(blocked, [['Send the Globex form']]), 'Claude couldn’t start: settings.json: Settings file could not be read. Due today: Send the Globex form.');
+  assert.equal(say({ steps: [failed, { status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished: The site refused the login.');
+  assert.equal(say({ steps: [ranOut], why: 'Wake-up time.' }), 'No job finished: they ran out of time.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Every account reached its night budget.' }), 'No job finished: every account reached its night budget.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished.');
+
+  // cut at a whole word; the due part and every count survive it
+  const long = `Send the Globex form ${'with every page of the signed paper copy '.repeat(8)}`, open = needs({ steps: all }).open;
+  for (const r of [{ steps: steps(9, failed, ranOut) }, { ...blocked, why: `${CANT_START}${'the settings are wrong and '.repeat(9)}` }]) for (const machine of [null, 'garden-laptop']) {
+    const s = say(r, [[long], ['Pay the rent'], ['Call Initech', '2026-03-09']], { open, machine });
+    assert.ok(s.length <= 150, `${s.length}: ${s}`); assert.match(s, /Due today: Send the .* and 1 more\. 1 overdue\. 2 more things need you\./);
+    const cut = s.match(/Due today: (.*)… and 1 more/)[1]; assert.ok(long.startsWith(`${cut} `), cut);
+    assert.equal(s.endsWith(' · garden-laptop'), !!machine);
+  }
+  assert.ok(say({ ...blocked, why: `${CANT_START}${'word '.repeat(90)}` }).length <= 150);
+  assert.equal(say({ steps: steps(2) }, [], { machine: 'garden-laptop' }), 'All 2 jobs finished. Nothing needs you. · garden-laptop');
+});
+
+test('the morning notification goes out once, also after a restart: a night by hand, a stopped one, a scheduled one, a blocked one; a private copy sends none', { timeout: 180_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), zone = noonZone(), day = k => dayKey(Date.now() + k * 86_400_000, zone);
+  const push = pathToFileURL(path.join(import.meta.dirname, 'node_modules/web-push/src/web-push-lib.js')).href; // the push service's stand-in, as in 'a reply the owner watched finish'
+  const env = T => { fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(push)};\nWebPushLib.prototype.sendNotification = async (sub, payload) => { fs.appendFileSync(${JSON.stringify(path.join(T, 'pushes'))}, payload + '\\n'); return { statusCode: 201 }; };\n`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; };
+  const hub = async o => { const n = await nightHub(t, { env, ...o, settings: { tz: zone, enabled: false, sleep: '00:30', wake: '08:00' } });
+    fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://push.example/phone', keys: { p256dh: 'x', auth: 'x' } }] })); n.mode('ok'); return n; };
+  const got = n => n.read('pushes').map(l => JSON.parse(l)).filter(p => p.title === 'Morning report'), again = async n => { await n.stop(); await n.start(); await n.poke(); await settled(300); await n.poke(); };
+  const night = async (n, how) => { const had = got(n).length; await n.call('night/start', 'POST'); await how?.(); await n.until(x => x.run?.status === 'reported' && got(n).length > had); return got(n).at(-1).body; };
+
+  const byHand = async () => {
+    const n = await hub({ main: true, tasks: ['A'] }), file = path.join(n.state, 'upcoming.json');
+    fs.writeFileSync(file, JSON.stringify([{ id: 'a', action: 'Send the Globex form', due: day(0) }, { id: 'b', action: 'Pay the rent', due: day(0), done: true, doneAt: Date.now() }, { id: 'c', action: 'Call Initech', due: day(0), settledBy: 'Task Z', settledAt: Date.now() }, { id: 'd', action: 'Book the hall', due: day(1) }]));
+    fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Done.\\nFor you:\\n- Send the Globex form (due ${day(0)})\\n- Water the plants\\n- Try the new kettle [optional]`);
+    await n.start();
+    assert.equal(await night(n), 'Due today: Send the Globex form. 1 more thing needs you.');
+    const { url, tag } = got(n)[0], key = (await n.call('night')).run.key;
+    assert.deepEqual([url.endsWith(`/night?key=${key}`), tag], [true, `night-${key}`], 'the tap opens the report');
+    await again(n); assert.equal(got(n).length, 1, 'not again after a restart');
+
+    // a scheduled night that ended while the hub was off, 5 minutes before wake-up; a sign-in that ends today, and a second hub that is off
+    const run = key => ({ key, state: n.state, startAt: Date.now() - 3_600_000, endedAt: Date.now(), wakeAt: Date.now() + 5 * 60_000, tz: zone, cap: 100, branch: `night/${key}`, trees: {}, rounds: 3, usageStart: {}, status: 'reported', why: 'Every step is done.', forYou: [], steps: [{ id: 'a', kind: 'task', title: 'Task A', status: 'done' }] });
+    const plant = async (r, before) => { await n.stop(); before?.(); fs.rmSync(path.join(n.state, 'night'), { recursive: true }); fs.mkdirSync(path.join(n.state, 'night', r.key), { recursive: true }); fs.writeFileSync(path.join(n.state, 'night', r.key, 'run.json'), JSON.stringify(r)); const had = got(n).length; await n.start(); await n.until(() => got(n).length > had); return got(n).at(-1).body; };
+    assert.equal(await plant(run(day(0)), () => { fs.rmSync(file); n.auth({ loggedIn: true, loginExpiresAt: new Date(Date.now() + 3_600_000).toISOString() }); }), 'Due today: Sign in to Claude personal again on your computer.');
+    await again(n); assert.equal(got(n).length, 2);
+    n.auth({ loggedIn: true });
+    const id = (await n.call('info')).id;
+    assert.equal(await plant(run(day(0)), () => fs.writeFileSync(path.join(n.state, 'hubs.json'), JSON.stringify({ shed: { at: Date.now(), os: 'linux' } }))), `The one job finished. Nothing needs you. · ${id}`);
+  };
+  const stopped = async () => {
+    const s = await hub({ main: true, tasks: ['A', 'B'] }); fs.writeFileSync(path.join(s.T, 'hang-WORD-A'), ''); await s.start();
+    assert.equal(await night(s, async () => { await s.until(() => s.read('ran').length); await s.call('night/stop', 'POST'); }), 'You stopped the night before a job finished.');
+    await again(s); assert.equal(got(s).length, 1);
+  };
+  const blocked = async () => {
+    const s = await hub({ main: true, tasks: ['A', 'B'] }); s.mode('fail'); await s.start();
+    assert.equal(await night(s, async () => { await s.until(x => x.brief.state === 'blocked'); await s.call('night/stop', 'POST'); }), 'Claude couldn’t start: settings.json: Settings file could not be read.');
+    await again(s); assert.equal(got(s).length, 1);
+  };
+  const copy = async () => {
+    const s = await hub({ tasks: ['A'] }); await s.start(); await s.call('night/start', 'POST');
+    await s.until(x => x.run?.status === 'reported' && s.json(s.run()).notified);
+    assert.deepEqual([s.read('pushes'), s.notes()], [[], []], 'a private copy with a phone in its files sends nothing');
+  };
+  await Promise.all([byHand(), stopped(), blocked(), copy()]); // four hubs of their own, side by side
+});
+
 test('a failed step can be retried once from the latest report, but stale, missing and duplicate retries are refused', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { main: true }), key = '2099-12-31-2300', tree = path.join(n.T, 'retry-tree');

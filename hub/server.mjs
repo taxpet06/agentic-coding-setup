@@ -2106,7 +2106,7 @@ let reported = null; // the last night this hub finished: testMerge may still be
 const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
   reported = r;
-  if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
+  if (r.blocked) why = `${lib.CANT_START}${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
   Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
@@ -2221,6 +2221,12 @@ async function runMerge(r, cut = false) {
   }
 }
 if (MAIN_HUB) merging = nightKeys().find(k => { const r = runOf(k); return r?.mergeRun && !r.mergeRun.endedAt && ours(r); }) ?? null; // carried on once the hub is up
+// the morning report's notification: the facts for lib.morningNote, by the rules Coming up and the report itself use
+function morningText(r, now) {
+  const tz = nightZone(), today = lib.dayKey(now, tz);
+  const due = [...upcoming().filter(x => lib.upcomingOpen(x) && notSignIn(x)), ...lib.signInLines(signIns(), 'your computer', { now, tz })].filter(x => x.due <= today);
+  return lib.morningNote({ r, due, today, open: lib.forYouOpen(r, [...declined(), ...yesses(r.startAt)]).filter(notSignIn), machine: Object.keys(readJSON(HUBSF, {})).length ? me.id : null });
+}
 let nightBusy = false;
 async function nightTick(now = Date.now()) {
   if (nightBusy || merging) return;
@@ -2242,8 +2248,8 @@ async function nightTick(now = Date.now()) {
     const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone()), next = lib.nightNext(r, now, w, s.enabled, !!nightRun(w.key));
     if (next.notify) {
       r.notified = true; saveRun(r); tonight = null;
-      const done = r.steps.filter(s => s.status === 'done').length;
-      notify({ title: 'Morning report', body: `${done} of ${r.steps.length} night steps done on ${me.id}. ${r.why}`, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {});
+      let body = 'It is ready to read.'; try { body = morningText(r, now); } catch (e) { log('morning report text', e); } // it is sent once, so a bad line in a file must not lose it
+      if (MAIN_HUB) notify({ title: 'Morning report', body, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {}); // a private copy may hold a copy of push.json
     }
     if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
     else if (next.start) startNight(w.key, w.wakeAt, now);

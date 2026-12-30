@@ -168,7 +168,13 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Quiet
 
 - Night threads never ask you anything. Questions and permission prompts are declined and listed in the report.
-- The night sends one notification, the morning report, 15 minutes before wake-up.
+- The night sends one notification, `Morning report`, 15 minutes before wake-up. A night you started by hand sends it when it ends. Tap it to open the report. It says what matters most first and leaves out the rest:
+  1. Why the night couldn't work, if Claude couldn't start or no job finished.
+  2. What is due today, in its own words: `Due today: Send the Globex form and 2 more.` With nothing due today, what is overdue.
+  3. How many other lines in the report need you: `3 more things need you.` **Nice to do** and lines you ticked, answered or put off don't count.
+  4. How many jobs failed or ran out of time.
+  5. With none of these: `All 12 jobs finished. Nothing needs you.`
+- It names the computer only if you have more than one hub. The 9:00 `Due today` reminders still come.
 
 ### Nothing lands on main by itself
 
