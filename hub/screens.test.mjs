@@ -1,6 +1,6 @@
 // node --test hub/screens.test.mjs : small things that broke on a real screen, each checked in a real browser on a throwaway hub.
-// Its own file so it runs beside smoke.test.mjs, not after it. Needs agent-browser (skipped where it isn't installed).
-import { test, after } from 'node:test';
+// Its own file so its shares run beside those of test.mjs (shares.mjs). Needs agent-browser (skipped where it isn't installed).
+import { test } from './shares.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +13,6 @@ import { learnCards } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
-after(() => { if (hasBrowser) console.log(`screens: 1 theme (the default) in ${Math.round(performance.now() / 1000)} s`); });
 
 test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });

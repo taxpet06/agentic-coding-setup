@@ -1190,7 +1190,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## The tests
 
-- `test.mjs`, `status.test.mjs`, `smoke.test.mjs`, `screens.test.mjs`, `rows.test.mjs` and `used.test.mjs` run at the same time. Then `open.test.mjs`, then `perf.test.mjs`, each on its own, because a busy machine would spoil what they measure.
+- `npm test` runs `shares.mjs`, then `open.test.mjs`, then `perf.test.mjs`, the last two each on its own, because a busy machine would spoil what they measure.
+- `shares.mjs` runs two groups, one after the other (`GROUPS`): `test.mjs` and `screens.test.mjs` in four processes each, all eight at once; then `smoke.test.mjs`, `rows.test.mjs`, `status.test.mjs` and `used.test.mjs` side by side.
+- **Shares**: `test.mjs` and `screens.test.mjs` take `test` from `shares.mjs`, not from `node:test`. Every process goes through the whole file in order and takes the next test no other one has taken (a file made with `wx` in the temporary folder `HUB_TEST_SHARES` names). So the shares even out by themselves, and a new or slower test needs no list to be updated.
+  - A test taken by another share is never registered, so the pass count is what it would be in one process. With `HUB_TEST_SHARES` unset (`node --test hub/test.mjs`, `hub selftest`) `test` is node's own.
+  - A top-level test in those two files must not need an earlier one: it may run in another process. Subtests (`t.test`) stay with their parent.
+  - `notOnce` compares every name in the two files with every result that came back. A test that ran in no share or in two is printed as a failed test, `every shared test runs exactly once: <names>`, and the run fails.
+  - Each share prints a line such as `test.mjs: a share of 82 tests in 116 s`.
 - **Smoke** opens every theme at phone and desktop size on all 7 main screens and looks for page errors, a blank screen and anything wider than the screen.
 - Four browsers share out the themes on one private hub. It fails if any combination was never looked at, or if a screen never replaced the one before it.
 - Checks that don't depend on the theme (focus after a refresh, a missing thread, Match this device) run once.
@@ -1198,7 +1204,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Each browser file prints a line such as `smoke: 16 themes, 224 screens in 55 s`. A jump there means something got slower.
 - The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
 - Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
-- The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- The whole run took just under 4 minutes on 2026-12-23 with 18 themes, and 8 min 48 s on 2026-12-30 with 30 themes and 492 tests. With the shares, the same day: 5 min 59 s, 5 min 58 s and 6 min 30 s (shares 155 to 180 s, the second group 80 to 87 s, open 35 s, perf 87 s).
+  - More processes don't help: 11 at once took 231 s for the first two parts, 7 or 8 at once 225 to 266 s, and tests failed both ways (`rows.test.mjs` twice, 'opening a long thread lands on its newest message' once). `smoke.test.mjs` beside the shares of `test.mjs` took 270 s. The browsers draw without a graphics card, so they fill the processor.
 - `testhub.mjs` sets `HUB_KEEP_ALIVE_MS`, so every hub a test starts keeps idle connections for 10 minutes; the live hub keeps Node's default. The browser calls freeze a test for seconds, and with the default the hub closes idle connections after 6, so the next `fetch` could write to a closed one (`fetch failed`, `UND_ERR_SOCKET`). `connection: close` on every request is no cure: an upload the hub refuses early then fails now and then (`EPIPE`).
 - A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
 - A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.

@@ -721,7 +721,7 @@ Once a day the main hub packs its own data into the `HubBackup` folder of your W
 
 ### The tests
 
-`cd hub && npm test`, about 4 minutes. Run it after changing anything in `hub/public`.
+`cd hub && npm test`, about 6 minutes. Run it after changing anything in `hub/public`. The two longest files are shared out over 8 processes, so the PC is busy while it runs.
 
 ### The multi-phase build prompt
 

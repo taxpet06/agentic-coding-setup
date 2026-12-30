@@ -1,5 +1,5 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
-import { test } from 'node:test';
+import { test, notOnce } from './shares.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -1788,6 +1788,12 @@ test('the merge the hub tried: git’s answer, the test run’s output, and the 
   Object.assign(r.mergeCheck['/h'], { state: 'clean', files: [], tests: saved });
   assert.ok(say().includes(`268 tests pass (1 needed a second try: ${long})`)); assert.match(say(), /no need to look into it from the start/);
   assert.doesNotMatch(say(), /code map/); r.mergeCheck['/h'].map = 2; assert.match(say(), /taken from the night[\s\S]*Git will stop on those code map files: .* take the night branch's copy of each/);
+});
+
+test('npm test’s shares: a test that no share ran, or that two ran, is named', () => {
+  assert.deepEqual(notOnce(['a', 'b', 'c'], ['c', 'a', 'b', 'another file’s']), []);
+  assert.deepEqual(notOnce(['a', 'b', 'c'], ['a', 'c', 'c']), ['b', 'c']);
+  assert.deepEqual(notOnce(['twin', 'twin'], ['twin']), ['twin'], 'two tests with one name both count');
 });
 
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
