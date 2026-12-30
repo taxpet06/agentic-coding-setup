@@ -522,6 +522,8 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 
 Sending a message sends each open page only the new message, not the whole conversation again. In a long thread it shows in about a tenth of a second instead of more than a second. Sending takes you to the newest message, even if you had scrolled up. A message sent from another device doesn't move you, and folds you opened and text you selected stay as they are.
 
+Scroll up while a reply is being written and you stay where you are; the arrow, or scrolling back down to the end, follows the reply again. A dropped connection doesn't move you either, and sections you opened stay open.
+
 ### No connection
 
 - A text message or new thread that can't be sent waits on that device and goes out when Hub is open and back online. It can't arrive twice.

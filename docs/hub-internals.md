@@ -832,13 +832,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - What only the last turn has carries `data-last` (Retry, Pick rows, Go through these, Continue) and is taken off. New buttons of that kind need it too.
   - The message that was the newest loses its Copy and Edit, unless it is on screen for someone who scrolled up. Its long paste folds only while the page follows the end, and not with a selection in it. Reopening the thread folds it anyway.
   - When the thread's project changed, or its mode went to or from Bypass with a **Run again with full access** card in it, older turns depend on that and everything is drawn again.
-  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
+  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. If their turn was drawn again, it finds the same line in the new copy (`linesIn`). `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
   - Measured 2026-12-29 on copies of two real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms, middle of 5 messages each. Time is from the tap on Send until the message and **Working** show; bytes are the thread's stream for a whole short turn:
 
     | | Received before | after | Shown before | after |
     |---|---|---|---|---|
     | 641 KB thread, 58 turns | 615 KB | 3.9 KB | 1.27 s | 0.12 s |
     | 500 KB thread, 62 turns | 487 KB | 3.9 KB | 1.05 s | 0.14 s |
+- **Following the end** (`app.js` `thread`): `follow` goes off with any move up and on again within 40 px of the end on the way down, or with the arrow. `pin` and `stick` set `lastY`, so the page's own moves never count as the reader's (a page that gets shorter reports that a frame late, when more text may be there). `stick` pins at most once per frame.
+- **After a reconnect** the thread is fetched again. With the same `rev`, project and mode as on screen, the turns are left alone (`paintAround`); otherwise they are drawn again inside `steady`, and `refold` puts opened and closed sections back. The **Reconnecting…** note goes through `steady` too (`offline`), as it takes room above the text.
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.

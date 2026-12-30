@@ -2744,15 +2744,17 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
-  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => page.scrollTo({ top: page.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
+  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => { follow = true; page.scrollTo({ top: page.scrollHeight, behavior: 'smooth' }); } }, icon('chev', 'sm'));
   mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl, outEl), jump, form);
-  let follow = true, autoScroll = false, stickFrame = 0, lastY = page.scrollTop;
+  let follow = true, stickFrame = 0, pinNext = false, lastY = page.scrollTop; // lastY: where the page was at the last scroll event or pin()
   const onScroll = () => {
-    const bottom = nearBottom();
-    if (bottom) follow = true;
-    else if (!autoScroll && page.scrollTop < lastY) follow = false; // only moving up is the reader leaving: route()'s own jump to the top reports here too, after the thread is drawn
-    lastY = page.scrollTop;
-    jump.hidden = bottom;
+    const y = page.scrollTop, gap = toBottom();
+    // any move up is the reader leaving, however small: a reply being written would pull them back before they got far. Ending up at the very
+    // end is the page getting shorter, not them. route()'s own jump to the top reports here too, after the thread is drawn: no move up
+    if (y < lastY) { if (gap > 4) follow = false; }
+    else if (y > lastY && gap < 40) follow = true;
+    lastY = y;
+    jump.hidden = nearBottom();
   };
   addEventListener('scroll', onScroll, { passive: true, capture: true });
   onCleanup(() => { removeEventListener('scroll', onScroll, true); cancelAnimationFrame(stickFrame); });
@@ -2765,20 +2767,28 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   ro.observe(form); if (shell) ro.observe(page); // the keyboard makes .page shorter
   onCleanup(() => ro.disconnect());
 
-  const nearBottom = () => page.clientHeight + page.scrollTop >= page.scrollHeight - 140;
-  const pin = () => { autoScroll = true; page.scrollTo({ top: page.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
+  const toBottom = () => page.scrollHeight - page.clientHeight - page.scrollTop, nearBottom = () => toBottom() <= 140;
+  const pin = () => { page.scrollTo({ top: page.scrollHeight }); lastY = page.scrollTop; };
   const toEnd = () => { if (left) return; follow = true; pin(); }; // sending shows the newest message, also to someone who had scrolled up; not on the next screen, if they left before the hub answered
   const stick = f => {
+    onScroll(); // a move the browser hasn't reported yet: once f has made the page longer, a page that got shorter looks like the reader moving up
     const was = follow && (nearBottom() || !primed); // opening a thread always lands on the latest message
     f();
-    if (was) stickFrame = requestAnimationFrame(() => { stickFrame = 0; if (follow) pin(); });
+    if (was) lastY = page.scrollTop;
+    pinNext ||= was;
+    stickFrame ||= requestAnimationFrame(() => { // once a frame, and the only one there is to cancel
+      stickFrame = 0; const down = pinNext && follow; pinNext = false;
+      if (down) pin(); else jump.hidden = nearBottom(); // text added below someone who left moves nothing, so no scroll event shows the arrow
+    });
   };
-  // the reader stays on the line they were on, whatever f did to the page above it
+  // the reader stays on the line they were on, whatever f did to the page above it. When f drew its turn again, that is the same line of the new copy
+  const linesIn = el => [...el.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')];
   const steady = f => {
-    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
-    const y = line?.getBoundingClientRect().top;
+    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : linesIn(turnsEl).find(n => n.getBoundingClientRect().top >= top);
+    const y = line?.getBoundingClientRect().top, turn = line?.closest('[data-id]'), nth = turn ? linesIn(turn).indexOf(line) : -1;
     stick(f);
-    const moved = line?.isConnected && line.getBoundingClientRect().top - y;
+    const again = turn && !line.isConnected && turnsEl.querySelector(`[data-id="${CSS.escape(turn.dataset.id)}"]`), now = line?.isConnected ? line : again && linesIn(again)[nth];
+    const moved = now && now.getBoundingClientRect().top - y;
     if (moved) page.scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
@@ -3079,13 +3089,16 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       dirty.clear();
     });
   }
+  // keep whatever the reader opened or closed; new groups take their own default
+  const refold = (fresh, old) => {
+    const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
+    fresh.querySelectorAll('details').forEach((d, i) => { if (i < keepOpen.length) d.open = keepOpen[i]; });
+    return fresh;
+  };
   function drawTurn(turn) {
     const old = turnsEl.querySelector(`[data-id="${turn.id}"]`);
     if (!old && t.turns.indexOf(turn) < startOf()) return; // still behind "Show earlier messages": drawn when that's tapped
-    const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
-    const fresh = markNew(renderTurn(turn));
-    // keep whatever the reader opened or closed; new groups take their own default
-    fresh.querySelectorAll('details').forEach((d, i) => { if (i < keepOpen.length) d.open = keepOpen[i]; });
+    const fresh = refold(markNew(renderTurn(turn)), old);
     stick(() => (old ? old.replaceWith(fresh) : turnsEl.append(fresh)));
   }
   // a long thread opens on its last few turns (drawing all of a 58-turn thread blocks a phone for hundreds of ms); older ones wait behind a button
@@ -3109,7 +3122,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
     noEntrance(t.turns);
-    stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
+    const old = new Map([...turnsEl.querySelectorAll('[data-id]')].map(x => [x.dataset.id, x])); // drawn before: a connection that came back, or a turn that was dropped
+    steady(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => refold(markNew(renderTurn(x)), old.get(x.id)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
@@ -3160,13 +3174,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   document.addEventListener('visibilitychange', back);
   const drop = () => { clearTimeout(retry); es.close(); loading.cancel(); };
   onCleanup(() => { left = true; drop(); letGo(); document.removeEventListener('visibilitychange', back); });
+  const offline = on => { if (connection.hidden === on) steady(() => { connection.hidden = !on; }); }; // the note sits above the messages: showing it mustn't push the text down
   const connect = () => {
     clearTimeout(retry); es?.close(); loading.cancel(); // a retry from before the page was left may still be on its way
     es = new EventSource(`/api/${dev(id)}threads/${tid}/events?snap=0&newturn=1`);
-    es.onmessage = e => { const ev = JSON.parse(e.data); connection.hidden = true; syncClock(id, ev.now); loading.event(ev); };
-    es.onopen = () => { connection.hidden = true; };
+    es.onmessage = e => { const ev = JSON.parse(e.data); offline(false); syncClock(id, ev.now); loading.event(ev); };
+    es.onopen = () => offline(false);
     es.onerror = () => {
-      connection.hidden = false;
+      offline(true);
       if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…';
       if (left || es.readyState !== EventSource.CLOSED) return; // a dropped connection: the browser retries by itself
       // an HTTP error ends the stream for good (a 502 while the hub restarts, a 503 while its machine is off, a 404 once
@@ -3185,9 +3200,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const at = rev; rev = ev.rev ?? ev.thread?.rev;
     if (ev.type === 'newTurn') {
       // it must be the very next event, and follow the last turn here. If not (Edit and Retry drop turns), fetch everything as opening does
-      if (ev.rev !== at + 1 || (t?.turns.at(-1)?.id ?? null) !== ev.after) return void loading.event({ type: 'ready' });
+      if (ev.rev !== at + 1 || (t?.turns.at(-1)?.id ?? null) !== ev.after) { rev = null; return void loading.event({ type: 'ready' }); } // null: what is on screen is behind, whatever the copy's revision
       addTurn(ev); if (isUnread(t)) markSeen(); return;
     }
+    // the connection came back and nothing had happened: what is on screen stays, with its folds, its selection and the reader's place
+    if (ev.type === 'snapshot' && t && ev.rev != null && ev.rev === at && ev.thread.project?.path === t.project?.path && ev.thread.mode === t.mode) { t = { ...ev.thread, turns: t.turns }; paintAround(); if (isUnread(t)) markSeen(); return; }
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = t.live ?? ''; liveTurn = t.turns.at(-1)?.id ?? null; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header

@@ -501,7 +501,8 @@ test('Sort them: Loose ends one card at a time, every answer with its Undo, a re
   // the answers of a question, each with its Undo
   for (const [label, is] of [['Yes', () => tasks()[0] === `Yes: ${SHED}`], ['No', () => declined()[0]?.no === true], ['Not now', () => declined()[0]?.until > Date.now() + 13 * 864e5]]) {
     assert.deepEqual(page(`tap(${JSON.stringify(label)}); return look();`), ['3 of 9', MERGE, `Done: ${MERGE}`], label); await saved(is, label);
-    assert.deepEqual(page(`tap('Undo'); return look();`), ['2 of 9', SHED, `Yes: ${SHED}`], `Undo of ${label}`); await saved(() => !tasks().length && !declined().length, `Undo of ${label}`);
+    const t0 = Date.now(); assert.deepEqual(page(`tap('Undo'); return look();`), ['2 of 9', SHED, `Yes: ${SHED}`], `Undo of ${label}`);
+    await saved(() => !tasks().length && !declined().length && row('l2').at >= t0, `Undo of ${label}`); // at: the hub's second file, a moment after the first
   }
   // Keep: still open, at the back, its 30 days start again; Undo puts both back
   const was = row('l2').at;
@@ -1972,8 +1973,16 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'opened midway, the copy 0.7 s late');
   assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 1, 'fetched once');
 
-  // scrolled up, then the connection drops: the reply catches up and the reader stays where they were
-  r = page(`scrollBy(0, -400); await wait(200); const y = scrollY, a = words().length, bad = await watch(6000); return { bad, y: Math.abs(scrollY - y) < 2, grew: words().length > a + 60, ok: good(words()) };`);
+  // small wheel steps up while words arrive: nothing pulls the reader back, the arrow comes, and the end is followed again once they are there
+  await ab('mouse', 'move', '200', '400');
+  for (let i = 0; i < 6; i++) await ab('mouse', 'wheel', '-40');
+  assert.deepEqual(await page(`await wait(600); const y = scrollY; await wait(600); return [document.documentElement.scrollHeight - innerHeight - y >= 240, scrollY === y, document.querySelector('.jump').hidden];`), [true, true, false], 'scrolled up while it is being written');
+  assert.deepEqual(await page(`document.querySelector('.jump').click(); await wait(1500); const a = words().length; await wait(700); return [words().length > a, document.documentElement.scrollHeight - innerHeight - scrollY < 40, document.querySelector('.jump').hidden];`), [true, true, true], 'back at the end');
+
+  // scrolled up, then the connection drops: the reply catches up and the reader stays on their line, on every frame. The browser's own scroll correction is off, as in iPhone Safari
+  r = page(`document.documentElement.style.overflowAnchor = 'none'; scrollBy(0, -400); await wait(200); const lines = () => [...document.querySelectorAll('.thread .prose p')], i = lines().findIndex(p => p.getBoundingClientRect().top > 150), top = () => lines()[i].getBoundingClientRect().top, y = top(), a = words().length;
+    let off = 0; const end = performance.now() + 6000; (function each() { off = Math.max(off, Math.abs(top() - y)); if (performance.now() < end) requestAnimationFrame(each); })();
+    const bad = await watch(6000); return { bad, y: off < 2, grew: words().length > a + 60, ok: good(words()) };`);
   await new Promise(ok => setTimeout(ok, 900)); for (const x of streams) x.destroy();
   assert.deepEqual(await r, { bad: null, y: true, grew: true, ok: true }, 'after a dropped connection');
   assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 2, 'fetched again');
@@ -1987,6 +1996,11 @@ say({ type: 'result', is_error: false, result: 'ok' });
   for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
   const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
   assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');
+  // the same with nothing new: not even drawn again
+  asked.length = 0; await page(`window.kept = [...document.querySelectorAll('.thread [data-id]')];`);
+  for (const x of streams) x.destroy();
+  for (let i = 0; !asked.some(u => /threads\/run$/.test(u)); i++) { assert.ok(i < 80, 'never came back'); await new Promise(ok => setTimeout(ok, 100)); }
+  assert.deepEqual(await page(`await wait(500); return [kept.length, kept.every(x => x.isConnected), document.querySelector('.connection').hidden];`), [4, true, true], 'what is on screen stays');
 });
 
 test('a new turn adds itself to the open pages and leaves the rest alone: two devices, a queue, Edit and Retry, a missed event, a lost connection, a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 180_000 }, async t => {
@@ -2016,9 +2030,9 @@ say({ type: 'result', is_error: false, result: 'ok' });
   fs.writeFileSync(path.join(state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'Long', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: Date.now(), turns }));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
   // one way in per device, so each one's traffic is counted: bytes in the thread's stream, and copies of the thread fetched.
-  // down: its stream can't connect; miss: the next new turn's event gets lost; older: a hub that doesn't know the new parameters
+  // down: its stream can't connect; miss: the next new turn's event gets lost; late: it comes 500 ms late, in one go with what followed; older: a hub that doesn't know the new parameters
   const way = async () => {
-    const w = { bytes: 0, copies: 0, down: false, miss: false, older: false, streams: new Set() };
+    const w = { bytes: 0, copies: 0, down: false, miss: false, late: false, older: false, streams: new Set() };
     const s = w.server = http.createServer((q, r) => {
       const stream = /\/threads\/long\/events/.test(q.url);
       if (/\/threads\/long$/.test(q.url) && q.method === 'GET') w.copies++;
@@ -2027,7 +2041,10 @@ say({ type: 'result', is_error: false, result: 'ok' });
         r.writeHead(u.statusCode, u.headers); r.flushHeaders(); u.on('error', () => r.destroy());
         if (!stream) return u.pipe(r);
         w.streams.add(r); r.on('close', () => w.streams.delete(r));
-        u.on('data', c => { if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
+        let held = null;
+        u.on('data', c => { if (w.late && c.includes('"type":"newTurn"')) { w.late = false; held = []; setTimeout(() => { r.write(Buffer.concat(held)); held = null; }, 500); }
+          if (held) { w.bytes += c.length; return void held.push(c); }
+          if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
       });
       up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
     });
@@ -2066,9 +2083,10 @@ say({ type: 'result', is_error: false, result: 'ok' });
   await t.test('sent from the phone: a few KB to each page; the desktop, scrolled up, keeps its place, its open fold, its selection and the very same rows', async () => {
     // the browser's own scroll correction is off, as in iPhone Safari
     await page(desk, `document.documentElement.style.overflowAnchor = 'none'; all('details').at(-3).open = true; await wait(100); await up(); window.kept = all('.turn').slice(-3); window.line = all('.prose p').find(p => p.getBoundingClientRect().top > 150); getSelection().selectAllChildren(line); window.y0 = line.getBoundingClientRect().top; window.said = String(getSelection());`);
+    phone.late = true; // the hub's answer is there first, so the page is back at the end when the turn arrives, and the long paste folds
     assert.deepEqual(await page(phone, `await up(); const away = !atEnd(); send('Go slow 1'); await until(() => word() === 'Working' && all('.live').length); await wait(300);
       return [away, atEnd(), all('.msg-user').at(-1).textContent, all('.msg-user').at(-1).getBoundingClientRect().bottom < document.querySelector('.composer').getBoundingClientRect().top, all('.msg-user').at(-2).textContent.split('\\n').length, btns('Retry').length, btns('Pick rows').length, all('.act.go').length, all('.acts.always').length, chips()];`),
-    [true, true, 'Go slow 1', true, 32, 0, 0, 0, 1, false]);
+    [true, true, 'Go slow 1', true, 8, 0, 0, 0, 1, false]);
     assert.deepEqual(await page(desk, `await until(() => word() === 'Working'); await wait(500); return [ids().length, all('.msg-user').at(-1).textContent, line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, String(getSelection()) === said && said.length > 0, kept.every(x => x.isConnected), kept[0].querySelector('details').open, btns('Retry').length, all('.acts.always').length];`),
       [14, 'Go slow 1', true, true, true, true, 0, 1]);
     if (process.env.HUB_SHOTS) for (const [i, w] of both.entries()) await ab(w, 'screenshot', path.join(process.env.HUB_SHOTS, `newturn-${i}.png`));
@@ -2124,9 +2142,20 @@ say({ type: 'result', is_error: false, result: 'ok' });
       location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); return [answered, y];`), [true, 0]);
     await right('sent and gone');
   });
+  await t.test('the page getting shorter right before a new turn is not the reader scrolling up', async () => {
+    // spacer stands for a row under the text that closes; the turn comes before the browser has reported that move
+    const gap = `document.documentElement.scrollHeight - innerHeight - scrollY`;
+    assert.ok(await page(phone, `const real = window.on = Object.getOwnPropertyDescriptor(EventSource.prototype, 'onmessage'), spacer = document.createElement('div'); spacer.style.height = '300px';
+      Object.defineProperty(EventSource.prototype, 'onmessage', { configurable: true, set(f) { let held = null; real.set.call(this, e => {
+        if (held) return void held.push(e); if (!e.data.includes('"type":"newTurn"')) return f(e);
+        held = [e]; requestAnimationFrame(() => { spacer.remove(); window.short = ${gap}; setTimeout(() => { held.forEach(f); held = null; }); }); }); } });
+      location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); document.querySelector('.thread .turns').after(spacer); scrollTo(0, 1e6); await wait(200); return ${gap} < 5;`));
+    await call('threads/long/messages', { text: 'After the row closed' }); await right('a shorter page');
+    assert.deepEqual(await page(phone, `await wait(200); Object.defineProperty(EventSource.prototype, 'onmessage', window.on); return [window.short < 5, ${gap} < 5];`), [true, true]);
+  });
   await t.test('a hub on older code sends the whole thread, and the page shows it', async () => {
     desk.older = true; zero(); await page(desk, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length);`);
-    await call('threads/long/messages', { text: 'From an older hub' }); await idle(82); await right('older hub');
+    await call('threads/long/messages', { text: 'From an older hub' }); await idle(84); await right('older hub');
     assert.ok(desk.copies === 0 && desk.bytes > 800_000, `${desk.bytes} bytes, ${desk.copies} copies`);
   });
   for (const w of both) assert.deepEqual((await ab(w, 'errors')).errors.map(e => e.text.split('\n')[0]), []);
