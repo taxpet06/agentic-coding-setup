@@ -271,6 +271,14 @@ test('job applications row: which Coming up lines ask to apply for a job, and in
     'Optional: pick one active application as your December favourite', 'Don’t apply to Acme before Friday', 'Apply for a visa for the internship', 'Apply to the bank for a loan', 'Apply to Example University', 'Apply for housing', 'Apply to renew your passport',
     'Apply the update to the internship tracker', 'Ask about a visa for the internship and apply', 'Decide if you want to apply', 'Reply to Acme about the internship', 'You applied to Acme', 'Pay the electricity bill', '', null, undefined])
     assert.equal(isJobLine(no), false, String(no));
+  // 'interview' as a remark after 'Apply to …' says how the company works; as a task of its own, or in doubt, it is no
+  for (const yes of ['Apply to Globex, they interview as applications arrive', 'Apply to Acme’s internship in Leeds; interviews are rolling', 'Apply for the trainee role at Globex. Interviews start in January', 'Apply first to Acme and Hooli, because they already interview',
+    'Optional: apply to Initech (they hold interviews on a rolling basis)', 'Apply to Hooli before interviews start', 'Apply to Umbrella, which interviews early', 'Apply to Globex soon: Globex interviews as applications arrive', 'Apply to Acme, with rolling interviews'])
+    assert.equal(isJobLine(yes), true, yes);
+  for (const no of ['Prepare for the interview with Globex', 'Apply the feedback before the interview', 'Apply the feedback to Acme’s form before interviews start', 'Book the interview', 'Book the interview, then apply to Acme; they interview as applications arrive', 'Apply for the interview slot at Acme’s internship',
+    'Apply to Acme’s interview workshop; interviews are rolling', 'Apply to Acme, then prepare for the interview', 'Apply to Acme and book the Globex interview, they interview early', 'Apply to Acme; your interviews are on Friday', 'Apply to Acme, they interview you on Friday', 'Apply to Acme and book the interview as applications close', 'Apply to Acme before the interview',
+    'Apply for a visa, interviews are rolling', 'Apply to Acme and do the coding test, they interview early', 'Apply to Acme with the second form, interviews are rolling', 'Interviews are rolling at Acme', 'Prepare for Acme, they interview as applications arrive'])
+    assert.equal(isJobLine(no), false, no);
 });
 
 test('Prepare answers: what it types, with and without a link, and Auto finds the project by its topic word', async () => {

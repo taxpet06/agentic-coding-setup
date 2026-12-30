@@ -149,9 +149,14 @@ const JOB_WORD = /\b(intern(ship)?s?|jobs?|summer stay|traineeships?|trainee|app
 const NOT_A_JOB = /\b(visas?|permits?|passports?|licen[cs]es?|loans?|grants?|scholarships?|fellowships?|aid|housing|dorms?|flats?|apartments?|cards?|refunds?|insurance|universit(y|ies)|college|masters?|master['’]s|phd|courses?|school|exchange|conferences?|hackathons?|council|committee|clubs?)\b/i;
 const OTHER_TASK = /^(optional: )?(cancel|check|confirm|make sure|renew|register|log ?in|sign)\b|\b(interviews?|second form|register for|(not|never|\w+n['’]t) apply)\b/i;
 const APPLY = /^(.*?)\bapply\b(?: (?:first|early|soon|now|today|online))?(?: (to|for) ([^;,.]+)|(?=[;,.!]|$| (?:if|before|by|once|when|through|early|soon|now|today|online)\b))/is;
+// 'they interview as applications arrive', 'interviews are rolling': how the company works, not an interview to do. Any other wording still counts as one
+const INTERVIEW_REMARK = new RegExp([String.raw`\b(they( (already|also|often|only|usually|may|will|start|hold|run|do))? interviews?|(who|which|it) interviews)\b(?! (you|me|us)\b)`,
+  String.raw`\binterviews (as applications|are rolling|on a rolling)\b`,
+  String.raw`([;:,.(–—]\s*|\b(as|because|since|while|before|once|when|and|with) )(rolling interviews|interviews (are|have|start|begin|open|close|run|happen|take place))\b`].join('|'), 'gi');
 export function isJobLine(text) {
-  const s = String(text ?? '').trim(), m = isCodingTest(s) || OTHER_TASK.test(s) ? null : APPLY.exec(s);
-  if (!m) return false;
+  const s = String(text ?? '').trim(), m = APPLY.exec(s);
+  const task = m?.[2] && /^(optional: )?$/i.test(m[1]) ? s.replace(INTERVIEW_REMARK, ' ') : s; // only a line that starts with 'apply to' or 'apply for'
+  if (!m || isCodingTest(s) || OTHER_TASK.test(task)) return false;
   const what = m[3] ?? m[1]; // what he applies to; for a bare 'apply', the words before it
   return !NOT_A_JOB.test(what) && (JOB_WORD.test(what) || m[2]?.toLowerCase() === 'to' && /^(the )?[A-Z0-9]/.test(what));
 }
