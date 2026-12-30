@@ -1919,7 +1919,7 @@ test('a running thread grows on screen with nothing twice: the copy comes late, 
   for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
   fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there
+  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there; then the lines the test adds to `more`, until `end`
   fs.writeFileSync(path.join(state, 'fake.mjs'), `import fs from 'node:fs';
 const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
 if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
@@ -1931,8 +1931,10 @@ for (let i = 0; !fs.existsSync('${state}/done') || i % 20; i++) {
   if (i % 20 === 19) { say({ type: 'assistant', message: { content: [{ type: 'text', text }] } }); text = ''; }
   await new Promise(r => setTimeout(r, 25));
 }
+for (let n = 0, l; l !== 'end';) { l = fs.readFileSync('${state}/more', 'utf8').split('\\n').slice(0, -1)[n]; if (l && l !== 'end') { console.log(l); n++; } else await new Promise(r => setTimeout(r, 25)); }
 say({ type: 'result', is_error: false, result: 'ok' });
 `);
+  fs.writeFileSync(path.join(state, 'more'), '');
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${state}/fake.mjs" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(state, 'threads', 'run.json'), JSON.stringify({ id: 'run', title: 'Growing', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
     turns: [{ id: 'u0', role: 'user', text: 'Before', at }, { id: 'a0', role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'An older paragraph.\n\n'.repeat(60) }] }] }));
@@ -1994,7 +1996,29 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'a hub on older code');
   assert.deepEqual(asked.filter(u => /threads\/run$/.test(u)), [], 'an older hub is not asked for a copy');
 
+  // steps join the open group: the older ones stay the very same elements, with what the reader opened and selected, and their place
   older = false; fs.writeFileSync(path.join(state, 'done'), '');
+  const more = l => fs.appendFileSync(path.join(state, 'more'), `${l}\n`), claude = (type, ...content) => more(JSON.stringify({ type, message: { content } }));
+  const use = (id, name, input) => claude('assistant', { type: 'tool_use', id, name, input }), result = (id, content, is_error = false) => claude('user', { type: 'tool_result', tool_use_id: id, content, is_error });
+  const reopen = `location.hash = '#/threads'; await wait(300); location.hash = ${JSON.stringify(hash)}; await until(() => words().length);`, STEPS = `
+    const all = s => [...document.querySelectorAll('.thread [data-id]:last-child ' + s)], step = id => all('[data-k="s:' + id + '"]')[0], sum = () => all('.steps > summary .sum').at(-1)?.textContent, spins = () => all('.step .spin').map(x => x.closest('.step').dataset.k);
+    const html = () => { const c = document.querySelector('.thread [data-id]:last-child').cloneNode(true); for (const y of [c, ...c.querySelectorAll('*')]) { y.classList.remove('enter'); if (!y.classList.length) y.removeAttribute('class'); y.removeAttribute('open'); } return c.outerHTML; };`;
+  use('a', 'Read', { file_path: '/tmp/a.txt' }); result('a', 'A'); use('b', 'Bash', { command: 'echo one' }); result('b', 'one');
+  assert.deepEqual(await page(`${STEPS} ${reopen} await until(() => step('b')?.querySelector('.o')); document.documentElement.style.overflowAnchor = 'none';
+    window.kept = [step('a'), step('b'), all('.steps')[0], all('.prose')[0]]; step('b').open = true; await wait(100); scrollBy(0, -200); await wait(200); getSelection().selectAllChildren(step('b').querySelector('.term')); window.said = String(getSelection()); window.y0 = step('b').getBoundingClientRect().top; return [sum(), spins(), said];`), ['2 steps · Read, Run', [], 'echo one\none']);
+  const same = `kept.every(x => x.isConnected) && step('b').open && String(getSelection()) === said && Math.abs(step('b').getBoundingClientRect().top - y0) < 2`;
+  use('c', 'Bash', { command: 'sleep 9' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('c')); step('c').open = true; return [${same}, sum(), spins()];`), [true, '3 steps · Read, Run', ['s:c']], 'a new step');
+  use('d', 'Grep', { pattern: 'x' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('d')); kept.push(step('d')); return [${same}, sum(), spins()];`), [true, '4 steps · Read, Run, Search', ['s:d']], 'a second one at the same time');
+  result('c', 'broke', true);
+  assert.deepEqual(await page(`${STEPS} await until(() => step('c').matches('.failed')); return [${same}, step('c').open, step('c').querySelector('.o').textContent, all('.steps > summary .flag')[0].textContent, spins(), all('.step').map(x => x.dataset.k).join()];`), [true, true, '\nbroke', '1 failed', ['s:d'], 's:a,s:b,s:c,s:d'], 'the first one ends');
+  assert.deepEqual(await page(`${STEPS} const grown = html(); ${reopen} await until(() => step('d')); return [grown === html(), kept.some(x => x.isConnected)];`), [true, false], 'as drawn afresh');
+  // what isn't a step of that group draws the turn again: the plan, a paragraph and the group after it
+  const n = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
+  result('d', 'x'); use('e', 'TodoWrite', { todos: [{ content: 'One', status: 'in_progress' }] }); claude('assistant', { type: 'text', text: Array.from({ length: 20 }, (_, i) => `w${n + i}`).join(' ') }); use('f', 'Bash', { command: 'echo two' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('f')); await wait(200); const grown = html(), out = [all('.todo li').length, all('.steps').length, all('.steps')[1].previousElementSibling.matches('.prose'), sum(), spins(), good(words())]; ${reopen} await until(() => step('f')); return [...out, grown === html()];`), [1, 2, true, '1 step · Run', ['s:f'], true, true], 'the plan, a text and a new group');
+  result('f', 'two'); more('end');
   for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
   const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
   assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');

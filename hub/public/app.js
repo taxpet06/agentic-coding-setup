@@ -2389,13 +2389,15 @@ function toolStep(it, busy) {
   const k = it.id ? `s:${it.id}` : undefined;
   return body ? h('details', { class: cls, 'data-k': k }, h('summary', {}, head), body) : h('div', { class: `${cls} flat`, 'data-k': k }, head);
 }
-function stepGroup(list, live) {
+function stepHead(list, busy) {
   const failed = list.filter(i => i.failed).length;
   const names = [...new Set(list.map(i => toolLabel(i.name)))].slice(0, 3).join(', ');
+  return h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum' }, `${list.length} ${list.length === 1 ? 'step' : 'steps'} · ${names}`),
+    failed ? h('span', { class: 'flag' }, `${failed} failed`) : null, busy ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Running' }) : null);
+}
+function stepGroup(list, live) {
   const busy = live && list.at(-1).output == null;
-  return h('details', { class: 'steps', open: live, 'data-k': list[0].id ? `g:${list[0].id}` : undefined },
-    h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum' }, `${list.length} ${list.length === 1 ? 'step' : 'steps'} · ${names}`),
-      failed ? h('span', { class: 'flag' }, `${failed} failed`) : null, busy ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Running' }) : null),
+  return h('details', { class: 'steps', open: live, 'data-k': list[0].id ? `g:${list[0].id}` : undefined }, stepHead(list, busy),
     h('div', { class: 'list' }, list.map((it, i) => toolStep(it, busy && i === list.length - 1))));
 }
 function todoCard(todos) {
@@ -3074,20 +3076,38 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   const modelOf = (turn, p) => p && p !== 'codex' && turn.model ? MODELS[turn.model] : null;
   // a streaming turn sends dozens of events a second and a long turn takes tens of ms to draw: draw each turn at most once a frame
-  const dirty = new Map(); // turn id -> true while only its streamed text changed: then just that box is redrawn
+  const dirty = new Map(); // turn id -> what changed: 'live' (its streamed text), the index of a step, 'all'
   let dirtyFrame = 0;
   onCleanup(() => cancelAnimationFrame(dirtyFrame));
-  function repaintTurn(turn, liveOnly = false) {
-    dirty.set(turn.id, liveOnly && dirty.get(turn.id) !== false);
+  function repaintTurn(turn, what = 'all') {
+    dirty.set(turn.id, (dirty.get(turn.id) ?? new Set()).add(what));
     dirtyFrame ||= requestAnimationFrame(() => {
       dirtyFrame = 0;
-      for (const [k, only] of dirty) {
-        const box = only && turnsEl.querySelector(`[data-id="${CSS.escape(k)}"] > .prose.live`);
+      for (const [k, what] of dirty) {
+        const box = what.size === 1 && what.has('live') && turnsEl.querySelector(`[data-id="${CSS.escape(k)}"] > .prose.live`);
         if (box) { stick(() => box.replaceWith(prose(live, 'prose live'))); continue; }
-        const x = t.turns.find(y => y.id === k); if (x) drawTurn(x); // by id: a snapshot may have replaced t since
+        const x = t.turns.find(y => y.id === k); if (x && !drawSteps(x, what)) drawTurn(x); // by id: a snapshot may have replaced t since
       }
       dirty.clear();
     });
+  }
+  // only steps of the group at the end changed: draw just those, the rest keeps its elements. false: the whole turn has to be drawn
+  function drawSteps(turn, what) {
+    if (turn.status !== 'running') return false;
+    const list = turn.items.slice(turn.items.findLastIndex(i => i.kind !== 'tool') + 1).filter(i => !HIDDEN.has(i.name)); // the group renderTurn ends with
+    const at = [...what].map(i => list.indexOf(turn.items[i])).sort((a, b) => a - b); // -1: not a step of that group, or 'live' or 'all'
+    const end = turnsEl.querySelector(`[data-id="${CSS.escape(turn.id)}"]`)?.lastElementChild, group = end?.matches('.live') ? end.previousElementSibling : end;
+    if (at[0] < 0 || !list[0].id || !group?.matches('details.steps') || group.dataset.k !== `g:${list[0].id}`) return false;
+    const [head, rows] = group.children, busy = list.at(-1).output == null;
+    stick(() => {
+      head.replaceChildren(...stepHead(list, busy).childNodes);
+      for (const i of at) {
+        const old = rows.children[i], fresh = markNew(toolStep(list[i], busy && i === list.length - 1));
+        if (old) { if (old.open) fresh.open = true; old.replaceWith(fresh); }
+        else { rows.lastElementChild.querySelector('.spin')?.remove(); rows.append(fresh); } // only the last step spins
+      }
+    });
+    return true;
   }
   // keep whatever the reader opened or closed; new groups take their own default
   const refold = (fresh, old) => {
@@ -3227,9 +3247,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     }
     const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
     if (!turn) return;
-    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
-    else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
-    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
+    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn, turn.items.length - 1); }
+    else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn, ev.index); }
+    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, 'live'); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
   const loading = firstLoad(signal => api(`${dev(id)}threads/${tid}`, { signal }).then(thread => ({ type: 'snapshot', thread, rev: thread.rev })), onEvent, () => { es.close(); es.onerror(); });

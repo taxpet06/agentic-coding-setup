@@ -869,6 +869,15 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
     |---|---|---|---|---|
     | 641 KB thread, 58 turns | 615 KB | 3.9 KB | 1.27 s | 0.12 s |
     | 500 KB thread, 62 turns | 487 KB | 3.9 KB | 1.05 s | 0.14 s |
+- **A new step in a running reply** draws only itself (`app.js` `drawSteps`): a step added to the group at the end, or one of its steps getting its output. The group's header line is redrawn too; every other element stays, with what the reader opened and selected.
+  - `repaintTurn` collects what changed since the last frame: `'live'` (streamed text), the index of a step, or `'all'`. Anything but steps of that last group draws the whole turn (`drawTurn`): a text, a card, the plan, the first step after a text, the turn's status, or streamed text in the same frame.
+  - A step that gets its output is replaced, so a selection inside that one step is lost; if it was open it stays open.
+  - Measured 2026-12-30 with `hub/public` before and after, 390x844, CPU 4x slower, the frame's script, layout and paint together, middle value (worst):
+
+    | | New step before | after | Its output before | after |
+    |---|---|---|---|---|
+    | A real reply with 261 steps between its texts | 70 ms (98) | 16 ms (19) | 68 ms (100) | 15 ms (18) |
+    | 300 steps in one group | 103 ms (128) | 26 ms (39) | 106 ms (144) | 25 ms (31) |
 - **Following the end** (`app.js` `thread`): `follow` goes off with any move up and on again within 40 px of the end on the way down, or with the arrow. `pin` and `stick` set `lastY`, so the page's own moves never count as the reader's (a page that gets shorter reports that a frame late, when more text may be there). `stick` pins at most once per frame.
 - **After a reconnect** the thread is fetched again. With the same `rev`, project and mode as on screen, the turns are left alone (`paintAround`); otherwise they are drawn again inside `steady`, and `refold` puts opened and closed sections back. The **Reconnecting…** note goes through `steady` too (`offline`), as it takes room above the text.
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
