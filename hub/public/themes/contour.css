@@ -1,0 +1,78 @@
+/* Contour: a relief map in the margin, with the working surface kept clear. */
+:root[data-theme="contour"] {
+  color-scheme: light;
+  --housing: var(--bg);
+  --housing-2: #e5e2d9;
+  --led: var(--panel);
+  --panel-2: #ebe8df;
+  --seam: rgba(48, 54, 50, 0.12);
+  --seam-strong: rgba(48, 54, 50, 0.25);
+  --text: #232824;
+  --text-2: #4f5650;
+  --text-3: #5c635c;
+  --press: rgba(48, 54, 50, 0.07);
+  --user: #e9e6db;
+  --code-bg: #ece9e1;
+  --on-accent: #fffdf6;
+  --live: #075eb6;
+  --link: #0757a2;
+  --ok: #216637;
+  --warn: #7d510e;
+  --bad: #a12e2f;
+  --personal: #e2680a;
+  --school: #7357ff;
+  --codex: #00977f;
+  --contour-ink: rgba(119, 89, 72, 0.42);
+  --orbit-ring: var(--text-3);
+  --orbit-link: var(--seam-strong);
+  --orbit-flow: var(--text-3);
+}
+
+:root[data-theme="contour"][data-shade="dark"] {
+  color-scheme: dark;
+  --housing-2: #30312e;
+  --panel-2: #2e2f2c;
+  --seam: rgba(238, 233, 220, 0.10);
+  --seam-strong: rgba(238, 233, 220, 0.25);
+  --text: #f1efe6;
+  --text-2: #bfbeb1;
+  --text-3: #acae9e;
+  --press: rgba(238, 233, 220, 0.07);
+  --user: #33342f;
+  --code-bg: #1d1e1c;
+  --on-accent: #252621;
+  --live: #73b5ff;
+  --link: #8ebfff;
+  --ok: #75cf91;
+  --warn: #f5ca6d;
+  --bad: #ff9390;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --contour-ink: rgba(211, 170, 143, 0.38);
+}
+
+:root[data-theme="contour"]:not(:has(.screen.has-composer))::before {
+  content: "";
+  position: fixed;
+  inset: auto 0 0 auto;
+  width: min(100%, 780px);
+  height: min(45dvh, 520px);
+  z-index: -1;
+  pointer-events: none;
+  background: var(--contour-ink);
+  mask: url("../contour-map.svg") right bottom / auto 100% no-repeat;
+}
+
+:root[data-theme="contour"] .cell .poss { background: var(--live); }
+:root[data-theme="contour"] :is(.is-run, .band.running, .run-item, .turn, .list-tools .chip .st-badge) { --run: var(--live); }
+:root[data-theme="contour"] :is(.st-badge.run, .band.running .what b) { color: var(--live); }
+:root[data-theme="contour"] :is(.row.is-run, .side-t.is-run, .trow.is-run, .run-item) { background: var(--panel-2); }
+:root[data-theme="contour"] .run-item { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="contour"] .run-item:active { background: var(--housing-2); }
+
+:root[data-theme="contour"] .orbit-veil { background: color-mix(in srgb, var(--bg) 96%, transparent); }
+:root[data-theme="contour"] .orbit-node .lbl { color: var(--text); text-shadow: none; }
+:root[data-theme="contour"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="contour"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px var(--accent); }
+:root[data-theme="contour"] .orbit-node:focus-visible .bub { outline-color: var(--accent); }
