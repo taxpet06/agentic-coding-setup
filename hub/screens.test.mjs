@@ -505,7 +505,7 @@ test('Sort them: Loose ends one card at a time, every answer with its Undo, a re
     await saved(() => !tasks().length && !declined().length && row('l2').at >= t0, `Undo of ${label}`); // at: the hub's second file, a moment after the first
   }
   // Keep: still open, at the back, its 30 days start again; Undo puts both back
-  const was = row('l2').at;
+  let was; do { was = row('l2').at; await new Promise(r => setTimeout(r, 200)); } while (row('l2').at !== was); // the last Undo can write it twice, some ms apart
   assert.deepEqual(page(`tap('Keep'); return [look(), name(), card().querySelector('.meta').innerText];`), [['3 of 9', MERGE, `Done: ${MERGE}`], 'Loose ends (8)', 'since Dec 12, raised once · recipes'], 'a line with a project names it');
   await saved(() => row('l2').keptAt > was, 'Keep'); assert.equal(row('l2').at, row('l2').keptAt); page(`tap('Undo');`); await saved(() => !row('l2').keptAt, 'Undo of Keep'); assert.equal(row('l2').at, was);
   page(`tap('Keep');`); await saved(() => row('l2').keptAt, 'Keep again');

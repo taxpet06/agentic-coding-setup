@@ -3781,8 +3781,14 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-// a new theme: a row in THEMES (status.js, which also makes it countable), its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"].
-// Nothing else: its Settings swatch is read from those tokens (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks all three places
+// a new theme:
+// 1. a row in THEMES (status.js, which also makes it countable), and a pair in TWINS below if it has a light and a dark one
+// 2. its top-edge colour in index.html TOPS (theme-color and the window-controls strip)
+// 3. its --bg, --panel, --accent and --logo-* in app.css, in the list under Default light. Only there, not again in its own file
+// 4. everything else in themes/<name>.css under :root[data-theme="<name>"], @keyframes included. A -dark (or -day) shade shares that file
+// 5. that file in FILES in sw.js
+// 6. a light one: its key in acctColor's list, so the account colours stay readable
+// Nothing else: its Settings swatch is read from 3 (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks 1 to 5
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
@@ -3792,13 +3798,22 @@ function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
   return [store.get('hub.themeLight', l), store.get('hub.themeDark', TWINS[l])];
 }
-function setTheme(k) {
-  if (k === 'auto') { const [l, d] = themePair(); store.set('hub.themeLight', l); store.set('hub.themeDark', d); }
-  store.set('hub.theme', k); hubTheme(k); paintFavicon();
+// A theme's file loads first, then everything switches at once. If it can't load, nothing changes and a toast says so
+let picking = 0; // the newest pick wins, whichever file arrives first
+async function showTheme(k, look = hubPick(k), save) { // look: the theme k comes down to; save: runs only when it could load
+  const n = ++picking, ok = await hubLoad(look);
+  if (n !== picking) return;
+  if (!ok) return toast(`${THEMES[look]?.[0] ?? look} couldn’t load, so the theme stays as it is. Check your connection and try again.`);
+  save?.(); hubTheme(k); paintFavicon();
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (store.get('hub.theme', 'auto') === 'auto') { hubTheme('auto'); paintFavicon(); paintSide(false); }
-});
+function setTheme(k, half) { // half: for 'auto', the light or dark theme just picked, as { 'hub.themeLight': … }
+  if (k !== 'auto') return showTheme(k, k, () => store.set('hub.theme', k));
+  const [l, d] = themePair(), set = { 'hub.theme': k, 'hub.themeLight': l, 'hub.themeDark': d, ...half };
+  return showTheme(k, set[darkMode.matches ? 'hub.themeDark' : 'hub.themeLight'], () => { for (const x in set) store.set(x, set[x]); });
+}
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+darkMode.addEventListener('change', () => { if (store.get('hub.theme', 'auto') === 'auto') showTheme('auto').then(() => paintSide(false)); });
+if (window.hubThemeLost) showTheme(store.get('hub.theme', 'auto')).then(() => paintSide(false)); // index.html fell back to the default look
 // the browser tab icon wears this theme's logo: the #i-hub mark with its --logo-* values filled in, plus the gradients and filters it points at
 // shortcut: browser tabs only; an installed app's home-screen/taskbar icon comes from icon-180.png and the manifest, read once at install
 // the #i-hub mark's markup with the --logo-* values of a computed style filled in
@@ -3812,7 +3827,7 @@ function paintFavicon() {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs>${defs}</defs>${mark}</svg>`);
 }
 paintFavicon();
-// each theme's page, panel, accent and logo, read from app.css itself: every theme is put on <html> in turn and read back in one
+// each theme's page, panel, accent and logo, read from app.css, which has these few for every theme (no theme file is needed): every theme is put on <html> in turn and read back in one
 // synchronous pass (the browser can't paint in between), with transitions held off so nothing animates when the real theme returns.
 // Once per session; a theme without tokens gets an empty tile (the neutral look in .swatch)
 let swatchCache = null;
@@ -3835,7 +3850,7 @@ function themeSwatches() {
 }
 const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', style: { '--sw-bg': sw.bg || null, '--sw-panel': sw.panel || null, '--sw-accent': sw.accent || null },
   html: sw.mark ? `<i></i><svg viewBox="0 0 256 256">${sw.mark}</svg>` : '<i></i>' });
-// Texture: how strong the paper grain is on themes that draw one (any theme whose app.css sets --grain); Normal leaves data-grain off
+// Texture: how strong the paper grain is on themes that draw one (any theme whose file sets --grain); Normal leaves data-grain off
 const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
 function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
@@ -3883,7 +3898,7 @@ function settings() {
   const choice = (label, key, def, options, set, after, lead, trail, end) => {
     const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': label });
     const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => { const row = h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
-      onclick: () => { set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick'));
+      onclick: async () => { await set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick'));
       return trail ? h('div', { class: 'trow' }, row, trail(k)) : row; }), ...end ? [end] : []); };
     paint();
     return [h('h2', { class: 'section' }, label), group];
@@ -3891,7 +3906,7 @@ function settings() {
   const sw = themeSwatches(), served = h('p', { class: 'hint foot num' }), theme = h('div');
   let reveal = false; // Show hidden: the hidden themes are listed again, each with a Show button, until Settings closes
   const paintTheme = () => { // the sidebar stays up: repaint its account colours
-    const [l, d] = themePair(), cur = store.get('hub.theme', 'auto'), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
+    const [l, d] = themePair(), cur = store.get('hub.theme', 'auto'), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => setTheme('auto', { [key]: k });
     const lead = k => k === 'auto' ? h('span', { class: 'swatch pair', 'aria-hidden': 'true' }, swatch(sw[l]), swatch(sw[d])) : swatch(sw[k]); // Match this device: its light and dark halves
     // hidden per device; the theme in use and the light/dark picks always stay listed, so their Hide is off
     let hidden = []; try { hidden = JSON.parse(store.get('hub.themesHidden', '[]')); } catch {}

@@ -13,7 +13,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<script>/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls these on a change.
+<!-- data-href: where the styles are, for the links this script writes; in the saved copy sw.js has put that copy's own address there -->
+<script data-href="app.css">/* this device's theme (Settings): applied before first paint so there's no flash; app.js calls these on a change.
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
@@ -40,8 +41,27 @@ function hubTheme(k) {
   document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = TOPS[k]?.[1] ?? 'black-translucent';
   hubStrip(false);
 }
-try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; const g = localStorage.getItem('hub.grain'); if (g === 'subtle' || g === 'strong') document.documentElement.dataset.grain = g; } catch {}</script>
-<link rel="stylesheet" href="app.css">
+// A theme's rules are in themes/<name>.css, one file for all its shades, beside app.css; Default dark and light are in app.css itself.
+// hubLoad: resolves true once theme k's file is in, false if it can't load. Call it before hubTheme(k), so no switch shows a half-styled page
+const hubCss = document.currentScript.dataset.href, hubSheets = {};
+const hubFile = k => { const t = TOPS[k] && k.split('-')[0]; return t && t !== 'light' ? hubCss.replace('app.css', `themes/${t}.css`) : null; };
+function hubLoad(k) {
+  const f = hubFile(k);
+  if (!f) return Promise.resolve(true);
+  return hubSheets[f] ??= new Promise(ok => {
+    const l = document.createElement('link'), fail = () => { l.remove(); delete hubSheets[f]; ok(false); }, late = setTimeout(fail, 10_000);
+    l.rel = 'stylesheet'; l.href = f; l.onerror = () => { clearTimeout(late); fail(); }; l.onload = () => { clearTimeout(late); ok(true); };
+    document.head.append(l);
+  });
+}
+// at the start the file didn't arrive: the default look, which needs none, and app.js tries once more and says so
+function hubLost() { window.hubThemeLost = true; delete hubSheets[hubFile(themeKey())]; hubTheme('dark'); }
+try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.getItem('hub.motion') === 'full') document.documentElement.dataset.motion = 'full'; const g = localStorage.getItem('hub.grain'); if (g === 'subtle' || g === 'strong') document.documentElement.dataset.grain = g; } catch {}
+{ // written into the page, so both hold back the first paint, download side by side, and the theme's rules come after the shared ones
+  const f = hubFile(themeKey());
+  document.write(`<link rel="stylesheet" href="${hubCss}">` + (f ? `<link rel="stylesheet" href="${f}" onerror="hubLost()">` : ''));
+  if (f) hubSheets[f] = Promise.resolve(true);
+}</script>
 <script>/* start-up safety net: if app.js fails to load, or hasn't drawn its first screen (window.hubStarted) after 8 s,
    show what went wrong and a way out instead of a blank page. Colours fall back to plain dark ones if app.css didn't load. */
 (() => {
@@ -117,7 +137,7 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.5H3z"/><path d="M12 10v4.3M12 17v.1"/></symbol>
-    <!-- the Hub mark; each theme paints it through --logo-* in app.css (same shape everywhere) -->
+    <!-- the Hub mark; each theme paints it through its --logo-* values in app.css (same shape everywhere) -->
     <symbol id="i-hub" viewBox="0 0 256 256">
       <g style="filter: var(--logo-filter, none)">
       <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>

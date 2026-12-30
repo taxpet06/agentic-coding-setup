@@ -117,7 +117,7 @@ test('every theme opens and closes the menu without a long stutter, on a 4x slow
   ab('eval', `localStorage.setItem('hub.motion', 'full'); document.documentElement.dataset.motion = 'full'; 1`); // the animations really play
   for (const theme of themes) {
     await new Promise(r => setImmediate(r)); t.signal.throwIfAborted(); // the browser calls block, so the time limit can only act here
-    ab('eval', `localStorage.setItem('hub.theme', ${JSON.stringify(theme)}); hubTheme(${JSON.stringify(theme)}); 1`);
+    ab('eval', `localStorage.setItem('hub.theme', ${JSON.stringify(theme)}); hubLoad(${JSON.stringify(theme)}).then(ok => { if (!ok) throw new Error('its file did not load'); hubTheme(${JSON.stringify(theme)}); })`);
     const w = run(true); // warm-up (the first paint of this theme's layers), with the drag and the style watch
     if (w.dragged < 80) failures.push(`${theme}: dragging a bubble 120 px moved it only ${w.dragged} px, so the style watch saw no real drag`);
     for (const c of w.scaled)

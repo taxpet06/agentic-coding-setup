@@ -15,22 +15,34 @@ const read = f => fs.readFileSync(path.join(PUBLIC, f), 'utf8');
 const html = read('index.html');
 
 test('every file index.html links to exists', () => {
-  const refs = [...html.matchAll(/\b(?:src|href)="([^"#:]+)"/g)].map(m => m[1]);
+  const refs = [...html.matchAll(/\b(?:src|href)="([^"#:$]+)"/g)].map(m => m[1]);
   assert.ok(refs.includes('app.js') && refs.includes('app.css'), 'index.html should load app.js and app.css');
   for (const r of refs) assert.ok(fs.existsSync(path.join(PUBLIC, r)), `index.html links to ${r}, which isn't in hub/public`);
 });
 
 const themes = [...read('status.js').match(/const THEMES = \{([\s\S]*?)\};/)[1].matchAll(/(?:^|,)\s*'?([\w-]+)'?:\s*\[/g)].map(m => m[1]);
 
-test('every theme was added fully: a THEMES row in status.js, a TOPS entry in index.html, its own block in app.css', () => {
+test('every theme was added fully: a THEMES row in status.js, a TOPS entry in index.html, its picture’s colours in app.css, its own file, and that file in sw.js', () => {
   const tops = new Function(`${html.match(/const TOPS = \{[^\n]*\};/)[0]} return TOPS;`)(), css = read('app.css');
+  const files = Object.fromEntries(fs.readdirSync(path.join(PUBLIC, 'themes')).map(f => [f.replace('.css', ''), read(`themes/${f}`)]));
   assert.ok(themes.length >= 2 && themes.includes('dark'), `couldn't read the theme keys from THEMES in status.js (got ${themes})`);
   for (const k of themes.filter(k => k !== 'dark')) { // dark is the plain :root, with no data-theme and the default top colour
     assert.ok(tops[k], `theme ${k} has no TOPS entry in index.html (its top-edge colour)`);
     const [t, shade] = k.split('-'), sel = `:root[data-theme="${t}"]${shade ? `[data-shade="${shade}"]` : ''} {`; // a "-dark" key is a shade, as hubTheme sets it
-    assert.ok(css.includes(sel), `theme ${k} has no ${sel} block in app.css (its tokens)`);
+    const at = css.indexOf(sel), few = css.slice(at, css.indexOf('}', at));
+    assert.ok(at >= 0 && ['--bg:', '--panel:', '--accent:'].every(v => few.includes(v)), `theme ${k} has no ${sel} line in app.css with --bg, --panel, --accent and --logo-* (its picture in Settings)`);
+    if (k !== 'light') assert.ok(files[t]?.includes(sel), `theme ${k} has no ${sel} block in themes/${t}.css (the rest of its tokens)`);
   }
-  assert.doesNotMatch(css, /^(<{7}|={7}|>{7})/m, 'app.css has a leftover merge line: the browser throws away the rule after it (Borealis lost its colours this way)');
+  assert.deepEqual(read('sw.js').match(/^const FILES = (\[.*\]);/m)[1].match(/themes\/[\w-]+(?=\.css)/g).sort(), Object.keys(files).map(t => `themes/${t}`).sort(), 'FILES in sw.js lists exactly the files in public/themes');
+  // one theme a file, and none of the picture's colours twice: a second copy in the theme's file would win over the one Settings shows
+  for (const [t, src] of Object.entries(files)) {
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.deepEqual([...new Set(code.match(/data-theme="[^"]*"/g))], [`data-theme="${t}"`], `themes/${t}.css is about its own theme only`);
+    assert.doesNotMatch(code, new RegExp(`(^|\\{ )${`:root[data-theme="${t}"]`.replace(/[[\]]/g, '\\$&')}(\\[data-shade="\\w+"\\])? \\{[^}]*--(bg|panel|accent|logo-[a-z]+):`, 'm'), `themes/${t}.css sets --bg, --panel, --accent or a --logo-*: they belong in app.css only`);
+  }
+  const names = Object.values({ app: css, ...files }).flatMap(s => [...s.matchAll(/@keyframes ([\w-]+)/g)].map(m => m[1]));
+  assert.equal(new Set(names).size, names.length, 'no two @keyframes share a name: files of themes shown earlier stay loaded, so the wrong one could play');
+  for (const [f, s] of Object.entries({ 'app.css': css, ...files })) assert.doesNotMatch(s, /^(<{7}|={7}|>{7})/m, `${f} has a leftover merge line: the browser throws away the rule after it (Borealis lost its colours this way)`);
 });
 
 // modules: index.html's <script type="module"> and everything they import; every other public/*.js is a classic script (sw.js)
@@ -43,7 +55,7 @@ const modules = new Map(); // file -> [[names, from]]
 })(html.match(/<script type="module" src="([^"]+)"/)[1]);
 
 test('classic scripts parse: index.html inline scripts and public/*.js that aren\'t modules', () => {
-  const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m, i) => [`index.html inline script ${i + 1}`, m[1]]);
+  const inline = [...html.matchAll(/<script(?: data-href="[^"]*")?>([\s\S]*?)<\/script>/g)].map((m, i) => [`index.html inline script ${i + 1}`, m[1]]);
   const classic = fs.readdirSync(PUBLIC).filter(f => f.endsWith('.js') && !modules.has(f)).map(f => [f, read(f)]);
   for (const [name, src] of [...inline, ...classic]) assert.doesNotThrow(() => new vm.Script(src, { filename: name }), `${name} has a syntax error`); // compiles, never runs
 });

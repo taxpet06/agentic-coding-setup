@@ -1773,6 +1773,7 @@ test('a night preview serves only files inside that night’s hub worktree’s h
   const at = (key, rest, r = run, ex = there) => previewFile(key, rest, r, '/live/hub', ex);
   assert.deepEqual(at('2026-12-17', ''), { file: '/n/work/hub-abc/hub/public/index.html' });
   assert.deepEqual(at('2026-12-17', 'vendor/marked.js'), { file: '/n/work/hub-abc/hub/public/vendor/marked.js' });
+  assert.deepEqual(at('2026-12-17', 'themes/riso.css'), { file: '/n/work/hub-abc/hub/public/themes/riso.css' });
   assert.deepEqual(at('2026-12-17-0130', 'app.css'), { file: '/n/work/hub-abc/hub/public/app.css' });
   for (const bad of ['../server.mjs', '../../../../etc/passwd', '..%2fserver.mjs', '%2e%2e%2f%2e%2e%2fCLAUDE.md', '%2e%2e', 'vendor/..%2f..%2fx', '%E0%A4%A']) assert.deepEqual(at('2026-12-17', bad), { file: null }, bad);
   assert.deepEqual(at('2026-12-17', '/etc/passwd'), { file: null }, 'an absolute path escapes too');
@@ -2473,8 +2474,8 @@ test('mergeProjects: clones on several machines report one failing-runs line', (
 });
 
 test('Texture: every theme that draws --grain also has a subtle and a strong one, scaled only in the alpha row', async () => {
-  const { readFileSync } = await import('node:fs');
-  const css = readFileSync(new URL('./public/app.css', import.meta.url), 'utf8');
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const css = readdirSync(new URL('./public/themes/', import.meta.url)).map(f => readFileSync(new URL(`./public/themes/${f}`, import.meta.url), 'utf8')).join('\n');
   const rows = sel => [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain: url\([^)]*?values='([^']*)'/gm)].filter(m => m[1] === sel).map(m => m[2].split(' ').map(Number));
   const bases = [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain:/gm)].map(m => m[1]).filter(s => !s.includes('data-grain'));
   assert.ok(bases.length >= 3, 'sumi, sumi dark and riso draw grain');

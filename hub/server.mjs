@@ -2773,7 +2773,7 @@ async function nightApi(req, res, [b, c]) {
 }
 
 // what the app is running: when this changes (an update was pulled), an open app reloads onto it
-const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
+const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor'), path.join(PUBLIC, 'themes')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
 const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => `${f}:${fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
 let pullWanted = false;
 // What's new: one git call per since value, kept until the code on disk moves (a pull), so the app's start-up never waits on git twice

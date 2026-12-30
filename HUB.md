@@ -85,6 +85,7 @@ In **Settings**. Each device, and each address you open the hub at, keeps its ow
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
 - **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi, Calibre, Jacquard and Papercut each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
+- The app loads only the theme you use, and saves the others in the background so you can switch without a connection. If a theme can't load, the one you have stays and a note says so.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
 ### What the hub remembers

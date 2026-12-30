@@ -29,11 +29,11 @@ test('the app opens from its saved copy when the network doesn’t answer', { sk
   const hub = spawn(process.execPath, [path.join(dir, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_PORT: String(hubPort), HUB_STATE: path.join(tmp, 'state') }, stdio: 'ignore' });
 
   let hangs = () => false, down = false;
-  const held = new Set();
+  const held = new Set(), sent = []; // sent: '<status> <address>' of every answer the hub gave
   const proxy = http.createServer((req, res) => {
     if (down) { res.writeHead(503); return res.end('restarting'); }
     if (hangs(req.url)) { held.add(res); return; }
-    const up = http.request({ port: hubPort, host: '127.0.0.1', path: req.url, method: req.method, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    const up = http.request({ port: hubPort, host: '127.0.0.1', path: req.url, method: req.method, headers: req.headers }, r => { sent.push(`${r.statusCode} ${req.url}`); res.writeHead(r.statusCode, r.headers); r.pipe(res); });
     up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up);
   });
   const setNetwork = (f = () => false) => { hangs = f; down = false; for (const r of held) r.destroy(); held.clear(); };
@@ -65,14 +65,43 @@ test('the app opens from its saved copy when the network doesn’t answer', { sk
     assert.equal(await page(`return until(async () => navigator.serviceWorker.controller && (await caches.keys()).length);`), true);
   });
   await t.test('normal network: a changed file is there on the next load', async () => {
-    stamp(2);
+    stamp(2); sent.length = 0;
     const r = await open(); t.diagnostic(`normal network: ${r.ms} ms`);
     assert.equal(r.got, all(2));
+    const themes = fs.readdirSync(path.join(dir, 'public/themes'));
+    assert.deepEqual(sent.filter(x => x.includes('/themes/')).sort(), themes.map(f => `304 /themes/${f}`).sort(), 'the update asked about every theme’s file and downloaded none, as none changed');
+    assert.ok(sent.includes('200 /app.css'), 'the changed file was downloaded');
   });
   await t.test('hanging network: opens from the saved copy within about 3 seconds', async () => {
     setNetwork(() => true);
     const r = await open(); t.diagnostic(`hanging network: ${r.ms} ms`);
     assert.equal(r.got, all(2)); assert.ok(r.ms < 4000, `took ${r.ms} ms`);
+  });
+  // picks a theme in Settings; the answer: the theme showing, the one saved, a colour from the theme's own file at the moment it switched, the toast
+  const PICK = `const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    const pick = async name => { location.hash = '#/settings'; const row = () => [...document.querySelectorAll('[aria-label="Theme"] .name')].find(n => n.firstChild.textContent === name)?.closest('button');
+      await until(row); const was = themeKey(); let then = null; const mo = new MutationObserver(() => then ??= css('--text')); mo.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+      document.querySelector('.toast')?.remove(); row().click(); await until(() => themeKey() !== was || document.querySelector('.toast')); mo.disconnect();
+      return [themeKey(), localStorage.getItem('hub.theme'), then, document.querySelector('.toast')?.textContent ?? null]; };`;
+  const textOf = theme => fs.readFileSync(path.join(import.meta.dirname, `public/themes/${theme}.css`), 'utf8').match(/--text: ([^;]+);/)[1];
+  await t.test('…a theme picked offline comes from the same saved copy, its file in before the switch, and starts with it next time', async () => {
+    assert.deepEqual(await page(`${PICK} return pick('Riso');`), ['riso', 'riso', textOf('riso'), null]);
+    assert.deepEqual(await page(`${PICK} return pick('Koi');`), ['koi', 'koi', textOf('koi'), null]);
+    assert.equal((await open()).got, all(2));
+    assert.deepEqual(await page(`${PICK} const at = f => performance.getEntriesByType('resource').find(r => r.name.includes(f)), code = await (await caches.match('/@now')).text();
+      return [themeKey(), css('--text'), [...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.getAttribute('href').replace(code, 'CODE')), performance.getEntriesByName('first-contentful-paint')[0].startTime >= at('/themes/koi.css').responseEnd];`),
+    ['koi', textOf('koi'), ['/@CODE/app.css', '/@CODE/themes/koi.css'], true]);
+  });
+  await t.test('…a theme whose file can’t load: the one showing stays and a toast says so; at the start it is the default look', async () => {
+    await page(`for (const k of await caches.keys()) for (const f of ['koi', 'metro']) await (await caches.open(k)).delete('/themes/' + f + '.css');`);
+    const said = name => `${name} couldn’t load, so the theme stays as it is. Check your connection and try again.`;
+    assert.deepEqual(await page(`${PICK} return pick('Metro');`), ['koi', 'koi', null, said('Metro')]);
+    assert.equal((await open()).got, all(2));
+    assert.deepEqual(await page(`${PICK} await until(() => document.querySelector('.toast')); return [themeKey(), css('--text'), localStorage.getItem('hub.theme'), document.querySelector('.toast')?.textContent];`), ['dark', '#f2f2f3', 'koi', said('Koi')]);
+    await page(`localStorage.setItem('hub.theme', 'no-longer-made');`);
+    assert.equal((await open()).got, all(2));
+    assert.deepEqual(await page(`return [themeKey(), document.querySelectorAll('link[rel=stylesheet]').length, document.querySelector('.toast')];`), ['dark', 1, null]);
+    await page(`localStorage.removeItem('hub.theme');`);
   });
   await t.test('…and on the last section, without waiting for an answer about its machine', async () => {
     const last = async hash => { await page(`localStorage.setItem('hub.last', '${hash}');`); const r = await open(); return [r.ms < 4000, r.got, ...await page(`return [location.hash, document.querySelector('#app h1').textContent];`)]; };
@@ -120,5 +149,10 @@ test('the app opens from its saved copy when the network doesn’t answer', { sk
     await page(`setTimeout(() => [...document.querySelectorAll('#boot-fail button')].find(b => b.textContent === 'Reset app').click(), 50);`);
     for (let i = 0; i < 40 && !(await page(`return !!window.hubStarted;`).catch(() => false)); i++) await new Promise(r => setTimeout(r, 100));
     assert.deepEqual(await page(`return [(await caches.keys()).includes('junk'), ${STAMPS}];`), [false, all(3)]);
+  });
+  await t.test('a change in one theme’s file alone counts as new code, so open apps reload', async () => {
+    const code = () => fetch(base + 'api/version').then(r => r.json()).then(v => v.code), was = await code();
+    fs.appendFileSync(path.join(dir, 'public/themes/riso.css'), '\n');
+    assert.notEqual(await code(), was);
   });
 });
