@@ -85,8 +85,31 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Koi and Koi dark: a garden pond from above, by sun and by moonlight. Three fixed layers: the tails (`:root::before`), the fish (`body::after`), then the surface with pads, ripples and light (`body::before`), so the koi pass under the pads. Both fish are in one drawing, on one circle, with their tail roots level with its middle: `rotate` swims them round and a small `skewX` sways them (more for the tails), so nothing is repainted. Keep the tail roots on that level if you redraw them, or the tails come loose. Cards are 90% opaque so a koi shows faintly under them. In the menu each section is a lily pad and the open one is a lotus.
   - Calibre and Calibre dark: the inside of a mechanical watch, in bright steel and gold or blackened steel and rose gold. Four fixed layers, bottom up: the great wheel (`:root::before`), the second wheel (`#app::before`), the steel plate with openings cut in it, its bridges, jewels and screws (`body::before`), then the balance (`body::after`). Everything is placed from the bottom right corner in plate units (`--x`, `--y`, `--w`) times `--k`, so to resize the whole watch change `--k` only: the plate drawing and the wheels move together. The wheels have 60 and 30 teeth, so one step is 6° and -12° (`--tooth`); `cal-train` steps both by one tooth each `--beat` and repeats after 12, a whole number of spokes on both. The balance starts half a beat early, so it passes its middle as they step. Only `rotate` moves. In the menu each section is a gold wheel and the open one holds the ruby.
   - Jacquard and Jacquard dark: a silk loom weaving brocade along the bottom of the page. Four fixed layers, bottom up: the cloth (`:root::before`), the page with its warp threads, which covers the cloth above `--fell` (`body::before`), the reed (`#app::before`), then the shuttle with its thread (`body::after`). `--cloth` is one repeat of the pattern as a small PNG, 64 by 96 threads at 3 px each, so one `--beat` moves the cloth 3 px and it repeats after 96 beats. The cloth has two animations: `jac-count` steps its `translate` by one thread a beat and `jac-step` eases that step with `transform`. Keep `--fell` a whole number of threads (a multiple of 3 px), or the cloth's edge cuts a thread. Only `translate`, `transform`, `scale` and `opacity` move. Pages get extra room at the end so the last card stops above the cloth. The three punched cards under a title spell HUB, one letter a card, eight holes each. In the menu each section is a bobbin (`--c` is its silk) and the links are twisted yarn: the dash length in `path.flow` must fit `orbit-flow` a whole number of times.
+  - Papercut and Papercut dark: a hole cut through six sheets of coloured paper, down to a paper sun. The dark one turns the stack over, night on top and light at the bottom. Five fixed layers, bottom up: the bottom colour with the sun (`:root::before`), the two lowest sheets (`#app::before`), the paper plane (`body::after`), the next two sheets (`body::before`), then the page itself with the sheet under it (`:root::after`), which holds still. So the sun shows only through the lowest hole and the plane passes under the upper sheets. `--sheets-a`, `--sheets-b` and `--sheets-c` hold two sheets each, with their shadows drawn in. The drawing is 960 by 680 units of `--k` and hangs 60 past the right and bottom edges, so a drifting sheet never shows its end: keep any drift well under 60. Only `translate`, `transform`, `rotate` and `scale` move. The page's paper is `--paper` and its grain is laid over everything in `:root::after`; the two average out to exactly `--bg`, which the bar and the window-controls strip use, so change one and measure the other. Having `--grain` gives it the Texture setting. A conversation is plain `--bg`. In the menu each section is its own hole in a disc of paper, and the open one holds the sun.
   - The full list is `THEMES` in `status.js`.
-- Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the themes' own colours when Settings opens, so a new theme needs no extra work.
+- Settings pictures show the page colour, a panel with the accent colour, and the logo. They are read from the list in `app.css` when Settings opens (`themeSwatches`), so all of them show at once without loading a theme's file.
+- **One file per theme**: `themes/<name>.css` holds a theme's rules and its `@keyframes`, for all its shades. `app.css` holds what every theme shares, Default dark and light, and one line per theme with its `--bg`, `--panel`, `--accent` and `--logo-*`.
+  - At the start the first script in `index.html` picks the theme, then writes the links to `app.css` and the theme's file into the page. Written that way, both hold back the first paint and download side by side, and the theme comes last, so it wins ties. The script tag's `data-href` gives the address of `app.css`: `sw.js` rewrites it to the saved copy's `/@<code>/`, and the theme's address is made from it, so the two are always from the same version.
+  - A theme whose file doesn't arrive at the start gives the default look. `app.js` tries once more, then says so. A stored theme that no longer exists gives the default look too.
+  - A switch, from Settings or by the system, waits for `hubLoad(k)` and only then changes `data-theme` (`showTheme` in `app.js`). The newest pick wins. If the file fails or takes over 10 seconds, nothing changes, nothing is saved, and a note says so.
+  - Files of themes shown earlier stay in the page. Each only touches its own `data-theme`, and `smoke.test.mjs` checks that and that no two `@keyframes` share a name.
+  - Every theme's file is in the saved copy (`FILES` in `sw.js`), so switching works offline. An update asks about each one and gets a 304 for those that didn't change.
+  - A tie between two rules goes to the later one, so a theme's rules must not move ahead of shared ones they used to follow, or the other way round. When the files were split, one block mixed both (DORFic's phone file buttons, under 380 px) and was cut in two. Everything else kept its order wherever two rules weigh the same.
+  - Measured 2026-12-30, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 7 to 13 openings. Styles are the compressed bytes the page itself waits for:
+
+    | | Styles before | after | First paint before | after |
+    |---|---|---|---|---|
+    | First visit, Default dark | 127 KB | 27 KB | 0.99 s | 0.77 s |
+    | First visit, Riso | 127 KB | 31 KB | 0.72 s | 0.40 s |
+    | First visit, Papercut | 127 KB | 39 KB | 0.72 s | 0.43 s |
+    | First visit, Koi (the biggest) | 127 KB | 50 KB | 0.72 s | 0.44 s |
+    | First opening after an update that adds a theme, Riso | 279 KB (all files) | 195 KB (all files) | 0.93 s | 0.82 s |
+    | From the saved copy, Default dark | 0 | 0 | 0.27 s | 0.25 s |
+    | From the saved copy, Riso | 0 | 0 | 0.15 s | 0.15 s |
+    | From the saved copy, Koi | 0 | 0 | 0.16 s | 0.16 s |
+
+    Opening from the saved copy, the everyday case, is not faster: nothing was downloaded there before either. The gain is after an update and on a new device.
+    An update asks 15 more small questions (one per theme file). Over HTTP/2, as `tailscale serve` speaks, they travel together. Over plain HTTP/1.1 they cost as much as the smaller download saves (1.05 s before, 1.10 s after).
 - **New** marks a theme until you leave Settings. The first visit marks nothing.
 - Every theme paints the strip behind the window controls in exactly its own top-edge colour, so the controls blend in.
 - Motion: the Windows setting is Settings → Accessibility → Visual effects → Animation effects.
@@ -200,16 +223,27 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Quiet
 
 - The only notification besides the morning report is the warning before bedtime that Claude can't start.
+- **The morning report's text** is `lib.mjs` `morningNote`, which only turns facts into words. `server.mjs` `morningText` collects them when `nightTick` sends it:
+  - Due: open Coming up lines (`upcomingOpen`) up to today in the night's zone, plus the hub's own sign-in lines (`signInLines`) due by then. Lines due today come before overdue ones, which are then only counted. Only this hub's list is read.
+  - Needs you: `forYouOpen`, the same rule as the report's rows (`app.js` `isOpen`), minus lines that match a due one (`upcomingTwin`). Loose ends of earlier nights aren't counted.
+  - The machine's name is added when `hubs.json` has another hub from the last 60 days, also when that one is off.
+  - About 150 characters: only the reason and the first due line are cut, at a whole word, so the counts always fit.
+  - It says nothing about merging, because the merge test is still running then.
+- `notified` is saved in `run.json` before it is sent, so a restart never sends it twice. If the text can't be made, it still goes out as `It is ready to read.` A private copy of the hub never sends it.
 
 ## Usage
 
+- A night step without its own account goes to the idle Claude account with the least of its week used (`lib.mjs` `nightPick`), unless that one is at 90% of its 5-hour window. Codex still comes last.
+  - The school account never reports a weekly reading, so it counts as 0 and goes first whenever it is idle.
+  - The choice is made once, when the step starts. A running step moves only when its account runs out, and then `runTurn` uses the daytime order.
+  - Why: replaying the six nights from December 23 to 29, 2026, personal's share fell from 1,582 to 838 minutes. Before, personal went first while school sat idle.
 - With every account capped, the night stops early if no reset comes before morning.
 - A task that requires one account runs only there. Other steps go first while that account is full, and it starts as soon as the account resets.
 - If it never gets room, the report shows it as waiting for that account and it stays queued for the next night.
 
 ## Nothing lands on main by itself
 
-- Worktrees are under `~/.claude/hub/night/<date>/work/`, on the branch `night/<date>`, with no upstream, so the hooks never push it.
+- Worktrees are under `~/.claude/hub/night/<date>/work/`, on the branch `night/<date>`. `hub push` leaves both a linked worktree and any `night/*` branch alone (`neverPushed` in `platform.mjs`).
 - Per repo, a new night starts from the newest earlier night whose work isn't in main yet, with main merged on top, so it also has what the owner did since. Merged and squash-merged nights are skipped.
 - The report (Night tab and PDF), the review thread and the night's agents are told about the included night. After the newer night is merged, the older report says `Already merged`. Merging the older one first works too.
 - If the older night clashes with main, or git fails, the new one starts from main and the line says why.
@@ -361,6 +395,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The words "job application" in it are for Auto: a line with no project finds the one whose `.hub/words.txt` lists them (`matchProject`). Its other words must not name a project or look like LeetCode; the test in `test.mjs` checks both.
 - It goes through `prepare` into the new-thread form, in the line's project, and is never sent.
 - In Coming up the button sits under the text, as with Open, so the sentence keeps the full width on a phone.
+- Every button in these lists is 44 px tall on a phone and in a window that narrow, and 36 px on a desktop (`.foryou .btn.sm` in `app.css`). The cards of Sort them have their own 52 px.
 - The form's box grows with its text up to 40% of the screen (`field-sizing`; a browser without it scrolls), and a prepared message starts at its first line (`openComposer`).
 - Counted as `prepare-answers`. Test: `screens.test.mjs`, 'Prepare answers instead of Do it'.
 
@@ -392,7 +427,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - An item goes away 7 days after its due date, or 7 days after it was ticked.
 - **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`) after **N more**. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
   - 2 days matches the first reminder. Under 4 such lines, no row. The 3 shown and **N more** count only the lines outside it.
-  - `isJobLine` says no when in doubt, so the line stays in sight. `apply to` needs a name with a capital or a job word after it; `apply for` and a bare `and apply` need a job word. No for a visa, loan, university and the like, for a line that starts with cancel, check, register, renew or sign, and for one with a coding test, an interview or a second form in it.
+  - `isJobLine` says no when in doubt, so the line stays in sight. `apply to` needs a name with a capital or a job word after it; `apply for` and a bare `and apply` need a job word. No for a visa, loan, university and the like, for a line that starts with cancel, check, register, renew or sign, and for one with a coding test, an interview or a second form in it. The exception is a line that starts with `apply to` or `apply for` and mentions interviews only as a remark on how the company works (`INTERVIEW_REMARK`: `they interview as applications arrive`, `interviews are rolling`).
   - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. `reveal` opens it for a line just added, split or brought back by Undo. While a line inside is being changed, a tap on the row doesn't close it.
   - A tick changes the count and `next:` at once (`sayJobs`); the ticked line leaves on the next load, like the others. Opening the row counts as `jobs-row` in [What you use](#what-you-use).
 - The Threads tab asks once a minute and redraws only when the answer changed (`upShown`), so a tap or the keyboard's place in the list isn't lost. The reply is compressed, and an unchanged one is a 304 (`tagged`).
@@ -586,8 +621,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `behind by 4` alone stays grey: nothing is at risk.
 - `git status` against the last fetch (`GET /api/sync`, cached a minute), so it never fetches.
 - `gitSync` (`lib.mjs`) splits the files: `changed` is the owner's own, `generated` is what sits in a `graphify-out/` at any depth. A file moved in or out of it is the owner's. `syncLine` and **Push now** use only `changed` and `ahead`. An older hub sends no `generated`: that reads as 0, and its `changed` still includes the map. `hub push` commits both, and `repoCheck` (`hub doctor`) counts both, because any file can block the update pull.
-- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
-- **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. The failure reason is from `~/.claude/hub/failed`.
+- `noRemote: true` (`syncOf`, from `git remote`, not the index) means no remote at all. `syncLine` then ignores ahead and behind, because such a branch can only track another local one. With a remote but no upstream (a branch never pushed, or no branch checked out) it says `branch <name> not pushed` when `hub push` may put that branch on GitHub (`first`, from `neverPushed`), else `local only`, unless every commit is already on a remote branch (`saved`, from `git rev-list HEAD --not --remotes`).
+- **Push now** runs `hub push` on that repo, only for repos on the `hub push` allow-list. With no upstream it shows only when there is a `first`. The failure reason is from `~/.claude/hub/failed`.
 
 ## Are its GitHub runs failing?
 
@@ -614,7 +649,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Steps that matter: GSD, the Codex settings, the hub's `npm ci`. One that fails doesn't stop the rest; the last line is then `FAILED: GSD` and the exit code 1, which gives **Setup update failed**. The rest (ffmpeg, Tailscale without sudo, logins) only prints a line.
 - `put_rules` in `bootstrap.sh` installs `claude/CLAUDE.md` and `codex/AGENTS.md`: the repo's file, then the lines that are only on this machine, under `# Added on this machine` unless they start with a heading of their own. `<file>.setup` beside each is what the last run installed, so a line the repo drops goes instead of being taken for the owner's. `capture.sh` copies the live files back whole, so run it after `bootstrap.sh`, not before: from an older setup it would take newer rules out of the repo (`git diff` shows it).
 - `codex/config-merge.mjs` puts the tables of `codex/config.portable.toml` into `~/.codex/config.toml`, going by their headers. The marker comment it used to look for is dropped when GSD rewrites the file, so every later run added the tables again, and Codex and GSD refuse a doubled file.
-- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
+- `repair` runs before GSD: a repeated portable table goes when its settings are identical, and `config.toml.pre-repair` keeps the file as it was before the first repair. A top-level line that is exactly `model = "gpt-5.6-luna"`, the default this setup wrote until December 2026, becomes `gpt-6.2-sol`; any other model line stays. Copies that differ stay, with a WARN naming the table, and the setup counts as failed. `append` runs after GSD and adds only the tables that are missing.
 
 ## Same repos
 
@@ -636,6 +671,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 - `pickProvider`: personal → school → Codex. Claude's stream reports each account's 5-hour usage (`rate_limit_event`).
 - Codex is used only when every Claude account is out.
+- Night steps: `nightPick` hands `pickProvider` the idle accounts sorted by weekly use, least first; no reading counts as 0 and a tie keeps the order above. Daytime threads keep the fixed order. See [Usage](#usage).
 - Switching between Claude accounts copies the session transcript (`<config>/projects/<slug>/<id>.jsonl`) to the other profile and resumes the same session id.
 - The hub sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` on its Claude runs. Claude Code 2.1.341 and later otherwise refuses to resume another account's session.
 - Switching to or from Codex hands over a transcript of the turns the new agent missed, plus any partial work.
@@ -713,7 +749,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Model and effort
 
-- Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model and gets `model_reasoning_effort`.
+- Claude gets `--model` and `--effort`. Codex keeps its `config.toml` model (`codex/config-merge.mjs` writes `gpt-6.2-sol` when there is none) unless the thread has a model picked by hand (`t.codexModel`, sent as `-c model=`), and gets `model_reasoning_effort`.
 - Default means the account's own settings, or `HUB_CLAUDE_MODEL` if the unit sets it.
 
 ## Permissions
@@ -831,13 +867,24 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - What only the last turn has carries `data-last` (Retry, Pick rows, Go through these, Continue) and is taken off. New buttons of that kind need it too.
   - The message that was the newest loses its Copy and Edit, unless it is on screen for someone who scrolled up. Its long paste folds only while the page follows the end, and not with a selection in it. Reopening the thread folds it anyway.
   - When the thread's project changed, or its mode went to or from Bypass with a **Run again with full access** card in it, older turns depend on that and everything is drawn again.
-  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
+  - `steady` keeps a reader who scrolled up on their line, because iPhone Safari doesn't. If their turn was drawn again, it finds the same line in the new copy (`linesIn`). `toEnd` brings whoever sends a message to the newest one; a message that joins the queue doesn't move them.
   - Measured 2026-12-29 on copies of two real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms, middle of 5 messages each. Time is from the tap on Send until the message and **Working** show; bytes are the thread's stream for a whole short turn:
 
     | | Received before | after | Shown before | after |
     |---|---|---|---|---|
     | 641 KB thread, 58 turns | 615 KB | 3.9 KB | 1.27 s | 0.12 s |
     | 500 KB thread, 62 turns | 487 KB | 3.9 KB | 1.05 s | 0.14 s |
+- **A new step in a running reply** draws only itself (`app.js` `drawSteps`): a step added to the group at the end, or one of its steps getting its output. The group's header line is redrawn too; every other element stays, with what the reader opened and selected.
+  - `repaintTurn` collects what changed since the last frame: `'live'` (streamed text), the index of a step, or `'all'`. Anything but steps of that last group draws the whole turn (`drawTurn`): a text, a card, the plan, the first step after a text, the turn's status, or streamed text in the same frame.
+  - A step that gets its output is replaced, so a selection inside that one step is lost; if it was open it stays open.
+  - Measured 2026-12-30 with `hub/public` before and after, 390x844, CPU 4x slower, the frame's script, layout and paint together, middle value (worst):
+
+    | | New step before | after | Its output before | after |
+    |---|---|---|---|---|
+    | A real reply with 261 steps between its texts | 70 ms (98) | 16 ms (19) | 68 ms (100) | 15 ms (18) |
+    | 300 steps in one group | 103 ms (128) | 26 ms (39) | 106 ms (144) | 25 ms (31) |
+- **Following the end** (`app.js` `thread`): `follow` goes off with any move up and on again within 40 px of the end on the way down, or with the arrow. `pin` and `stick` set `lastY`, so the page's own moves never count as the reader's (a page that gets shorter reports that a frame late, when more text may be there). `stick` pins at most once per frame.
+- **After a reconnect** the thread is fetched again. With the same `rev`, project and mode as on screen, the turns are left alone (`paintAround`); otherwise they are drawn again inside `steady`, and `refold` puts opened and closed sections back. The **Reconnecting…** note goes through `steady` too (`offline`), as it takes room above the text.
 - An event stream (a thread's, or the thread list's) with more than 4 MB waiting, on top of the biggest event it was sent, is cut off (`server.mjs` `send`, `STREAM_MAX`). A sleeping phone keeps its connection but stops reading; the app reconnects by itself and starts from a fresh snapshot. The extra room lets a long thread's snapshot get through a slow line.
 - Measured 2026-12-24 with a reader that stopped: before, a 2 MB reply in small pieces left 14.6 MB waiting and a 40 MB one 55 MB, held until the connection dropped. The relay to another machine needs no limit: `proxy` pauses the other hub (0.1 MB waiting here), and that hub cuts the stream.
 - `sw.js`, tested by `open.test.mjs`.
@@ -967,7 +1014,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Change summary
 
-- `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`; **Local only** means no upstream.
+- `git diff --numstat` against HEAD at turn start, plus new files. **Pushed** shows the `<sha>`, or the branch when it isn't the default one (`side`, from `onMain`); **Local only** means no upstream and nothing `hub push` may push.
 - With no remote at all, `pushState` adds `saved` to `push: 'local'`: true (all committed) reads **Saved on this PC, not on GitHub**, false reads **Not committed**, with `pushError`. The next `settleCards` in that repo settles the false ones too. Older apps ignore `saved` and show Local only.
 - Changed or deleted `.csv`, `.tsv`, `.jsonl` and `.xlsx` files are also compared with their turn-start versions by record. Rows are matched by their first cell (JSONL: `id`, or the whole line), so edited and moved rows don't count; unreadable or oversized data stays unreported. The card says `Removed N rows from <file>` and never blocks or undoes a turn.
 - Excel comparison reads worksheet XML and `xl/sharedStrings.xml` directly from the ZIP with Node's built-in zlib; no package is added. Only files already in the diff are opened, and binary history uses `git show` with a buffer.
@@ -980,6 +1027,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - It waits up to 20 seconds for the push, and says "<project> · done, not pushed" when that failed.
 - **No remote at all**: `hub push` commits and stops (`cli.mjs` `localOnly`, `pushOne`): no fetch, no push, no remote made. The guards are the same: mid-rebase, mid-merge, `SECRETS`, a failing hook. Without a git email the commit is by `hub <hub@localhost>`.
   - Left alone: a repo with any remote, one not in `projects.tsv`, a detached HEAD, a linked worktree (its `.git` is a file), the hub repo, the home folder.
+- **A branch GitHub never had** (`platform.mjs` `neverPushed`; `pushOne`, `pushState` and `syncOf` all ask it): same guards and commit as main, a fetch, then `git push -u origin HEAD:refs/heads/<branch>`, never forced.
+  - `git config branch.<name>.merge` tells it from a branch that was pushed once and deleted on GitHub: that one stays gone. Git only knows it is gone after a `git fetch --prune`; until then new work on it is pushed as on any tracked branch, which makes it again.
+  - Clean with every commit on some remote branch: nothing is pushed, and the card says Pushed with the sha.
+  - Left alone: a linked worktree or submodule (`.git` is a file), `night/*`, the hub repo, the home folder, an origin off the allow-list, a detached HEAD, a repo not in `projects.tsv`.
+  - Refused because GitHub has other work under that name: `a different <branch> is already on GitHub` in `failed`. The commit stays here.
+  - Only the checked-out branch is looked at.
+- Cards keep their `branch`. A push settles another branch's "Not pushed" card only when that branch has no commit GitHub lacks (`settleCards`).
 - **After a crash mid-push**: a card is saved as `pending` and settled when its push ends, so a killed hub left it at "Pushing" for ever. At start the hub collects those cards while it loads the threads, and settles them in the background once it listens, one repo at a time (`unsettled`, `settleCards`).
 - It takes `sync.lock.d` for each repo first: the push is its own process and can outlive the hub, so the card stays at "Pushing" until that push is through.
 - It only reads where the repo stands, from git on this machine, and never pushes by itself. A push that died shows **Not pushed** with **Try again**, usually without a reason.
@@ -1119,6 +1173,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 ## Safety rails (deliberate)
 
 - The default for `HUB_PUSH_ONLY` is the repo owner's GitHub account (`pushOnly` in `lib.mjs`).
+- A side branch's first push: see *Change summary*.
 - Pull at session start is `--ff-only`. When it can't, it says whether GitHub was unreachable, both sides have new commits, or something local is in the way.
 - Push fetches first. Unreachable is reported as that and retried on the next push. With nothing new on GitHub it pushes straight away.
 - Otherwise it does `pull --rebase --autostash`, or a normal merge (`pull --no-rebase`) when the unpushed commits include a merge, so conflicts settled in it stay settled.
@@ -1135,7 +1190,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## The tests
 
-- `test.mjs`, `status.test.mjs`, `smoke.test.mjs`, `screens.test.mjs`, `rows.test.mjs` and `used.test.mjs` run at the same time. Then `open.test.mjs`, then `perf.test.mjs`, each on its own, because a busy machine would spoil what they measure.
+- `npm test` runs `shares.mjs`, then `open.test.mjs`, then `perf.test.mjs`, the last two each on its own, because a busy machine would spoil what they measure.
+- `shares.mjs` runs two groups, one after the other (`GROUPS`): `test.mjs` and `screens.test.mjs` in four processes each, all eight at once; then `smoke.test.mjs`, `rows.test.mjs`, `status.test.mjs` and `used.test.mjs` side by side.
+- **Shares**: `test.mjs` and `screens.test.mjs` take `test` from `shares.mjs`, not from `node:test`. Every process goes through the whole file in order and takes the next test no other one has taken (a file made with `wx` in the temporary folder `HUB_TEST_SHARES` names). So the shares even out by themselves, and a new or slower test needs no list to be updated.
+  - A test taken by another share is never registered, so the pass count is what it would be in one process. With `HUB_TEST_SHARES` unset (`node --test hub/test.mjs`, `hub selftest`) `test` is node's own.
+  - A top-level test in those two files must not need an earlier one: it may run in another process. Subtests (`t.test`) stay with their parent.
+  - `notOnce` compares every name in the two files with every result that came back. A test that ran in no share or in two is printed as a failed test, `every shared test runs exactly once: <names>`, and the run fails.
+  - Each share prints a line such as `test.mjs: a share of 82 tests in 116 s`.
 - **Smoke** opens every theme at phone and desktop size on all 7 main screens and looks for page errors, a blank screen and anything wider than the screen.
 - Four browsers share out the themes on one private hub. It fails if any combination was never looked at, or if a screen never replaced the one before it.
 - Checks that don't depend on the theme (focus after a refresh, a missing thread, Match this device) run once.
@@ -1143,7 +1204,8 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Each browser file prints a line such as `smoke: 16 themes, 224 screens in 55 s`. A jump there means something got slower.
 - The time limits grow with the number of themes (smoke 90 s + 6 s each, perf 60 s + 11 s each), so a new theme needs no change.
 - Measured 2026-12-22 on WSL with 16 themes: smoke 95 s before the speed-up, 55 s after; perf 88 s before, 46 s after.
-- The whole run took just under 4 minutes on 2026-12-23 with 18 themes.
+- The whole run took just under 4 minutes on 2026-12-23 with 18 themes, and 8 min 48 s on 2026-12-30 with 30 themes and 492 tests. With the shares, the same day: 5 min 59 s, 5 min 58 s and 6 min 30 s (shares 155 to 180 s, the second group 80 to 87 s, open 35 s, perf 87 s).
+  - More processes don't help: 11 at once took 231 s for the first two parts, 7 or 8 at once 225 to 266 s, and tests failed both ways (`rows.test.mjs` twice, 'opening a long thread lands on its newest message' once). `smoke.test.mjs` beside the shares of `test.mjs` took 270 s. The browsers draw without a graphics card, so they fill the processor.
 - `testhub.mjs` sets `HUB_KEEP_ALIVE_MS`, so every hub a test starts keeps idle connections for 10 minutes; the live hub keeps Node's default. The browser calls freeze a test for seconds, and with the default the hub closes idle connections after 6, so the next `fetch` could write to a closed one (`fetch failed`, `UND_ERR_SOCKET`). `connection: close` on every request is no cure: an upload the hub refuses early then fails now and then (`EPIPE`).
 - A test that starts a hub ends it with `stopAndRemove(dir, hub)` from `testhub.mjs`, never `kill()` and `rmSync`. A hub's exit isn't enough: its `hub push` after a turn is detached on purpose, and the setup check's `npm view` lives on too, and both would make the folder again. The helper ends every process started with that folder in its environment, then deletes it (that search is Linux only).
 - A full run leaves no new `hub-*` folder in the temp folder: compare `ls -d /tmp/hub-*` before and after. The page cache `hub-pdfpages` belongs to the app, not the tests.

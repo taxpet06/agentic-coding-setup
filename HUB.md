@@ -83,8 +83,9 @@ They work on Linux, macOS and Windows.
 In **Settings**. Each device, and each address you open the hub at, keeps its own choice.
 
 - **Match this device** is the default on a new device: one theme in light mode and another in dark mode, switching when the system does. **In light mode** and **In dark mode** pick the two.
-- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi, Calibre and Jacquard each have a light and a dark version. Aero and Orrery come in one.
+- **The themes**: Default, DORFic, Sumi, Riso, Kintsugi, Borealis, Doodle, Banknote, Vitrail, Metro, Koi, Calibre, Jacquard and Papercut each have a light and a dark version. Aero and Orrery come in one.
 - A theme added since you last opened Settings says **New**.
+- The app loads only the theme you use, and saves the others in the background so you can switch without a connection. If a theme can't load, the one you have stays and a note says so.
 - **Motion**: Match this device keeps animations quiet when the system asks for less motion (Windows Animation effects off, iOS Reduce Motion). Full motion plays them all regardless.
 
 ### What the hub remembers
@@ -160,7 +161,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Usage
 
-- Steps run on whichever account still has night budget and isn't busy with another step: your Claude accounts first, then Codex.
+- Steps run on whichever account still has night budget and isn't busy with another step: the Claude account with the least of its week used goes first, and Codex comes last.
 - A usage window that refills before you wake up may be used to the end. Any other, the weekly window included, stops at the cap you set (50% by default).
 - When every account is capped, the night waits for the next reset.
 - The **Account** picker makes a task run on one account only, say the one that can read your Gmail.
@@ -168,7 +169,13 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 ### Quiet
 
 - Night threads never ask you anything. Questions and permission prompts are declined and listed in the report.
-- The night sends one notification, the morning report, 15 minutes before wake-up.
+- The night sends one notification, `Morning report`, 15 minutes before wake-up. A night you started by hand sends it when it ends. Tap it to open the report. It says what matters most first and leaves out the rest:
+  1. Why the night couldn't work, if Claude couldn't start or no job finished.
+  2. What is due today, in its own words: `Due today: Send the Globex form and 2 more.` With nothing due today, what is overdue.
+  3. How many other lines in the report need you: `3 more things need you.` **Nice to do** and lines you ticked, answered or put off don't count.
+  4. How many jobs failed or ran out of time.
+  5. With none of these: `All 12 jobs finished. Nothing needs you.`
+- It names the computer only if you have more than one hub. The 9:00 `Due today` reminders still come.
 
 ### Nothing lands on main by itself
 
@@ -386,7 +393,7 @@ The labels are looked up again when a turn ends. If two lines say different thin
 
 ### Is it on GitHub?
 
-- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed` or `local only` (some commits aren't on GitHub at all). Nothing extra means all your work is pushed.
+- Each Projects row says in yellow what isn't safe on GitHub yet: `3 files not committed`, `2 commits not pushed`, `branch new-menu not pushed` (that branch was never on GitHub) or `local only` (some commits aren't on GitHub at all, and the hub won't push them by itself). Nothing extra means all your work is pushed.
 - Files the code map rebuilds by itself (`graphify-out/`) aren't counted, so yellow always means your own work. They still go to GitHub with the next push.
 - A project with no GitHub address says `saved on this PC, not on GitHub` once all your work in it is committed.
 - Your own repos get **Push now**. If it fails, the reason shows in red with **Fix with an agent**.
@@ -522,6 +529,8 @@ On a bad signal, Hub opens from the copy saved on your phone after about 2 secon
 
 Sending a message sends each open page only the new message, not the whole conversation again. In a long thread it shows in about a tenth of a second instead of more than a second. Sending takes you to the newest message, even if you had scrolled up. A message sent from another device doesn't move you, and folds you opened and text you selected stay as they are.
 
+Scroll up while a reply is being written and you stay where you are; the arrow, or scrolling back down to the end, follows the reply again. A dropped connection doesn't move you either, and sections you opened stay open.
+
 ### No connection
 
 - A text message or new thread that can't be sent waits on that device and goes out when Hub is open and back online. It can't arrive twice.
@@ -590,7 +599,9 @@ In Codex threads, a connector call (Notion, a calendar and so on) shows while it
 
 ### Change summary
 
-- Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only.
+- Each turn ends with the files it changed and whether they reached GitHub: Pushed, Not pushed, or Local only. On a side branch it names it: **Pushed to new-menu**.
+- **Side branches are saved too.** When an agent works on a new branch in one of your own projects, the hub commits it and puts the branch on GitHub after the turn. Main isn't touched. Night branches still wait for your review.
+- If GitHub already has a different branch with that name, nothing is overwritten: the card says so, and your work stays saved on this machine.
 - A project with no GitHub address is committed on this PC instead, and the card says **Saved on this PC, not on GitHub**. If that didn't work it says **Not committed**, with the reason.
 - **Not pushed** gives the reason, with **Try again** and **Fix with an agent**.
 - If the PC lost power or the hub crashed in the middle of a push, the card is brought up to date the next time the hub starts.
@@ -692,8 +703,9 @@ Once a day the main hub packs its own data into the `HubBackup` folder of your W
 
 ## Safety rails (deliberate)
 
-- Only **your own repos** are committed and pushed: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
+- Only **your own repos** are committed and pushed, side branches included: those whose origin matches `HUB_PUSH_ONLY`. Lab, organization and third-party clones are pull-only. A listed project with no remote at all is committed too, never pushed.
 - A repo is skipped and reported if a commit would include `.env*`, keys, `*.pem`, `credentials.json`, `auth.json` or `*.sqlite`.
+- Never put on GitHub by itself: night branches, a new side branch of this public repo, and a branch this machine knows was deleted on GitHub.
 - It never force-pushes. Real conflicts stop and are reported. A repo in the middle of a rebase or merge is left alone.
 - This repo is public, so new files outside its known folders are held back from the automatic commit.
 - Agents in threads with no project save your own files under `~/hub-files/<topic>`, not in this repo.
@@ -709,7 +721,7 @@ Once a day the main hub packs its own data into the `HubBackup` folder of your W
 
 ### The tests
 
-`cd hub && npm test`, about 4 minutes. Run it after changing anything in `hub/public`.
+`cd hub && npm test`, about 6 minutes. Run it after changing anything in `hub/public`. The two longest files are shared out over 8 processes, so the PC is busy while it runs.
 
 ### The multi-phase build prompt
 

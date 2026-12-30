@@ -33,7 +33,7 @@ const acctShort = p => ACCT[p]?.short ?? p;
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail|metro|koi|calibre|jacquard)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail|metro|koi|calibre|jacquard|papercut)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-6': 'Sonnet 5.6', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -1563,7 +1563,7 @@ async function allProjects() {
       const choosing = open === r.key && r.live.length > 1;
       const multi = r.live.length > 1;
       const behind = r.live.map(c => { const st = sync[c.device]?.[c.path]; return { c, st, l: syncLine(st), err: pushErr[`${c.device}\n${c.path}`] }; }).filter(x => x.st && (x.l.text || x.err));
-      const pushable = behind.filter(x => x.st.pushable && x.st.upstream && (x.st.changed || x.st.ahead)).map(({ c }) => ({ c, k: `${c.device}\n${c.path}` }));
+      const pushable = behind.filter(x => x.st.pushable && (x.st.upstream ? x.st.changed || x.st.ahead : x.st.first)).map(({ c }) => ({ c, k: `${c.device}\n${c.path}` }));
       const failed = behind.filter(x => x.err);
       // up to 3 starred files inside the project's folder, one tap to open; a file shows under the deepest project holding it
       // (Recruiting's resume under Recruiting, not also under a project that is the whole home folder)
@@ -2389,13 +2389,15 @@ function toolStep(it, busy) {
   const k = it.id ? `s:${it.id}` : undefined;
   return body ? h('details', { class: cls, 'data-k': k }, h('summary', {}, head), body) : h('div', { class: `${cls} flat`, 'data-k': k }, head);
 }
-function stepGroup(list, live) {
+function stepHead(list, busy) {
   const failed = list.filter(i => i.failed).length;
   const names = [...new Set(list.map(i => toolLabel(i.name)))].slice(0, 3).join(', ');
+  return h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum' }, `${list.length} ${list.length === 1 ? 'step' : 'steps'} · ${names}`),
+    failed ? h('span', { class: 'flag' }, `${failed} failed`) : null, busy ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Running' }) : null);
+}
+function stepGroup(list, live) {
   const busy = live && list.at(-1).output == null;
-  return h('details', { class: 'steps', open: live, 'data-k': list[0].id ? `g:${list[0].id}` : undefined },
-    h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum' }, `${list.length} ${list.length === 1 ? 'step' : 'steps'} · ${names}`),
-      failed ? h('span', { class: 'flag' }, `${failed} failed`) : null, busy ? h('span', { class: 'spin', role: 'img', 'aria-label': 'Running' }) : null),
+  return h('details', { class: 'steps', open: live, 'data-k': list[0].id ? `g:${list[0].id}` : undefined }, stepHead(list, busy),
     h('div', { class: 'list' }, list.map((it, i) => toolStep(it, busy && i === list.length - 1))));
 }
 function todoCard(todos) {
@@ -2414,13 +2416,13 @@ function copyButton(text) {
 const retrying = new Set(); // 'device\npath' of each Try again in flight, so a repaint keeps the button busy
 function changesCard(it, device, repaint) {
   const n = it.files.length + (it.more ?? 0);
-  const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), `Pushed${it.head ? ` ${it.head}` : ''}`],
+  const push = { pending: [h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Pushing'], pushed: [icon('check', 'sm'), it.side ? `Pushed to ${it.branch}` : `Pushed${it.head ? ` ${it.head}` : ''}`],
     unpushed: ['Not pushed'], local: [it.saved ? 'Saved on this PC, not on GitHub' : it.saved === false ? 'Not committed' : 'Local only'] }[it.push] ?? [];
   const dir = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
   const card = h('details', { class: 'changes', open: it.files.length <= 4 },
     h('summary', {}, icon('chev', 'chev'), h('span', { class: 'sum num' }, `${n} ${n === 1 ? 'file' : 'files'} changed `,
       it.add ? h('span', { class: 'plus' }, `+${it.add}`) : null, it.del ? h('span', { class: 'minus' }, ` −${it.del}`) : null),
-      h('span', { class: `ps ${it.push}${it.saved === false ? ' unpushed' : ''}` }, push)),
+      h('span', { class: `ps ${it.push}${it.saved === false ? ' unpushed' : ''}${it.side ? ' side' : ''}` }, push)),
     it.removed?.map(x => h('p', { class: 'removed' }, `Removed ${x.count} rows from ${x.path}`)),
     h('div', { class: 'files' }, it.files.map(f => h('div', { class: 'f' },
       h('span', { class: 'p' }, h('span', { class: 'dir' }, dir(f.path)), base(f.path)),
@@ -2744,15 +2746,17 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   input.addEventListener('input', () => { dupBar.hidden = true; if (!editing) { saved.set(dkey, input.value); paintCmds(); } grow(); paintSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Escape' && !cmdsEl.hidden) return void closeCmds(); sendKey(e, form); });
   // jump back to the newest message after scrolling up
-  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => page.scrollTo({ top: page.scrollHeight, behavior: 'smooth' }) }, icon('chev', 'sm'));
+  const jump = h('button', { class: 'jump', type: 'button', 'aria-label': 'Jump to latest', hidden: true, onclick: () => { follow = true; page.scrollTo({ top: page.scrollHeight, behavior: 'smooth' }); } }, icon('chev', 'sm'));
   mount(h('main', { class: 'screen has-composer thread' }, bar({ back: { href: '#/threads', label: 'Threads' }, mid: h('div', { class: 'tt' }, titleBtn, where), end: [archive], always: true }), band, connection, turnsEl, outEl), jump, form);
-  let follow = true, autoScroll = false, stickFrame = 0, lastY = page.scrollTop;
+  let follow = true, stickFrame = 0, pinNext = false, lastY = page.scrollTop; // lastY: where the page was at the last scroll event or pin()
   const onScroll = () => {
-    const bottom = nearBottom();
-    if (bottom) follow = true;
-    else if (!autoScroll && page.scrollTop < lastY) follow = false; // only moving up is the reader leaving: route()'s own jump to the top reports here too, after the thread is drawn
-    lastY = page.scrollTop;
-    jump.hidden = bottom;
+    const y = page.scrollTop, gap = toBottom();
+    // any move up is the reader leaving, however small: a reply being written would pull them back before they got far. Ending up at the very
+    // end is the page getting shorter, not them. route()'s own jump to the top reports here too, after the thread is drawn: no move up
+    if (y < lastY) { if (gap > 4) follow = false; }
+    else if (y > lastY && gap < 40) follow = true;
+    lastY = y;
+    jump.hidden = nearBottom();
   };
   addEventListener('scroll', onScroll, { passive: true, capture: true });
   onCleanup(() => { removeEventListener('scroll', onScroll, true); cancelAnimationFrame(stickFrame); });
@@ -2765,20 +2769,28 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   ro.observe(form); if (shell) ro.observe(page); // the keyboard makes .page shorter
   onCleanup(() => ro.disconnect());
 
-  const nearBottom = () => page.clientHeight + page.scrollTop >= page.scrollHeight - 140;
-  const pin = () => { autoScroll = true; page.scrollTo({ top: page.scrollHeight }); requestAnimationFrame(() => { autoScroll = false; }); };
+  const toBottom = () => page.scrollHeight - page.clientHeight - page.scrollTop, nearBottom = () => toBottom() <= 140;
+  const pin = () => { page.scrollTo({ top: page.scrollHeight }); lastY = page.scrollTop; };
   const toEnd = () => { if (left) return; follow = true; pin(); }; // sending shows the newest message, also to someone who had scrolled up; not on the next screen, if they left before the hub answered
   const stick = f => {
+    onScroll(); // a move the browser hasn't reported yet: once f has made the page longer, a page that got shorter looks like the reader moving up
     const was = follow && (nearBottom() || !primed); // opening a thread always lands on the latest message
     f();
-    if (was) stickFrame = requestAnimationFrame(() => { stickFrame = 0; if (follow) pin(); });
+    if (was) lastY = page.scrollTop;
+    pinNext ||= was;
+    stickFrame ||= requestAnimationFrame(() => { // once a frame, and the only one there is to cancel
+      stickFrame = 0; const down = pinNext && follow; pinNext = false;
+      if (down) pin(); else jump.hidden = nearBottom(); // text added below someone who left moves nothing, so no scroll event shows the arrow
+    });
   };
-  // the reader stays on the line they were on, whatever f did to the page above it
+  // the reader stays on the line they were on, whatever f did to the page above it. When f drew its turn again, that is the same line of the new copy
+  const linesIn = el => [...el.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')];
   const steady = f => {
-    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : [...turnsEl.querySelectorAll('.msg-user, .prose :is(p, li, tr, pre, h1, h2, h3, h4)')].find(n => n.getBoundingClientRect().top >= top);
-    const y = line?.getBoundingClientRect().top;
+    const top = band.getBoundingClientRect().bottom, line = follow && nearBottom() ? null : linesIn(turnsEl).find(n => n.getBoundingClientRect().top >= top);
+    const y = line?.getBoundingClientRect().top, turn = line?.closest('[data-id]'), nth = turn ? linesIn(turn).indexOf(line) : -1;
     stick(f);
-    const moved = line?.isConnected && line.getBoundingClientRect().top - y;
+    const again = turn && !line.isConnected && turnsEl.querySelector(`[data-id="${CSS.escape(turn.dataset.id)}"]`), now = line?.isConnected ? line : again && linesIn(again)[nth];
+    const moved = now && now.getBoundingClientRect().top - y;
     if (moved) page.scrollBy({ top: moved, behavior: 'instant' }); // only then: a scroll call can stop a flick on a phone
   };
   // images load lazily and push the page taller after the jump; stay on the latest message unless the reader scrolled up
@@ -3064,28 +3076,49 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   }
   const modelOf = (turn, p) => p && p !== 'codex' && turn.model ? MODELS[turn.model] : null;
   // a streaming turn sends dozens of events a second and a long turn takes tens of ms to draw: draw each turn at most once a frame
-  const dirty = new Map(); // turn id -> true while only its streamed text changed: then just that box is redrawn
+  const dirty = new Map(); // turn id -> what changed: 'live' (its streamed text), the index of a step, 'all'
   let dirtyFrame = 0;
   onCleanup(() => cancelAnimationFrame(dirtyFrame));
-  function repaintTurn(turn, liveOnly = false) {
-    dirty.set(turn.id, liveOnly && dirty.get(turn.id) !== false);
+  function repaintTurn(turn, what = 'all') {
+    dirty.set(turn.id, (dirty.get(turn.id) ?? new Set()).add(what));
     dirtyFrame ||= requestAnimationFrame(() => {
       dirtyFrame = 0;
-      for (const [k, only] of dirty) {
-        const box = only && turnsEl.querySelector(`[data-id="${CSS.escape(k)}"] > .prose.live`);
+      for (const [k, what] of dirty) {
+        const box = what.size === 1 && what.has('live') && turnsEl.querySelector(`[data-id="${CSS.escape(k)}"] > .prose.live`);
         if (box) { stick(() => box.replaceWith(prose(live, 'prose live'))); continue; }
-        const x = t.turns.find(y => y.id === k); if (x) drawTurn(x); // by id: a snapshot may have replaced t since
+        const x = t.turns.find(y => y.id === k); if (x && !drawSteps(x, what)) drawTurn(x); // by id: a snapshot may have replaced t since
       }
       dirty.clear();
     });
   }
+  // only steps of the group at the end changed: draw just those, the rest keeps its elements. false: the whole turn has to be drawn
+  function drawSteps(turn, what) {
+    if (turn.status !== 'running') return false;
+    const list = turn.items.slice(turn.items.findLastIndex(i => i.kind !== 'tool') + 1).filter(i => !HIDDEN.has(i.name)); // the group renderTurn ends with
+    const at = [...what].map(i => list.indexOf(turn.items[i])).sort((a, b) => a - b); // -1: not a step of that group, or 'live' or 'all'
+    const end = turnsEl.querySelector(`[data-id="${CSS.escape(turn.id)}"]`)?.lastElementChild, group = end?.matches('.live') ? end.previousElementSibling : end;
+    if (at[0] < 0 || !list[0].id || !group?.matches('details.steps') || group.dataset.k !== `g:${list[0].id}`) return false;
+    const [head, rows] = group.children, busy = list.at(-1).output == null;
+    stick(() => {
+      head.replaceChildren(...stepHead(list, busy).childNodes);
+      for (const i of at) {
+        const old = rows.children[i], fresh = markNew(toolStep(list[i], busy && i === list.length - 1));
+        if (old) { if (old.open) fresh.open = true; old.replaceWith(fresh); }
+        else { rows.lastElementChild.querySelector('.spin')?.remove(); rows.append(fresh); } // only the last step spins
+      }
+    });
+    return true;
+  }
+  // keep whatever the reader opened or closed; new groups take their own default
+  const refold = (fresh, old) => {
+    const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
+    fresh.querySelectorAll('details').forEach((d, i) => { if (i < keepOpen.length) d.open = keepOpen[i]; });
+    return fresh;
+  };
   function drawTurn(turn) {
     const old = turnsEl.querySelector(`[data-id="${turn.id}"]`);
     if (!old && t.turns.indexOf(turn) < startOf()) return; // still behind "Show earlier messages": drawn when that's tapped
-    const keepOpen = [...(old?.querySelectorAll('details') ?? [])].map(d => d.open);
-    const fresh = markNew(renderTurn(turn));
-    // keep whatever the reader opened or closed; new groups take their own default
-    fresh.querySelectorAll('details').forEach((d, i) => { if (i < keepOpen.length) d.open = keepOpen[i]; });
+    const fresh = refold(markNew(renderTurn(turn)), old);
     stick(() => (old ? old.replaceWith(fresh) : turnsEl.append(fresh)));
   }
   // a long thread opens on its last few turns (drawing all of a 58-turn thread blocks a phone for hundreds of ms); older ones wait behind a button
@@ -3109,7 +3142,8 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     from = t.turns[start]?.id ?? null;
     dirty.clear(); // every turn is drawn fresh just below
     noEntrance(t.turns);
-    stick(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => markNew(renderTurn(x)))));
+    const old = new Map([...turnsEl.querySelectorAll('[data-id]')].map(x => [x.dataset.id, x])); // drawn before: a connection that came back, or a turn that was dropped
+    steady(() => turnsEl.replaceChildren(...(start ? [earlier] : []), ...t.turns.slice(start).map(x => refold(markNew(renderTurn(x)), old.get(x.id)))));
     if (hit) { const el = turnsEl.querySelector(`[data-id="${CSS.escape(jumpTo)}"]`); el.scrollIntoView({ block: 'center' }); el.classList.add('found'); jumpTo = null; }
     primed = true;
     if (!settingsShown) { prov.value = t.providerChoice ?? ''; set.model.value = t.model ?? ''; set.effort.value = t.effort ?? ''; set.mode.value = t.mode ?? 'auto'; set.routing.value = t.routing ?? ''; set.notes.value = t.notes ?? ''; set.codexModel.dataset.want = t.codexModel ?? ''; set.codexModel.value = t.codexModel ?? ''; paintOpts(); settingsShown = true; } // later snapshots mustn't undo an unsent pick
@@ -3160,13 +3194,14 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
   document.addEventListener('visibilitychange', back);
   const drop = () => { clearTimeout(retry); es.close(); loading.cancel(); };
   onCleanup(() => { left = true; drop(); letGo(); document.removeEventListener('visibilitychange', back); });
+  const offline = on => { if (connection.hidden === on) steady(() => { connection.hidden = !on; }); }; // the note sits above the messages: showing it mustn't push the text down
   const connect = () => {
     clearTimeout(retry); es?.close(); loading.cancel(); // a retry from before the page was left may still be on its way
     es = new EventSource(`/api/${dev(id)}threads/${tid}/events?snap=0&newturn=1`);
-    es.onmessage = e => { const ev = JSON.parse(e.data); connection.hidden = true; syncClock(id, ev.now); loading.event(ev); };
-    es.onopen = () => { connection.hidden = true; };
+    es.onmessage = e => { const ev = JSON.parse(e.data); offline(false); syncClock(id, ev.now); loading.event(ev); };
+    es.onopen = () => offline(false);
     es.onerror = () => {
-      connection.hidden = false;
+      offline(true);
       if (!t) bandWhat.textContent = 'Can’t reach this thread. Retrying…';
       if (left || es.readyState !== EventSource.CLOSED) return; // a dropped connection: the browser retries by itself
       // an HTTP error ends the stream for good (a 502 while the hub restarts, a 503 while its machine is off, a 404 once
@@ -3185,9 +3220,11 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const at = rev; rev = ev.rev ?? ev.thread?.rev;
     if (ev.type === 'newTurn') {
       // it must be the very next event, and follow the last turn here. If not (Edit and Retry drop turns), fetch everything as opening does
-      if (ev.rev !== at + 1 || (t?.turns.at(-1)?.id ?? null) !== ev.after) return void loading.event({ type: 'ready' });
+      if (ev.rev !== at + 1 || (t?.turns.at(-1)?.id ?? null) !== ev.after) { rev = null; return void loading.event({ type: 'ready' }); } // null: what is on screen is behind, whatever the copy's revision
       addTurn(ev); if (isUnread(t)) markSeen(); return;
     }
+    // the connection came back and nothing had happened: what is on screen stays, with its folds, its selection and the reader's place
+    if (ev.type === 'snapshot' && t && ev.rev != null && ev.rev === at && ev.thread.project?.path === t.project?.path && ev.thread.mode === t.mode) { t = { ...ev.thread, turns: t.turns }; paintAround(); if (isUnread(t)) markSeen(); return; }
     if (ev.type === 'snapshot') { const first = !t; t = ev.thread; live = t.live ?? ''; liveTurn = t.turns.at(-1)?.id ?? null; paintAll(); if (first || isUnread(t)) markSeen(); return; }
     if (!t) return;
     if (ev.type === 'title') { t.title = titleEl.textContent = ev.title; return; } // renamed here, elsewhere or by autoName: just the header
@@ -3210,9 +3247,9 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     }
     const turn = t.turns.find(x => x.id === ev.turnId || x.id === ev.turn?.id);
     if (!turn) return;
-    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn); }
-    else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn); }
-    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, true); }
+    if (ev.type === 'item') { turn.items.push(ev.item); if (ev.versions) t.versions = ev.versions; if (ev.item.kind === 'text') live = ''; repaintTurn(turn, turn.items.length - 1); }
+    else if (ev.type === 'patch') { turn.items[ev.index] = ev.item; repaintTurn(turn, ev.index); }
+    else if (ev.type === 'delta') { if (liveTurn !== turn.id) { liveTurn = turn.id; live = ''; } live += ev.text; repaintTurn(turn, 'live'); }
     if ((ev.type === 'item' || ev.type === 'patch') && (ev.item.kind === 'approval' || ev.item.kind === 'question')) paintBand();
   };
   const loading = firstLoad(signal => api(`${dev(id)}threads/${tid}`, { signal }).then(thread => ({ type: 'snapshot', thread, rev: thread.rev })), onEvent, () => { es.close(); es.onerror(); });
@@ -3764,24 +3801,39 @@ const enterSends = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (enterSends && !e.shiftKey))) { e.preventDefault(); form.requestSubmit(); } };
 
 // ---------- settings: this device only (localStorage), so a phone and a laptop can each have their own ----------
-// a new theme: a row in THEMES (status.js, which also makes it countable), its top-edge colour in index.html TOPS (theme-color and the window-controls strip), its tokens and surfaces in app.css under :root[data-theme="…"].
-// Nothing else: its Settings swatch is read from those tokens (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks all three places
+// a new theme:
+// 1. a row in THEMES (status.js, which also makes it countable), and a pair in TWINS below if it has a light and a dark one
+// 2. its top-edge colour in index.html TOPS (theme-color and the window-controls strip)
+// 3. its --bg, --panel, --accent and --logo-* in app.css, in the list under Default light. Only there, not again in its own file
+// 4. everything else in themes/<name>.css under :root[data-theme="<name>"], @keyframes included. A -dark (or -day) shade shares that file
+// 5. that file in FILES in sw.js
+// 6. a light one: its key in acctColor's list, so the account colours stay readable
+// Nothing else: its Settings swatch is read from 3 (themeSwatches), it's marked New once on each device, and smoke.test.mjs checks 1 to 5
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark', metro: 'metro-dark', koi: 'koi-dark', calibre: 'calibre-dark', jacquard: 'jacquard-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark', metro: 'metro-dark', koi: 'koi-dark', calibre: 'calibre-dark', jacquard: 'jacquard-dark', papercut: 'papercut-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
   return [store.get('hub.themeLight', l), store.get('hub.themeDark', TWINS[l])];
 }
-function setTheme(k) {
-  if (k === 'auto') { const [l, d] = themePair(); store.set('hub.themeLight', l); store.set('hub.themeDark', d); }
-  store.set('hub.theme', k); hubTheme(k); paintFavicon();
+// A theme's file loads first, then everything switches at once. If it can't load, nothing changes and a toast says so
+let picking = 0; // the newest pick wins, whichever file arrives first
+async function showTheme(k, look = hubPick(k), save) { // look: the theme k comes down to; save: runs only when it could load
+  const n = ++picking, ok = await hubLoad(look);
+  if (n !== picking) return;
+  if (!ok) return toast(`${THEMES[look]?.[0] ?? look} couldn’t load, so the theme stays as it is. Check your connection and try again.`);
+  save?.(); hubTheme(k); paintFavicon();
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (store.get('hub.theme', 'auto') === 'auto') { hubTheme('auto'); paintFavicon(); paintSide(false); }
-});
+function setTheme(k, half) { // half: for 'auto', the light or dark theme just picked, as { 'hub.themeLight': … }
+  if (k !== 'auto') return showTheme(k, k, () => store.set('hub.theme', k));
+  const [l, d] = themePair(), set = { 'hub.theme': k, 'hub.themeLight': l, 'hub.themeDark': d, ...half };
+  return showTheme(k, set[darkMode.matches ? 'hub.themeDark' : 'hub.themeLight'], () => { for (const x in set) store.set(x, set[x]); });
+}
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+darkMode.addEventListener('change', () => { if (store.get('hub.theme', 'auto') === 'auto') showTheme('auto').then(() => paintSide(false)); });
+if (window.hubThemeLost) showTheme(store.get('hub.theme', 'auto')).then(() => paintSide(false)); // index.html fell back to the default look
 // the browser tab icon wears this theme's logo: the #i-hub mark with its --logo-* values filled in, plus the gradients and filters it points at
 // shortcut: browser tabs only; an installed app's home-screen/taskbar icon comes from icon-180.png and the manifest, read once at install
 // the #i-hub mark's markup with the --logo-* values of a computed style filled in
@@ -3795,7 +3847,7 @@ function paintFavicon() {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs>${defs}</defs>${mark}</svg>`);
 }
 paintFavicon();
-// each theme's page, panel, accent and logo, read from app.css itself: every theme is put on <html> in turn and read back in one
+// each theme's page, panel, accent and logo, read from app.css, which has these few for every theme (no theme file is needed): every theme is put on <html> in turn and read back in one
 // synchronous pass (the browser can't paint in between), with transitions held off so nothing animates when the real theme returns.
 // Once per session; a theme without tokens gets an empty tile (the neutral look in .swatch)
 let swatchCache = null;
@@ -3818,7 +3870,7 @@ function themeSwatches() {
 }
 const swatch = (sw = {}) => h('span', { class: 'swatch', 'aria-hidden': 'true', style: { '--sw-bg': sw.bg || null, '--sw-panel': sw.panel || null, '--sw-accent': sw.accent || null },
   html: sw.mark ? `<i></i><svg viewBox="0 0 256 256">${sw.mark}</svg>` : '<i></i>' });
-// Texture: how strong the paper grain is on themes that draw one (any theme whose app.css sets --grain); Normal leaves data-grain off
+// Texture: how strong the paper grain is on themes that draw one (any theme whose file sets --grain); Normal leaves data-grain off
 const GRAIN = { subtle: ['Subtle', 'A faint tooth, barely there'], normal: ['Normal', 'The paper as the theme was made'], strong: ['Strong', 'More tooth you can see, still quiet behind the text'] };
 function setGrain(k) { store.set('hub.grain', k); k === 'normal' ? delete document.documentElement.dataset.grain : document.documentElement.dataset.grain = k; }
 function setMotion(k) { store.set('hub.motion', k); k === 'full' ? document.documentElement.dataset.motion = 'full' : delete document.documentElement.dataset.motion; }
@@ -3866,7 +3918,7 @@ function settings() {
   const choice = (label, key, def, options, set, after, lead, trail, end) => {
     const group = h('div', { class: 'group', role: 'radiogroup', 'aria-label': label });
     const paint = () => { const cur = store.get(key, def); group.replaceChildren(...Object.entries(options).map(([k, [name, meta]]) => { const row = h('button', { class: 'row', type: 'button', role: 'radio', 'aria-checked': String(k === cur),
-      onclick: () => { set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick'));
+      onclick: async () => { await set(k); paint(); after?.(); } }, lead?.(k), h('div', { class: 'body' }, h('div', { class: 'name' }, name, fresh.has(k) ? h('span', { class: 'tag' }, 'New') : null), h('div', { class: 'meta wrap' }, meta)), icon('check', 'tick'));
       return trail ? h('div', { class: 'trow' }, row, trail(k)) : row; }), ...end ? [end] : []); };
     paint();
     return [h('h2', { class: 'section' }, label), group];
@@ -3874,7 +3926,7 @@ function settings() {
   const sw = themeSwatches(), served = h('p', { class: 'hint foot num' }), theme = h('div');
   let reveal = false; // Show hidden: the hidden themes are listed again, each with a Show button, until Settings closes
   const paintTheme = () => { // the sidebar stays up: repaint its account colours
-    const [l, d] = themePair(), cur = store.get('hub.theme', 'auto'), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => { store.set(key, k); setTheme('auto'); };
+    const [l, d] = themePair(), cur = store.get('hub.theme', 'auto'), after = () => { paintSide(false); paintTheme(); }, side = (key, k) => setTheme('auto', { [key]: k });
     const lead = k => k === 'auto' ? h('span', { class: 'swatch pair', 'aria-hidden': 'true' }, swatch(sw[l]), swatch(sw[d])) : swatch(sw[k]); // Match this device: its light and dark halves
     // hidden per device; the theme in use and the light/dark picks always stay listed, so their Hide is off
     let hidden = []; try { hidden = JSON.parse(store.get('hub.themesHidden', '[]')); } catch {}

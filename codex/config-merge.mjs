@@ -1,5 +1,5 @@
 // Puts config.portable.toml's tables into Codex's config.toml, each once. bootstrap.sh runs it before the GSD installer
-// (`repair`: take out doubled copies, which GSD and Codex both refuse) and after it (`append`: also add the tables that are missing).
+// (`repair`: take out doubled copies, which GSD and Codex both refuse, and move this setup's old default model to the new one) and after it (`append`: also add the tables that are missing).
 // It goes by the table headers, not a marker comment: GSD rewrites the file and drops comments.
 // Exit 1: a portable table is still there twice because its copies differ, and only the owner can say which one is right.
 import fs from 'node:fs';
@@ -31,6 +31,7 @@ function parse(text) {
   return { lines, tables };
 }
 
+const MODEL = 'model = "gpt-6.2-sol"', OLD_MODEL = 'model = "gpt-5.6-luna"'; // OLD_MODEL: the default this setup wrote until December 2026
 const portable = parse(fs.readFileSync(path.join(import.meta.dirname, 'config.portable.toml'), 'utf8').replaceAll('\r', '')); // a Windows checkout may have CRLF
 const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 let text = before, doubled = false;
@@ -50,7 +51,13 @@ for (const p of portable.tables) {
   }
   console.log(`removed ${later.length} repeated [${p.header}] from ${file}`);
 }
-if (drop.size) {
+// exactly the old default, above the first table: any other model line is the owner's choice
+const old = lines.slice(0, tables[0]?.at).findIndex(l => l.trimEnd() === OLD_MODEL);
+if (old >= 0) {
+  lines[old] = lines[old].replace(OLD_MODEL, MODEL);
+  console.log(`changed the default model in ${file} from gpt-5.6-luna to gpt-6.2-sol`);
+}
+if (drop.size || old >= 0) {
   if (!fs.existsSync(`${file}.pre-repair`)) fs.copyFileSync(file, `${file}.pre-repair`); // keeps the permissions
   text = lines.filter((_, i) => !drop.has(i)).join('\n');
 }
@@ -62,7 +69,7 @@ if (mode === 'append') {
     text += `${text && !text.endsWith('\n') ? '\n' : ''}\n${[...(text.includes(intro) ? [] : [intro]), ...missing.map(block)].join('\n\n')}\n`;
   }
   // top-level keys must come before the first table
-  if (!/^model\s*=/m.test(text)) text = `model = "gpt-5.6-luna"\n${/^model_reasoning_effort\s*=/m.test(text) ? '' : 'model_reasoning_effort = "medium"\n'}${text}`;
+  if (!/^model\s*=/m.test(text)) text = `${MODEL}\n${/^model_reasoning_effort\s*=/m.test(text) ? '' : 'model_reasoning_effort = "medium"\n'}${text}`;
 }
 if (text !== before) fs.writeFileSync(file, text);
 process.exit(doubled ? 1 : 0);

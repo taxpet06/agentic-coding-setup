@@ -134,7 +134,7 @@ export function matchProject(text, projects) {
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
 export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine, RAN_OUT } from './public/status.js';
-import { webLink, placeholders, sameLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
+import { webLink, placeholders, sameLine, stepLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -472,13 +472,15 @@ export function nightRoom(a = {}, now, wakeAt, cap) {
 // Steps run side by side: one per repo (they share its worktree; home: the repo of a step without one) and one per
 // account (busy: the accounts at work now), so the others don't sit idle behind a long step. A step with .account only
 // needs room there, or the rest could keep it out of its account all night.
+// The other steps try the idle accounts by how much of the week is used, least first, so one week doesn't run out beside an unused one.
 // → { step, p } to start one, else { wait }: when the first blocked step's account is back (null: none before cutoff).
 export function nightPick(steps, accounts, now, room, cutoff, { home, busy = [] } = {}) {
   const free = Object.keys(room).filter(p => room[p].ok), idle = free.filter(p => !busy.includes(p));
+  const week = p => accounts[p]?.weekly?.utilization ?? 0, byWeek = idle.toSorted((a, b) => week(a) - week(b)); // no reading: 0
   const repoOf = s => s.repo ?? home, taken = new Set(steps.filter(x => x.status === 'running').map(repoOf));
   let wait = null;
   for (const s of steps.filter(x => x.status === 'queued')) {
-    const p = taken.has(repoOf(s)) ? null : s.account ? (free.includes(s.account) ? s.account : null) : pickProvider(accounts, now, { installed: idle });
+    const p = taken.has(repoOf(s)) ? null : s.account ? (free.includes(s.account) ? s.account : null) : pickProvider(accounts, now, { installed: byWeek });
     if (p) return { step: s, p };
     for (const u of (s.account ? [room[s.account]] : Object.values(room)).map(x => x?.until)) if (u && u <= cutoff && (wait == null || u < wait)) wait = u;
   }
@@ -1337,6 +1339,41 @@ export function upcomingReminders(list, now = Date.now(), tz = 'UTC') {
   if (p.hour < 9) return [];
   return upcomingLive(list, now, tz).filter(upcomingOpen).flatMap(x => [[2, addDays(x.due, -2)], [0, x.due]]
     .filter(([n, day]) => day === today && !(x.remindedAt ?? []).includes(`${x.due}:${n}`)).map(([n]) => ({ id: x.id, slot: `${x.due}:${n}`, days: n, action: x.action })));
+}
+// ---------- the morning report's notification ----------
+export const CANT_START = 'Claude couldn’t start: '; // how a blocked night's why begins (server.mjs finishNight)
+// a report's For you lines that still need the owner, by the same rules as its rows (app.js forYou isOpen): answered is what he
+// said Not now, No or Yes to
+export const forYouOpen = (r, answered = []) => (forYouOf(r) ?? []).filter(x => !x.settledBy && !x.optional && !x.lines.some(k => r.ticks?.[k]) && !looseDeclined(x, answered));
+// why a night got nothing done, or '' when it did
+function nightTrouble({ steps, why, stop }) {
+  if (why.startsWith(CANT_START)) return why;
+  if (!steps.length || steps.some(s => s.status === 'done')) return '';
+  if (stop) return 'You stopped the night before a job finished';
+  const failed = steps.find(s => s.status === 'failed' && !s.ranOut);
+  const line = failed && stepLine(failed.summary);
+  const said = failed ? line && plainError(line) : steps.some(s => s.ranOut || s.status === 'stopped') ? 'they ran out of time' : /night budget/.test(why) ? `${why[0].toLowerCase()}${why.slice(1)}` : '';
+  return `No job finished${said && `: ${said}`}`;
+}
+// Its text, most important first, about 150 characters. r: the finished night; due: the open Coming up lines due by today
+// ({ action, due }); open: forYouOpen; today: YYYY-MM-DD; machine: this one's name, only when the owner has more than one hub.
+// Only the two long texts (the reason, the first due line) are ever cut, so the counts after them always fit. It says nothing
+// about merging: the merge test is still running when this goes out.
+export function morningNote({ r, due = [], open = [], today, machine }) {
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`, stop = s => /[.!?…]$/.test(s) ? s : `${s}.`;
+  const steps = r.steps ?? [], count = f => steps.filter(f).length, done = count(s => s.status === 'done');
+  const now = due.filter(x => x.due === today), late = due.filter(x => x.due < today), named = now.length ? now : late;
+  const needs = open.filter(x => !upcomingTwin(x, due)).length, trouble = nightTrouble({ steps, why: r.why ?? '', stop: r.stop });
+  const timeUp = count(s => s.ranOut || (s.status === 'stopped' && !r.stop)), failed = count(s => s.status === 'failed' && !s.ranOut);
+  const more = named.length > 1 ? ` and ${named.length - 1} more` : '';
+  const rest = [now.length && late.length && `${late.length} overdue.`, needs && `${needs}${due.length ? ' more' : ''} ${needs === 1 ? 'thing needs' : 'things need'} you.`,
+    done && (failed || timeUp) && `${[failed && `${n(failed, 'job', 'jobs')} failed`, timeUp && `${failed ? timeUp : n(timeUp, 'job', 'jobs')} ran out of time`].filter(Boolean).join(', ')}.`].filter(Boolean);
+  if (!trouble && !due.length && !rest.length) rest.push(!steps.length ? 'There were no jobs to do.' : done < steps.length ? `${done} of ${steps.length} jobs finished${r.stop ? ' before you stopped the night' : ''}.` : done === 1 ? 'The one job finished.' : `All ${done} jobs finished.`, 'Nothing needs you.');
+  const tail = `${rest.map(x => ` ${x}`).join('')}${machine ? ` · ${machine}` : ''}`, label = now.length ? 'Due today: ' : 'Overdue: ';
+  const plain = s => s.replace(/\s+/g, ' ').trim().replace(/[.,;:]+$/, ''), cutTo = (s, k) => titleOf(plain(s), Math.max(k, 30));
+  const why = trouble && stop(cutTo(trouble, named.length ? Math.min(75, 106 - label.length - more.length - tail.length) : 148 - tail.length));
+  const item = named.length ? `${label}${stop(`${cutTo(named[0].action, 146 - label.length - more.length - tail.length - why.length)}${more}`)}` : '';
+  return `${[why, item].filter(Boolean).join(' ')}${tail}`.trim();
 }
 // a thread title from its first message: whole words up to n chars, '…' when cut; a hard cut when the last space is too early (one long word or URL)
 export function titleOf(text, n = 80) {

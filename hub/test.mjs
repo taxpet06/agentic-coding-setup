@@ -1,5 +1,5 @@
 // node --test hub/test.mjs : the decisions that must not regress (provider choice, routing, event parsing)
-import { test } from 'node:test';
+import { test, notOnce } from './shares.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -271,6 +271,14 @@ test('job applications row: which Coming up lines ask to apply for a job, and in
     'Optional: pick one active application as your December favourite', 'Don’t apply to Acme before Friday', 'Apply for a visa for the internship', 'Apply to the bank for a loan', 'Apply to Example University', 'Apply for housing', 'Apply to renew your passport',
     'Apply the update to the internship tracker', 'Ask about a visa for the internship and apply', 'Decide if you want to apply', 'Reply to Acme about the internship', 'You applied to Acme', 'Pay the electricity bill', '', null, undefined])
     assert.equal(isJobLine(no), false, String(no));
+  // 'interview' as a remark after 'Apply to …' says how the company works; as a task of its own, or in doubt, it is no
+  for (const yes of ['Apply to Globex, they interview as applications arrive', 'Apply to Acme’s internship in Leeds; interviews are rolling', 'Apply for the trainee role at Globex. Interviews start in January', 'Apply first to Acme and Hooli, because they already interview',
+    'Optional: apply to Initech (they hold interviews on a rolling basis)', 'Apply to Hooli before interviews start', 'Apply to Umbrella, which interviews early', 'Apply to Globex soon: Globex interviews as applications arrive', 'Apply to Acme, with rolling interviews'])
+    assert.equal(isJobLine(yes), true, yes);
+  for (const no of ['Prepare for the interview with Globex', 'Apply the feedback before the interview', 'Apply the feedback to Acme’s form before interviews start', 'Book the interview', 'Book the interview, then apply to Acme; they interview as applications arrive', 'Apply for the interview slot at Acme’s internship',
+    'Apply to Acme’s interview workshop; interviews are rolling', 'Apply to Acme, then prepare for the interview', 'Apply to Acme and book the Globex interview, they interview early', 'Apply to Acme; your interviews are on Friday', 'Apply to Acme, they interview you on Friday', 'Apply to Acme and book the interview as applications close', 'Apply to Acme before the interview',
+    'Apply for a visa, interviews are rolling', 'Apply to Acme and do the coding test, they interview early', 'Apply to Acme with the second form, interviews are rolling', 'Interviews are rolling at Acme', 'Prepare for Acme, they interview as applications arrive'])
+    assert.equal(isJobLine(no), false, no);
 });
 
 test('Prepare answers: what it types, with and without a link, and Auto finds the project by its topic word', async () => {
@@ -690,6 +698,19 @@ test('night shift: window, budget, spend, ideas', async () => {
   assert.deepEqual(nightPick(steps, {}, at2, rooms({}, at2), cut), { step: steps[0], p: 'personal' });
   assert.deepEqual(nightPick([{ status: 'queued', account: 'work' }], {}, at2, rooms({}, at2), cut), { step: null, wait: null }, 'an account not on this machine never runs it');
   assert.equal(nightPick([{ status: 'queued' }], {}, at2, rooms({}, at2), cut).p, 'personal', 'unpinned steps pick as before');
+  // the account with the least of its week used goes first; the 90% rule, a step's own account and Codex last still hold
+  const week = u => ({ weekly: { utilization: u, resetsAt: t('2026-12-20', '00:00') } }), one = [{ status: 'queued' }];
+  const picks = (x, opts, list = one) => nightPick(list, x, at2, Object.fromEntries(['personal', 'school', 'codex'].map(p => [p, nightRoom(x[p], at2, wakeT, 0.75)])), cut, opts).p;
+  assert.equal(picks({ personal: week(0.74), school: {} }), 'school', 'no weekly reading counts as 0');
+  assert.equal(picks({}), 'personal', 'no readings: today’s order');
+  assert.equal(picks({ personal: week(0.2), school: week(0.2) }), 'personal', 'a tie: today’s order');
+  assert.equal(picks({ personal: week(0.1), school: week(0.4) }), 'personal');
+  assert.equal(picks({ personal: week(0.4), school: { utilization: 0.92, resetsAt: resetP } }), 'personal', 'school is over 90% of its 5-hour window');
+  assert.equal(picks({ personal: week(0.4) }, {}, [{ status: 'queued', account: 'personal' }]), 'personal', 'a step tied to an account stays there');
+  assert.equal(picks({ personal: week(0.4), school: week(0.3), codex: week(0) }), 'school', 'Codex is last even with its week unused');
+  assert.equal(picks({ personal: week(0.4) }, { busy: ['school'] }), 'personal', 'school is at work: personal, not Codex');
+  assert.equal(picks({ personal: week(0.8), school: week(0.76) }), 'codex', 'no Claude account has room');
+  assert.equal(pickProvider({ personal: week(0.7), school: {} }, at2, { installed: all }), 'personal', 'daytime threads keep the fixed order');
   // side by side: one step per project and per account, so a long step never holds up the other projects
   const lanes = [{ id: 'jobs', status: 'running', repo: '/jobs' }, { id: 'jobs2', status: 'queued', repo: '/jobs' }, { id: 'hub', status: 'queued' }, { id: 'hub2', status: 'queued', repo: '/hub' }, { id: 'music', status: 'queued', repo: '/music' }];
   const beside = busy => nightPick(lanes, {}, at2, rooms({}, at2), cut, { home: '/hub', busy });
@@ -769,6 +790,7 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   assert.equal(syncLine({ ...local, noRemote: true }).text, '1 file not committed, local only');
   assert.deepEqual(syncLine({ ...gitSync('## HEAD (no branch)\n'), saved: true }), { text: '', warn: false }, 'no branch checked out, every commit on GitHub');
   assert.deepEqual(syncLine({ ...local, saved: true }), { text: '1 file not committed', warn: true });
+  assert.deepEqual(syncLine({ ...local, first: 'idea' }), { text: '1 file not committed, branch idea not pushed', warn: true }); assert.equal(syncLine({ ...local, saved: true, first: 'idea' }).text, '1 file not committed');
   assert.equal(gitSync('## main...origin/main [gone]\n').upstream, null);
   assert.equal(gitSync('## No commits yet on main\n').upstream, null);
 });
@@ -1768,11 +1790,18 @@ test('the merge the hub tried: git’s answer, the test run’s output, and the 
   assert.doesNotMatch(say(), /code map/); r.mergeCheck['/h'].map = 2; assert.match(say(), /taken from the night[\s\S]*Git will stop on those code map files: .* take the night branch's copy of each/);
 });
 
+test('npm test’s shares: a test that no share ran, or that two ran, is named', () => {
+  assert.deepEqual(notOnce(['a', 'b', 'c'], ['c', 'a', 'b', 'another file’s']), []);
+  assert.deepEqual(notOnce(['a', 'b', 'c'], ['a', 'c', 'c']), ['b', 'c']);
+  assert.deepEqual(notOnce(['twin', 'twin'], ['twin']), ['twin'], 'two tests with one name both count');
+});
+
 test('a night preview serves only files inside that night’s hub worktree’s hub/public', () => {
   const run = { trees: { '/live/hub': '/n/work/hub-abc' } }, there = d => d === '/n/work/hub-abc';
   const at = (key, rest, r = run, ex = there) => previewFile(key, rest, r, '/live/hub', ex);
   assert.deepEqual(at('2026-12-17', ''), { file: '/n/work/hub-abc/hub/public/index.html' });
   assert.deepEqual(at('2026-12-17', 'vendor/marked.js'), { file: '/n/work/hub-abc/hub/public/vendor/marked.js' });
+  assert.deepEqual(at('2026-12-17', 'themes/riso.css'), { file: '/n/work/hub-abc/hub/public/themes/riso.css' });
   assert.deepEqual(at('2026-12-17-0130', 'app.css'), { file: '/n/work/hub-abc/hub/public/app.css' });
   for (const bad of ['../server.mjs', '../../../../etc/passwd', '..%2fserver.mjs', '%2e%2e%2f%2e%2e%2fCLAUDE.md', '%2e%2e', 'vendor/..%2f..%2fx', '%E0%A4%A']) assert.deepEqual(at('2026-12-17', bad), { file: null }, bad);
   assert.deepEqual(at('2026-12-17', '/etc/passwd'), { file: null }, 'an absolute path escapes too');
@@ -2473,8 +2502,8 @@ test('mergeProjects: clones on several machines report one failing-runs line', (
 });
 
 test('Texture: every theme that draws --grain also has a subtle and a strong one, scaled only in the alpha row', async () => {
-  const { readFileSync } = await import('node:fs');
-  const css = readFileSync(new URL('./public/app.css', import.meta.url), 'utf8');
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const css = readdirSync(new URL('./public/themes/', import.meta.url)).map(f => readFileSync(new URL(`./public/themes/${f}`, import.meta.url), 'utf8')).join('\n');
   const rows = sel => [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain: url\([^)]*?values='([^']*)'/gm)].filter(m => m[1] === sel).map(m => m[2].split(' ').map(Number));
   const bases = [...css.matchAll(/^(:root[^{]*?) \{[^}]*?--grain:/gm)].map(m => m[1]).filter(s => !s.includes('data-grain'));
   assert.ok(bases.length >= 3, 'sumi, sumi dark and riso draw grain');
@@ -3002,6 +3031,107 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
 }
+
+test('the morning notification: what is due, a night that couldn’t work, what needs the owner, what failed, or one good line', async () => {
+  const { morningNote, forYouOpen, forYouList, CANT_START } = await import('./lib.mjs'), today = '2026-03-10';
+  const steps = (done, ...rest) => [...Array.from({ length: done }, (_, i) => ({ id: `s${i}`, title: `Job ${i}`, status: 'done' })), ...rest];
+  const say = (r, due = [], more = {}) => morningNote({ r: { why: 'Every step is done.', ...r }, due: due.map(([action, d = today]) => ({ action, due: d })), today, ...more });
+  const failed = { status: 'failed', summary: 'The site refused the login. More about it.' }, ranOut = { status: 'failed', ranOut: true, summary: 'Half of it is done.' };
+  const lines = (...forYou) => steps(2).map((s, i) => i ? s : { ...s, forYou }), needs = (r, answered) => ({ open: forYouOpen({ forYou: forYouList(r.steps), ...r }, answered) });
+
+  assert.equal(say({ steps: steps(12) }), 'All 12 jobs finished. Nothing needs you.');
+  assert.equal(say({ steps: steps(1) }), 'The one job finished. Nothing needs you.');
+  assert.equal(say({ steps: steps(25, ...Array(5).fill({ status: 'skipped' })), why: 'Wake-up time.' }), '25 of 30 jobs finished. Nothing needs you.');
+  assert.equal(say({ steps: [] }), 'There were no jobs to do. Nothing needs you.');
+  assert.equal(say({ steps: steps(3, { status: 'stopped' }), why: 'Stopped from the app.', stop: true }), '3 of 4 jobs finished before you stopped the night. Nothing needs you.');
+  assert.equal(say({ steps: [{ status: 'stopped' }], why: 'Stopped from the app.', stop: true }), 'You stopped the night before a job finished.');
+
+  assert.equal(say({ steps: steps(3) }, [['Send the Globex form.']]), 'Due today: Send the Globex form.');
+  assert.equal(say({ steps: steps(3) }, [['Send the Globex form'], ['Pay the rent'], ['Call Initech']]), 'Due today: Send the Globex form and 2 more.');
+  assert.equal(say({ steps: steps(3) }, [['Pay the rent', '2026-03-08']]), 'Overdue: Pay the rent.');
+  assert.equal(say({ steps: steps(3) }, [['Pay the rent', '2026-03-08'], ['Send the Globex form']]), 'Due today: Send the Globex form. 1 overdue.', 'today’s own first');
+  assert.equal(say({ steps: steps(3) }, [['Is the form sent?']]), 'Due today: Is the form sent?');
+
+  // the lines of the report: only the open ones count, and never one the due part already covers
+  const all = lines({ action: 'Water the plants' }, { action: 'Paint the fence' }, { action: 'Try the new kettle', optional: true }, { action: 'Order the paper' }, { action: 'Send the Globex form', due: today });
+  assert.equal(say({ steps: all }, [], needs({ steps: all })), '4 things need you.');
+  assert.equal(say({ steps: all }, [['Send the Globex form']], needs({ steps: all })), 'Due today: Send the Globex form. 3 more things need you.');
+  assert.equal(say({ steps: all }, [], needs({ steps: all, ticks: { 's0:0': 1 } }, [{ action: 'Paint the fence', until: 1 }])), '2 things need you.', 'one ticked, one put off');
+  all[1] = { ...all[1], endedAt: 2, settled: [{ action: 'Order the paper' }] }; all[0].endedAt = 1;
+  assert.equal(say({ steps: all }, [], needs({ steps: all, ticks: { 's0:0': 1, 's0:1': 1 } })), '1 thing needs you.', 'one sorted by a later step');
+  const nice = lines({ action: 'Try the new kettle', optional: true });
+  assert.equal(say({ steps: nice }, [], needs({ steps: nice })), 'All 2 jobs finished. Nothing needs you.', 'nice to do isn’t counted');
+
+  assert.equal(say({ steps: steps(3, failed, failed, ranOut) }), '2 jobs failed, 1 ran out of time.');
+  assert.equal(say({ steps: steps(3, ranOut) }), '1 job ran out of time.');
+  assert.equal(say({ steps: steps(3, failed) }, [['Pay the rent']]), 'Due today: Pay the rent. 1 job failed.');
+
+  const blocked = { steps: [{ status: 'skipped' }], why: `${CANT_START}settings.json: Settings file could not be read.` };
+  assert.equal(say(blocked), 'Claude couldn’t start: settings.json: Settings file could not be read.');
+  assert.equal(say(blocked, [['Send the Globex form']]), 'Claude couldn’t start: settings.json: Settings file could not be read. Due today: Send the Globex form.');
+  assert.equal(say({ steps: [failed, { status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished: The site refused the login.');
+  assert.equal(say({ steps: [ranOut], why: 'Wake-up time.' }), 'No job finished: they ran out of time.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Every account reached its night budget.' }), 'No job finished: every account reached its night budget.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished.');
+
+  // cut at a whole word; the due part and every count survive it
+  const long = `Send the Globex form ${'with every page of the signed paper copy '.repeat(8)}`, open = needs({ steps: all }).open;
+  for (const r of [{ steps: steps(9, failed, ranOut) }, { ...blocked, why: `${CANT_START}${'the settings are wrong and '.repeat(9)}` }]) for (const machine of [null, 'garden-laptop']) {
+    const s = say(r, [[long], ['Pay the rent'], ['Call Initech', '2026-03-09']], { open, machine });
+    assert.ok(s.length <= 150, `${s.length}: ${s}`); assert.match(s, /Due today: Send the .* and 1 more\. 1 overdue\. 2 more things need you\./);
+    const cut = s.match(/Due today: (.*)… and 1 more/)[1]; assert.ok(long.startsWith(`${cut} `), cut);
+    assert.equal(s.endsWith(' · garden-laptop'), !!machine);
+  }
+  assert.ok(say({ ...blocked, why: `${CANT_START}${'word '.repeat(90)}` }).length <= 150);
+  assert.equal(say({ steps: steps(2) }, [], { machine: 'garden-laptop' }), 'All 2 jobs finished. Nothing needs you. · garden-laptop');
+});
+
+test('the morning notification goes out once, also after a restart: a night by hand, a stopped one, a scheduled one, a blocked one; a private copy sends none', { timeout: 180_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), zone = noonZone(), day = k => dayKey(Date.now() + k * 86_400_000, zone);
+  const push = pathToFileURL(path.join(import.meta.dirname, 'node_modules/web-push/src/web-push-lib.js')).href; // the push service's stand-in, as in 'a reply the owner watched finish'
+  const env = T => { fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(push)};\nWebPushLib.prototype.sendNotification = async (sub, payload) => { fs.appendFileSync(${JSON.stringify(path.join(T, 'pushes'))}, payload + '\\n'); return { statusCode: 201 }; };\n`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; };
+  const hub = async o => { const n = await nightHub(t, { env, ...o, settings: { tz: zone, enabled: false, sleep: '00:30', wake: '08:00' } });
+    fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://push.example/phone', keys: { p256dh: 'x', auth: 'x' } }] })); n.mode('ok'); return n; };
+  const got = n => n.read('pushes').map(l => JSON.parse(l)).filter(p => p.title === 'Morning report'), again = async n => { await n.stop(); await n.start(); await n.poke(); await settled(300); await n.poke(); };
+  const night = async (n, how) => { const had = got(n).length; await n.call('night/start', 'POST'); await how?.(); await n.until(x => x.run?.status === 'reported' && got(n).length > had); return got(n).at(-1).body; };
+
+  const byHand = async () => {
+    const n = await hub({ main: true, tasks: ['A'] }), file = path.join(n.state, 'upcoming.json');
+    fs.writeFileSync(file, JSON.stringify([{ id: 'a', action: 'Send the Globex form', due: day(0) }, { id: 'b', action: 'Pay the rent', due: day(0), done: true, doneAt: Date.now() }, { id: 'c', action: 'Call Initech', due: day(0), settledBy: 'Task Z', settledAt: Date.now() }, { id: 'd', action: 'Book the hall', due: day(1) }]));
+    fs.writeFileSync(path.join(n.T, 'say-WORD-A'), `Done.\\nFor you:\\n- Send the Globex form (due ${day(0)})\\n- Water the plants\\n- Try the new kettle [optional]`);
+    await n.start();
+    assert.equal(await night(n), 'Due today: Send the Globex form. 1 more thing needs you.');
+    const { url, tag } = got(n)[0], key = (await n.call('night')).run.key;
+    assert.deepEqual([url.endsWith(`/night?key=${key}`), tag], [true, `night-${key}`], 'the tap opens the report');
+    await again(n); assert.equal(got(n).length, 1, 'not again after a restart');
+
+    // a scheduled night that ended while the hub was off, 5 minutes before wake-up; a sign-in that ends today, and a second hub that is off
+    const run = key => ({ key, state: n.state, startAt: Date.now() - 3_600_000, endedAt: Date.now(), wakeAt: Date.now() + 5 * 60_000, tz: zone, cap: 100, branch: `night/${key}`, trees: {}, rounds: 3, usageStart: {}, status: 'reported', why: 'Every step is done.', forYou: [], steps: [{ id: 'a', kind: 'task', title: 'Task A', status: 'done' }] });
+    const plant = async (r, before) => { await n.stop(); before?.(); fs.rmSync(path.join(n.state, 'night'), { recursive: true }); fs.mkdirSync(path.join(n.state, 'night', r.key), { recursive: true }); fs.writeFileSync(path.join(n.state, 'night', r.key, 'run.json'), JSON.stringify(r)); const had = got(n).length; await n.start(); await n.until(() => got(n).length > had); return got(n).at(-1).body; };
+    assert.equal(await plant(run(day(0)), () => { fs.rmSync(file); n.auth({ loggedIn: true, loginExpiresAt: new Date(Date.now() + 3_600_000).toISOString() }); }), 'Due today: Sign in to Claude personal again on your computer.');
+    await again(n); assert.equal(got(n).length, 2);
+    n.auth({ loggedIn: true });
+    const id = (await n.call('info')).id;
+    assert.equal(await plant(run(day(0)), () => fs.writeFileSync(path.join(n.state, 'hubs.json'), JSON.stringify({ shed: { at: Date.now(), os: 'linux' } }))), `The one job finished. Nothing needs you. · ${id}`);
+  };
+  const stopped = async () => {
+    const s = await hub({ main: true, tasks: ['A', 'B'] }); fs.writeFileSync(path.join(s.T, 'hang-WORD-A'), ''); await s.start();
+    assert.equal(await night(s, async () => { await s.until(() => s.read('ran').length); await s.call('night/stop', 'POST'); }), 'You stopped the night before a job finished.');
+    await again(s); assert.equal(got(s).length, 1);
+  };
+  const blocked = async () => {
+    const s = await hub({ main: true, tasks: ['A', 'B'] }); s.mode('fail'); await s.start();
+    assert.equal(await night(s, async () => { await s.until(x => x.brief.state === 'blocked'); await s.call('night/stop', 'POST'); }), 'Claude couldn’t start: settings.json: Settings file could not be read.');
+    await again(s); assert.equal(got(s).length, 1);
+  };
+  const copy = async () => {
+    const s = await hub({ tasks: ['A'] }); await s.start(); await s.call('night/start', 'POST');
+    await s.until(x => x.run?.status === 'reported' && s.json(s.run()).notified);
+    assert.deepEqual([s.read('pushes'), s.notes()], [[], []], 'a private copy with a phone in its files sends nothing');
+  };
+  await Promise.all([byHand(), stopped(), blocked(), copy()]); // four hubs of their own, side by side
+});
 
 test('a failed step can be retried once from the latest report, but stale, missing and duplicate retries are refused', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
@@ -5193,18 +5323,99 @@ test('hub push leaves alone: any other remote, an unlisted repo, a detached HEAD
   const b = await localBox(t), { git } = b;
   const foreign = b.repo('foreign', { origin: 'https://example.com/other/thing.git' }); git(foreign, 'remote', 'add', 'origin', 'https://example.com/other/thing.git');
   const odd = b.repo('odd-remote'); git(odd, 'remote', 'add', 'upstream', 'https://example.com/other/thing.git'); // no origin: the index says "-"
-  const mine = b.repo('mine-no-upstream'); git(mine, 'remote', 'add', 'origin', 'https://example.com/me/x.git');
   const unlisted = b.repo('unlisted', { list: false });
   const loose = b.repo('loose'); git(loose, 'checkout', '-q', '--detach');
   const tree = path.join(b.home, 'tree'); git(b.repo('main-copy'), 'worktree', 'add', '-q', tree, '-b', 'side'); b.rows.push(['tree', tree, '-', '-'].join('\t')); b.index();
   const hubRepo = b.repo('hubrepo');
-  const all = [foreign, odd, mine, unlisted, loose, tree, hubRepo], heads = all.map(b.head); all.forEach(b.change);
+  const all = [foreign, odd, unlisted, loose, tree, hubRepo], heads = all.map(b.head); all.forEach(b.change);
   b.env.HUB_DIR = hubRepo;
   b.hub('push', ...all);
   assert.deepEqual(all.map(b.head), heads); for (const d of all) assert.equal(b.dirty(d), '?? new.txt', d);
   git(b.home, 'init', '-q', '-b', 'main'); b.rows.push(['home', b.home, '-', '-'].join('\t')); b.index(); b.hub('push', b.home);
   assert.equal(b.spawnSync('git', ['-C', b.home, 'rev-parse', '-q', '--verify', 'HEAD'], { env: b.env }).status, 1, 'the home folder was committed');
   assert.equal(b.failed(), '');
+});
+
+// a clone of its own bare "GitHub" with main pushed; the owner's are under T/mine, the only place HUB_PUSH_ONLY allows
+async function sideBox(t) {
+  const b = await localBox(t), { git } = b; b.env.HUB_PUSH_ONLY = `^${b.T}/mine/`;
+  const clone = (name, { under = 'mine', list = true } = {}) => {
+    const far = path.join(b.T, under, `${name}.git`), d = b.repo(name, { list, origin: far });
+    git(b.T, 'init', '-q', '--bare', '-b', 'main', far); git(d, 'config', 'user.name', 't'); git(d, 'config', 'user.email', 't@t');
+    git(d, 'remote', 'add', 'origin', far); git(d, 'push', '-q', '-u', 'origin', 'main');
+    return { d, far, refs: () => git(far, 'for-each-ref', '--format=%(refname) %(objectname)') };
+  };
+  const push = (...d) => { b.fs.rmSync(path.join(b.state, 'failed'), { force: true }); assert.equal(b.hub('push', ...d).code, 0); return b.failed(); };
+  return { ...b, clone, push };
+}
+
+test('hub push: a side branch GitHub never had is committed and pushed under its own name, with the same guards as main', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git, fs } = b, { d, far, refs } = b.clone('app'), main = b.head(d), at = ref => git(far, 'rev-parse', ref);
+  git(d, 'switch', '-qc', 'feat/battle-pass'); b.change(d);
+  const stopped = why => { const was = refs(), head = b.head(d); assert.match(b.push(d), why); assert.deepEqual([refs(), b.head(d)], [was, head]); assert.match(b.dirty(d), /new\.txt/); };
+  b.put(path.join(d, '.env'), 'K=not-a-real-key\n'); stopped(/secret-looking file would be committed \(\.env\)/); fs.rmSync(path.join(d, '.env'));
+  b.put(path.join(d, '.git', 'MERGE_HEAD'), `${main}\n`); stopped(/mid-merge, left alone/); fs.rmSync(path.join(d, '.git', 'MERGE_HEAD'));
+  fs.mkdirSync(path.join(d, '.git', 'rebase-apply')); stopped(/mid-rebase, left alone/); fs.rmdirSync(path.join(d, '.git', 'rebase-apply'));
+  const hook = path.join(d, '.git', 'hooks', 'pre-commit'); b.put(hook, '#!/bin/sh\nexit 1\n'); fs.chmodSync(hook, 0o755); stopped(/commit failed/); fs.rmSync(hook);
+
+  fs.renameSync(far, `${far}.away`); assert.match(b.push(d), /couldn't reach GitHub/); fs.renameSync(`${far}.away`, far);
+  assert.deepEqual([b.dirty(d), git(d, 'rev-parse', 'HEAD~1')], ['', main], 'offline: committed here, pushed next time');
+  assert.equal(b.push(d), '');
+  assert.deepEqual([at('feat/battle-pass'), at('main'), git(d, 'rev-parse', '--abbrev-ref', '@{u}')], [b.head(d), main, 'origin/feat/battle-pass']);
+  b.put(path.join(d, 'more.txt'), 'x\n'); assert.equal(b.push(d), ''); assert.deepEqual([at('feat/battle-pass'), b.dirty(d)], [b.head(d), ''], 'from then on like any pushed branch');
+});
+
+test('hub push: a branch name GitHub has with other work is refused with its reason; neither side loses anything', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git } = b, { d, refs } = b.clone('app'), { pushWhy } = await import('./public/status.js');
+  git(d, 'switch', '-qc', 'theirs'); b.put(path.join(d, 'theirs.txt'), 'x\n'); b.commit(d, 'theirs'); git(d, 'push', '-q', 'origin', 'theirs:idea'); git(d, 'update-ref', '-d', 'refs/remotes/origin/idea');
+  git(d, 'switch', '-qc', 'idea', 'main'); b.change(d); const was = refs(), base = b.head(d);
+  for (const again of [false, true]) {
+    const said = b.push(d); assert.match(said, /app: a different idea is already on GitHub\n$/);
+    assert.equal(pushWhy(said.split('app: ')[1].trim()), 'GitHub already has a different branch called idea. Your work is saved on this machine.');
+    assert.deepEqual([refs(), git(d, 'rev-parse', 'HEAD~1'), git(d, 'show', 'HEAD:new.txt'), b.dirty(d)], [was, base, 'two', ''], String(again));
+  }
+});
+
+test('hub push never makes a branch on GitHub for: night work, a linked worktree, the hub repo, an origin off the list, no branch, an unlisted repo, one deleted there, one with nothing new', { skip: noTar }, async t => {
+  const b = await sideBox(t), { git } = b, on = (name, branch, o) => { const c = b.clone(name, o); if (branch) git(c.d, 'switch', '-qc', branch); return c; };
+  const base = b.clone('base'), tree = { ...base, d: path.join(b.home, 'tree') }; git(base.d, 'worktree', 'add', '-q', tree.d, '-b', 'side'); b.rows.push(['tree', tree.d, base.far, '-'].join('\t')); b.index();
+  const hub = on('hubrepo', 'side'), loose = b.clone('loose'); git(loose.d, 'checkout', '-q', '--detach'); b.env.HUB_DIR = hub.d;
+  const gone = on('gone', 'merged'); git(gone.d, 'push', '-q', '-u', 'origin', 'merged'); git(gone.far, 'branch', '-D', 'merged'); git(gone.d, 'fetch', '-q', '--prune');
+  const all = [tree, hub, loose, gone, on('nightly', 'night/2026-12-30'), on('foreign', 'side', { under: 'other' }), on('unlisted', 'side', { list: false })];
+  all.forEach(c => b.change(c.d));
+  const level = on('level', 'side'), were = [...all, level].map(c => [b.head(c.d), b.dirty(c.d), c.refs()]);
+  assert.equal(b.push(...[...all, level].map(c => c.d)), '');
+  assert.deepEqual([...all, level].map(c => [b.head(c.d), b.dirty(c.d), c.refs()]), were);
+  // the same repos on an ordinary branch do go: it is the rule that stopped them, not the setup
+  git(all[4].d, 'switch', '-qc', 'day'); b.change(level.d); assert.equal(b.push(all[4].d, level.d), '');
+  assert.match(all[4].refs(), /refs\/heads\/day/); assert.match(level.refs(), /refs\/heads\/side/);
+});
+
+test('a side branch’s first push: the card and the Projects row agree while it fails and after Try again; pushing main settles no card of it', { timeout: 60_000, skip: noTar }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), { syncLine } = await import('./public/status.js'), n = await nightHub(t, { main: true, env: T => ({ HUB_PUSH_ONLY: `^${T}/` }) });
+  const git = (d, ...a) => { const r = spawnSync('git', ['-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, `${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+  const app = path.join(n.T, 'app'), far = `${app}.git`, tree = path.join(n.T, 'tree'), no = path.join(far, 'hooks', 'pre-receive'), refuse = () => fs.writeFileSync(no, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.mkdirSync(app); git(n.T, 'init', '-q', '--bare', '-b', 'main', far); git(app, 'init', '-q', '-b', 'main'); git(app, 'commit', '-q', '--allow-empty', '-m', 'base');
+  git(app, 'remote', 'add', 'origin', far); git(app, 'push', '-q', '-u', 'origin', 'main'); git(app, 'worktree', 'add', '-q', tree, '-b', 'night/x'); git(app, 'switch', '-qc', 'battle-pass');
+  fs.writeFileSync(path.join(n.state, 'projects.tsv'), `app\t${app}\t${far}\t-\ntree\t${tree}\t${far}\t-\n`);
+  fs.writeFileSync(path.join(n.T, 'work.sh'), 'date +%s%N >> new.txt\n'); // never the same text twice: two equal commits in one second are one commit, and then main does save the branch
+  const until = async (what, f) => { for (let i = 0; i < 200; i++) { const v = await f(); if (v) return v; await settled(50); } assert.fail(`never: ${what}`); };
+  const card = async id => { const c = (await n.call(`threads/${id}`)).turns.at(-1).items?.find(i => i.kind === 'changes'); return c && [c.push, c.pushError, c.pushTo?.name, c.side && c.branch]; };
+  const turn = async project => { const { id } = await n.call('threads', 'POST', { text: 'do it', project }); await until('settled', async () => { const c = await card(id); return c && c[0] !== 'pending'; }); return id; };
+  const retry = () => n.call('sync/push', 'POST', { path: app });
+  n.mode('ok'); refuse(); await n.start();
+
+  const first = await turn('app'); assert.deepEqual(await card(first), ['unpushed', 'push rejected', 'app', undefined]);
+  let r = await retry(); assert.deepEqual([r.error, r.state.first, r.state.pushable, syncLine(r.state)], ['push rejected', 'battle-pass', true, { text: 'branch battle-pass not pushed', warn: true }]);
+  // main goes out; the side branch is still only here, so its card must not say Pushed
+  git(app, 'switch', '-q', 'main'); fs.rmSync(no); const second = await turn('app');
+  assert.deepEqual([await card(second), await card(first)], [['pushed', undefined, undefined, undefined], ['unpushed', 'push rejected', 'app', undefined]]);
+  git(app, 'switch', '-q', 'battle-pass'); r = await retry();
+  assert.deepEqual([r.error, r.state.first, syncLine(r.state)], [null, undefined, { text: '', warn: false }]);
+  assert.deepEqual([await card(first), git(far, 'rev-parse', 'battle-pass')], [['pushed', undefined, undefined, 'battle-pass'], git(app, 'rev-parse', 'HEAD')]);
+  // night work in a linked worktree: as before, nothing offered and nothing sent
+  const night = await turn('tree'); assert.deepEqual(await card(night), ['local', undefined, undefined, undefined]);
+  const all = await n.call('sync'); assert.equal(all[tree]?.first, undefined); assert.equal(spawnSync('git', ['-C', far, 'rev-parse', '-q', '--verify', 'night/x']).status, 1);
 });
 
 test('hub backup / restore: local-only projects come back as clones with every branch; a broken, gone or huge one is named and stops nothing', { skip: noTar, timeout: 180_000 }, async t => {
@@ -5477,7 +5688,7 @@ test('Codex settings: the portable tables land in config.toml once, and doubled 
   const start = (text, mode = 0o600) => { for (const x of [f, kept]) fs.rmSync(x, { force: true }); if (text != null) fs.writeFileSync(f, text, { mode }); };
   const once = s => { for (const h of tables.match(/^\[.*\]$/gm)) assert.equal(count(s, h), 1, `${h} in:\n${s}`); };
   const thrice = () => { const first = setup(); once(first); assert.equal(setup(), first); assert.equal(setup(), first); return first; };
-  const model = 'model = "gpt-5.6-luna"\nmodel_reasoning_effort = "medium"\n';
+  const model = 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n';
 
   start(null); assert.equal(go('repair').code, 0); assert.ok(!fs.existsSync(f), 'repair makes no file');
   const fresh = thrice(); assert.equal(fresh, `${model}\n${portable}`); assert.ok(!fs.existsSync(kept), 'nothing to repair, no backup');
@@ -5510,6 +5721,17 @@ test('Codex settings: the portable tables land in config.toml once, and doubled 
   assert.ok(!fs.existsSync(kept));
   // the owner's own effort isn't set a second time
   start(`model_reasoning_effort = "high"\n`); assert.equal(count(thrice(), 'model_reasoning_effort'), 1);
+
+  // the default this setup used to write becomes the new one, once; the file before it is kept
+  const old = `model = "gpt-5.6-luna"\nmodel_reasoning_effort = "high"\n\n${gsd}\n${tables}`, now = old.replace('5.6-luna', '6.2-sol');
+  start(old); assert.match(go('repair').out, /gpt-5\.6-luna.*gpt-6\.2-sol/);
+  assert.equal(fs.readFileSync(f, 'utf8'), now, 'only that line'); assert.equal(fs.readFileSync(kept, 'utf8'), old);
+  assert.equal(go('repair').out, '', 'a second run has nothing to do'); assert.equal(thrice(), now); assert.equal(fs.readFileSync(kept, 'utf8'), old);
+  start(old.replaceAll('\n', '\r\n')); go('repair'); assert.equal(fs.readFileSync(f, 'utf8'), now.replaceAll('\n', '\r\n'), 'Windows line ends');
+  // any other line is the owner's: another model, a note beside it, the same line in a table
+  for (const mine of ['model = "gpt-6-luna"\n', 'model = "gpt-5.6-luna" # on purpose\n', '# model = "gpt-5.6-luna"\nmodel = "mine"\n', 'model = "mine"\n\n[profiles.quick]\nmodel = "gpt-5.6-luna"\n']) {
+    start(`${mine}\n${tables}`); assert.equal(thrice(), `${mine}\n${tables}`); assert.ok(!fs.existsSync(kept), mine);
+  }
 });
 
 test('setup scripts: the shared instructions reach a machine, its own lines stay, and capture.sh brings them back', { skip: process.platform === 'win32' && 'needs rsync' }, async t => {

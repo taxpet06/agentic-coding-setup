@@ -45,10 +45,10 @@ export const STATE_WORD = { run: 'Working', ask: 'Needs you', failed: 'Failed', 
 export const askAboutThread = (t, machine) => `About Hub thread "${t.title}" (id ${t.id}, on ${machine}; its record is ~/.claude/hub/threads/${t.id}.json, status ${STATE_WORD[stateOf(t)].toLowerCase()}, last account ${providerOf(t) ?? 'none'}): `;
 // a repo's /api/sync state → the Projects row's line ('' when everything is on GitHub); warn: some work exists only on this machine
 // st.generated (code-map files, missing from an older hub) is left out on purpose: a rebuilt map isn't the owner's work
-export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false } = {}) {
+export function syncLine({ changed = 0, ahead = 0, behind = 0, upstream = null, noRemote = false, saved = false, first = null } = {}) {
   const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
   if (noRemote) return { text: changed ? `${n(changed, 'file')} not committed, local only` : 'saved on this PC, not on GitHub', warn: true }; // its upstream can only be another local branch
-  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && !saved && 'local only'].filter(Boolean).join(', ');
+  const text = [changed && `${n(changed, 'file')} not committed`, ahead && `${n(ahead, 'commit')} not pushed`, behind && `behind by ${behind}`, !upstream && !saved && (first ? `branch ${first} not pushed` : 'local only')].filter(Boolean).join(', ');
   return { text, warn: !!(changed || ahead || !(upstream || saved)) }; // saved: no upstream, yet every commit is on GitHub
 }
 // why a push failed (hub/cli.mjs's line in ~/.claude/hub/failed) in one plain sentence; a line it doesn't know is shown as it is
@@ -56,6 +56,7 @@ const PUSH_WHY = [
   [/^pull conflicts with remote/, 'GitHub has different changes to the same lines, so the two versions need combining.'],
   [/^couldn't reach GitHub/, 'GitHub couldn’t be reached.'],
   [/^push rejected/, 'GitHub refused the push.'],
+  [/^a different (.*) is already on GitHub/, 'GitHub already has a different branch called $1. Your work is saved on this machine.'],
   [/^secret-looking file would be committed \((.*)\)/, 'Held back because a file looks like it holds a password or key: $1.'],
   [/^commit failed/, 'The changes couldn’t be saved as a commit, maybe because a check in the project stopped it.'],
   [/^mid-(?:rebase|merge)/, 'An earlier attempt to combine changes was left half finished.'],
@@ -149,9 +150,14 @@ const JOB_WORD = /\b(intern(ship)?s?|jobs?|summer stay|traineeships?|trainee|app
 const NOT_A_JOB = /\b(visas?|permits?|passports?|licen[cs]es?|loans?|grants?|scholarships?|fellowships?|aid|housing|dorms?|flats?|apartments?|cards?|refunds?|insurance|universit(y|ies)|college|masters?|master['’]s|phd|courses?|school|exchange|conferences?|hackathons?|council|committee|clubs?)\b/i;
 const OTHER_TASK = /^(optional: )?(cancel|check|confirm|make sure|renew|register|log ?in|sign)\b|\b(interviews?|second form|register for|(not|never|\w+n['’]t) apply)\b/i;
 const APPLY = /^(.*?)\bapply\b(?: (?:first|early|soon|now|today|online))?(?: (to|for) ([^;,.]+)|(?=[;,.!]|$| (?:if|before|by|once|when|through|early|soon|now|today|online)\b))/is;
+// 'they interview as applications arrive', 'interviews are rolling': how the company works, not an interview to do. Any other wording still counts as one
+const INTERVIEW_REMARK = new RegExp([String.raw`\b(they( (already|also|often|only|usually|may|will|start|hold|run|do))? interviews?|(who|which|it) interviews)\b(?! (you|me|us)\b)`,
+  String.raw`\binterviews (as applications|are rolling|on a rolling)\b`,
+  String.raw`([;:,.(–—]\s*|\b(as|because|since|while|before|once|when|and|with) )(rolling interviews|interviews (are|have|start|begin|open|close|run|happen|take place))\b`].join('|'), 'gi');
 export function isJobLine(text) {
-  const s = String(text ?? '').trim(), m = isCodingTest(s) || OTHER_TASK.test(s) ? null : APPLY.exec(s);
-  if (!m) return false;
+  const s = String(text ?? '').trim(), m = APPLY.exec(s);
+  const task = m?.[2] && /^(optional: )?$/i.test(m[1]) ? s.replace(INTERVIEW_REMARK, ' ') : s; // only a line that starts with 'apply to' or 'apply for'
+  if (!m || isCodingTest(s) || OTHER_TASK.test(task)) return false;
   const what = m[3] ?? m[1]; // what he applies to; for a bare 'apply', the words before it
   return !NOT_A_JOB.test(what) && (JOB_WORD.test(what) || m[2]?.toLowerCase() === 'to' && /^(the )?[A-Z0-9]/.test(what));
 }
@@ -359,7 +365,9 @@ export const THEMES = { dark: ['Default dark', 'Graphite, the original'], light:
   calibre: ['Calibre', 'The inside of a mechanical watch, its gold wheels turning'],
   'calibre-dark': ['Calibre dark', 'The same watch in blackened steel and rose gold'],
   jacquard: ['Jacquard', 'A silk loom at work, the pattern growing thread by thread'],
-  'jacquard-dark': ['Jacquard dark', 'The same loom at night, bright silk on aubergine'] };
+  'jacquard-dark': ['Jacquard dark', 'The same loom at night, bright silk on aubergine'],
+  papercut: ['Papercut', 'A hole cut through sheets of coloured paper, down to a paper sun'],
+  'papercut-dark': ['Papercut dark', 'The same sheets turned over, night on top and light at the bottom'] };
 // one line of the night lists, whatever its case, spacing or end punctuation. An answer ({ action, also, repo }) and a line are
 // the same when they share a wording and don't name two different repos
 export const plainLine = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[\s.!;,]+$/, '').trim();

@@ -2,8 +2,8 @@
 // The saved copy is one complete version of the app's files (hub-shell-vN-<code>, code from GET /api/version). A page opened from
 // it loads its files from /@<code>/…, so the address itself says which copy: versions can't mix, even if this worker is stopped midway.
 const SHELL = 'hub-shell-v14', NOW = '/@now'; // SHELL's own cache holds one entry, NOW: the code of the newest complete copy
-// one line, single quotes: the worker running before an update reads the new list from the new sw.js
-const FILES = ['index.html', 'app.css', 'app.js', 'clock.js', 'status.js', 'dictate.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'badge-96.png', 'vendor/marked.js', 'vendor/purify.js'];
+// every theme's file is in the copy too, so switching works offline. One line, single quotes: the worker running before an update reads the new list from the new sw.js
+const FILES = ['index.html', 'app.css', 'app.js', 'clock.js', 'status.js', 'dictate.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'badge-96.png', 'vendor/marked.js', 'vendor/purify.js', 'themes/aero.css', 'themes/banknote.css', 'themes/borealis.css', 'themes/calibre.css', 'themes/doodle.css', 'themes/dorfic.css', 'themes/jacquard.css', 'themes/kintsugi.css', 'themes/koi.css', 'themes/metro.css', 'themes/orrery.css', 'themes/papercut.css', 'themes/riso.css', 'themes/sumi.css', 'themes/vitrail.css'];
 const PATIENCE = 2000; // how long opening the app waits for the network
 
 const copyOf = code => `${SHELL}-${code}`;
@@ -56,8 +56,8 @@ self.addEventListener('fetch', e => {
   const [, code, file] = path.match(/^\/@(\w+)(\/.+)$/) ?? [];
   if (code) return e.respondWith(caches.match(file, { cacheName: copyOf(code) }).then(r => r ?? Response.error())); // never another version's
   if (e.request.mode === 'navigate') return path === '/' || path === '/index.html' ? e.respondWith(openApp(e)) : undefined;
-  if (/\.(css|js)$/.test(path)) return; // a page that came straight from the hub gets its code from there too
-  e.respondWith(fetch(e.request).catch(async () => (await caches.match(path)) ?? Response.error())); // icons and the manifest
+  if (/\.(css|js)$/.test(path) && !path.startsWith('/themes/')) return; // a page that came straight from the hub gets its code from there too
+  e.respondWith(fetch(e.request).catch(async () => (await caches.match(path, { cacheName: copyOf(await savedCode()) })) ?? Response.error())); // icons, the manifest, and a theme picked on such a page
 });
 
 self.addEventListener('push', e => {

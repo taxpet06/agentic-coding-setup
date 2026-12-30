@@ -1,6 +1,6 @@
 // node --test hub/screens.test.mjs : small things that broke on a real screen, each checked in a real browser on a throwaway hub.
-// Its own file so it runs beside smoke.test.mjs, not after it. Needs agent-browser (skipped where it isn't installed).
-import { test, after } from 'node:test';
+// Its own file so its shares run beside those of test.mjs (shares.mjs). Needs agent-browser (skipped where it isn't installed).
+import { test } from './shares.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +13,6 @@ import { learnCards } from './lib.mjs';
 import { stopAndRemove } from './testhub.mjs';
 
 const hasBrowser = spawnSync('agent-browser', ['--version'], { stdio: 'ignore' }).status === 0;
-after(() => { if (hasBrowser) console.log(`screens: 1 theme (the default) in ${Math.round(performance.now() / 1000)} s`); });
 
 test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
@@ -501,10 +500,11 @@ test('Sort them: Loose ends one card at a time, every answer with its Undo, a re
   // the answers of a question, each with its Undo
   for (const [label, is] of [['Yes', () => tasks()[0] === `Yes: ${SHED}`], ['No', () => declined()[0]?.no === true], ['Not now', () => declined()[0]?.until > Date.now() + 13 * 864e5]]) {
     assert.deepEqual(page(`tap(${JSON.stringify(label)}); return look();`), ['3 of 9', MERGE, `Done: ${MERGE}`], label); await saved(is, label);
-    assert.deepEqual(page(`tap('Undo'); return look();`), ['2 of 9', SHED, `Yes: ${SHED}`], `Undo of ${label}`); await saved(() => !tasks().length && !declined().length, `Undo of ${label}`);
+    const t0 = Date.now(); assert.deepEqual(page(`tap('Undo'); return look();`), ['2 of 9', SHED, `Yes: ${SHED}`], `Undo of ${label}`);
+    await saved(() => !tasks().length && !declined().length && row('l2').at >= t0, `Undo of ${label}`); // at: the hub's second file, a moment after the first
   }
   // Keep: still open, at the back, its 30 days start again; Undo puts both back
-  const was = row('l2').at;
+  let was; do { was = row('l2').at; await new Promise(r => setTimeout(r, 200)); } while (row('l2').at !== was); // the last Undo can write it twice, some ms apart
   assert.deepEqual(page(`tap('Keep'); return [look(), name(), card().querySelector('.meta').innerText];`), [['3 of 9', MERGE, `Done: ${MERGE}`], 'Loose ends (8)', 'since Dec 12, raised once · recipes'], 'a line with a project names it');
   await saved(() => row('l2').keptAt > was, 'Keep'); assert.equal(row('l2').at, row('l2').keptAt); page(`tap('Undo');`); await saved(() => !row('l2').keptAt, 'Undo of Keep'); assert.equal(row('l2').at, was);
   page(`tap('Keep');`); await saved(() => row('l2').keptAt, 'Keep again');
@@ -1088,8 +1088,8 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
   for (const f of ['tailscale', 'claude']) fs.writeFileSync(path.join(bin, f), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
   const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, ODD = 'https://careers.example.com/jobs/41?ref=a&b="><i>x', put = (f, x) => fs.writeFileSync(path.join(state, f), JSON.stringify(x));
-  const near = 'Apply to Globex’s summer internship in Leeds', far = 'Apply to Umbrella’s internship in Boston', many = 'Apply first to Acme, Hooli and Initech; they show no deadline, so they could close any time', end = 'Apply to Vandelay soon';
-  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
+  const near = 'Apply to Globex’s summer internship in Leeds', far = 'Apply to Umbrella’s internship in Boston', many = 'Apply first to Acme, Hooli and Initech; they show no deadline, so they could close any time', end = 'Apply to Vandelay soon; they interview as applications arrive';
+  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['bill', 'Pay the electricity bill', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
     .map(([id, action, n, link]) => ({ id, action, due: day(n), project: id === 'far' ? null : 'jobs', done: false, remindedAt: [], ...(link && { link }) })));
   put('loose.json', [end, 'Call the plumber', 'Return the books', 'Oil the door', 'Paint the fence'].map((action, i) => ({ id: `l${i}`, action, also: [], repo: jobs, first: `2026-12-1${i}`, last: `2026-12-1${i}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...(!i && { link: ODD }) })));
   const item = (i, action, over) => ({ id: `s:${i}`, action, repo: jobs, due: null, from: ['Look for jobs'], settledBy: null, lines: [`s:${i}`], ...over });
@@ -1110,12 +1110,14 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
     const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').textContent.includes(w)), seen = r => [...r.querySelectorAll('.btn')].filter(b => b.offsetParent), names = r => seen(r).map(b => b.textContent);
     const fine = r => document.documentElement.scrollWidth <= innerWidth && seen(r).every(b => { const x = b.getBoundingClientRect(); return x.left >= 0 && x.right <= innerWidth && b.scrollWidth <= b.clientWidth && (innerWidth > 1000 || (x.height >= 44 && x.width >= 44)); });
     const box = () => document.querySelector('.new textarea'), fold = i => [...document.querySelectorAll('.foryou details')].at(i), card = () => document.querySelector('.sort-b');
+    const heights = () => [...new Set([...document.querySelectorAll('.foryou .row.top .btn')].filter(b => b.offsetParent).map(b => b.offsetHeight))]; // of every row's buttons in these lists
     const go = async r => { const b = seen(r).find(b => b.textContent === 'Prepare answers'), label = b.getAttribute('aria-label'); b.click(); await until(() => box()?.value.startsWith('Prepare my answers')); return [label, box()?.value, location.hash.split('?')[1]]; }; ${body} })()`).result;
   const opens = (action, link, project = 'jobs') => [`Prepare answers: ${action}`, answersText(action, link), `new=${project}`], JOB = 'Prepare answers';
   ab('open', `${base}#/threads`); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
   for (const [w, h] of [[320, 640], [390, 844], [1280, 800]]) {
+    const tall = w > 1000 ? 36 : 44;
     ab('set', 'viewport', String(w), String(h)); page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = '#/threads';`); ab('reload');
-    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), fine(r)];`), [['Open', JOB], ['Do it', 'Practise first'], true], w);
+    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), names(row('bill')), fine(r), heights()];`), [['Open', JOB], ['Do it', 'Practise first'], ['Do it'], true, [tall]], w);
     page(`document.querySelector('.up-jobs summary').click(); await wait(300);`); shot(`answers-${w}-coming`);
     assert.deepEqual(page(`const r = row('Umbrella'), out = [names(r), fine(r), ...await go(r)]; await wait(100); return [...out, box().scrollTop, box().offsetHeight > 200, document.documentElement.scrollWidth <= innerWidth];`), [[JOB], true, ...opens(far, null, ''), 0, true, true], `${w}: in the closed row, with no project`);
     shot(`answers-${w}-form`);
@@ -1124,10 +1126,10 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
       const t = document.querySelector('.toast'); out.push(t.innerText.includes('Replaced the message')); [...t.querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); await until(() => box()?.value === 'half a thought'); return [...out, box().value];`),
     [...opens(near, ODD), true, 'half a thought'], w);
     page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); row('Hooli').scrollIntoView({ block: 'center' });`); shot(`answers-${w}-foryou`);
-    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
-      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, ...opens(many, ODD)], w);
+    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), heights(), ...await go(r)];`),
+      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, [tall], ...opens(many, ODD)], w);
     page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => row('Vandelay')?.offsetParent);`);
-    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, ...opens(end, ODD)], w);
+    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), heights(), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, [tall], ...opens(end, ODD)], w);
     page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => document.querySelector('[data-line="sort:start"]')?.offsetParent); document.querySelector('[data-line="sort:start"]').click(); await until(card); card().scrollIntoView({ block: 'center' }); await wait(400);`); shot(`answers-${w}-sort`);
     assert.deepEqual(page(`return [names(card()), fine(card()), ...await go(card())];`), [['Done', 'Not now', 'Keep', JOB, 'Open'], true, ...opens(end, ODD)], w);
   }
@@ -1436,7 +1438,7 @@ echo '{"type":"result","is_error":false,"result":"ok"}'
     // two opened: the newest first, named after its row; a reload keeps both, and what was typed
     assert.equal(page(`tap('Apply'); tap('Acme Intern'); tap('Apply'); return said();`), 'Globex (York): did you apply?1 more');
     ab('reload');
-    assert.deepEqual(page(`await until(() => said()); const out = [said()]; document.querySelector('.msg-user-wrap .act:last-child').click(); out.push(said()); document.querySelector('[aria-label="Cancel editing"]').click(); out.push(said());
+    assert.deepEqual(page(`await until(() => said() && document.querySelector('.msg-user-wrap .act:last-child')); const out = [said()]; document.querySelector('.msg-user-wrap .act:last-child').click(); out.push(said()); document.querySelector('[aria-label="Cancel editing"]').click(); out.push(said());
       press('I applied'); out.push(said()); press('Later'); return [...out, said(), box().value, localStorage.getItem('hub.jobs')];`),
     ['Globex (York): did you apply?1 more', '', 'Globex (York): did you apply?1 more', 'Acme Intern: did you apply?', '', `Two questions\nI applied to Globex (York) ${B}\nLater: Acme Intern ${A}`, '[]'], k);
     // the close button adds nothing, and a day-old link is dropped
@@ -1916,7 +1918,7 @@ test('a running thread grows on screen with nothing twice: the copy comes late, 
   for (const d of ['threads', 'bin', '.claude-personal']) fs.mkdirSync(path.join(state, d));
   fs.writeFileSync(path.join(state, '.claude-personal', '.claude.json'), '{}');
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there
+  // fake claude: word after word (w0 w1 w2 …), a finished paragraph every 20, until the file `done` is there; then the lines the test adds to `more`, until `end`
   fs.writeFileSync(path.join(state, 'fake.mjs'), `import fs from 'node:fs';
 const args = process.argv.slice(2), say = o => console.log(JSON.stringify(o));
 if (args[0] === 'auth') { say({ loggedIn: true }); process.exit(); }
@@ -1928,8 +1930,10 @@ for (let i = 0; !fs.existsSync('${state}/done') || i % 20; i++) {
   if (i % 20 === 19) { say({ type: 'assistant', message: { content: [{ type: 'text', text }] } }); text = ''; }
   await new Promise(r => setTimeout(r, 25));
 }
+for (let n = 0, l; l !== 'end';) { l = fs.readFileSync('${state}/more', 'utf8').split('\\n').slice(0, -1)[n]; if (l && l !== 'end') { console.log(l); n++; } else await new Promise(r => setTimeout(r, 25)); }
 say({ type: 'result', is_error: false, result: 'ok' });
 `);
+  fs.writeFileSync(path.join(state, 'more'), '');
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${state}/fake.mjs" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(state, 'threads', 'run.json'), JSON.stringify({ id: 'run', title: 'Growing', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: at,
     turns: [{ id: 'u0', role: 'user', text: 'Before', at }, { id: 'a0', role: 'assistant', provider: 'personal', status: 'done', startedAt: at, endedAt: at, items: [{ kind: 'text', text: 'An older paragraph.\n\n'.repeat(60) }] }] }));
@@ -1972,8 +1976,16 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'opened midway, the copy 0.7 s late');
   assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 1, 'fetched once');
 
-  // scrolled up, then the connection drops: the reply catches up and the reader stays where they were
-  r = page(`scrollBy(0, -400); await wait(200); const y = scrollY, a = words().length, bad = await watch(6000); return { bad, y: Math.abs(scrollY - y) < 2, grew: words().length > a + 60, ok: good(words()) };`);
+  // small wheel steps up while words arrive: nothing pulls the reader back, the arrow comes, and the end is followed again once they are there
+  await ab('mouse', 'move', '200', '400');
+  for (let i = 0; i < 6; i++) await ab('mouse', 'wheel', '-40');
+  assert.deepEqual(await page(`await wait(600); const y = scrollY; await wait(600); return [document.documentElement.scrollHeight - innerHeight - y >= 240, scrollY === y, document.querySelector('.jump').hidden];`), [true, true, false], 'scrolled up while it is being written');
+  assert.deepEqual(await page(`document.querySelector('.jump').click(); await wait(1500); const a = words().length; await wait(700); return [words().length > a, document.documentElement.scrollHeight - innerHeight - scrollY < 40, document.querySelector('.jump').hidden];`), [true, true, true], 'back at the end');
+
+  // scrolled up, then the connection drops: the reply catches up and the reader stays on their line, on every frame. The browser's own scroll correction is off, as in iPhone Safari
+  r = page(`document.documentElement.style.overflowAnchor = 'none'; scrollBy(0, -400); await wait(200); const lines = () => [...document.querySelectorAll('.thread .prose p')], i = lines().findIndex(p => p.getBoundingClientRect().top > 150), top = () => lines()[i].getBoundingClientRect().top, y = top(), a = words().length;
+    let off = 0; const end = performance.now() + 6000; (function each() { off = Math.max(off, Math.abs(top() - y)); if (performance.now() < end) requestAnimationFrame(each); })();
+    const bad = await watch(6000); return { bad, y: off < 2, grew: words().length > a + 60, ok: good(words()) };`);
   await new Promise(ok => setTimeout(ok, 900)); for (const x of streams) x.destroy();
   assert.deepEqual(await r, { bad: null, y: true, grew: true, ok: true }, 'after a dropped connection');
   assert.equal(asked.filter(u => /threads\/run$/.test(u)).length, 2, 'fetched again');
@@ -1983,10 +1995,37 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual(r, { bad: null, end: true, grew: true, ok: true }, 'a hub on older code');
   assert.deepEqual(asked.filter(u => /threads\/run$/.test(u)), [], 'an older hub is not asked for a copy');
 
+  // steps join the open group: the older ones stay the very same elements, with what the reader opened and selected, and their place
   older = false; fs.writeFileSync(path.join(state, 'done'), '');
+  const more = l => fs.appendFileSync(path.join(state, 'more'), `${l}\n`), claude = (type, ...content) => more(JSON.stringify({ type, message: { content } }));
+  const use = (id, name, input) => claude('assistant', { type: 'tool_use', id, name, input }), result = (id, content, is_error = false) => claude('user', { type: 'tool_result', tool_use_id: id, content, is_error });
+  const reopen = `location.hash = '#/threads'; await wait(300); location.hash = ${JSON.stringify(hash)}; await until(() => words().length);`, STEPS = `
+    const all = s => [...document.querySelectorAll('.thread [data-id]:last-child ' + s)], step = id => all('[data-k="s:' + id + '"]')[0], sum = () => all('.steps > summary .sum').at(-1)?.textContent, spins = () => all('.step .spin').map(x => x.closest('.step').dataset.k);
+    const html = () => { const c = document.querySelector('.thread [data-id]:last-child').cloneNode(true); for (const y of [c, ...c.querySelectorAll('*')]) { y.classList.remove('enter'); if (!y.classList.length) y.removeAttribute('class'); y.removeAttribute('open'); } return c.outerHTML; };`;
+  use('a', 'Read', { file_path: '/tmp/a.txt' }); result('a', 'A'); use('b', 'Bash', { command: 'echo one' }); result('b', 'one');
+  assert.deepEqual(await page(`${STEPS} ${reopen} await until(() => step('b')?.querySelector('.o')); document.documentElement.style.overflowAnchor = 'none';
+    window.kept = [step('a'), step('b'), all('.steps')[0], all('.prose')[0]]; step('b').open = true; await wait(100); scrollBy(0, -200); await wait(200); getSelection().selectAllChildren(step('b').querySelector('.term')); window.said = String(getSelection()); window.y0 = step('b').getBoundingClientRect().top; return [sum(), spins(), said];`), ['2 steps · Read, Run', [], 'echo one\none']);
+  const same = `kept.every(x => x.isConnected) && step('b').open && String(getSelection()) === said && Math.abs(step('b').getBoundingClientRect().top - y0) < 2`;
+  use('c', 'Bash', { command: 'sleep 9' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('c')); step('c').open = true; return [${same}, sum(), spins()];`), [true, '3 steps · Read, Run', ['s:c']], 'a new step');
+  use('d', 'Grep', { pattern: 'x' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('d')); kept.push(step('d')); return [${same}, sum(), spins()];`), [true, '4 steps · Read, Run, Search', ['s:d']], 'a second one at the same time');
+  result('c', 'broke', true);
+  assert.deepEqual(await page(`${STEPS} await until(() => step('c').matches('.failed')); return [${same}, step('c').open, step('c').querySelector('.o').textContent, all('.steps > summary .flag')[0].textContent, spins(), all('.step').map(x => x.dataset.k).join()];`), [true, true, '\nbroke', '1 failed', ['s:d'], 's:a,s:b,s:c,s:d'], 'the first one ends');
+  assert.deepEqual(await page(`${STEPS} const grown = html(); ${reopen} await until(() => step('d')); return [grown === html(), kept.some(x => x.isConnected)];`), [true, false], 'as drawn afresh');
+  // what isn't a step of that group draws the turn again: the plan, a paragraph and the group after it
+  const n = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
+  result('d', 'x'); use('e', 'TodoWrite', { todos: [{ content: 'One', status: 'in_progress' }] }); claude('assistant', { type: 'text', text: Array.from({ length: 20 }, (_, i) => `w${n + i}`).join(' ') }); use('f', 'Bash', { command: 'echo two' });
+  assert.deepEqual(await page(`${STEPS} await until(() => step('f')); await wait(200); const grown = html(), out = [all('.todo li').length, all('.steps').length, all('.steps')[1].previousElementSibling.matches('.prose'), sum(), spins(), good(words())]; ${reopen} await until(() => step('f')); return [...out, grown === html()];`), [1, 2, true, '1 step · Run', ['s:f'], true, true], 'the plan, a text and a new group');
+  result('f', 'two'); more('end');
   for (let i = 0; (await call('threads/run')).status === 'running'; i++) { assert.ok(i < 80, 'never ended'); await new Promise(ok => setTimeout(ok, 100)); }
   const total = (await call('threads/run')).turns.at(-1).items.filter(i => i.kind === 'text').length * 20;
   assert.deepEqual(await page(`await until(() => words().length >= ${total}); return [good(words()), words().length];`), [true, total], 'the whole reply, once');
+  // the same with nothing new: not even drawn again
+  asked.length = 0; await page(`window.kept = [...document.querySelectorAll('.thread [data-id]')];`);
+  for (const x of streams) x.destroy();
+  for (let i = 0; !asked.some(u => /threads\/run$/.test(u)); i++) { assert.ok(i < 80, 'never came back'); await new Promise(ok => setTimeout(ok, 100)); }
+  assert.deepEqual(await page(`await wait(500); return [kept.length, kept.every(x => x.isConnected), document.querySelector('.connection').hidden];`), [4, true, true], 'what is on screen stays');
 });
 
 test('a new turn adds itself to the open pages and leaves the rest alone: two devices, a queue, Edit and Retry, a missed event, a lost connection, a hub on older code', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 180_000 }, async t => {
@@ -2016,9 +2055,9 @@ say({ type: 'result', is_error: false, result: 'ok' });
   fs.writeFileSync(path.join(state, 'threads', 'long.json'), JSON.stringify({ id: 'long', title: 'Long', status: 'idle', provider: 'personal', auto: true, project: null, queue: [], sessions: {}, createdAt: at, updatedAt: at, seenAt: Date.now(), turns }));
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: home, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, stdio: 'ignore' });
   // one way in per device, so each one's traffic is counted: bytes in the thread's stream, and copies of the thread fetched.
-  // down: its stream can't connect; miss: the next new turn's event gets lost; older: a hub that doesn't know the new parameters
+  // down: its stream can't connect; miss: the next new turn's event gets lost; late: it comes 500 ms late, in one go with what followed; older: a hub that doesn't know the new parameters
   const way = async () => {
-    const w = { bytes: 0, copies: 0, down: false, miss: false, older: false, streams: new Set() };
+    const w = { bytes: 0, copies: 0, down: false, miss: false, late: false, older: false, streams: new Set() };
     const s = w.server = http.createServer((q, r) => {
       const stream = /\/threads\/long\/events/.test(q.url);
       if (/\/threads\/long$/.test(q.url) && q.method === 'GET') w.copies++;
@@ -2027,7 +2066,10 @@ say({ type: 'result', is_error: false, result: 'ok' });
         r.writeHead(u.statusCode, u.headers); r.flushHeaders(); u.on('error', () => r.destroy());
         if (!stream) return u.pipe(r);
         w.streams.add(r); r.on('close', () => w.streams.delete(r));
-        u.on('data', c => { if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
+        let held = null;
+        u.on('data', c => { if (w.late && c.includes('"type":"newTurn"')) { w.late = false; held = []; setTimeout(() => { r.write(Buffer.concat(held)); held = null; }, 500); }
+          if (held) { w.bytes += c.length; return void held.push(c); }
+          if (w.miss && c.includes('"type":"newTurn"')) return void (w.miss = false); w.bytes += c.length; r.write(c); }); u.on('end', () => r.end());
       });
       up.on('error', () => r.destroy()); r.on('close', () => up.destroy()); q.pipe(up);
     });
@@ -2066,9 +2108,10 @@ say({ type: 'result', is_error: false, result: 'ok' });
   await t.test('sent from the phone: a few KB to each page; the desktop, scrolled up, keeps its place, its open fold, its selection and the very same rows', async () => {
     // the browser's own scroll correction is off, as in iPhone Safari
     await page(desk, `document.documentElement.style.overflowAnchor = 'none'; all('details').at(-3).open = true; await wait(100); await up(); window.kept = all('.turn').slice(-3); window.line = all('.prose p').find(p => p.getBoundingClientRect().top > 150); getSelection().selectAllChildren(line); window.y0 = line.getBoundingClientRect().top; window.said = String(getSelection());`);
+    phone.late = true; // the hub's answer is there first, so the page is back at the end when the turn arrives, and the long paste folds
     assert.deepEqual(await page(phone, `await up(); const away = !atEnd(); send('Go slow 1'); await until(() => word() === 'Working' && all('.live').length); await wait(300);
       return [away, atEnd(), all('.msg-user').at(-1).textContent, all('.msg-user').at(-1).getBoundingClientRect().bottom < document.querySelector('.composer').getBoundingClientRect().top, all('.msg-user').at(-2).textContent.split('\\n').length, btns('Retry').length, btns('Pick rows').length, all('.act.go').length, all('.acts.always').length, chips()];`),
-    [true, true, 'Go slow 1', true, 32, 0, 0, 0, 1, false]);
+    [true, true, 'Go slow 1', true, 8, 0, 0, 0, 1, false]);
     assert.deepEqual(await page(desk, `await until(() => word() === 'Working'); await wait(500); return [ids().length, all('.msg-user').at(-1).textContent, line.isConnected && Math.abs(line.getBoundingClientRect().top - y0) < 2, String(getSelection()) === said && said.length > 0, kept.every(x => x.isConnected), kept[0].querySelector('details').open, btns('Retry').length, all('.acts.always').length];`),
       [14, 'Go slow 1', true, true, true, true, 0, 1]);
     if (process.env.HUB_SHOTS) for (const [i, w] of both.entries()) await ab(w, 'screenshot', path.join(process.env.HUB_SHOTS, `newturn-${i}.png`));
@@ -2124,9 +2167,20 @@ say({ type: 'result', is_error: false, result: 'ok' });
       location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); return [answered, y];`), [true, 0]);
     await right('sent and gone');
   });
+  await t.test('the page getting shorter right before a new turn is not the reader scrolling up', async () => {
+    // spacer stands for a row under the text that closes; the turn comes before the browser has reported that move
+    const gap = `document.documentElement.scrollHeight - innerHeight - scrollY`;
+    assert.ok(await page(phone, `const real = window.on = Object.getOwnPropertyDescriptor(EventSource.prototype, 'onmessage'), spacer = document.createElement('div'); spacer.style.height = '300px';
+      Object.defineProperty(EventSource.prototype, 'onmessage', { configurable: true, set(f) { let held = null; real.set.call(this, e => {
+        if (held) return void held.push(e); if (!e.data.includes('"type":"newTurn"')) return f(e);
+        held = [e]; requestAnimationFrame(() => { spacer.remove(); window.short = ${gap}; setTimeout(() => { held.forEach(f); held = null; }); }); }); } });
+      location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length); document.querySelector('.thread .turns').after(spacer); scrollTo(0, 1e6); await wait(200); return ${gap} < 5;`));
+    await call('threads/long/messages', { text: 'After the row closed' }); await right('a shorter page');
+    assert.deepEqual(await page(phone, `await wait(200); Object.defineProperty(EventSource.prototype, 'onmessage', window.on); return [window.short < 5, ${gap} < 5];`), [true, true]);
+  });
   await t.test('a hub on older code sends the whole thread, and the page shows it', async () => {
     desk.older = true; zero(); await page(desk, `location.hash = '#/threads'; await wait(300); location.hash = '#/d/${self}/t/long'; await until(() => btns('Retry').length);`);
-    await call('threads/long/messages', { text: 'From an older hub' }); await idle(82); await right('older hub');
+    await call('threads/long/messages', { text: 'From an older hub' }); await idle(84); await right('older hub');
     assert.ok(desk.copies === 0 && desk.bytes > 800_000, `${desk.bytes} bytes, ${desk.copies} copies`);
   });
   for (const w of both) assert.deepEqual((await ab(w, 'errors')).errors.map(e => e.text.split('\n')[0]), []);

@@ -15,7 +15,7 @@ import * as webpushNs from 'web-push';
 const webpush = webpushNs.default ?? webpushNs; // 3.x is CommonJS (functions on default), 4.x is ESM; a machine pulls before it reinstalls
 import * as lib from './lib.mjs';
 import { writePrintCopy } from './shrink.mjs';
-import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked } from './platform.mjs';
+import { WIN, isRepo, command, which, widenPath, childOpts, killTree, alive, background, writeJSON, wslNote, isWsl, awakeHelper, powercfgLid, locked, neverPushed } from './platform.mjs';
 import { today } from './backup.mjs';
 import { prepareProfile } from './claude-profile.mjs';
 import { pathToFileURL } from 'node:url';
@@ -470,9 +470,12 @@ async function syncOf(p) {
   const remote = p.origin ? 'origin' : await run('git', ['-C', p.path, 'remote'], { timeout: 5000 }).then(r => r.stdout.trim(), () => '?');
   const st = lib.gitSync(out.stdout);
   // no upstream (a branch never pushed, or no branch checked out) still says nothing about the commits: are they all on GitHub already?
-  const saved = !!remote && !st.upstream && await run('git', ['-C', p.path, 'rev-list', '-n', '1', 'HEAD', '--not', '--remotes'], { timeout: 5000 }).then(r => !r.stdout.trim(), () => false);
-  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }) };
+  const saved = !!remote && !st.upstream && await onGitHub(p.path, 'HEAD').catch(() => false);
+  const first = !!remote && !st.upstream && (st.changed || !saved) && await newBranch(p.path); // Push now saves it for the first time
+  return { ...st, pushable: canPush(p), ...(!remote && { noRemote: true }), ...(saved && { saved }), ...(first && { first }) };
 }
+const onGitHub = async (cwd, ref) => !(await git(cwd, ['rev-list', '-n', '1', ref, '--not', '--remotes'])).trim(); // is every commit of ref there?
+const newBranch = cwd => neverPushed(cwd, args => git(cwd, args).then(s => s.trim(), () => null), projects().map(p => p.path), HUB_DIR);
 const canPush = p => !!p.origin && lib.pushOnly().test(p.origin);
 let syncCache = null; // { at, data: Promise<{ [path]: state }> }
 function syncStates() {
@@ -606,10 +609,13 @@ function watchFailed(where) {
 async function settleCards(where, reason, ...cards) {
   const unsafe = x => x.push === 'unpushed' || x.saved === false; // saved: only on local-only repos, is everything committed?
   const st = await pushState(where), p = st.push === 'unpushed' ? projects().find(x => x.path === where && canPush(x)) : null;
-  Object.assign(st, { saved: st.saved, pushError: unsafe(st) ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
-  for (const t of threads.values()) {
-    if ((t.project?.path ?? HUB_DIR) !== where) continue;
-    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && unsafe(i))).map(i => [turn, i]));
+  Object.assign(st, { saved: st.saved, branch: st.branch, side: st.side, pushError: unsafe(st) ? reason ?? undefined : undefined, pushTo: p ? { name: p.name, path: p.path } : undefined }); // pushTo: Try again can push it
+  // a card from another branch waits while that branch has work GitHub hasn't: pushing this one didn't save it
+  const mine = [...threads.values()].filter(t => (t.project?.path ?? HUB_DIR) === where), waits = new Set();
+  for (const b of new Set(mine.flatMap(t => t.turns.flatMap(x => x.items ?? [])).filter(i => i.kind === 'changes' && unsafe(i) && i.branch && i.branch !== st.branch).map(i => i.branch)))
+    if (!await onGitHub(where, `refs/heads/${b}`).catch(() => true)) waits.add(b); // the branch is gone here: nothing left to wait for
+  for (const t of mine) {
+    const hits = t.turns.flatMap(turn => (turn.items ?? []).filter(i => cards.includes(i) || (i.kind === 'changes' && unsafe(i) && !waits.has(i.branch))).map(i => [turn, i]));
     if (!hits.length) continue;
     for (const [, i] of hits) Object.assign(i, st);
     saveThread(t, true, false);
@@ -1133,8 +1139,13 @@ async function pushState(cwd) {
   const dirty = (await git(cwd, ['status', '--porcelain']).catch(() => 'x')).trim();
   if (!(await git(cwd, ['remote']).catch(() => '?')).trim()) return { push: 'local', head, saved: !dirty }; // before the upstream: that can be another local branch
   const ahead = await git(cwd, ['rev-list', '--count', '@{u}..HEAD']).catch(() => null);
-  if (ahead == null) return { push: 'local', head }; // no upstream, nothing to push to
-  return { push: Number(ahead) === 0 && !dirty ? 'pushed' : 'unpushed', head };
+  const [ref, main] = (await Promise.all(['HEAD', 'refs/remotes/origin/HEAD'].map(r => git(cwd, ['symbolic-ref', '-q', r]).catch(() => '')))).map(s => s.trim().replace(/^refs\/(heads|remotes)\//, ''));
+  if (ahead == null) {
+    const branch = await newBranch(cwd);
+    if (!branch) return { push: 'local', head }; // no upstream, nothing to push to
+    return { push: !dirty && await onGitHub(cwd, 'HEAD').catch(() => false) ? 'pushed' : 'unpushed', head, branch };
+  }
+  return { push: Number(ahead) === 0 && !dirty ? 'pushed' : 'unpushed', head, branch: ref, side: !lib.onMain(ref, main) || undefined }; // side: the card names the branch
 }
 
 // ---------- approvals: Claude's permission prompts, answered from the phone ----------
@@ -2106,7 +2117,7 @@ let reported = null; // the last night this hub finished: testMerge may still be
 const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
   reported = r;
-  if (r.blocked) why = `Claude couldn’t start: ${lib.plainError(r.blocked.error)}.`;
+  if (r.blocked) why = `${lib.CANT_START}${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
   Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
@@ -2221,6 +2232,12 @@ async function runMerge(r, cut = false) {
   }
 }
 if (MAIN_HUB) merging = nightKeys().find(k => { const r = runOf(k); return r?.mergeRun && !r.mergeRun.endedAt && ours(r); }) ?? null; // carried on once the hub is up
+// the morning report's notification: the facts for lib.morningNote, by the rules Coming up and the report itself use
+function morningText(r, now) {
+  const tz = nightZone(), today = lib.dayKey(now, tz);
+  const due = [...upcoming().filter(x => lib.upcomingOpen(x) && notSignIn(x)), ...lib.signInLines(signIns(), 'your computer', { now, tz })].filter(x => x.due <= today);
+  return lib.morningNote({ r, due, today, open: lib.forYouOpen(r, [...declined(), ...yesses(r.startAt)]).filter(notSignIn), machine: Object.keys(readJSON(HUBSF, {})).length ? me.id : null });
+}
 let nightBusy = false;
 async function nightTick(now = Date.now()) {
   if (nightBusy || merging) return;
@@ -2242,8 +2259,8 @@ async function nightTick(now = Date.now()) {
     const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone()), next = lib.nightNext(r, now, w, s.enabled, !!nightRun(w.key));
     if (next.notify) {
       r.notified = true; saveRun(r); tonight = null;
-      const done = r.steps.filter(s => s.status === 'done').length;
-      notify({ title: 'Morning report', body: `${done} of ${r.steps.length} night steps done on ${me.id}. ${r.why}`, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {});
+      let body = 'It is ready to read.'; try { body = morningText(r, now); } catch (e) { log('morning report text', e); } // it is sent once, so a bad line in a file must not lose it
+      if (MAIN_HUB) notify({ title: 'Morning report', body, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {}); // a private copy may hold a copy of push.json
     }
     if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
     else if (next.start) startNight(w.key, w.wakeAt, now);
@@ -2767,7 +2784,7 @@ async function nightApi(req, res, [b, c]) {
 }
 
 // what the app is running: when this changes (an update was pulled), an open app reloads onto it
-const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
+const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor'), path.join(PUBLIC, 'themes')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
 const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => `${f}:${fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
 let pullWanted = false;
 // What's new: one git call per since value, kept until the code on disk moves (a pull), so the app's start-up never waits on git twice
