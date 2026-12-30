@@ -391,6 +391,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The words "job application" in it are for Auto: a line with no project finds the one whose `.hub/words.txt` lists them (`matchProject`). Its other words must not name a project or look like LeetCode; the test in `test.mjs` checks both.
 - It goes through `prepare` into the new-thread form, in the line's project, and is never sent.
 - In Coming up the button sits under the text, as with Open, so the sentence keeps the full width on a phone.
+- Every button in these lists is 44 px tall on a phone and in a window that narrow, and 36 px on a desktop (`.foryou .btn.sm` in `app.css`). The cards of Sort them have their own 52 px.
 - The form's box grows with its text up to 40% of the screen (`field-sizing`; a browser without it scrolls), and a prepared message starts at its first line (`openComposer`).
 - Counted as `prepare-answers`. Test: `screens.test.mjs`, 'Prepare answers instead of Do it'.
 

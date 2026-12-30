@@ -565,7 +565,7 @@ body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .out-list { margin: 0 0 16px; }
 .out-list .out-line { margin-top: 2px; }
 .out-list .out-acts { margin-top: 8px; }
-body:not(.wide) :is(.out-acts, .acts-row.yn) .btn { min-height: 44px; }
+body:not(.wide) :is(.out-acts .btn, .foryou .btn.sm) { min-height: 44px; } /* also in a narrow window with a mouse; a touch screen gets it further down. Not .sort-b, which is taller */
 .acts-row.yn .btn { min-width: 52px; }
 .foryou .up-meta + .acts-row.yn { margin-top: 0; } /* 'Ask about it' above already leaves a tap's height */
 

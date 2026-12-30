@@ -1090,7 +1090,7 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
   fs.writeFileSync(path.join(state, 'projects.tsv'), `jobs\t${jobs}\t-\t-\n`);
   const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, ODD = 'https://careers.example.com/jobs/41?ref=a&b="><i>x', put = (f, x) => fs.writeFileSync(path.join(state, f), JSON.stringify(x));
   const near = 'Apply to Globex’s summer internship in Leeds', far = 'Apply to Umbrella’s internship in Boston', many = 'Apply first to Acme, Hooli and Initech; they show no deadline, so they could close any time', end = 'Apply to Vandelay soon';
-  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
+  put('upcoming.json', [['near', near, 1, ODD], ['test', 'Do the Acme coding test', 2], ['bill', 'Pay the electricity bill', 2], ['far', far, 5], ['f2', 'Apply to Wonka’s internship', 6], ['f3', 'Apply to Stark’s internship', 7], ['f4', 'Apply to Wayne’s internship', 8]]
     .map(([id, action, n, link]) => ({ id, action, due: day(n), project: id === 'far' ? null : 'jobs', done: false, remindedAt: [], ...(link && { link }) })));
   put('loose.json', [end, 'Call the plumber', 'Return the books', 'Oil the door', 'Paint the fence'].map((action, i) => ({ id: `l${i}`, action, also: [], repo: jobs, first: `2026-12-1${i}`, last: `2026-12-1${i}`, nights: 1, at, done: false, doneAt: null, settledBy: null, ...(!i && { link: ODD }) })));
   const item = (i, action, over) => ({ id: `s:${i}`, action, repo: jobs, due: null, from: ['Look for jobs'], settledBy: null, lines: [`s:${i}`], ...over });
@@ -1111,12 +1111,14 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
     const row = w => [...document.querySelectorAll('.foryou .row.top')].find(r => r.querySelector('.name').textContent.includes(w)), seen = r => [...r.querySelectorAll('.btn')].filter(b => b.offsetParent), names = r => seen(r).map(b => b.textContent);
     const fine = r => document.documentElement.scrollWidth <= innerWidth && seen(r).every(b => { const x = b.getBoundingClientRect(); return x.left >= 0 && x.right <= innerWidth && b.scrollWidth <= b.clientWidth && (innerWidth > 1000 || (x.height >= 44 && x.width >= 44)); });
     const box = () => document.querySelector('.new textarea'), fold = i => [...document.querySelectorAll('.foryou details')].at(i), card = () => document.querySelector('.sort-b');
+    const heights = () => [...new Set([...document.querySelectorAll('.foryou .row.top .btn')].filter(b => b.offsetParent).map(b => b.offsetHeight))]; // of every row's buttons in these lists
     const go = async r => { const b = seen(r).find(b => b.textContent === 'Prepare answers'), label = b.getAttribute('aria-label'); b.click(); await until(() => box()?.value.startsWith('Prepare my answers')); return [label, box()?.value, location.hash.split('?')[1]]; }; ${body} })()`).result;
   const opens = (action, link, project = 'jobs') => [`Prepare answers: ${action}`, answersText(action, link), `new=${project}`], JOB = 'Prepare answers';
   ab('open', `${base}#/threads`); page(`localStorage.setItem('hub.countTest', '1');`); // counts what you use also in a driven browser
   for (const [w, h] of [[320, 640], [390, 844], [1280, 800]]) {
+    const tall = w > 1000 ? 36 : 44;
     ab('set', 'viewport', String(w), String(h)); page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = '#/threads';`); ab('reload');
-    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), fine(r)];`), [['Open', JOB], ['Do it', 'Practise first'], true], w);
+    assert.deepEqual(page(`await until(() => row('Globex')); const r = row('Globex'); return [names(r), names(row('coding test')), names(row('bill')), fine(r), heights()];`), [['Open', JOB], ['Do it', 'Practise first'], ['Do it'], true, [tall]], w);
     page(`document.querySelector('.up-jobs summary').click(); await wait(300);`); shot(`answers-${w}-coming`);
     assert.deepEqual(page(`const r = row('Umbrella'), out = [names(r), fine(r), ...await go(r)]; await wait(100); return [...out, box().scrollTop, box().offsetHeight > 200, document.documentElement.scrollWidth <= innerWidth];`), [[JOB], true, ...opens(far, null, ''), 0, true, true], `${w}: in the closed row, with no project`);
     shot(`answers-${w}-form`);
@@ -1125,10 +1127,10 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
       const t = document.querySelector('.toast'); out.push(t.innerText.includes('Replaced the message')); [...t.querySelectorAll('button')].find(b => b.textContent === 'Undo').click(); await until(() => box()?.value === 'half a thought'); return [...out, box().value];`),
     [...opens(near, ODD), true, 'half a thought'], w);
     page(`localStorage.removeItem(${JSON.stringify(draft)}); location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); row('Hooli').scrollIntoView({ block: 'center' });`); shot(`answers-${w}-foryou`);
-    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), ...await go(r)];`),
-      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, ...opens(many, ODD)], w);
+    assert.deepEqual(page(`await wait(300); fold(0).open = true; await until(() => seen(row('Tyrell')).length); const r = row('Hooli'); return [names(r), names(row('Soylent')), names(row('oven')), names(row('Tyrell')), fine(r), heights(), ...await go(r)];`),
+      [['Open', JOB, 'Not now'], ['Yes', 'No', 'Not now'], ['Do it', 'Not now'], ['Do it'], true, [tall], ...opens(many, ODD)], w);
     page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => row('Vandelay')?.offsetParent);`);
-    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, ...opens(end, ODD)], w);
+    assert.deepEqual(page(`const r = row('Vandelay'); return [names(r), names(row('plumber')), fine(r), heights(), ...await go(r)];`), [['Open', JOB, 'Not now'], ['Do it', 'Not now'], true, [tall], ...opens(end, ODD)], w);
     page(`location.hash = ${JSON.stringify(night)}; await until(() => row('Hooli')); fold(-1).open = true; await until(() => document.querySelector('[data-line="sort:start"]')?.offsetParent); document.querySelector('[data-line="sort:start"]').click(); await until(card); card().scrollIntoView({ block: 'center' }); await wait(400);`); shot(`answers-${w}-sort`);
     assert.deepEqual(page(`return [names(card()), fine(card()), ...await go(card())];`), [['Done', 'Not now', 'Keep', JOB, 'Open'], true, ...opens(end, ODD)], w);
   }
