@@ -123,7 +123,7 @@ node "$R/codex/config-merge.mjs" repair ~/.codex/config.toml
 
 step "MCP servers (user scope; claude-personal/school copy these on launch)"
 claude mcp get dali-os >/dev/null 2>&1 || claude mcp add --scope user --transport http dali-os https://os.dali.dartmouth.edu/mcp
-AIRTABLE_MCP=airtable-mcp-server@2.1.1   # pinned so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
+AIRTABLE_MCP=airtable-mcp-server@2.1.2   # pinned so a hijacked release can't auto-run; the night upkeep step bumps it after reading the changelog
 have npx && { grep -qF "$AIRTABLE_MCP" <<<"$(claude mcp get airtable 2>/dev/null)" || { claude mcp remove --scope user airtable >/dev/null 2>&1; claude mcp add --scope user airtable -- npx -y "$AIRTABLE_MCP"; }; }   # needs AIRTABLE_API_KEY exported in ~/.bashrc
 echo "see mcp.md for the OAuth logins and the linkedin MCP"
 
