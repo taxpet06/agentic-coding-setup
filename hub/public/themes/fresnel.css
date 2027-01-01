@@ -1,0 +1,78 @@
+/* Fresnel: cool steel surfaces, with amber confined to the optics. */
+:root[data-theme="fresnel"] {
+  color-scheme: light;
+  --housing: var(--bg);
+  --housing-2: #dfe6e9;
+  --led: var(--panel);
+  --panel-2: #e6ecef;
+  --seam: rgba(40, 54, 61, 0.13);
+  --seam-strong: rgba(40, 54, 61, 0.26);
+  --text: #202d33;
+  --text-2: #485960;
+  --text-3: #56676e;
+  --press: rgba(40, 54, 61, 0.08);
+  --user: #e0e9ed;
+  --code-bg: #e8edef;
+  --on-accent: #fff;
+  --link: #17548d;
+  --live: #0759ad;
+  --ok: #24663f;
+  --warn: #77500f;
+  --bad: #a32d39;
+  --personal: #b75310;
+  --school: #6848ce;
+  --codex: #137b68;
+  --fresnel-etch: rgba(118, 82, 52, 0.27);
+  --orbit-ring: var(--seam-strong);
+  --orbit-link: var(--seam-strong);
+  --orbit-flow: var(--text-3);
+}
+
+:root[data-theme="fresnel"][data-shade="dark"] {
+  color-scheme: dark;
+  --housing-2: #293238;
+  --panel-2: #2b353a;
+  --seam: rgba(237, 242, 242, 0.11);
+  --seam-strong: rgba(237, 242, 242, 0.24);
+  --text: var(--accent);
+  --text-2: #bbc8cb;
+  --text-3: #9faeb3;
+  --press: rgba(237, 242, 242, 0.08);
+  --user: #29383e;
+  --code-bg: #192125;
+  --on-accent: #202d33;
+  --link: #9bc9ff;
+  --live: #80baff;
+  --ok: #76d598;
+  --warn: #f4cf67;
+  --bad: #ff969d;
+  --personal: #eda64a;
+  --school: #a995ff;
+  --codex: #43cdb6;
+  --fresnel-etch: rgba(231, 184, 130, 0.28);
+}
+
+:root[data-theme="fresnel"]:not(:has(.screen.has-composer, form.new))::before {
+  content: "";
+  position: fixed;
+  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) auto;
+  width: min(calc(100% - 16px), 650px);
+  height: min(45dvh, 360px);
+  z-index: -1;
+  pointer-events: none;
+  background: var(--fresnel-etch);
+  mask: url("../fresnel-lens.svg") right bottom / contain no-repeat;
+}
+
+:root[data-theme="fresnel"] .cell .poss { background: var(--live); }
+:root[data-theme="fresnel"] :is(.is-run, .band.running, .run-item, .turn, .list-tools .chip .st-badge) { --run: var(--live); }
+:root[data-theme="fresnel"] :is(.st-badge.run, .band.running .what b) { color: var(--live); }
+:root[data-theme="fresnel"] :is(.row.is-run, .side-t.is-run, .trow.is-run, .run-item) { background: var(--panel-2); }
+:root[data-theme="fresnel"] .run-item { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="fresnel"] .run-item:active { background: var(--housing-2); }
+
+:root[data-theme="fresnel"] .orbit-veil { background: color-mix(in srgb, var(--bg) 93%, transparent); }
+:root[data-theme="fresnel"] .orbit-node .lbl { color: var(--text); text-shadow: none; }
+:root[data-theme="fresnel"] .orbit-node .bub { box-shadow: inset 0 0 0 1px var(--seam-strong); }
+:root[data-theme="fresnel"] .orbit-node[aria-current="page"] .bub { box-shadow: inset 0 0 0 2px var(--accent); }
+:root[data-theme="fresnel"] .orbit-node:focus-visible .bub { outline-color: var(--accent); }

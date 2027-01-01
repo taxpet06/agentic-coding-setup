@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 360">
+  <defs>
+    <linearGradient id="rays">
+      <stop stop-color="#000" stop-opacity="0"/>
+      <stop offset=".58" stop-color="#000" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".2"/>
+    </linearGradient>
+    <path id="rim" d="M0-149C53-149 96-82 96 0S53 149 0 149-96 82-96 0-53-149 0-149Z"/>
+  </defs>
+  <g fill="none">
+    <path d="M8 52H374L472 181L638 181M8 113H376L472 181M8 181H371M8 249H375L472 181M8 310H390L472 181" stroke="url(#rays)" stroke-width="1"/>
+    <g transform="translate(472 181) rotate(24)" stroke="#000">
+      <use href="#rim" x="9" stroke-width="1.25" opacity=".56"/>
+      <use href="#rim" stroke-width="2"/>
+      <ellipse rx="87" ry="139" stroke-width="1.1"/>
+      <ellipse rx="79" ry="126" stroke-width=".7"/>
+      <ellipse rx="75" ry="119" stroke-width="2"/>
+      <ellipse rx="64" ry="102" stroke-width=".7"/>
+      <ellipse rx="60" ry="95" stroke-width="2"/>
+      <ellipse rx="48" ry="77" stroke-width=".7"/>
+      <ellipse rx="44" ry="70" stroke-width="2"/>
+      <ellipse rx="31" ry="50" stroke-width=".7"/>
+      <ellipse rx="27" ry="43" stroke-width="2"/>
+      <ellipse rx="15" ry="25" stroke-width="1.1"/>
+      <ellipse rx="9" ry="15" fill="#000" fill-opacity=".26" stroke-width="1"/>
+      <path d="M0-156v14m0 284v14M-103 0h14m178 0h14" stroke-width="2"/>
+    </g>
+  </g>
+</svg>

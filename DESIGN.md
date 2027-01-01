@@ -104,6 +104,8 @@ spacing:
 
 **Contour** takes its linework from topographic maps. Its logo draws the two pillars as ridgelines that bend toward a copper survey point, on a limestone tile (`#hub-contour`) or charcoal tile (`#hub-contour-dark`). The tile draws the whole mark, so `--logo-arms` and `--logo-core` are `none`. A static relief map sits in the lower margin and clears away when a composer is open. Copper belongs to the map and mark. The usual account and status hues keep their jobs.
 
+**Fresnel** takes its stepped prisms from a lighthouse lens. Two faceted pillars flank an amber lens on a pale steel tile (`#hub-fresnel`) or dark steel tile (`#hub-fresnel-dark`). The tile draws the full mark, with `--logo-arms` and `--logo-core` set to `none`. A static lens engraving sits in the lower margin and clears away when a composer is open. Amber in the mark and engraving is decorative. Account and status colours keep their jobs.
+
 ## Retired
 
 The night-game scoreboard world was removed on 2026-11-27 because the owner found it gimmicky and "vibe coded". It had a green housing, Barlow Condensed numerals, LED cells, an orange possession arrow, ON DECK and SUB stamps. Don't bring any of it back.

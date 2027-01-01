@@ -110,6 +110,8 @@
 :root[data-theme="papercut"][data-shade="dark"] { --bg: #17113a; --panel: #251c52; --accent: #ffd363; --logo-tile: url(#hub-cut-dark); --logo-ring: rgba(226, 214, 255, 0.16); }
 :root[data-theme="contour"] { --bg: #f1efe9; --panel: #fdfcf8; --accent: #303632; --logo-tile: url(#hub-contour); --logo-ring: rgba(48, 54, 50, 0.19); --logo-arms: none; --logo-core: none; }
 :root[data-theme="contour"][data-shade="dark"] { --bg: #181918; --panel: #232422; --accent: #eee9dc; --logo-tile: url(#hub-contour-dark); --logo-ring: rgba(238, 233, 220, 0.21); }
+:root[data-theme="fresnel"] { --bg: #eef1f2; --panel: #fafbfc; --accent: #28363d; --logo-tile: url(#hub-fresnel); --logo-ring: rgba(40, 54, 61, 0.22); --logo-arms: none; --logo-core: none; }
+:root[data-theme="fresnel"][data-shade="dark"] { --bg: #14191c; --panel: #20272b; --accent: #edf2f2; --logo-tile: url(#hub-fresnel-dark); --logo-ring: rgba(237, 242, 242, 0.24); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
