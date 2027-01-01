@@ -380,7 +380,11 @@ const summary = t => {
     createdAt: t.createdAt, lastStatus: last?.status ?? null, endedAt: t.turns.findLast(x => x.endedAt)?.endedAt ?? null, seenAt: t.seenAt ?? null, night: !!t.night, preview: (lastText ?? '').slice(0, 160), turns: t.turns.length, quiet: quietOf(t), serverNow: Date.now(),
     ...(t.status === 'running' && last?.role === 'assistant' ? { startedAt: last.startedAt } : {}) };
 };
-const unread = () => lib.unreadCount([...threads.values()].map(summary));
+function unread() {
+  let count = 0;
+  for (const t of threads.values()) if (lib.isUnread(t)) count++;
+  return count;
+}
 // live: the reply being written right now, which is no item yet
 const threadSnapshot = t => ({ ...t, rev: revOf(t.id), quiet: quietOf(t), versions: lib.fileVersions(t, fs.existsSync), live: running.get(t.id)?.live, serverNow: Date.now() });
 const asTranscript = turns => turns.map(t => t.role === 'user' ? { role: 'user', text: t.text }
@@ -413,11 +417,21 @@ function publishStatus() {
     send(res, `data: ${JSON.stringify({ rev: statusRev, changed, removed, info: snap.info })}\n\n`);
   }
 }
-async function archiveThread(t) {
+function archiveThread(t) {
   if (threads.get(t.id) !== t) return false;
+  const file = path.join(THREADS, `${t.id}.json`);
+  try {
+    // Keep the latest changes and move the file before removing the live thread.
+    if (saveTimers.has(t.id)) writeJSON(file, t);
+    fs.renameSync(file, path.join(THREADS, 'archive', `${t.id}.json`));
+  } catch (e) {
+    log('thread archive failed', t.id, e.code ?? e.message);
+    throw new HttpError(500, 'Couldn’t archive this thread. It is still in Threads.');
+  }
   threads.delete(t.id);
   clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); // a pending save would write the file back after the move
-  await fsp.rename(path.join(THREADS, `${t.id}.json`), path.join(THREADS, 'archive', `${t.id}.json`)).catch(() => {});
+  for (const res of watchers.get(t.id) ?? []) res.end(); // other open tabs reconnect and see that the thread is gone
+  watchers.delete(t.id);
   publishStatus();
   return true;
 }
@@ -1746,7 +1760,7 @@ async function pruneNights(current) {
       for (const t of [...threads.values()]) {
         if (t.night !== k || running.has(t.id) || t.queue?.length || waitingOnOwner(t.turns.at(-1)) || now - (t.updatedAt ?? 0) <= age) continue;
         if (t.turns.some(x => x.role === 'user' && x.at > ended)) continue;
-        await archiveThread(t);
+        archiveThread(t);
       }
       await fsp.rm(path.join(NIGHT, k), { recursive: true, force: true }); log(`night shift ${k}: older than ${KEEP_DAYS} days, deleted`);
     }
@@ -3303,7 +3317,7 @@ async function local(req, res, parts) {
   }
   if (t && !c && m === 'DELETE') {
     if (running.has(t.id)) throw new HttpError(409, 'Stop the thread before archiving it.');
-    await archiveThread(t);
+    archiveThread(t);
     return json(res, 200, { ok: true });
   }
   if (t && c === 'seen' && m === 'POST') { // read state, shared by every device
@@ -3426,8 +3440,11 @@ async function local(req, res, parts) {
   }
   if (t && c === 'events' && m === 'GET') {
     if (!watchers.has(t.id)) watchers.set(t.id, new Set());
+    const clients = watchers.get(t.id);
     res.newTurn = asks.get('newturn') === '1'; // a new turn comes as { type: 'newTurn' }, not as the whole thread
-    return eventStream(req, res, watchers.get(t.id), bare ? { type: 'ready', rev: revOf(t.id), now: Date.now() } : { type: 'snapshot', thread: threadSnapshot(t) });
+    eventStream(req, res, clients, bare ? { type: 'ready', rev: revOf(t.id), now: Date.now() } : { type: 'snapshot', thread: threadSnapshot(t) });
+    res.on('close', () => { if (!clients.size && watchers.get(t.id) === clients) watchers.delete(t.id); });
+    return;
   }
   throw new HttpError(404, 'Not found');
 }

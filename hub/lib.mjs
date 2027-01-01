@@ -133,7 +133,7 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { sameLine, looksLikeLeetCode, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine, RAN_OUT } from './public/status.js';
+export { sameLine, looksLikeLeetCode, isUnread, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine, RAN_OUT } from './public/status.js';
 import { webLink, placeholders, sameLine, stepLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage

@@ -691,6 +691,17 @@ test('Pinned threads: kept after a reload, 8 at most, gone when archived, and th
     ab('set', 'viewport', String(w), String(h)); page(`localStorage.setItem('hub.pins', '["p0","p1","p2"]'); localStorage.setItem('hub.theme', '${theme}'); location.hash = '#/threads'; return 1;`); ab('reload');
     page(`await until(() => pins().length); await wait(600); return 1;`); shot(`pins-${k}`);
   }
+  await t.test('an archived thread stays read-only even when a different thread updates', async () => {
+    ab('set', 'viewport', '1280', '800');
+    assert.equal(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/p4`)}; return await until(() => document.querySelector('.thread .turn'));`), true);
+    assert.equal((await fetch(`${base}api/threads/p4`, { method: 'DELETE' })).status, 200);
+    assert.equal(page(`return await until(() => document.querySelector('.band').textContent.includes('was archived'));`), true);
+    assert.equal(page(`const q = document.querySelector('#side .side-q'); q.value = 'Bike'; q.dispatchEvent(new Event('input'));
+      return await until(() => document.querySelector('#side .side-tl')?.textContent.includes('Bike repair'));`), true);
+    assert.equal((await fetch(`${base}api/threads/p8`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Bike is fixed' }) })).status, 200);
+    assert.deepEqual(page(`const updated = await until(() => document.querySelector('#side .side-tl')?.textContent.includes('Bike is fixed'));
+      return [updated, document.querySelector('.band').textContent.includes('was archived'), [...document.querySelectorAll('.turns .acts button')].filter(b => b.offsetHeight).map(b => b.textContent.trim())];`), [true, true, ['Copy']]);
+  });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 

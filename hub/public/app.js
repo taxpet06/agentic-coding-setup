@@ -2448,7 +2448,7 @@ const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__atta
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
-  let t = null, live = '', liveTurn = null, settingsShown = false;
+  let t = null, live = '', liveTurn = null, settingsShown = false, archived = false;
   // new things ease in once; everything on screen at first paint just appears
   const seen = new Set(); let primed = false;
   const markNew = root => {
@@ -2852,7 +2852,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       } }, icon('x', 'sm')))));
   }
   function paintBand() {
-    if (!t) return;
+    if (!t || archived) return;
     const last = t.turns.at(-1);
     const reported = sideThreads[id]?.find(x => x.id === tid);
     const view = reported && reported.serverNow >= (t.serverNow ?? 0) ? reported : t;
@@ -2923,13 +2923,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else if (running && !turn.items.some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending')) el.append(h('p', { class: 'note live' }, 'Working'));
     if (turn.status === 'stopped') el.append(h('span', { class: 'stamp muted' }, 'Stopped'));
     if (turn.status === 'interrupted') el.append(h('div', {}, h('span', { class: 'stamp muted' }, 'Interrupted'), h('p', { class: 'note' }, 'The hub restarted during this turn.'),
-      t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', 'data-last': '', onclick: async e => {
+      !archived && t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', 'data-last': '', onclick: async e => {
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
     if (!running) tagLinks(el);
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
-    const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
+    const isLast = !archived && t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const settled = !running && isLast && t.status === 'idle', canPick = settled && pickRows(el).length > 0;
     if (settled) { tagging = turn.id; tags.show(el, namedRows(el)); }
     if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
@@ -3016,7 +3016,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const more = fold ? h('button', { class: 'act more', type: 'button', onclick: () => { unfolded.add(turn.id); bubble.textContent = turn.text; more.remove(); } }, `Show all ${lines.length} lines`) : null;
     wrap.append(bubble, ...(more ? [more] : []),
       h('div', { class: `acts end${lastUser ? ' always' : ''}` }, copyButton(turn.text),
-        h('button', { class: 'act', type: 'button', onclick: () => startEdit(turn) }, icon('edit', 'sm'), 'Edit')));
+        archived ? null : h('button', { class: 'act', type: 'button', 'data-edit-turn': '', onclick: () => startEdit(turn) }, icon('edit', 'sm'), 'Edit')));
     return wrap;
   }
   // Claude's AskUserQuestion: pick options (or write your own), then send; Skip lets it decide
@@ -3209,7 +3209,10 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       api(`${dev(id)}threads`).then(l => l.some(x => x.id === tid), () => true).then(here => {
         if (left) return;
         if (here) { retry = setTimeout(connect, 3000); return; }
+        archived = true;
+        titleBtn.disabled = true;
         connection.hidden = form.hidden = archive.hidden = true; // nothing to send to or archive
+        for (const action of turnsEl.querySelectorAll('[data-last], [data-edit-turn]')) action.remove();
         bandWhat.replaceChildren('This thread was archived or deleted.', h('a', { href: '#/threads' }, 'Back to threads'));
       });
     };

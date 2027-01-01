@@ -6258,6 +6258,32 @@ say({ type: 'result', is_error: false, result: 'ok' });
   assert.deepEqual([sum.waiting, sum.lastStatus, kept.turns.at(-1).items.find(x => x.kind === 'approval').status], [0, 'interrupted', 'expired']);
 });
 
+test('a failed archive keeps the thread visible and can be retried', { skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await nightHub(t, {});
+  const dir = path.join(n.state, 'threads'), file = path.join(dir, 'sample.json');
+  const dest = path.join(dir, 'archive', 'sample.json');
+  fs.mkdirSync(dest, { recursive: true }); // a directory at the destination makes rename fail even as root
+  fs.writeFileSync(file, JSON.stringify({ id: 'sample', title: 'Sample', turns: [], status: 'idle' }));
+  await n.start();
+  const archive = () => fetch(n.base() + 'threads/sample', { method: 'DELETE' });
+  const failed = await archive();
+  assert.equal(failed.status, 500);
+  assert.match((await failed.json()).error, /couldn.t archive/i);
+  assert.equal((await n.call('threads/sample')).title, 'Sample');
+  assert.ok(fs.existsSync(file));
+
+  fs.rmdirSync(dest);
+  const events = await fetch(n.base() + 'threads/sample/events?snap=0', { signal: AbortSignal.timeout(3000) });
+  const reader = events.body.getReader();
+  assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"ready"/);
+  const seen = await n.call('threads/sample/seen', 'POST');
+  assert.equal((await archive()).status, 200);
+  assert.equal((await fetch(n.base() + 'threads/sample')).status, 404);
+  assert.equal(n.json(dest).seenAt, seen.seenAt, 'the pending save is kept in the archive');
+  assert.ok(!fs.existsSync(file));
+  assert.equal((await reader.read()).done, true, 'another tab gets to reconnect and find that the thread is gone');
+});
+
 test('pruning archives only old, finished night threads and shrinks the live thread payload', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), n = await nightHub(t, { main: true }), dir = path.join(n.state, 'threads'), archive = path.join(dir, 'archive');
   const now = Date.now(), old = now - 31 * 86_400_000, ended = old + 86_400_000, key = '2020-01-01';
