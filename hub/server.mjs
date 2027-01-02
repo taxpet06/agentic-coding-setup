@@ -1786,11 +1786,12 @@ async function startStep(r, step, p) {
   let dir;
   try { dir = await treeFor(r, repo); } catch (e) { Object.assign(step, { status: 'failed', summary: `Couldn’t make a worktree of ${repo}: ${String(e.stderr || e.message).trim()}` }); return saveRun(r); }
   if (step.kind === 'ideas') await askPeersUsed(); // its prompt says what gets used on every machine
-  const old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
+  const { dropped } = step, old = step.threadId && threads.get(step.threadId), base = step.base ?? await gitHead(dir);
   if (!r.steps.includes(step)) return; // taken off the list while its worktree was made
+  delete step.dropped;
   Object.assign(step, { status: 'running', on: p, startedAt: step.startedAt ?? Date.now(), before: step.before ?? lib.usageSnap(effectiveAccounts()), base });
   if (step.taskId) { const task = night.tasks.find(t => t.id === step.taskId); if (task) { task.status = 'running'; saveNight(); } }
-  if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: `Your account ran out partway; another one has room now. Carry on where you left off. ${finishBy(r)}`, provider: p }); return saveRun(r); }
+  if (old) { step.threadId = old.id; old.account = step.account; enqueue(old, { text: `${dropped ? 'The internet connection dropped partway; it is back now.' : 'Your account ran out partway; another one has room now.'} Carry on where you left off. ${finishBy(r)}`, provider: p }); return saveRun(r); }
   const t = newThread(lib.titleOf(`Night · ${step.title}`), { name: `${projects().find(x => x.path === repo)?.name ?? path.basename(repo)} · night`, path: dir }, { night: r.key, account: step.account });
   step.threadId = t.id;
   if (step.kind === 'audit') { // the old lines and the dated ones it looks at; finishStep marks them
@@ -1801,13 +1802,25 @@ async function startStep(r, step, p) {
   enqueue(t, { text: stepPrompt(r, step, dir, repo), provider: p });
 }
 const RETRY_MIN = 20; // how long a night pauses when Claude can't start
+const ONLINE_URL = process.env.HUB_ONLINE_URL || 'https://api.anthropic.com'; // tests point it at a server of their own
+const online = () => fetch(ONLINE_URL, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).then(() => true, () => false); // any answer counts, an error page too
+// the pause for a lost connection is over (it is back, or the night ends): the report says from when to when
+const offlineOver = r => { (r.offline ??= []).push({ from: r.blocked.since, to: Date.now() }); r.blocked = null; };
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
-  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'dueChecks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut']) delete step[k];
+  for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'dueChecks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut', 'lost', 'dropped']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
   if (task) { task.status = 'queued'; delete task.night; saveNight(); }
+}
+// a step cut off in the middle, back in the queue with its thread, which carries on. What it did is committed and its task waits
+// again right away: when nothing can start any more before morning, neither is lost
+async function putBack(r, step) {
+  const dir = r.trees[step.repo ?? HUB_DIR], task = step.taskId && night.tasks.find(x => x.id === step.taskId);
+  if (dir) step.commit = await commitStep(dir, step.title, step.base).catch(e => ({ error: e.message }));
+  step.status = 'queued'; r.stalled = null;
+  if (task) { task.status = 'queued'; saveNight(); }
 }
 async function finishStep(r, step) {
   const t = threads.get(step.threadId), stuck = t?.queue?.[0]?.stuck, turn = stuck ? undefined : t?.turns.filter(x => x.role === 'assistant').at(-1); // stuck: its message couldn't start, so the last turn isn't this step's
@@ -1821,10 +1834,21 @@ async function finishStep(r, step) {
     }
   }
   // every account ran out mid-step: back in the queue, and the same thread carries on once one has room (never a last turn: the work before it is over)
-  if (!step.wrapUp && turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { step.status = 'queued'; r.stalled = null; return saveRun(r); }
+  if (!step.wrapUp && turn?.status === 'failed' && items.some(i => i.kind === 'note' && /^Every account is out/.test(i.text)) && Date.now() < r.wakeAt - 30 * MIN) { await putBack(r, step); return saveRun(r); }
+  // The connection dropped: one such failure pauses the night, whichever agent it was, until nextStep finds the connection back. The
+  // step goes back in the queue. But when the hub itself can connect, it is that agent's own fault: the second time it counts as an ordinary failure.
+  if (lib.lostConnection(turn)) {
+    const up = !r.blocked?.offline && await online(), lost = (step.lost ?? 0) + (up ? 1 : 0);
+    if (!up && !r.blocked?.offline) { r.blocked = { offline: true, error: lib.lostConnection(turn), since: Date.now() }; log(`night shift ${r.key} paused: no internet`); }
+    if (!step.wrapUp && lost < 2) { // a last turn keeps its result: the work before it is over
+      if (lib.didWork(t.turns)) { await putBack(r, step); step.dropped = true; } else { requeue(r, step); r.stalled = null; }
+      step.lost = lost;
+      return saveRun(r);
+    }
+  }
   // Claude couldn't start, the same way twice in a row (or again on the try after a pause): put it back and pause, or one
   // broken file burns the whole list. r.stalled: the step before this one, when it never got going either.
-  const err = step.wrapUp ? null : lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
+  const err = step.wrapUp || r.blocked?.offline ? null : lib.neverStarted(turn), same = err && lib.sameError(err, (r.blocked ?? r.stalled)?.error);
   if (same) {
     for (const s of [step, !r.blocked && r.steps.find(x => x.id === r.stalled.id)]) if (s) requeue(r, s);
     r.blocked = { error: err, since: r.blocked?.since ?? Date.now(), retryAt: Date.now() + RETRY_MIN * MIN }; r.stalled = null;
@@ -1832,7 +1856,7 @@ async function finishStep(r, step) {
     return saveRun(r);
   }
   r.stalled = err ? { id: step.id, error: err } : null;
-  if (err || turn?.status === 'done' || lib.gotGoing(turn)) r.blocked = null; // it got going, or failed some other way
+  if (!r.blocked?.offline && (err || turn?.status === 'done' || lib.gotGoing(turn))) r.blocked = null; // it got going, or failed some other way
   const dir = r.trees[step.repo ?? HUB_DIR];
   step.status = turn?.status === 'done' ? 'done' : turn?.status === 'stopped' ? 'stopped' : 'failed';
   step.endedAt = Date.now();
@@ -1890,7 +1914,12 @@ async function finishStep(r, step) {
 async function nextStep(r, now) {
   const working = () => r.steps.filter(s => s.status === 'running');
   const cutoff = r.wakeAt - 40 * MIN; // too close to wake-up to start something new
-  if (r.blocked) { // Claude can't start: nothing until retryAt, and the night ends when no try fits before the cutoff
+  if (r.blocked?.offline) { // no internet: one small request a minute, and no agent until it works. Past the cutoff the line below ends the night
+    if (now <= cutoff) {
+      if (!await online() || !ready().length) return; // ready: after a restart without internet the sign-ins may not be known yet
+      offlineOver(r); saveRun(r); log(`night shift ${r.key} carries on: the internet is back`);
+    }
+  } else if (r.blocked) { // Claude can't start: nothing until retryAt, and the night ends when no try fits before the cutoff
     if (!working().length && Math.max(now, r.blocked.retryAt) > cutoff) return finishNight(r, 'Wake-up time.');
     if (now < r.blocked.retryAt) return;
     if (!ready().length) { r.blocked.retryAt = now + RETRY_MIN * MIN; return saveRun(r); } // no account to try with (the login check needs Claude too)
@@ -2147,9 +2176,13 @@ let reported = null; // the last night this hub finished: testMerge may still be
 const runOf = key => [tonight, reported].find(r => r?.key === key) ?? nightRun(key);
 async function finishNight(r, why) {
   reported = r;
-  if (r.blocked) why = `${lib.CANT_START}${lib.plainError(r.blocked.error)}.`;
+  const since = r.blocked?.offline && r.blocked.since;
+  if (since) offlineOver(r);
+  else if (r.blocked) why = `${lib.CANT_START}${lib.plainError(r.blocked.error)}.`;
   const room = nightRooms(r);
   for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
+  const gone = lib.offlineWhy({ gaps: r.offline, since, waiting: r.steps.filter(s => s.status === 'skipped').length }, ms => zClock(ms, r.tz, false));
+  if (gone) why = since ? `${gone}.` : `${gone}. ${why}`;
   Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
   r.spent = {};
   for (const s of r.steps) for (const [p, x] of Object.entries(s.spent ?? {})) { const a = (r.spent[p] ??= { five: 0, week: 0 }); a.five += x.five; a.week += x.week; }
@@ -2350,7 +2383,7 @@ function stayAwake(on) {
 const lidCache = lib.staleWhileRevalidate(() => powercfgLid().then(lib.parseLid, () => null), 5 * MIN);
 function nightBrief() {
   const s = night.settings, r = tonight, [step, ...more] = r?.steps.filter(x => x.status === 'running') ?? [];
-  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
+  return { ...s, zone: nightZone(), state: r?.status === 'running' ? (step ? 'working' : r.blocked?.offline || r.blocked?.retryAt > Date.now() ? 'blocked' : r.waiting ? 'waiting' : 'starting') : r ? 'reported' : s.enabled ? 'scheduled' : 'off',
     step: step ? `${lib.titleOf(step.title, 60)}${more.length ? ` + ${more.length} more` : ''}` : null, waiting: r?.waiting ?? null, blocked: r?.blocked ? { ...r.blocked, error: lib.plainError(r.blocked.error) } : null, wakeAt: r?.wakeAt ?? null, key: r?.key ?? nightKeys()[0] ?? null, queued: night.tasks.filter(t => t.status === 'queued').length };
 }
 
@@ -2407,7 +2440,7 @@ ${groups}
 ${nice.length ? `<section class="step" id="nice"><h3>Nice to do (${nice.length})</h3><ul>${nice.map(forYouLi).join('')}</ul></section>` : ''}
 ${sorted.length ? `<section class="step"><h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul></section>` : ''}
 ${steps}
-${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
+${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : s.commit?.commits ? ' (half done, and that half is on the branch)' : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
   fs.writeFileSync(out, html);
   r.report = out;

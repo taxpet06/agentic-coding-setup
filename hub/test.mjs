@@ -3026,6 +3026,8 @@ test('neverStarted, sameError, plainError, startTest: when Claude didn’t start
 
 // a private hub in a throwaway home with a throwaway repo and a fake claude. T/mode says how each account starts: 'fail', 'limit',
 // 'fail-once' or 'ok' (T/mode-<account> wins). T/say-<word> is what a step answers, T/hang-<word> makes it hang (no word in the message, like a last turn: say- and hang-). Each real step that worked adds its task's word to T/ran; each bedtime call adds a line to T/asked.
+const NO_API = 'API Error: Can\'t reach the API server — check your internet or DNS (EAI_AGAIN)';
+const NO_CODEX = ['Warning: Codex could not update marketplace `ponytail`: git ls-remote marketplace source failed with status exit status: 128: fatal: unable to access \'https://github.com/DietrichGebert/ponytail.git/\': Could not resolve host: github.com', 'Warning: Falling back from WebSockets to HTTPS transport. workspace routing discovery failed', 'workspace routing discovery failed'];
 async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [], main = false, env = () => ({}) }) {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
   const { spawn, spawnSync } = await import('node:child_process');
@@ -3043,17 +3045,21 @@ echo x >> "${T}/tries"
 if [ $mode = fail-once ]; then echo ok > "${T}/mode"; mode=fail; fi
 if [ $mode = fail ]; then echo "Contact your administrator. Detail: /etc/app$$/settings.json: Settings file could not be read" >&2; exit 1; fi
 if [ $mode = limit ]; then echo "You've hit your limit"; echo "You've hit your limit" >&2; exit 1; fi
+if [ $mode = offline ]; then cat "${T}/claude-offline"; exit 1; fi
 case "$in" in *"to-do items without a date"*) echo "$in" > "${T}/question-loose"; cat "${T}/tidy-loose" 2>/dev/null || echo ok; exit 0;; esac
 case "$*" in *haiku*) echo "$in" > "${T}/question"; cat "${T}/tidy" 2>/dev/null || echo ok; exit 0;; esac
 echo "$in" | grep -o 'WORD-[A-Z]*' >> "${T}/ran"
 [ -f "${T}/work.sh" ] && sh "${T}/work.sh"
 word=$(echo "$in" | grep -o 'WORD-[A-Z]*' | tail -1); echo "$in" > "${T}/in-$word"
+if [ -f "${T}/drop-$word" ]; then rm "${T}/drop-$word"; echo offline > "${T}/mode"; echo half > "half-$word"; echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}'; cat "${T}/claude-offline"; exit 1; fi
 if [ -f "${T}/hang-$word" ]; then echo '{"type":"system","subtype":"init","session_id":"s1"}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Now checking the next one"}]}}'; sleep 90; fi
 say="$(cat "${T}/say-$word" 2>/dev/null || echo 'Did it.')"
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$say"'"}]}}'
 echo '{"type":"result","is_error":false,"result":"Did it."}'
 `, { mode: 0o755 });
+  // what Claude Code really prints without a connection: the same words as a normal text and as the error
+  fs.writeFileSync(path.join(T, 'claude-offline'), [{ type: 'system', subtype: 'init', session_id: 's1' }, { type: 'assistant', message: { content: [{ type: 'text', text: NO_API }] } }, { type: 'result', is_error: true, result: NO_API }].map(x => `${JSON.stringify(x)}\n`).join(''));
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 }); // no tailnet: a main hub here must never pick up real phones and buzz them
   const read = f => { try { return fs.readFileSync(path.join(T, f), 'utf8').split('\n').filter(Boolean); } catch { return []; } };
   const file = path.join(state, 'night.json'), json = f => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -3383,6 +3389,121 @@ test('a night where Claude can’t start pauses, survives a restart, and ends wi
   assert.deepEqual(v.run.steps.map(s => s.status), ['done', 'done', 'done']);
   assert.deepEqual(n.read('ran'), ['WORD-A', 'WORD-B', 'WORD-C'], 'none lost, none run twice');
   assert.equal(v.run.why, 'Every step is done.');
+});
+
+test('lostConnection, didWork: the connection itself dropped, not a job that met a dead website', async () => {
+  const { lostConnection, didWork } = await import('./lib.mjs');
+  const note = text => ({ kind: 'note', tone: 'error', text }), text = x => ({ kind: 'text', text: x }), turn = (...items) => ({ status: 'failed', items });
+  const settings = 'Claude Code couldn\'t reach Anthropic to load your organization\'s settings (could not connect). Dartmouth Claude Code requires them before a session can start.';
+  const claude = turn(text(NO_API), note(NO_API)), codex = turn(text(NO_CODEX[0]), text(NO_CODEX[1]), note(NO_CODEX[2]), { kind: 'changes' }), org = turn(note(settings));
+  for (const x of [claude, codex, org]) { assert.equal(lostConnection(x), x.items.find(i => i.kind === 'note').text); assert.equal(didWork([x]), false, 'they only say that they can’t connect'); }
+  for (const c of ['getaddrinfo EAI_AGAIN api.anthropic.com', 'getaddrinfo ENOTFOUND x', 'connect ENETUNREACH 1.2.3.4:443', 'connect ECONNREFUSED 1.2.3.4:443', 'connect ETIMEDOUT 1.2.3.4:443', 'fatal: Could not resolve host: github.com', 'stream disconnected before completion: failed to lookup address information: Try again']) assert.equal(lostConnection(turn(note(c))), c);
+
+  const tool = { kind: 'tool', name: 'Bash', detail: 'curl https://dead.example', output: 'getaddrinfo ENOTFOUND dead.example', failed: true };
+  for (const x of [turn(note('The site refused the login.')), turn(tool, text('The site is gone: ENOTFOUND dead.example'), note('exited with code 1')), turn(tool, { kind: 'note', text: 'Quiet for 20 min: ENOTFOUND' }), turn(note(NO_API), note('Stopped after 120 minutes')),
+    { ...claude, status: 'done' }, { ...claude, status: 'stopped' }, turn(), undefined]) assert.equal(lostConnection(x), null, JSON.stringify(x));
+  assert.equal(didWork([turn(tool, ...claude.items)]), true); assert.equal(didWork([turn(text('Half of it is in.')), claude]), true, 'an earlier turn of the thread counts');
+});
+
+test('the words for a lost connection: the report’s reason, and the notification only when jobs were left', async () => {
+  const { offlineWhy, morningNote } = await import('./lib.mjs'), clock = h => `${h}:00 AM`, a = { from: 2, to: 5 }, b = { from: 6, to: 7 };
+  assert.equal(offlineWhy({}, clock), '');
+  assert.equal(offlineWhy({ gaps: [a] }, clock), 'No internet from 2:00 AM to 5:00 AM');
+  assert.equal(offlineWhy({ gaps: [b, a] }, clock), 'No internet from 2:00 AM to 5:00 AM and one shorter time'); assert.match(offlineWhy({ gaps: [b, a, b] }, clock), /and 2 shorter times$/);
+  assert.equal(offlineWhy({ gaps: [a], since: 6, waiting: 9 }, clock), 'No internet from 6:00 AM, so 9 jobs wait for the next night');
+  assert.match(offlineWhy({ since: 6, waiting: 1 }, clock), /, so 1 job waits for the next night$/); assert.equal(offlineWhy({ since: 6 }, clock), 'No internet from 6:00 AM');
+  const done = { status: 'done' }, left = { status: 'skipped' }, say = (why, ...steps) => morningNote({ r: { steps, why }, today: '2026-03-10' });
+  const back = `${offlineWhy({ gaps: [a] }, clock)}. Wake-up time.`, never = `${offlineWhy({ since: 2, waiting: 2 }, clock)}.`;
+  assert.equal(say(never, left, left), 'No internet from 2:00 AM, so 2 jobs wait for the next night.');
+  assert.equal(say(never, done, left, left), 'No internet from 2:00 AM, so 2 jobs wait for the next night.', 'also when some jobs finished');
+  assert.equal(say(back, done, left), 'No internet from 2:00 AM to 5:00 AM.');
+  assert.equal(say(back, done, done), 'All 2 jobs finished. Nothing needs you.', 'nothing was left, so it isn’t worth a word');
+});
+
+// a night hub whose small "is the internet back?" request goes to a server here, which answers as long as the fakes have a connection
+async function offlineHub(t, o = {}) {
+  const fs = await import('node:fs'), http = await import('node:http'), asked = [], net = { hang: false };
+  const server = http.createServer((q, r) => {
+    let body = ''; q.on('data', c => { body += c; }).on('end', () => asked.push([q.method, q.url, body, Object.keys(q.headers).filter(h => /cookie|auth|key/i.test(h)).length]));
+    if (fs.readFileSync(path.join(n.T, 'mode'), 'utf8').trim() !== 'offline') { r.statusCode = 404; r.end(); } else if (!net.hang) q.socket.destroy();
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok)); t.after(() => { server.close(); server.closeAllConnections(); });
+  const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000) }, ...o, env: () => ({ HUB_ONLINE_URL: `http://127.0.0.1:${server.address().port}/`, ...o.env }) });
+  const drop = w => fs.writeFileSync(path.join(n.T, `drop-${w}`), ''), told = async s => (await n.call(`threads/${s.threadId}`)).turns.filter(x => x.role === 'user').map(x => x.text);
+  return { ...n, asked, net, drop, told, word: v => v.run.steps.map(s => [s.title.at(-1), s.status]), off: () => n.until(v => v.brief.state === 'blocked' && v.brief.blocked.offline) };
+}
+const NO_SH = process.platform === 'win32' && 'sh fakes';
+
+test('a night that loses its connection before a step and in the middle of one pauses, survives a restart, and ends with every step done once', { timeout: 120_000, skip: NO_SH }, async t => {
+  const fs = await import('node:fs'), n = await offlineHub(t, { tasks: ['A', 'B', 'C'] });
+  n.mode('offline'); await n.start(); await n.call('night/start', 'POST');
+  let v = await n.off(); const { since } = v.brief.blocked;
+  assert.deepEqual(v.run.steps.map(s => [s.status, s.threadId]), Array(3).fill(['queued', undefined]), 'one failure is enough, and the step is as new');
+  assert.ok(Date.now() - since < 60_000);
+  await n.poke(); await settled(300); await n.poke(); await settled(300);
+  assert.equal(n.read('tries').length, 1, 'no agent is started to find out'); assert.ok(n.asked.length > 1);
+  assert.ok(n.asked.every(x => x.join() === 'HEAD,/,,0'), 'and the request carries nothing');
+  await n.stop(); await n.start(); v = await n.off();
+  assert.deepEqual([v.brief.blocked.since, n.read('tries').length, v.tasks.map(x => x.status)], [since, 1, ['queued', 'queued', 'queued']]);
+
+  n.drop('WORD-B'); n.mode('ok'); // it comes back, and goes again in the middle of B
+  await n.until(x => x.run.steps[0].status === 'done' && !fs.existsSync(path.join(n.T, 'drop-WORD-B'))); v = await n.off();
+  const [, b] = v.run.steps;
+  assert.deepEqual(n.word(v), [['A', 'done'], ['B', 'queued'], ['C', 'queued']]); assert.ok(b.threadId, 'it keeps its thread');
+  assert.deepEqual([b.commit.commits, v.tasks.find(x => x.id === 't-B').status], [1, 'queued'], 'its half is saved, in case the night ends here');
+  assert.ok(v.brief.blocked.since > since, 'a new pause');
+
+  n.mode('ok'); v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.word(v), [['A', 'done'], ['B', 'done'], ['C', 'done']]); assert.deepEqual(v.tasks, []);
+  assert.equal(v.run.steps[1].threadId, b.threadId); assert.equal(v.run.steps[1].commit.commits, 1);
+  const told = await n.told(b); assert.equal(told.length, 2); assert.match(told[1], /^The internet connection dropped partway; it is back now\. Carry on where you left off\./);
+  for (const i of [0, 2]) assert.equal((await n.told(v.run.steps[i])).length, 1);
+  assert.equal(v.run.offline.length, 2); assert.match(v.run.why, /^No internet from \d+:\d\d\s[AP]M to \d+:\d\d\s[AP]M and one shorter time\. Every step is done\.$/);
+});
+
+test('Claude and Codex lose the connection together, each with its own words: both go back, nothing fails; a fault only Codex has can’t loop', { timeout: 120_000, skip: NO_SH }, async t => {
+  const fs = await import('node:fs'), { spawnSync } = await import('node:child_process'), n = await offlineHub(t, { tasks: ['A', 'B'] }), other = path.join(n.T, 'other'), codex = path.join(n.home, '.codex');
+  for (const d of [other, codex]) fs.mkdirSync(d); fs.writeFileSync(path.join(codex, 'auth.json'), '{}');
+  for (const a of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', other, ...a]).status, 0);
+  const lines = (f, ...l) => fs.writeFileSync(path.join(n.T, f), l.map(x => `${JSON.stringify(x)}\n`).join('')), warn = (message, id) => ({ type: 'item.completed', item: { id, type: 'error', severity: 'warning', message } });
+  lines('codex-offline', { type: 'thread.started', thread_id: 'c1' }, ...NO_CODEX.slice(0, 2).map((x, i) => warn(x.replace('Warning: ', ''), `i${i}`)), { type: 'turn.failed', error: { message: NO_CODEX[2] } });
+  lines('codex-ok', { type: 'thread.started', thread_id: 'c1' }, { type: 'item.completed', item: { id: 'i', type: 'agent_message', text: 'Did it.' } }, { type: 'turn.completed', usage: {} });
+  fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\n[ "$1" = exec ] || exit 0\ncat > /dev/null; echo x >> '${n.T}/codex-tries'\nif [ -f '${n.T}/codex-broken' ] || [ "$(cat '${n.T}/mode')" = offline ]; then cat '${n.T}/codex-offline'; exit 1; fi\ncat '${n.T}/codex-ok'\n`, { mode: 0o755 });
+  n.edit(n.file, v => { v.tasks[0].account = 'personal'; Object.assign(v.tasks[1], { account: 'codex', repo: other }); });
+  n.mode('offline'); await n.start(); await n.call('night/start', 'POST');
+  await n.off(); let v = await n.until(x => x.run.steps.every(s => s.status === 'queued'));
+  await n.poke(); await settled(300); await n.poke(); v = await n.off();
+  assert.deepEqual([n.word(v), n.read('tries').length, n.read('codex-tries').length], [[['A', 'queued'], ['B', 'queued']], 1, 1], 'neither error ends the pause of the other');
+  n.mode('ok'); v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual([n.word(v), n.read('ran'), n.read('codex-tries').length, v.run.offline.length], [[['A', 'done'], ['B', 'done']], ['WORD-A'], 2, 1]);
+
+  // the hub itself can connect, so this is Codex's own trouble
+  const first = v.run.startAt; fs.writeFileSync(path.join(n.T, 'codex-broken'), '');
+  await n.call('night/tasks', 'POST', { text: 'Do WORD-C', account: 'codex' }); await n.call('night/tasks', 'POST', { text: 'Do WORD-D', account: 'personal' });
+  await n.call('night/start', 'POST');
+  v = await n.until(x => { assert.notEqual(x.brief.state, 'blocked'); return x.run?.status === 'reported' && x.run.startAt > first; });
+  assert.deepEqual([n.word(v), n.read('codex-tries').length, v.run.why], [[['C', 'failed'], ['D', 'done']], 4, 'Every step is done.']);
+});
+
+test('a connection that never comes back: the jobs wait for the next night, a half done one too, and none is failed', { timeout: 120_000, skip: NO_SH }, async t => {
+  const n = await offlineHub(t, { tasks: ['A', 'B', 'C'] });
+  n.drop('WORD-A'); n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  await n.off(); n.net.hang = true; // from now on the request gets no answer at all
+  await n.stop(); n.edit(n.run(), r => { r.wakeAt = Date.now() + 40 * 60_000 + 7000; }); await n.start(); // the cutoff is in 7 seconds
+  const v = await n.until(x => x.run?.status === 'reported' && x.run.report);
+  assert.deepEqual(n.word(v), [['A', 'skipped'], ['B', 'skipped'], ['C', 'skipped']]);
+  assert.match(v.run.why, /^No internet from \d+:\d\d\s[AP]M, so 3 jobs wait for the next night\.$/);
+  assert.deepEqual([v.tasks.map(x => x.status), n.read('tries').length], [['queued', 'queued', 'queued'], 1]);
+  assert.match((await import('node:fs')).readFileSync(v.run.report, 'utf8'), /Task A \(half done, and that half is on the branch\)/);
+});
+
+test('the connection drops in a step’s short last turn: that step keeps its result, the rest wait', { timeout: 90_000, skip: NO_SH }, async t => {
+  const fs = await import('node:fs'), n = await offlineHub(t, { tasks: ['A', 'B'], env: { HUB_TURN_TIMEOUT_MIN: '0.08' } });
+  fs.writeFileSync(path.join(n.T, 'hang-WORD-A'), ''); n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+  await n.until(() => n.read('ran').length); n.mode('offline');
+  let v = await n.off(); assert.deepEqual([n.word(v), !!v.run.steps[0].wrapUp], [[['A', 'failed'], ['B', 'queued']], true]);
+  n.mode('ok'); v = await n.until(x => x.run?.status === 'reported');
+  assert.deepEqual(n.word(v), [['A', 'failed'], ['B', 'done']]);
 });
 
 // a night with tasks A and B in the hub repo and C in another one; each agent notes its account and browser session, then waits while T/hold exists

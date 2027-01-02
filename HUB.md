@@ -155,6 +155,14 @@ Each night it works through this list, in this order. Steps in different project
 - If two steps in a row fail before doing anything, with the same error, the night pauses and says **Paused: Claude couldn’t start**, with the error and the time of the next try.
 - It tries again every 20 minutes and carries on once a step gets going.
 
+### When the internet goes
+
+- The night pauses as soon as one job fails because this computer has no internet. The Night tab says **Paused: no internet since 2:20 AM**, and **It carries on by itself.**
+- The hub checks once a minute. When the internet is back, a job that hadn't started starts fresh, and a half done one carries on in the same thread.
+- No waiting job is marked failed because of it. If the internet stays away until 40 minutes before you wake up, the jobs left wait for the next night.
+- The report says when it was gone: `No internet from 2:20 AM to 5:10 AM`, or `No internet from 2:20 AM, so 9 jobs wait for the next night`.
+- One exception: a job that had already run out of time and was only writing its ending keeps the result it had.
+
 ### Stays awake
 
 While a night runs, the machine doesn't go to sleep. The screen can still turn off.
@@ -170,7 +178,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Night threads never ask you anything. Questions and permission prompts are declined and listed in the report.
 - The night sends one notification, `Morning report`, 15 minutes before wake-up. A night you started by hand sends it when it ends. Tap it to open the report. It says what matters most first and leaves out the rest:
-  1. Why the night couldn't work, if Claude couldn't start or no job finished.
+  1. Why the night couldn't work: Claude couldn't start, no job finished, or the internet was gone and jobs were left.
   2. What is due today, in its own words: `Due today: Send the Globex form and 2 more.` With nothing due today, what is overdue.
   3. How many other lines in the report need you: `3 more things need you.` **Nice to do** and lines you ticked, answered or put off don't count.
   4. How many jobs failed or ran out of time.

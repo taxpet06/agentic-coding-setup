@@ -165,6 +165,14 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         if (!await until(row)) return 'no row'; row().querySelector('summary').click(); if (!await until(btn)) return 'no button'; btn().click(); return [btn().textContent, posts];
       } finally { window.fetch = real; }`), ['Retrying…', [{ key: '2026-01-03-2300', id: 'bad' }]]);
   });
+  await t.test('a night without internet says since when, in the night’s own time zone, and that it carries on by itself', () => {
+    assert.deepEqual(page(`const real = window.fetch, reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } }), since = Date.parse('2026-01-04T00:20:00Z');
+      const run = { key: '2026-01-04-0100', branch: 'night/2026-01-04-0100', status: 'running', startAt: 1, wakeAt: 2, tz: 'Europe/Athens', trees: {}, steps: [{ id: 'a', title: 'Waiting step', status: 'queued' }] };
+      window.fetch = async (u, o) => /night$/.test(u) ? reply({ settings: { enabled: false }, brief: { state: 'blocked', zone: 'Europe/Athens', blocked: { offline: true, since, error: 'x' } }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge: [], included: [], preview: false, declined: [], yes: [], now: 1 }) : real(u, o);
+      try { location.hash = ''; location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; const card = () => [...document.querySelectorAll('#app main [role=status]')].find(x => x.textContent.includes('no internet'));
+        if (!await until(card)) return 'no card'; const clean = s => s.replace(/\\s/g, ' '); return [...card().querySelectorAll('.name, .meta')].map(x => clean(x.textContent)).concat(clean(document.querySelector('#app .subtitle').textContent).split(' · ')[1]);
+      } finally { window.fetch = real; }`), ['Paused: no internet since 2:20 AM', 'It carries on by itself.', 'Paused: no internet since 2:20 AM']);
+  });
   await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
     ab('set', 'viewport', '390', '844');
     const file = path.join(import.meta.dirname, 'package.json');

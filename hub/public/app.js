@@ -802,7 +802,7 @@ const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? 
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
-    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
+    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: b.blocked?.offline ? `Paused: no internet since ${timeOf(b.blocked.since, b.zone)}` : `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
 }
 const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 'Up next', skipped: 'Not reached', stopped: 'Stopped' };
 const stepDot = s => s.ranOut ? 'warn' : ({ done: 'on', failed: 'bad', running: 'run' })[s.status] ?? '';
@@ -1242,8 +1242,9 @@ function nightScreen(id, params) {
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
       live && data.brief.state === 'blocked' ? h('div', { class: 'group gap', role: 'status' }, h('div', { class: 'row top' }, h('span', { class: 'dot warn', 'aria-hidden': 'true' }),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
-          h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
+        data.brief.blocked.offline ? h('div', { class: 'body' }, h('div', { class: 'name wrap num' }, `Paused: no internet since ${timeOf(data.brief.blocked.since, data.brief.zone)}`), h('div', { class: 'meta wrap' }, 'It carries on by itself.'))
+          : h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
+            h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
       Object.keys(r.trees ?? {}).length && !merged ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       merged && !job ? h('p', { class: 'hint' }, 'Already merged.') : null,

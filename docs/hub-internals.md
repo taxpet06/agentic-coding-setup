@@ -220,6 +220,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - If Claude never starts, or no try fits before 40 minutes to wake-up, the report's reason is `Claude couldn’t start: <error>` and the steps stay queued for the next night.
 - `lib.mjs` `neverStarted`, `sameError`.
 
+## When the internet goes
+
+- `lib.mjs` `lostConnection` reads only a failed turn's last error note: the known texts of Claude and Codex, or a network code such as `EAI_AGAIN`. Tool output and the agent's own text never count, so a job that met a dead website is an ordinary failure.
+- Why not `neverStarted`: both agents also print the error as normal text, so the turn looks as if it got going. On December 31, 2026 and January 1, 2027 that burned almost the whole list.
+- `finishStep` checks it before the two-in-a-row rule. If the hub can't connect either, `run.json` gets `blocked: { offline: true, error, since }`. That survives a restart, and nothing else a step running beside it does ends it.
+  - No work in the thread yet (`didWork`): `requeue`, as new.
+  - Some work: `putBack` commits it, puts its task back in Up next and keeps `threadId`. `dropped` on the step makes `startStep` say that the connection dropped. A step whose accounts all ran out goes through `putBack` too; before, its task stayed `running` and was lost if no account came back that night.
+  - The last short turn (`wrapUp`): the step keeps its result and only the rest waits.
+- `nextStep` then sends one `HEAD` request to `https://api.anthropic.com` a tick (a minute), with no data and a 5 second limit. Any HTTP answer means online. `HUB_ONLINE_URL` points it elsewhere, for tests. No agent is started to find out.
+- If the hub can connect while a step fails this way, it is that agent's own fault. The step is tried again at once, and the second time (`lost` on the step) it is an ordinary failure, so a fault only Codex has can't loop.
+- Nothing new starts later than 40 minutes before wake-up, as always. Steps still queued then are `skipped`, and their tasks stay in Up next.
+- `offline: [{ from, to }]` in `run.json` keeps every time it was gone. `offlineWhy` turns them into the report's reason, naming the longest one. `nightTrouble` puts it in the morning notification only when a step was `skipped`.
+
 ## Stays awake
 
 - It never changes a power setting.

@@ -494,6 +494,15 @@ export function neverStarted(turn) {
   const err = (turn.items ?? []).findLast(i => i.kind === 'note' && i.tone === 'error')?.text;
   return !err || /^Every account is out/.test(err) ? null : err;
 }
+// The connection dropped: a failed turn whose last error note says so → that error, else null. Never the agent's own words or a
+// tool's output: a job that only met a dead website didn't lose its connection.
+const LOST = /\b(?:EAI_AGAIN|ENOTFOUND|ENETUNREACH|ECONNREFUSED|ETIMEDOUT)\b|could not resolve host|failed to lookup address|can[’']t reach the API server|couldn[’']t reach Anthropic|workspace routing discovery failed/i;
+export function lostConnection(turn) {
+  const err = turn?.status === 'failed' ? turn.items?.findLast(i => i.kind === 'note' && i.tone === 'error')?.text : null;
+  return err && LOST.test(err) ? err : null;
+}
+// did a thread get any work done before that? Both agents also say as plain text that they can't connect; a change card alone can be an earlier step's files
+export const didWork = turns => turns.some(t => (t.items ?? []).some(i => !['note', 'seam', 'changes'].includes(i.kind) && !(i.kind === 'text' && LOST.test(i.text))));
 // a file path of two parts or more, one space allowed inside a part (Program Files); the lookbehind keeps URLs and "and/or" out
 const PATHS = /(?<![:\/\\\w.])(?:[a-z]:|~)?[\/\\](?:[^\s:'"\/\\]+(?: [^\s:'"\/\\]+)?[\/\\])+([^\s:'"\/\\]+)/gi;
 // the same error twice? Paths, anything with a digit in it (request ids, times) and case don't count.
@@ -1342,12 +1351,21 @@ export function upcomingReminders(list, now = Date.now(), tz = 'UTC') {
 }
 // ---------- the morning report's notification ----------
 export const CANT_START = 'Claude couldn’t start: '; // how a blocked night's why begins (server.mjs finishNight)
+export const NO_NET = 'No internet from '; // the same for a night that lost its connection
+// that why, without its full stop. gaps: [{ from, to }], the times it was gone; since: when it went, if it never came back; waiting: the jobs left; clock: ms → '2:20 AM'
+export function offlineWhy({ gaps = [], since, waiting = 0 }, clock) {
+  if (since) return `${NO_NET}${clock(since)}${waiting ? `, so ${waiting === 1 ? '1 job waits' : `${waiting} jobs wait`} for the next night` : ''}`;
+  if (!gaps.length) return '';
+  const [long, ...rest] = gaps.toSorted((a, b) => (b.to - b.from) - (a.to - a.from));
+  return `${NO_NET}${clock(long.from)} to ${clock(long.to)}${rest.length ? ` and ${rest.length === 1 ? 'one shorter time' : `${rest.length} shorter times`}` : ''}`;
+}
 // a report's For you lines that still need the owner, by the same rules as its rows (app.js forYou isOpen): answered is what he
 // said Not now, No or Yes to
 export const forYouOpen = (r, answered = []) => (forYouOf(r) ?? []).filter(x => !x.settledBy && !x.optional && !x.lines.some(k => r.ticks?.[k]) && !looseDeclined(x, answered));
-// why a night got nothing done, or '' when it did
+// why a night got nothing done, or left jobs for the next one because the connection was gone; '' when neither
 function nightTrouble({ steps, why, stop }) {
   if (why.startsWith(CANT_START)) return why;
+  if (why.startsWith(NO_NET) && steps.some(s => s.status === 'skipped')) return why.split('. ')[0];
   if (!steps.length || steps.some(s => s.status === 'done')) return '';
   if (stop) return 'You stopped the night before a job finished';
   const failed = steps.find(s => s.status === 'failed' && !s.ranOut);
