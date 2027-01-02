@@ -180,7 +180,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Usage
 
-- Steps run on whichever account still has night budget and isn't busy with another step: the Claude account with the least of its week used goes first, and Codex comes last.
+- Steps run on whichever account still has night budget and isn't busy with another step: the Claude account with the least of its week used goes first, and Codex comes last. A step on Codex can open a browser, take screenshots and run npm too.
 - A usage window that refills before you wake up may be used to the end. Any other, the weekly window included, stops at the cap you set (50% by default).
 - When every account is capped, the night waits for the next reset.
 - The **Account** picker makes a task run on one account only, say the one that can read your Gmail.

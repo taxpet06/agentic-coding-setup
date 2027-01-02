@@ -3772,6 +3772,41 @@ test('a night’s turns get their own temporary folder, gone when the night ends
   for (let i = 0; there(at(old)); i++) { assert.ok(i < 100, 'the folder of the thread carried on by hand stayed'); await settled(50); }
 });
 
+test('a Codex night turn gets browser, screenshot and npm folders it may write to, and its browsers are closed before they go; no other turn gets them', { skip: NO_SH, timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), VARS = ['AGENT_BROWSER_SOCKET_DIR', 'AGENT_BROWSER_SCREENSHOT_DIR', 'npm_config_cache'];
+  const n = await nightHub(t, { main: true, tasks: ['A', 'B'], settings: { wake: utc(Date.now() + 8 * 3_600_000) },
+    env: () => ({ HUB_MERGE_TEST: 'echo "# pass 1"', ...Object.fromEntries(VARS.map(k => [k, undefined])) }) }); // these tests may run inside such a turn themselves
+  const tmp = path.join(n.T, 'tmp'), at = k => path.join(tmp, `hub-night-${k}`), outside = path.join(n.T, 'outside');
+  fs.mkdirSync(path.join(n.home, '.codex')); fs.writeFileSync(path.join(n.home, '.codex', 'auth.json'), '{}');
+  const note = who => `echo "${who} ${VARS.map(k => `\${${k}:-none}`).join(' ')}" >> '${n.T}/vars'\n`;
+  fs.writeFileSync(path.join(n.T, 'work.sh'), note('claude')); // the fake claude runs it
+  fs.writeFileSync(path.join(n.T, 'codex-ok'), [{ type: 'thread.started', thread_id: 'c1' }, { type: 'item.completed', item: { id: 'i', type: 'agent_message', text: 'Did it.' } }, { type: 'turn.completed', usage: {} }].map(x => `${JSON.stringify(x)}\n`).join(''));
+  fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\n[ "$1" = exec ] || exit 0\ngrep -c 'agent-browser open, .* in one command' >> '${n.T}/told'\n${note('codex')}[ -n "$AGENT_BROWSER_SOCKET_DIR" ] && stat -c %a ${VARS.map(k => `"$${k}"`).join(' ')} >> '${n.T}/modes'\ncat '${n.T}/codex-ok'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(n.bin, 'agent-browser'), `#!/bin/sh\n[ "$1" = close ] && { [ -d "$AGENT_BROWSER_SOCKET_DIR" ] && there=yes; echo "$* $AGENT_BROWSER_SOCKET_DIR $there" >> '${n.T}/closed'; exit 1; }\necho true\n`, { mode: 0o755 });
+  // a crashed night whose socket folder is a link to other browsers, and a night folder that isn't the hub's to use
+  for (const d of [outside, at('2026-12-19')]) fs.mkdirSync(d);
+  fs.symlinkSync(outside, path.join(at('2026-12-19'), '.ab')); fs.symlinkSync(outside, at('2026-12-18'));
+  fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true });
+  fs.writeFileSync(path.join(n.state, 'threads', 'hand.json'), JSON.stringify({ id: 'hand', title: 'Night · x', status: 'idle', updatedAt: 9, night: '2026-12-18', providerChoice: 'codex', project: { name: 'repo · night', path: n.repo }, sessions: {}, queue: [], turns: [] }));
+  n.edit(n.file, v => { v.tasks[0].account = 'codex'; v.tasks[1].account = 'personal'; });
+  const idle = async id => { for (let i = 0; (await n.call(`threads/${id}`)).status !== 'idle'; i++) { assert.ok(i < 200, 'thread stuck'); await settled(50); } };
+  const none = who => `${who} none none none`, gone = async k => { for (let i = 0; fs.existsSync(at(k)); i++) { assert.ok(i < 200, `${k}: its folder stayed`); await settled(50); } };
+  n.mode('ok'); await n.start();
+  await n.call('threads/hand/messages', 'POST', { text: 'go on' }); await idle('hand');
+  assert.deepEqual([n.read('vars'), fs.readdirSync(outside)], [[none('codex')], []], 'the night’s folder can’t be used');
+  await idle((await n.call('threads', 'POST', { text: 'hello', provider: 'codex' })).id);
+  assert.deepEqual(n.read('vars').slice(1), [none('codex')], 'a daytime thread');
+
+  await n.call('night/start', 'POST');
+  const { run } = await n.until(v => v.run?.status === 'reported' && v.run.report), dir = at(run.key);
+  await gone(run.key);
+  assert.deepEqual(n.read('vars').slice(2).sort(), [none('claude'), `codex ${dir}/.ab ${dir}/.shots ${dir}/.npm`].sort());
+  assert.deepEqual(n.read('modes'), ['700', '700', '700'], 'only this user can reach a browser’s socket');
+  assert.deepEqual(n.read('told'), ['1', '0', '1'], 'told that its browser lasts one command, at night only');
+  await gone('2026-12-19');
+  assert.deepEqual(n.read('closed'), [`close --all ${dir}/.ab yes`], 'closed once, while its folder was still there, and never through the link; that closing failed didn’t keep the folder');
+});
+
 test('a night belongs to the evening it starts, by the clock in its own zone', async () => {
   const { eveningOf } = await import('./lib.mjs'), A = 'Europe/Athens', at = (iso, tz = A) => eveningOf(Date.parse(iso), tz);
   assert.equal(at('2026-12-26T23:59+02:00'), 6, 'Saturday 23:59');
@@ -5144,7 +5179,7 @@ test('the end of a night names the account that is signed out, a budget stop kee
     fs.writeFileSync(path.join(n.state, 'signed-in.json'), '{"elm":true,"oak":true,"pine":true}');
     fs.writeFileSync(path.join(n.state, 'accounts.json'), JSON.stringify({ elm: { weekly: { utilization: 0.9, resetsAt: Date.now() + 5 * 86_400_000 } } }));
     n.mode('ok'); n.auth(OUT, 'pine'); await n.start();
-    return { ...n, night: async () => { await n.call('night/start', 'POST'); return (await n.until(x => x.run?.status === 'reported')).run; } };
+    return { ...n, night: async () => { await n.call('night/start', 'POST'); return (await n.until(x => x.run?.status === 'reported' && x.run.report)).run; } };
   };
   const left = r => r.steps.filter(s => s.status === 'skipped').map(s => [s.title, s.waitingFor, s.waitingWhy]);
 

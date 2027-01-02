@@ -799,7 +799,7 @@ function runProvider(p, t, turn, prompt, cwd, resumeId, images = []) {
     const img = images.flatMap(f => ['--image', f]); // before --json: --image takes several values
     args = [...c.pre, ...(resumeId ? ['exec', 'resume', resumeId, ...img, '--json', '--skip-git-repo-check', ...cfg, '-'] : ['exec', ...img, '--json', '--skip-git-repo-check', ...cfg, '-'])];
   }
-  if (t.night) env = { ...env, ...nightTmpEnv(t.night), AGENT_BROWSER_SESSION: `night-${path.basename(cwd).replace(/[^\w-]/g, '_').slice(-40)}` }; // its own browser: another project's step may be using one too
+  if (t.night) env = { ...env, ...nightTmpEnv(t.night, !isClaude), AGENT_BROWSER_SESSION: `night-${path.basename(cwd).replace(/[^\w-]/g, '_').slice(-40)}` }; // its own browser: another project's step may be using one too
   return new Promise(resolve => {
     const child = spawn(cmd, args, { cwd, env, shell, ...childOpts, stdio: ['pipe', 'pipe', 'pipe'] });
     const job = running.get(t.id); if (job) Object.assign(job, { child, live: '' });
@@ -913,6 +913,7 @@ async function runTurn(t, turn, force) {
     // Claude gets the stack-router nudge from its UserPromptSubmit hook; Codex has no Claude hooks, so it rides along here
     const hint = family !== 'codex' ? '' : lib.standing((cwd === HUB_DIR ? '[You are in the hub repo. Projects on this machine: ~/.claude/hub/projects.tsv; `hub find <word>` looks one up.]\n' : '')
       + (t.routing === 'manual' ? `[${MANUAL_SKILLS}]\n` : '[Before acting on a coding, UI, debugging or prose task, read ~/.claude/skills/stack-router/SKILL.md and follow its routing: each skill it names is at ~/.claude/skills/<name>/SKILL.md.]\n')
+      + (t.night && lib.codexSandbox(t.mode || PERMISSION_MODE) === 'workspace-write' ? '[A browser closes when the shell command that started it ends, and its page is lost. Put agent-browser open, what you do on the page and the screenshot in one command, joined with &&.]\n' : '') // the sandbox ends every process a command left
       + `[${hubNote(t, cwd)}]\n\n`, t, 'codex');
     const userText = family === 'codex' ? lib.codexCommand(userTurn.text, hasSkill) + fileNote : claudeText;
     const nightStep = tried.length ? nightStepOf(t) : null, newTime = nightStep && !nightStep.wrapUp ? `\n\n[You took over from an account that ran out. ${finishBy(tonight)} This replaces any earlier finish time.]` : ''; // the limit counts from now again
@@ -1824,19 +1825,33 @@ function startNight(key, wakeAt, now = Date.now(), manual = false) {
 // over. Only the real hub has them: a private copy could share the machine's temp folder and the key with the real night.
 const tmpOk = dir => lib.nightTmpOk(dir, fs.lstatSync(dir, { throwIfNoEntry: false }), os.tmpdir(), process.getuid?.());
 let tmpGone = Promise.resolve(); // the delete that is running; a night turn waits for it, then makes the folder again
-function nightTmpEnv(key) {
+const BROWSER_DIR = '.ab'; // short on purpose, see lib.nightTmp
+// codex: its sandbox lets it write here, but not where agent-browser and npm keep their files by default
+function nightTmpEnv(key, codex) {
   const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
   if (!dir) return {};
   try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') { log('night temp folder', e.message); return {}; } }
   if (!tmpOk(dir)) { log(`night temp folder: ${dir} is not this hub's own folder, so it isn't used`); return {}; }
-  return { TMPDIR: dir, ...(WIN && { TMP: dir, TEMP: dir }) };
+  const env = { TMPDIR: dir, ...(WIN && { TMP: dir, TEMP: dir }) };
+  if (!codex) return env;
+  const own = { AGENT_BROWSER_SOCKET_DIR: path.join(dir, BROWSER_DIR), AGENT_BROWSER_SCREENSHOT_DIR: path.join(dir, '.shots'), npm_config_cache: path.join(dir, '.npm') };
+  try { for (const d of Object.values(own)) fs.mkdirSync(d, { recursive: true, mode: 0o700 }); } catch (e) { log('night temp folder', e.message); return env; }
+  return { ...env, ...own };
+}
+// browsers Codex left open have their sockets in the night's folder: once that is deleted nothing can reach them any more
+async function closeNightBrowsers(dir) {
+  const sockets = path.join(dir, BROWSER_DIR), ab = command('agent-browser');
+  if (!ab || !fs.lstatSync(sockets, { throwIfNoEntry: false })?.isDirectory()) return; // not a link: it could lead to the owner's own browsers
+  // shortcut: one that doesn't answer is left to agent-browser's own limit, an hour without use; kill it by pid if that turns out to happen
+  await run(ab.cmd, [...ab.pre, 'close', '--all'], { env: { ...process.env, AGENT_BROWSER_SOCKET_DIR: sockets }, timeout: 30_000, shell: ab.shell }).catch(e => log('night browsers', String(e.stderr || e.message).trim()));
 }
 async function dropNightTmp(key) {
   const dir = MAIN_HUB && lib.nightTmp(os.tmpdir(), key);
   if (!dir || (tonight?.key === key && tonight.status === 'running') || (mergeJob && reported?.key === key) || [...running.keys()].some(id => threads.get(id)?.night === key)) return;
   try {
     if (!tmpOk(dir)) return;
-    await (tmpGone = fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(e => log('night temp folder', e.message)));
+    const gone = closeNightBrowsers(dir).then(() => fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })).catch(e => log('night temp folder', e.message));
+    await (tmpGone = Promise.all([tmpGone, gone])); // closing takes a moment, so another night's delete may still be running
   } catch (e) { log('night temp folder', e.message); }
 }
 // worktrees of earlier nights whose branch is merged are done with; nights older than KEEP_DAYS go entirely
