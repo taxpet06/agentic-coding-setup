@@ -566,6 +566,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.
   - It never closes around a rename box or the row the keyboard is on; the next redraw after that closes it.
   - Until 2026-12-24 an automatic opening was saved as `1` too. Those values were kept, so such a folder stays open until it is tapped closed.
+- **What one status change costs** with History open on desktop (sidebar and Threads tab both full). The page asks every row for its relative time again; setting up a date formatter for each label older than a day was about 90% of the page's script time, so `clock.js` `dayText` keeps two and makes new ones when the device's time zone offset changes. Test: `rows.test.mjs` counts the formatters one change sets up.
+  - Measured 2027-01-02 on dell-wsl, 1280x800, made-up threads marked read one at a time. Script and server work are averages per change; blocked means tasks over 50 ms:
+
+    | | Page script before | after | Blocked before | after | Server (`publishStatus`), not changed |
+    |---|---|---|---|---|---|
+    | 220 threads | 25 ms | 3.5 ms | none | none | 1.5 ms |
+    | 220 threads, CPU 4x slower, 20 changes | 137 ms | 17 ms | 21 tasks, 3.1 s in all | none | |
+    | 3,200 threads, 8 changes | 428 ms | 46 ms | 11 tasks, 4.6 s in all | 6 tasks, 0.4 s in all | 9 to 11 ms |
+  - **By project** draws only the last 24 hours, which need no date: 4 to 5 ms with 3,200 threads, before and after.
+  - Left alone: the hub still draws up and compares every summary per change, and `mergeStatus` takes under 1 ms with 3,200. What is left in the page is mostly `keptList` comparing each row's contents (32 of the 46 ms).
 
 ## Thread names
 

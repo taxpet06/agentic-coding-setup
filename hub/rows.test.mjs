@@ -62,7 +62,15 @@ test('a changed thread redraws only its own row, and the focused row keeps focus
     po.disconnect(); return tasks;`);
   t.diagnostic(`tasks over 50 ms while 8 threads changed, one after another: ${long.length ? long.join(', ') + ' ms' : 'none'}`);
 
+  // the labels of rows that didn't change ("Mon", "Dec 4") must not set up a date formatter each: that was nearly all of a status change's work
+  const made = page(`const was = Date.prototype.toLocaleDateString, Real = Intl.DateTimeFormat; let n = 0;
+    Date.prototype.toLocaleDateString = function (...a) { n++; return was.apply(this, a); };
+    Intl.DateTimeFormat = new Proxy(Real, { construct: (F, a) => (n++, new F(...a)), apply: (F, self, a) => (n++, F(...a)) });
+    try { await call('t28'); await until(() => !unread('sidebar', 't28') && !unread('Threads screen', 't28'), 'the dot to go'); return n; }
+    finally { Date.prototype.toLocaleDateString = was; Intl.DateTimeFormat = Real; }`);
+
   const failures = [];
+  if (made > 20) failures.push(`one changed thread set up ${made} date formatters, one for nearly every row`);
   ['sidebar', 'Threads screen'].forEach((list, i) => {
     const mine = `t${2 + i}`, other = `t${8 + i}`;
     const r = page(`const list = ${JSON.stringify(list)}, el = link(list, '${mine}'), was = new Set(rows(list)); el.focus();

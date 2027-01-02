@@ -735,6 +735,20 @@ test('relative times: "ago" only follows a duration, never a weekday or date', t
   assert.equal(since(0), '');
 });
 
+test('relative times: the day labels are the browser’s own, follow a move to another time zone, and a bad date doesn’t throw', t => {
+  const tz = process.env.TZ;
+  t.after(() => { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; });
+  const at = Date.UTC(2026, 11, 20, 23, 30), day = 86_400_000;
+  let clock; t.mock.method(Date, 'now', () => clock);
+  const seen = ['Asia/Tokyo', 'America/New_York', 'Asia/Tokyo'].map(zone => {
+    process.env.TZ = zone;
+    return [[3, { weekday: 'short' }], [30, { month: 'short', day: 'numeric' }]].map(([n, how]) => { clock = at + n * day; assert.equal(ago(at), new Date(at).toLocaleDateString([], how), zone); return ago(at); });
+  });
+  assert.notDeepEqual(seen[0], seen[1], 'the same moment is another day there'); assert.deepEqual(seen[2], seen[0]);
+  assert.equal(ago(new Date(at).toISOString()), new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' }));
+  assert.equal(ago('nonsense'), 'Invalid Date');
+});
+
 test('device list: a stale copy answers at once while one reload runs behind it', async () => {
   let clock = 0, loads = 0, release;
   const c = staleWhileRevalidate(() => { loads++; return new Promise(r => { release = r; }); }, 8000, () => clock);
