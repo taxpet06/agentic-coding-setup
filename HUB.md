@@ -240,7 +240,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### For you
 
-- The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
+- The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision. In the PDF, a line with a deadline shows its date.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
 - A line that asks you to apply for a job has **Prepare answers** instead, here and in **Coming up**, **Loose ends** and **Sort them**. It opens a new thread in that line's project with a request typed in: find the form's questions, and write each answer ready to paste.
   - You read it and press **Start**; nothing is sent before that. The box grows with the message, so you can read it first.

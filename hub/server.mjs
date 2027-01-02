@@ -2369,7 +2369,7 @@ ${(s.files ?? []).filter(f => !f.image).map(f => `<p class="meta">Attached: ${es
   const skipped = r.steps.filter(s => s.status === 'skipped');
   const forYou = (lib.forYouOf(r) ?? lib.forYouList(r.steps)).filter(notSignIn), open = forYou.filter(x => !x.settledBy && !x.optional), nice = forYou.filter(x => !x.settledBy && x.optional), sorted = forYou.filter(x => x.settledBy);
   const short = s => s.length > 60 ? `${s.slice(0, 59).trimEnd()}…` : s; // the full titles head the sections below
-  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
+  const forYouLi = x => `<li>${esc(x.action)} <span class="meta">(${x.due ? `due ${esc(lib.dueDay(x.due, r.key))}; ` : ''}${esc(x.settledBy ? `sorted by: ${x.settledBy}` : x.from.map(short).join(', '))}${x.repo ? `, ${esc(x.repo.split(/[\\/]/).pop())}` : ''})</span></li>`;
   // the first page: a line per step, each linked to its section
   const group = s => s.status !== 'done' ? 0 : s.kind === 'recurring' || s.source === 'you' ? 1 : (s.repo ?? HUB_DIR) === HUB_DIR && s.commit?.commits ? 2 : 3;
   const briefLi = (s, i) => { const line = lib.stepLine(s.summary); return `<li${s.ranOut ? ' class="ranout"' : ''}><a href="#step-${i + 1}">${esc(line || s.title)}</a>${line ? ` <span class="meta">${esc(short(s.title))}${s.ranOut ? ' (ran out of time)' : ''}</span>` : ''}</li>`; };

@@ -362,7 +362,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Do it** also fills in the project when the step named the repo.
 - Ticks are kept by the machine that ran the night, in that night's `run.json` (`ticks`, by item id), through `POST /api/night/tick` with `{ key, id, done }`.
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
-- A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
+- A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**. The PDF prints it after the action, as `(due Jan 9; <step>)`.
 
 **Nice to do** (`[optional]` on a line, `optional: true` on the item)
 

@@ -4267,6 +4267,14 @@ test('the report’s PDF gets smaller pictures, all pages, and a full-size print
 
   const real = spawnSync('sh', ['-c', 'command -v agent-browser'], { encoding: 'utf8' }).stdout.trim();
   if (!real) return t.skip('agent-browser is not installed');
+  const poppler = !spawnSync('pdftotext', ['-v']).error;
+  if (!poppler) t.diagnostic('NOT RUN: the check that the PDF keeps the summary’s end, the action and its date (pdftotext, from poppler-utils, is not installed)');
+  const words = (file, ...args) => { // line wraps and page breaks become one space; a missing word still shows
+    const x = spawnSync('pdftotext', [...args, file, '-'], { encoding: 'utf8' }); assert.equal(x.status, 0, x.stderr); return x.stdout.replace(/\s+/g, ' ');
+  };
+  const tail = 'The very last words are seven violet lanterns drifting past the quiet harbour wall until the morning ferry finally leaves.';
+  const action = 'Return the borrowed copper telescope to the imaginary lighthouse keeper on Marzipan Island before the summer visitors arrive';
+  const summary = `Made pictures.\n\n${Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} describes another made up picture in enough plain words to wrap over more than one printed line of the report.`).join('\n\n')}\n\n${tail}`;
   const print = async (key, broken) => { // a night that only has to write its report; each its own key, so its own browser session
     const n = await nightHub(t, {}), night = path.join(n.state, 'night', key), up = path.join(n.T, 'up');
     fs.mkdirSync(night, { recursive: true }); fs.mkdirSync(up);
@@ -4275,18 +4283,25 @@ test('the report’s PDF gets smaller pictures, all pages, and a full-size print
     fs.writeFileSync(path.join(n.bin, 'agent-browser'), `#!/bin/sh\n${broken ? `case "$*" in *eval*) echo 'canvas went away' >&2; exit 1;; esac\n` : `case "$*" in *' pdf '*) HOME='${process.env.HOME}' '${real}' "$1" "$2" eval "$(cat '${n.T}/pixel.js')" > '${n.T}/pixel';; esac\n`}HOME='${process.env.HOME}' exec '${real}' "$@"\n`, { mode: 0o755 });
     const files = Object.entries(pics).map(([name, b]) => { fs.writeFileSync(path.join(up, name), b); return { name, stored: path.join(up, name), image: true, caption: name }; });
     fs.writeFileSync(path.join(night, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'running', stop: true, startAt: Date.now() - 9e6, wakeAt: Date.now() + 9e6, tz: 'UTC', cap: 50, rounds: 3, trees: {},
-      steps: [{ id: 's', kind: 'task', title: 'Pictures', status: 'done', summary: 'Made pictures.', files }] }));
+      steps: [{ id: 's', kind: 'task', title: 'Pictures', status: 'done', summary, forYou: [{ action, repo: null, due: '2099-01-09' }], files }] }));
     n.mode('ok'); await n.start(); await n.until(() => n.json(n.run()).pdf);
     const pdf = fs.readFileSync(path.join(night, 'report.pdf')), text = pdf.toString('latin1');
     for (const [name, b] of Object.entries(pics)) assert.ok(fs.readFileSync(path.join(night, 'shots', `${Object.keys(pics).indexOf(name)}-${name}`)).equals(b), 'the original is untouched');
     assert.match(fs.readFileSync(path.join(night, 'report.html'), 'utf8'), /<img src="shots\/0-wide\.png">/);
     assert.ok(!fs.existsSync(path.join(night, 'report.print.html')), 'the print copy is gone');
+    if (poppler) {
+      const file = path.join(night, 'report.pdf'), which = broken ? 'full-size PDF' : 'smaller-picture PDF', first = words(file, '-l', '1');
+      assert.ok(words(file).includes(tail), `${which}: the end of the long summary`);
+      assert.ok(first.includes(action), `${which}: the action on the first page: ${first}`);
+      assert.ok(first.includes(`${action} (due Jan 9`), `${which}: its date on the first page: ${first}`);
+    }
     return { size: pdf.length, pages: text.match(/\/Type\s*\/Page\b/g)?.length, jpegs: text.match(/DCTDecode/g)?.length ?? 0, pixel: n.read('pixel').join(), log: fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8') };
   };
   const [small, full] = await Promise.all([print('2099-01-01'), print('2099-01-02', true)]);
   assert.ok(small.size < total / 4, `${small.size} bytes from ${total}`); assert.equal(small.jpegs, 3, 'all but the broken one');
   assert.match(small.pixel, /left: 25[45],25[45],25[45],255/, 'see-through parts are white'); assert.doesNotMatch(small.log, /not shrunk/);
-  assert.ok(small.pages >= 4, `${small.pages} pages`); assert.equal(small.pages, full.pages, 'the same pages either way');
+  // the long summary takes 2 of the 6
+  assert.ok(small.pages >= 6, `${small.pages} pages`); assert.equal(small.pages, full.pages, 'the same pages either way');
   assert.equal(full.jpegs, 0); assert.equal(full.log.match(/pictures not shrunk, printing them full size: canvas went away/g)?.length, 1);
 });
 
