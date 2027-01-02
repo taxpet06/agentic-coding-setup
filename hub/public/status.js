@@ -69,6 +69,8 @@ export function pushWhy(error) {
 export const nightDay = key => new Date(`${key.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 // which evenings a repeating night task runs on: 0 (Sunday) to 6; none saved means every night
 export const WEEK = [1, 2, 3, 4, 5, 6, 0], DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+// an account's name from its id alone, for one that isn't on the machine (any more)
+export const accountName = id => id === 'codex' ? 'Codex' : /^codex-/.test(id) ? `Codex ${id.charAt(6).toUpperCase()}${id.slice(7)}` : `Claude ${id}`;
 export const dueOn = (days, evening) => !days?.length || days.includes(evening);
 export const nightsText = days => !days?.length || days.length === 7 ? 'Every night' : days.length === 1 ? `${DAY_NAMES[days[0]]}s` : WEEK.filter(d => days.includes(d)).map(d => DAY_NAMES[d].slice(0, 3)).join(', ');
 // 'Saturday night', or null when it runs on this evening

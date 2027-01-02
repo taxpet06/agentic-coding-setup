@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
+import { RAN_OUT, accountName, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -27,7 +27,7 @@ function noteInfo(id, info) {
 }
 const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info ?? null;
 const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
-const acctLabel = p => ACCT[p]?.label ?? p;
+const acctLabel = p => ACCT[p]?.label ?? (p ? accountName(p) : p);
 const acctShort = p => ACCT[p]?.short ?? p;
 // the hubs' account colours (server.mjs PALETTE) are pastels made for dark; the light theme swaps each for a saturated twin
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
@@ -837,7 +837,8 @@ function nightScreen(id, params) {
       h('div', { class: 'body' }, h('div', { class: 'name' }, { true: 'Ready for tonight', warn: 'Almost ready', false: 'Not ready yet' }[worst]),
         h('div', { class: 'meta num' }, `Checked ${timeOf(checks.at)}`)), again),
       worst === true ? null : checks.checks.map(c => h('div', { class: 'row top' }, h('span', { class: `dot ${CHECK_DOT[c.ok]}`, 'aria-hidden': 'true' }),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, c.label, h('span', { class: 'sr' }, { true: ': ok', warn: ': look at this', false: ': not ready' }[c.ok])), h('div', { class: 'meta wrap' }, c.detail)))))];
+        h('div', { class: 'body' }, h('div', { class: 'name wrap' }, c.label, h('span', { class: 'sr' }, { true: ': ok', warn: ': look at this', false: ': not ready' }[c.ok])), h('div', { class: 'meta wrap' }, c.detail),
+          ...(c.signIn ?? []).map(s => signInBox(id, s.account, s.command, () => { load(true); check(true); }))))))];
   }
   const machines = h('div', { class: 'mfilter night-m', role: 'group', 'aria-label': 'Machine', hidden: true });
   if (!key) content.before(machines);
@@ -889,7 +890,8 @@ function nightScreen(id, params) {
     options: [{ value: '', label: HUB_LIST }, ...projectOptions((projects ?? []).filter(p => p.path !== data.hub))], onPick });
   // a task that needs one account (say the one with Gmail connected) waits for it and never runs on another
   const acctPicker = value => picker({ label: 'Account', value: value ?? '', options: [{ value: '', label: 'Any account' }, ...(data.accounts ?? []).map(a => ({ value: a.id, label: a.label }))] });
-  const runsOn = t => t.account ? `Runs on ${acctShort(t.account)}` : null;
+  const out = t => !!t.account && !!data.accounts?.find(a => a.id === t.account)?.signedOut, metaOf = t => `meta${out(t) ? ' wrap' : ''}`; // the reason is never cut off
+  const runsOn = t => !t.account ? null : out(t) ? `Waits for ${acctLabel(t.account)}, signed out` : `Runs on ${acctShort(t.account)}`;
   function addForm(every = false) {
     const dkey = every ? `${draft}/every` : draft, list = every ? 'recurring' : 'tasks';
     const text = h('textarea', { rows: 2, placeholder: every ? 'Something to do every night' : 'Something to do tonight', 'aria-label': every ? 'New recurring task' : 'New task', oninput: () => saved.set(dkey, text.value) });
@@ -963,7 +965,7 @@ function nightScreen(id, params) {
     const row = t => t.status === 'failed' ? failedRow(t) : t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', 'data-line': `task:${t.id}`, disabled: t.status === 'running' || t.id.startsWith('new-'),
       onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
       h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
-        h('div', { class: 'meta' }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', t.left && t.status !== 'running' ? 'ran out of time, carries on next' : null, runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
+        h('div', { class: metaOf(t) }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', t.left && t.status !== 'running' ? 'ran out of time, carries on next' : null, runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
       t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
     return [h('h2', { class: 'section' }, 'Up next'), addForm(),
       ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, (n => n ? h('span', { class: 'num' }, ` · ${n}`) : null)(lists.get(k).filter(t => t.status !== 'failed').length)), h('div', { class: 'group uplist' }, lists.get(k).map(row))]),
@@ -992,7 +994,7 @@ function nightScreen(id, params) {
     const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': label, onchange });
     const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', {}, h('div', { class: `row${t.on ? '' : ' dim'}` },
       h('button', { class: 'row-main', type: 'button', disabled: t.id.startsWith('new-'), onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
-        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: metaOf(t) }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
       sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })), nights(t, t.id, t.title, days => api(`${dev(id)}night/recurring/${t.id}`, { method: 'PATCH', body: { days } }))));
     const built = data.builtins.map(b => h('div', {}, h('div', { class: `row${b.on ? '' : ' dim'}` },
       h('div', { class: 'body' }, h('div', { class: 'name' }, b.title), h('div', { class: 'meta wrap' }, b.desc)),
@@ -1030,7 +1032,7 @@ function nightScreen(id, params) {
     } },
       h('summary', { class: `row${keep && !keep.checked ? ' dim' : ''}` }, h('span', { class: `dot ${stepDot(s)}` }),
         h('div', { class: 'body' }, h('div', { class: 'name' }, s.title), said ? h('div', { class: 'meta snip said' }, said) : null,
-          h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.ranOut ? 'ranout' : s.status}` }, s.ranOut ? RAN_OUT : STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctShort(s.waitingFor)}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
+          h('div', { class: `meta num${s.waitingFor || (s.status === 'queued' && out(s)) ? ' wrap' : ''}` }, ...joinDots([h('span', { class: `sw ${s.ranOut ? 'ranout' : s.status}` }, s.ranOut ? RAN_OUT : STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctLabel(s.waitingFor)}${s.waitingWhy ? `, ${s.waitingWhy}` : ''}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
         keep, icon('chev', 'chev')),
       eager ? body() : null);
     return d;
@@ -1323,7 +1325,9 @@ function nightScreen(id, params) {
     try {
       const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
       if (at !== ticks || daysSaving || answering) return; // asked before a tick, an answer or a choice of nights was saved
+      const ins = d => JSON.stringify(d?.accounts), moved = data && !key && ins(got[0]) !== ins(data); // signed in or out meanwhile, maybe on another device
       [data, projects, serving] = got;
+      if (moved) check();
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed

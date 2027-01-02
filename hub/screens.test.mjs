@@ -1282,6 +1282,55 @@ echo '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
+test('a job set to a signed-out account: one yellow line with Sign in and the command, its own small line, and the reason in the report, on two phones and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-cantrun-')), bin = path.join(state, 'bin'), session = `hub-cantrun-${process.pid}`, base = `http://127.0.0.1:${port}/`, night = path.join(state, 'night');
+  for (const d of ['bin', '.claude-oak', '.claude-pinecone']) fs.mkdirSync(path.join(state, d));
+  for (const d of ['.claude-oak', '.claude-pinecone']) fs.writeFileSync(path.join(state, d, '.claude.json'), '{}');
+  fs.writeFileSync(path.join(state, 'signed-in.json'), '{"oak":true,"pinecone":true}');
+  const job = (id, title, account) => ({ id, title, prompt: title, source: 'you', status: 'queued', at: 1, account });
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ settings: { enabled: true, tz: 'UTC', tzAuto: false }, tasks: [job('a', 'Check my email for replies from the garden club', 'pinecone'), job('b', 'Sweep the yard', 'oak')], recurring: [{ id: 'r', title: 'Sort the post', prompt: 'Sort the post', on: true, account: 'pinecone' }] }));
+  const step = (id, title, more) => ({ id, kind: 'task', title, source: 'you', status: 'skipped', ...more });
+  const run = (key, why, steps, at) => { fs.mkdirSync(path.join(night, key), { recursive: true }); fs.writeFileSync(path.join(night, key, 'run.json'), JSON.stringify({ key, state, branch: `night/${key}`, status: 'reported', notified: true, why, startAt: at, endedAt: at + 1e6, wakeAt: at + 2e6, tz: 'UTC', trees: {}, steps })); };
+  run('2026-12-20', 'What’s left needs an account that reached its night budget.', [step('o', 'An older job', { waitingFor: 'pinecone' })], Date.now() - 2e8); // from before the reason was kept
+  run('2026-12-21', '1 job needs Claude pinecone, which is signed out. The rest needs an account that reached its night budget.', [step('x', 'Check my email', { account: 'pinecone', waitingFor: 'pinecone', waitingWhy: 'signed out' }), step('y', 'Water the plants', { account: 'oak', waitingFor: 'oak' })], Date.now() - 1e8);
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *pinecone) cat "${state}/pinecone" 2>/dev/null || { echo '{"loggedIn":false}'; exit 1; }; exit 0;; esac\necho '{"loggedIn":true}'\n`, { mode: 0o755 });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id, at = `#/d/${encodeURIComponent(self)}/night`;
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await wait(100); } throw new Error('never: ' + f); };
+    const row = (all, text) => [...document.querySelectorAll(all)].find(r => r.querySelector('.name')?.textContent.includes(text)), line = () => row('.checks .row', 'can’t run'), meta = (all, text) => row(all, text)?.querySelector('.meta').textContent; ${body} })()`).result;
+  const shot = name => process.env.SHOTS && ab('screenshot', path.join(process.env.SHOTS, `cantrun-${name}.png`));
+  ab('open', `${base}${at}`);
+  for (const [w, h] of [['390', '844'], ['320', '700'], ['1280', '900']]) {
+    ab('set', 'viewport', w, h); ab('open', `${base}${at}`); ab('reload');
+    assert.deepEqual(page(`await until(line); const l = line(), n = l.querySelector('.name'), edge = l.getBoundingClientRect().right;
+      return [[...document.querySelectorAll('.checks .name')].filter(x => x.textContent.includes('can’t run')).length, n.firstChild.textContent, l.querySelector('.meta').textContent, l.querySelector('.dot').className, [...l.querySelectorAll('button')].map(b => b.textContent), l.querySelector('code').textContent,
+        [...l.querySelectorAll('button, code, .name')].every(x => x.getBoundingClientRect().right <= edge) && n.scrollWidth <= n.clientWidth && document.documentElement.scrollWidth <= innerWidth, [...l.querySelectorAll('button')].every(b => b.offsetHeight >= 44)];`),
+    [1, '2 jobs can’t run tonight: Claude pinecone is signed out', 'Check my email for replies from the garden club, and 1 more.', 'dot warn', ['Sign in', 'Copy'], 'CLAUDE_CONFIG_DIR=~/.claude-pinecone claude auth login', true, true], `${w} px`);
+    page(`line().scrollIntoView({ block: 'center' });`); shot(`${w}-ready`);
+    assert.deepEqual(page(`return [meta('.uplist .row', 'Check my email'), meta('.uplist .row', 'Sweep').toLowerCase(), meta('.row', 'Sort the post'), meta('.nstep .row', 'Check my email'), meta('.nstep .row', 'Water')];`),
+      ['Yours · Waits for Claude pinecone, signed out', 'yours · runs on oak', 'Waits for Claude pinecone, signed out · This setup and the hub', 'Not reached · waiting for Claude pinecone, signed out', 'Not reached · waiting for Claude oak'], `${w} px`);
+    assert.deepEqual(page(`return [...document.querySelectorAll('.uplist .meta, .nstep .meta')].filter(x => /signed out/.test(x.textContent)).map(x => x.scrollWidth <= x.clientWidth);`), [true, true], `${w} px: the reason is never cut off`);
+    page(`row('.uplist .row', 'Check my email').scrollIntoView({ block: 'center' });`); shot(`${w}-upnext`);
+    page(`row('.nstep .row', 'Check my email').scrollIntoView({ block: 'center' });`); shot(`${w}-report`);
+    ab('open', `${base}${at}?key=2026-12-20`);
+    assert.equal(page(`await until(() => row('.nstep .row', 'An older job')); return meta('.nstep .row', 'An older job');`), 'Not reached · waiting for Claude pinecone', 'a report from before');
+  }
+  // signed in meanwhile, maybe on another device: both lines go by themselves
+  ab('open', `${base}${at}`); page(`await until(line);`);
+  fs.writeFileSync(path.join(state, 'pinecone'), '{"loggedIn":true}'); fs.writeFileSync(path.join(state, '.claude-pinecone', '.credentials.json'), '{}');
+  assert.equal(page(`await until(() => !line() && document.querySelector('.checks')); return meta('.uplist .row', 'Check my email').toLowerCase();`), 'yours · runs on pinecone');
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('night-shift threads stay behind the Night chip in every thread list and in search', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-nights-')), bin = path.join(state, 'bin'), session = `hub-nights-${process.pid}`, base = `http://127.0.0.1:${port}/`;

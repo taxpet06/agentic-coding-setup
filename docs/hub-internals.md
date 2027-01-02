@@ -216,7 +216,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Stays awake** says what keeps the machine awake tonight.
 - **Closing the lid** (Windows and WSL) says whether closing it while plugged in would put it to sleep, with the setting to change. From `powercfg /qh`, read at most every 5 minutes.
 - **Claude starts** is the result of the test before bedtime, once that has run.
-- `GET /api/night/check`.
+- **Jobs that can't run** (`lib.mjs` `cantRun`, `cantRunText`): waiting one-off tasks and the repeating ones due that evening, grouped by the account they are set to, when that account is signed out (`signedOut`, the test Coming up uses), no longer on this machine, or its sign-in ends before the night starts.
+  - An account that hasn't answered yet, or a logged-out Codex, is unknown and never listed. A task without an account never counts.
+  - The check `jobs` has `signIn: [{ account, command }]`, drawn with the same box as in Accounts. While it is there, the account's own row leaves the renew command out.
+  - `GET /api/night` has `signedOut` on each of its `accounts`, for the small line on a task. When that changes, the app asks for the check again.
+- `GET /api/night/check`. It waits for the first look at the accounts after a start.
 
 ## Test before bedtime
 
@@ -224,6 +228,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Once per night, 45 minutes before a scheduled night: one real request (Haiku, one word) per logged-in Claude account.
 - It loads your user settings with their hooks off, so a broken settings file shows up. Any answer counts.
 - Kept in `night.json` as `bedtime`, so a restart doesn't repeat it. `server.mjs` `bedtimeTest`.
+- After the test the same function looks for jobs that can't run (`cantRun`, above) and sends one notification for all of them. If no Claude account started, only the older message goes out.
+  - `bedtime.told` is `{ <account>: true }`, or the end date for a sign-in that is about to end. It is carried from night to night and saved before sending. A notification goes out only when an account isn't in it yet.
+  - `checkProviders` takes an account out once it is signed in, with another end date than the one told. A check without an answer changes nothing.
+  - Nothing is sent where the test itself doesn't run: a private copy, a machine without Claude accounts, or Windows when Claude only starts through `cmd.exe`.
 
 ## When Claude can't start
 
@@ -298,6 +306,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - **Merge now** treats it like any other step with commits: the tests and the merge check decide. Its **Keep** switch leaves it out.
   - **Try again** shows only when it committed nothing, as for a failed step; otherwise the finished part is saved and the rest carries on.
 - **Carry on**: the left-over text is kept as `left` on the repeating or one-off task in `night.json`, and `leftNote` adds it to the next run's prompt as an agent's notes, not the owner's words. It goes when a run finishes or the owner rewrites the task. A run that failed or was never reached keeps the older one. A one-off task goes back to `queued`. Built-in steps get the last turn but carry nothing on.
+- **Jobs left for an account**: `lib.mjs` `leftWhy` writes the night's reason when nothing that is left can run: `2 jobs need Claude personal, which is signed out.`, the budget sentence, or both. An account the night could use but that had no room is a budget stop; one it couldn't use at all is not.
+  - `finishNight` saves `waitingWhy` (`waitReason`) beside `waitingFor` on such a step. It is missing for a budget stop and in reports from before January 2, 2027, which then show only the account.
+  - `nextStep` asks for the usable accounts each time, so a job runs in the same night once its account is signed in. A night with nothing else to do doesn't wait for that.
 - Reports older than 30 days are deleted. An unmerged branch stays in its repo.
 - The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.
 - `stepPrompt` asks for an `Assumptions:` section after the required first sentence and before `For you:`. `lib.mjs` `parseAssumptions` keeps `step.summary` unchanged, saves up to three bullets in `step.assumptions`, and puts the display-only version in `step.summaryBody`; headings inside fenced code and malformed headings do not count. Old reports use `summary` as their body.

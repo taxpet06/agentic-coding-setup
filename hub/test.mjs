@@ -809,6 +809,41 @@ test('sync state: git status --porcelain -b → changed, ahead, behind, upstream
   assert.equal(gitSync('## No commits yet on main\n').upstream, null);
 });
 
+test('jobs that can’t run: signed out, gone, a sign-in that ends first, no answer yet, no account, not due this evening', async () => {
+  const { cantRun, cantRunText, leftWhy, waitReason, accountChecks } = await import('./lib.mjs');
+  const startAt = Date.parse('2026-12-31T22:30:00Z'), job = (title, account, more) => ({ title, account, status: 'queued', ...more }), ends = at => ({ label: 'Claude elm', loggedIn: true, loginExpiresAt: at });
+  const accounts = { oak: { label: 'Claude oak', loggedIn: true }, pine: { label: 'Claude pine', signedOut: true }, ash: { label: 'Claude ash' }, elm: ends('2026-12-31T22:00:00.000Z'), codex: { label: 'Codex', loggedIn: false } };
+  const out = (tasks, recurring = [], more) => cantRun({ tasks, recurring, evening: 4, accounts, startAt, ...more }), rows = (...a) => out(...a).map(x => [x.label, x.reason, x.jobs]);
+
+  assert.deepEqual(rows([job('Water the plants.', 'pine'), job('Feed the cat', 'oak'), job('Any account')]), [['Claude pine', 'signed out', ['Water the plants.']]]);
+  assert.deepEqual(rows([job('a', 'ash'), job('b', 'codex')]), [], 'no answer yet is not signed out');
+  assert.deepEqual(rows([job('a', 'pine')], [], { accounts: {} }), [], 'nobody looked yet');
+  assert.deepEqual(rows([job('a', 'birch'), job('b', 'codex-lab')]), [['Claude birch', 'no longer on this machine', ['a']], ['Codex Lab', 'no longer on this machine', ['b']]]);
+  assert.deepEqual(rows([job('a', 'elm')]), [['Claude elm', 'sign-in ends before the night starts', ['a']]]);
+  assert.deepEqual(rows([job('a', 'elm')], [], { accounts: { elm: ends('2027-01-01T02:00:00.000Z') } }), [], 'ends later in the night: it can start');
+  assert.deepEqual(rows([job('failed', 'pine', { status: 'failed' }), job('running', 'pine', { status: 'running' })],
+    [{ title: 'Thursdays', on: true, days: [4], account: 'pine' }, { title: 'Fridays', on: true, days: [5], account: 'pine' }, { title: 'paused', on: false, account: 'pine' }, { title: 'every night', on: true, account: 'pine' }]), [['Claude pine', 'signed out', ['Thursdays', 'every night']]]);
+
+  const two = out([job('Water the plants.', 'pine'), job('Feed the cat', 'pine')]);
+  assert.deepEqual(cantRunText(two), { title: '2 jobs can’t run tonight', why: 'Claude pine is signed out', jobs: 'Water the plants, and 1 more.' });
+  assert.deepEqual(cantRunText(out([job('Is it ok?', 'birch')]), 'den'), { title: '1 job can’t run tonight', why: 'Claude birch is no longer on den', jobs: 'Is it ok?' });
+  assert.equal(cantRunText(out([job('a', 'pine'), job('b', 'elm')]), 'den').why, 'Claude pine is signed out on den, Claude elm’s sign-in on den ends before the night starts');
+  assert.match(cantRunText(out([job('long '.repeat(30), 'pine')])).jobs, /^(long )+l?o?n?g?…$/);
+
+  // the end of the night. room: the accounts that could be used
+  const full = { ok: false }, free = { ok: true }, s = account => ({ account });
+  assert.equal(leftWhy([s('pine'), s('pine')], { oak: free }, accounts), '2 jobs need Claude pine, which is signed out.');
+  assert.equal(leftWhy([s('pine'), s('birch'), s('oak')], { oak: full }, accounts), '1 job needs Claude pine, which is signed out. 1 job needs Claude birch, which is no longer on this machine. The rest needs an account that reached its night budget.');
+  assert.equal(leftWhy([s('oak')], { oak: full, elm: free }, accounts), 'What’s left needs an account that reached its night budget.');
+  assert.equal(leftWhy([s()], { oak: full }, accounts), 'Every account reached its night budget.');
+  assert.equal(leftWhy([s()], {}, accounts), 'No account is signed in.'); assert.equal(leftWhy([s()], {}, { ash: {} }), 'No account was ready.');
+  assert.deepEqual(['oak', 'pine', 'birch', 'codex'].map(id => waitReason(id, { oak: full }, accounts)), [null, 'signed out', 'no longer on this machine', 'not ready']);
+
+  // the account's own row leaves the command to the line about the jobs
+  const row = said => accountChecks([{ id: 'elm', label: 'E', loggedIn: true, room: free, said, a: { signIn: { at: 1, days: 0, text: 'Sign-in ends Dec 31', fix: 'FIX' } } }], String, 2)[0].detail;
+  assert.deepEqual([row(false), row(true)], ['Will have room. Sign-in ends Dec 31. To renew it, run: FIX', 'Will have room. Sign-in ends Dec 31']);
+});
+
 test('night readiness: disk, accounts and the hub repo turn into ok, warn or fail', async () => {
   const { diskCheck, accountChecks, repoCheck } = await import('./lib.mjs');
   const GB = 1024 ** 3;
@@ -3053,7 +3088,7 @@ async function nightHub(t, { accounts = ['personal'], settings = {}, tasks = [],
   const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
   for (const a of [['init', '-q'], ['commit', '-q', '--allow-empty', '-m', 'x']]) assert.equal(spawnSync('git', ['-C', repo, ...a], { env: genv }).status, 0);
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-[ "$1" = auth ] && { cat "${T}/auth" 2>/dev/null || echo '{"loggedIn":true}'; exit 0; }
+[ "$1" = auth ] && { cat "${T}/auth-\${CLAUDE_CONFIG_DIR##*.claude-}" 2>/dev/null || cat "${T}/auth" 2>/dev/null || echo '{"loggedIn":true}'; exit 0; }
 in=$(cat); mode=$(cat "${T}/mode-\${CLAUDE_CONFIG_DIR##*.claude-}" 2>/dev/null || cat "${T}/mode")
 case "$*" in *haiku*) echo "$*" >> "${T}/asked";; esac
 echo x >> "${T}/tries"
@@ -3098,7 +3133,7 @@ echo '{"type":"result","is_error":false,"result":"Did it."}'
   const call = (p, method = 'GET', body) => fetch(`${base}${p}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
   const poke = () => call('night/settings', 'PUT', {}); // saving settings runs the night's clock at once instead of on the minute
   const until = async ok => { for (let i = 0; ; i++) { await poke(); const v = await call('night'); if (ok(v)) return v; assert.ok(i < 150, `stuck: ${JSON.stringify([v.brief, v.run?.steps])}`); await new Promise(r => setTimeout(r, 100)); } };
-  return { T, repo, start, stop, kill: () => { const gone = new Promise(r => h.once('exit', r)); h.kill('SIGKILL'); return gone; }, base: () => base, call, poke, until, read, json, file, state, home, bin, auth: x => fs.writeFileSync(path.join(T, 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
+  return { T, repo, start, stop, kill: () => { const gone = new Promise(r => h.once('exit', r)); h.kill('SIGKILL'); return gone; }, base: () => base, call, poke, until, read, json, file, state, home, bin, auth: (x, a) => fs.writeFileSync(path.join(T, a ? `auth-${a}` : 'auth'), JSON.stringify(x)), mode: (m, a) => fs.writeFileSync(path.join(T, a ? `mode-${a}` : 'mode'), m),
     run: () => path.join(state, 'night', fs.readdirSync(path.join(state, 'night')).find(k => fs.existsSync(path.join(state, 'night', k, 'run.json'))), 'run.json'),
     edit: (f, fn) => { const v = json(f); fn(v); fs.writeFileSync(f, JSON.stringify(v)); },
     notes: () => (fs.readFileSync(path.join(state, 'agent.log'), 'utf8').match(/ notify .*/g) ?? []).map(l => l.slice(' notify '.length)) };
@@ -3144,6 +3179,8 @@ test('the morning notification: what is due, a night that couldn’t work, what 
   assert.equal(say({ steps: [failed, { status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished: The site refused the login.');
   assert.equal(say({ steps: [ranOut], why: 'Wake-up time.' }), 'No job finished: they ran out of time.');
   assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Every account reached its night budget.' }), 'No job finished: every account reached its night budget.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: '1 job needs Claude pine, which is signed out.' }), 'No job finished: 1 job needs Claude pine, which is signed out.');
+  assert.equal(say({ steps: [{ status: 'skipped' }], why: 'No account is signed in.' }), 'No job finished: no account is signed in.');
   assert.equal(say({ steps: [{ status: 'skipped' }], why: 'Wake-up time.' }), 'No job finished.');
 
   // cut at a whole word; the due part and every count survive it
@@ -5039,6 +5076,77 @@ test('Merge now, cut off by a restart: a made merge is pushed and tidied, an unm
   cutRun(y, y.n.repo, { state: 'merging', before, was: crypto.createHash('sha1').update('').digest('hex') });
   await y.n.start(); const [c] = await y.ended();
   assert.equal(c.state, 'failed'); assert.match(c.why, /Nothing changed/); y.untouched(y.n.repo); assert.equal(y.git(y.n.repo, 'status', '--porcelain'), '');
+});
+
+const OUT = { loggedIn: false, loginExpiresAt: null }, IN = { loggedIn: true };
+test('jobs whose account is signed out: told before bedtime once per sign-out, again after signing in and out, and on the Night tab', { timeout: 90_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path'), { createRequire } = await import('node:module'), { pathToFileURL } = await import('node:url');
+  const push = pathToFileURL(path.join(path.dirname(createRequire(import.meta.url).resolve('web-push')), 'web-push-lib.js')).href, now = Date.now(), sleep = utc(now + 30 * 60_000);
+  const env = T => { fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(push)};\nWebPushLib.prototype.sendNotification = async (sub, payload) => { fs.appendFileSync(${JSON.stringify(path.join(T, 'pushed'))}, payload + '\\n'); return {}; };`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; };
+  const n = await nightHub(t, { main: true, accounts: ['oak', 'pine'], tasks: ['A', 'B', 'C'], env, settings: { enabled: true, sleep, wake: utc(now + 8 * 3_600_000) } });
+  n.edit(n.file, x => { x.tasks[0].account = 'oak'; x.tasks[1].account = x.tasks[2].account = 'pine'; });
+  fs.writeFileSync(path.join(n.state, 'signed-in.json'), '{"oak":true,"pine":true}');
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://push.example/x', keys: { p256dh: 'x', auth: 'x' } }] }));
+  const sent = () => n.read('pushed').map(JSON.parse), check = async () => Object.fromEntries((await n.call('night/check')).checks.map(c => [c.id, c]));
+  // another evening: the last one is no longer the night about to start; the notification before bedtime has gone out once bedtime is there
+  const evening = async pine => {
+    await n.stop(); if (pine) n.auth(pine, 'pine'); n.edit(n.file, x => { if (x.bedtime) x.bedtime.key = '2020-01-01'; }); await n.start();
+    for (let i = 0; n.json(n.file).bedtime?.key === undefined || n.json(n.file).bedtime.key === '2020-01-01'; i++) { assert.ok(i < 100, 'never tested'); await n.poke(); await settled(100); }
+    await settled(300);
+  };
+  n.mode('ok'); n.auth(IN, 'oak'); n.auth(OUT, 'pine'); await n.start(); await evening();
+  const [p, ...rest] = sent(), { jobs, 'acct-pine': row } = await check();
+  assert.deepEqual([p.title, p.body, rest.length], ['2 jobs can’t run tonight', `Claude pine is signed out on ${p.device}: Task B, and 1 more.`, 0]);
+  assert.equal(p.url, `/#/d/${encodeURIComponent(p.device)}?tab=accounts`);
+  assert.deepEqual(jobs, { id: 'jobs', label: '2 jobs can’t run tonight: Claude pine is signed out', ok: 'warn', detail: 'Task B, and 1 more.', signIn: [{ account: 'pine', command: 'CLAUDE_CONFIG_DIR=~/.claude-pine claude auth login' }] });
+  assert.equal(row.detail, 'Logged out');
+  assert.deepEqual((await n.call('night')).accounts.map(a => [a.label, !!a.signedOut]), [['Claude oak', false], ['Claude pine', true]]);
+
+  await evening(); assert.equal(sent().length, 1, 'the same sign-out, the next evening');
+  await evening(IN); assert.equal(sent().length, 1, 'signed in: nothing to say'); assert.equal((await check()).jobs, undefined);
+  await evening(OUT); assert.equal(sent().length, 2, 'signed out again');
+
+  // no Claude account starts: the older message alone
+  n.edit(n.file, x => { delete x.bedtime; }); n.mode('fail'); await evening();
+  assert.deepEqual(sent().slice(2).map(x => x.title), ['Tonight’s night shift won’t start']);
+});
+
+test('the end of a night names the account that is signed out, a budget stop keeps its words, and signing in during the night runs its job', { timeout: 120_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  // a hub of its own for each night: two nights in one minute would share a name. on: { <task>: its account }; pine is signed out, elm is over its budget
+  const hub = async on => {
+    const n = await nightHub(t, { accounts: ['elm', 'oak', 'pine'], tasks: Object.keys(on), settings: { cap: 50, wake: utc(Date.now() + 8 * 3_600_000) } });
+    n.edit(n.file, x => { for (const task of x.tasks) task.account = on[task.id.slice(2)]; });
+    fs.writeFileSync(path.join(n.state, 'signed-in.json'), '{"elm":true,"oak":true,"pine":true}');
+    fs.writeFileSync(path.join(n.state, 'accounts.json'), JSON.stringify({ elm: { weekly: { utilization: 0.9, resetsAt: Date.now() + 5 * 86_400_000 } } }));
+    n.mode('ok'); n.auth(OUT, 'pine'); await n.start();
+    return { ...n, night: async () => { await n.call('night/start', 'POST'); return (await n.until(x => x.run?.status === 'reported')).run; } };
+  };
+  const left = r => r.steps.filter(s => s.status === 'skipped').map(s => [s.title, s.waitingFor, s.waitingWhy]);
+
+  const both = async () => {
+    const n = await hub({ A: 'oak', B: 'pine', C: 'elm' }), r = await n.night();
+    assert.equal(r.why, '1 job needs Claude pine, which is signed out. The rest needs an account that reached its night budget.');
+    assert.deepEqual(left(r), [['Task B', 'pine', 'signed out'], ['Task C', 'elm', undefined]]);
+    assert.match(fs.readFileSync(path.join(n.state, 'night', r.key, 'report.html'), 'utf8'), /Task B \(waiting for Claude pine, signed out\) · Task C \(waiting for Claude elm\)/);
+  };
+  const budget = async () => {
+    const r = await (await hub({ C: 'elm' })).night();
+    assert.deepEqual([r.why, left(r)], ['What’s left needs an account that reached its night budget.', [['Task C', 'elm', undefined]]]);
+  };
+  // job A is still at work when the owner signs in: job B runs in the same night
+  const signedIn = async () => {
+    const n = await hub({ A: 'oak', B: 'pine' });
+    fs.writeFileSync(path.join(n.T, 'work.sh'), `while [ ! -f "${n.T}/go" ]; do sleep 0.1; done\n`);
+    await n.call('night/start', 'POST'); await n.until(() => n.read('ran').length);
+    n.auth(IN, 'pine'); fs.writeFileSync(path.join(n.home, '.claude-pine', '.credentials.json'), '{}'); // the hub looks again within 15 s
+    for (let i = 0; !(await n.call('info')).accounts.pine.loggedIn; i++) { assert.ok(i < 250, 'still signed out'); await settled(100); }
+    fs.writeFileSync(path.join(n.T, 'go'), '');
+    const { run } = await n.until(x => x.run?.status === 'reported');
+    assert.deepEqual([run.why, run.steps.map(s => s.status), n.read('ran')], ['Every step is done.', ['done', 'done'], ['WORD-A', 'WORD-B']]);
+  };
+  await Promise.all([both(), budget(), signedIn()]);
 });
 
 test('the test before bedtime: one notification when no account starts, none after a restart, a warning when only one fails', { timeout: 90_000 }, async t => {

@@ -204,14 +204,14 @@ function discoverAccounts() {
   ids.sort((a, b) => ((order.indexOf(a) + 1 || 1e3) - (order.indexOf(b) + 1 || 1e3)) || (lib.familyOf(a) === lib.familyOf(b) ? 0 : lib.familyOf(a) === 'claude' ? -1 : 1));
   const seen = { claude: 0, codex: 0 };
   ACCTS = ids.map(id => {
-    const family = lib.familyOf(id), name = family === 'codex' ? id.slice('codex-'.length) : id;
+    const family = lib.familyOf(id), name = family === 'codex' ? id.slice('codex-'.length) : id, label = lib.accountName(id);
     const plain = family === 'codex' && id === 'codex';
-    return { id, family, label: plain ? 'Codex' : family === 'codex' ? `Codex ${cap(name)}` : `Claude ${name}`, short: plain ? 'Codex' : cap(name),
+    return { id, family, label, short: plain ? 'Codex' : cap(name),
       color: PALETTE[family][seen[family]++ % PALETTE[family].length], home: path.join(HOME, family === 'codex' ? (plain ? '.codex' : `.codex-${name}`) : `.claude-${id}`) };
   });
 }
 const acct = p => ACCTS.find(a => a.id === p);
-const labelOf = p => acct(p)?.label ?? p;
+const labelOf = lib.accountName;
 const accountIds = () => ACCTS.map(a => a.id);
 const saveAccounts = () => writeJSON(ACCOUNTS, accounts);
 function effectiveAccounts(now = Date.now()) {
@@ -264,6 +264,9 @@ async function checkProviders(look) { // look: { id }, which gets what that acco
   checkShown = nth;
   if (Object.keys(seenIn).length > before) writeJSON(SIGNEDINF, seenIn);
   providerState = state; accountsSeen();
+  // signed in again: the next time it is out, the notification before bedtime may go out again. A sign-in it warned about is still the same one
+  const told = night.bedtime?.told ?? {}, back = Object.keys(told).filter(id => state[id]?.loggedIn && state[id].loginExpiresAt !== told[id]);
+  if (back.length) { for (const id of back) delete told[id]; saveNight(); }
   unanswered = silent; clearTimeout(retryTimer);
   if (!silent.size) retries = 0;
   else if (retries < 5) { retries++; retryTimer = setTimeout(checkProviders, SIGNIN_RETRY_MS).unref(); }
@@ -1511,7 +1514,10 @@ const zClock = (ms, tz, name = true) => new Date(ms).toLocaleTimeString('en-US',
 // the evening of the night at work, or else of the next one to start
 const eveningNow = (now = Date.now()) => tonight?.status === 'running' ? lib.eveningOf(tonight.startAt, tonight.tz)
   : lib.eveningOf(Math.max(now, lib.nightWindow(now, night.settings.sleep, night.settings.wake, nightZone()).startAt), nightZone());
-const recurDue = (x, evening) => x.on && lib.dueOn(x.days, evening);
+const { recurDue } = lib;
+const accountStates = () => Object.fromEntries(ACCTS.map(a => [a.id, { label: a.label, ...providerState[a.id] }]));
+// tonight's tasks whose account can't be used (lib.cantRun)
+const cantRun = (w, now = Date.now()) => lib.cantRun({ tasks: night.tasks, recurring: night.recurring, evening: eveningNow(now), accounts: accountStates(), startAt: Math.max(now, w.startAt) });
 const builtinDue = (kind, evening) => !night.settings.skip.includes(kind) && lib.dueOn(night.settings.days[kind], evening);
 const saveNight = () => writeJSON(NIGHTF, night);
 // For-you items the owner tapped 'Not now' or 'No' on: only the live ones (lib.declinedLive)
@@ -2029,7 +2035,7 @@ async function nextStep(r, now) {
   }
   if (working().length) return;
   if (!queued()) return finishNight(r, 'Every step is done.');
-  if (!pick.wait) return finishNight(r, Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
+  if (!pick.wait) return finishNight(r, lib.leftWhy(r.steps.filter(s => s.status === 'queued'), room, accountStates()));
   if (r.waiting !== pick.wait) { r.waiting = pick.wait; saveRun(r); }
 }
 // ---- the merge, tried when a night ends so clashes show in the report. The live checkout is only read: nothing there is checked
@@ -2263,8 +2269,11 @@ async function finishNight(r, why) {
   const since = r.blocked?.offline && r.blocked.since;
   if (since) offlineOver(r);
   else if (r.blocked) why = `${lib.CANT_START}${lib.plainError(r.blocked.error)}.`;
-  const room = nightRooms(r);
-  for (const s of r.steps) if (s.status === 'queued') Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account } : {});
+  const room = nightRooms(r), states = accountStates();
+  for (const s of r.steps) if (s.status === 'queued') {
+    const waitingWhy = s.account && lib.waitReason(s.account, room, states); // none: its account reached the night budget
+    Object.assign(s, { status: 'skipped' }, s.account && !room[s.account]?.ok ? { waitingFor: s.account, ...(waitingWhy && { waitingWhy }) } : {});
+  }
   const gone = lib.offlineWhy({ gaps: r.offline, since, waiting: r.steps.filter(s => s.status === 'skipped').length }, ms => zClock(ms, r.tz, false));
   if (gone) why = since ? `${gone}.` : `${gone}. ${why}`;
   Object.assign(r, { forYou: lib.forYouList(r.steps), status: 'reported', endedAt: Date.now(), why, waiting: null, blocked: null, stalled: null, usageEnd: lib.usageSnap(effectiveAccounts()) });
@@ -2425,7 +2434,13 @@ async function bedtimeTest(w) {
     // none ready: the login check needs Claude to start too, so ask them all and report the real error
     const accounts = await Promise.all((up.length ? up : claudes).map(async p => ({ id: p, label: labelOf(p),
       ...lib.startTest(c ? await askHaiku(c, p, 'Reply with the word ok.', { ms: 60_000, userSettings: true }) : { code: null, err: 'claude is not installed on this machine' }) })));
-    night.bedtime = { key: w.key, at: Date.now(), accounts }; saveNight();
+    // jobs that will be skipped: once per sign-out, so told keeps the accounts until checkProviders sees them signed in
+    const out = accounts.some(a => a.ok) ? cantRun(w) : [], told = night.bedtime?.told ?? {}, say = out.some(x => !(x.id in told));
+    night.bedtime = { key: w.key, at: Date.now(), accounts, told: say ? { ...told, ...Object.fromEntries(out.map(x => [x.id, x.ends ?? true])) } : told }; saveNight();
+    if (say) {
+      const t = lib.cantRunText(out, me.id);
+      await notify({ title: t.title, body: `${t.why}: ${t.jobs}`, tag: `jobs-${w.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` });
+    }
     if (accounts.some(a => a.ok)) return;
     await notify({ title: 'Tonight’s night shift won’t start', body: `Claude couldn’t start on ${me.id}: ${accounts[0].error}.`, tag: `bedtime-${w.key}`, url: `/#/d/${me.id}/night` });
   } finally { testing = false; }
@@ -2577,7 +2592,7 @@ ${groups}
 ${nice.length ? `<section class="step" id="nice"><h3>Nice to do (${nice.length})</h3><ul>${nice.map(forYouLi).join('')}</ul></section>` : ''}
 ${sorted.length ? `<section class="step"><h3>Already sorted by the night (${sorted.length})</h3><ul>${sorted.map(forYouLi).join('')}</ul></section>` : ''}
 ${steps}
-${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))})` : s.commit?.commits ? ' (half done, and that half is on the branch)' : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
+${skipped.length ? `<section class="step"><h2>Not reached</h2><p class="meta">${skipped.map(s => esc(s.title) + (s.waitingFor ? ` (waiting for ${esc(labelOf(s.waitingFor))}${s.waitingWhy ? `, ${esc(s.waitingWhy)}` : ''})` : s.commit?.commits ? ' (half done, and that half is on the branch)' : '')).join(' · ')}. These stay queued for the next night.</p></section>` : ''}`;
   const out = path.join(dir, 'report.html');
   fs.writeFileSync(out, html);
   r.report = out;
@@ -2630,6 +2645,7 @@ async function mdPdf(f, reveal) {
 
 // Ready for tonight? What the hub already knows, as plain-word checks for the Night tab. Read-only: installs and changes nothing.
 async function nightCheck(now = Date.now()) {
+  await accountsKnown;
   const s = night.settings, tz = nightZone(), w = lib.nightWindow(now, s.sleep, s.wake, tz), accts = effectiveAccounts(now), clock = ms => zClock(ms, tz, false);
   const others = (devCache.peek() ?? []).filter(d => !d.self && d.hub && d.info?.night?.enabled).map(d => d.id);
   let free = null;
@@ -2637,12 +2653,15 @@ async function nightCheck(now = Date.now()) {
   const repo = await git(HUB_DIR, ['status', '--porcelain', '-b']).then(lib.repoCheck, e => ({ ok: 'warn', detail: `Couldn’t read it: ${String(e.stderr || e.message).trim().split('\n')[0]}` }));
   const ab = command('agent-browser');
   const evening = eveningNow(now), built = Object.keys(STEPS).filter(k => builtinDue(k, evening)).length;
+  const out = cantRun(w, now), skip = out.length && lib.cantRunText(out), here = out.filter(x => acct(x.id));
   return [
     { id: 'on', label: 'Night shift', ...(s.enabled
       ? { ok: others.length ? 'warn' : true, detail: `On: ${me.id} works tonight.${others.length ? ` It’s also on for ${others.join(', ')}, which would spend the same accounts on the same work.` : ''}` }
       : { ok: others.length ? 'warn' : false, detail: others.length ? `Off on ${me.id}; ${others.join(', ')} works at night.` : `Off on ${me.id}. Switch on Work while I sleep below.` }) },
     { id: 'times', label: 'Schedule', ok: true, detail: `${w.inside ? 'Now' : `From ${clock(w.startAt)}`} until ${clock(w.wakeAt)}, ${tz} time` },
-    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100) })), clock, w.wakeAt),
+    ...lib.accountChecks(accountIds().map(p => ({ id: p, label: labelOf(p), ...providerState[p], a: accts[p], room: lib.nightRoom(accts[p], now, w.wakeAt, s.cap / 100), said: here.some(x => x.id === p) })), clock, w.wakeAt),
+    ...(skip ? [{ id: 'jobs', label: `${skip.title}: ${skip.why}`, ok: 'warn', detail: here.length < out.length ? `${skip.jobs} Tap the task below to choose another account.` : skip.jobs,
+      signIn: here.map(x => ({ account: x.id, command: lib.signInCommand(x.id, WIN) })) }] : []),
     ...(night.bedtime?.key === w.key ? [{ id: 'bedtime', label: 'Claude starts', ...lib.bedtimeCheck(night.bedtime, clock) }] : []),
     { id: 'browser', label: 'agent-browser', ok: !!ab, detail: ab ? 'Installed, for screenshots and the report PDF' : 'Not found. Screenshots and the report PDF need it: npm i -g agent-browser, then agent-browser install --with-deps' },
     { id: 'disk', label: 'Disk space', ...lib.diskCheck(free) },
@@ -2783,7 +2802,7 @@ async function nightApi(req, res, [b, c]) {
     const runs = keys.map(nightRow);
     const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), failed: lib.failedTasks(night.tasks), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), failed: lib.failedTasks(night.tasks), accounts: accountIds().map(p => ({ id: p, label: labelOf(p), signedOut: providerState[p]?.signedOut })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     v.retry = retry;
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }

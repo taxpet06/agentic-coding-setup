@@ -267,9 +267,9 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .acct .state { color: var(--text-2); font-size: 14px; grid-column: 1 / -1; }
 .acct .state.bad { color: var(--bad); }
 .acct .state.warn, .signins .warn { color: var(--warn); }
-:is(.acct, .coming, .computers) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-:is(.acct, .coming, .computers) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
-:is(.acct, .coming, .computers) .fix .act { flex: none; min-height: 44px; }
+:is(.acct, .coming, .computers, .checks) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:is(.acct, .coming, .computers, .checks) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+:is(.acct, .coming, .computers, .checks) .fix .act { flex: none; min-height: 44px; }
 /* Sign in to Claude: the button and the command, then two numbered steps in the same place */
 .signin { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; margin-top: 8px; }
 .acct > .signin { grid-column: 1 / -1; }

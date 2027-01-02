@@ -133,8 +133,8 @@ export function matchProject(text, projects) {
 }
 
 // pure and needed in the browser too, so it lives in public/status.js; Auto threads use it here (server.mjs startTurn)
-export { sameLine, looksLikeLeetCode, isUnread, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, nightsText, stepLine, RAN_OUT } from './public/status.js';
-import { webLink, placeholders, sameLine, stepLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
+export { sameLine, looksLikeLeetCode, isUnread, unreadCount, replyStatus, mergeReady, stepsOff, pushWhy, dueDay, dueOn, accountName, nightsText, stepLine, RAN_OUT } from './public/status.js';
+import { webLink, placeholders, dueOn, accountName, sameLine, stepLine, plainLine, looksLikeLeetCode, replyStatus, nightDay, FEATURES, DAY_NAMES } from './public/status.js';
 // "Until it's done" (a per-thread switch, off by default): every turn carries UNTIL_DONE_NOTE, and after a finished turn the hub
 // queues KEEP_GOING by itself, at most UNTIL_DONE_TURNS times per switch-on, so it can't burn usage
 export const UNTIL_DONE_TURNS = 5;
@@ -1411,7 +1411,7 @@ function nightTrouble({ steps, why, stop }) {
   if (stop) return 'You stopped the night before a job finished';
   const failed = steps.find(s => s.status === 'failed' && !s.ranOut);
   const line = failed && stepLine(failed.summary);
-  const said = failed ? line && plainError(line) : steps.some(s => s.ranOut || s.status === 'stopped') ? 'they ran out of time' : /night budget/.test(why) ? `${why[0].toLowerCase()}${why.slice(1)}` : '';
+  const said = failed ? line && plainError(line) : steps.some(s => s.ranOut || s.status === 'stopped') ? 'they ran out of time' : /night budget|^\d+ jobs? needs? |^No account /.test(why) ? `${why[0].toLowerCase()}${why.slice(1)}` : '';
   return `No job finished${said && `: ${said}`}`;
 }
 // Its text, most important first, about 150 characters. r: the finished night; due: the open Coming up lines due by today
@@ -1686,18 +1686,61 @@ export function awakeCheck(helper) {
   return { ok: true, detail: `${how} while the night shift runs. The screen can still turn off.` };
 }
 // list: [{ id, label, loggedIn, installed, broken, a: effectiveAccounts()[id], room: nightRoom(...) }]; clock: ms → '1:40 AM'.
-// An account without room only fails the check when no account has room. a.signIn: a sign-in ending before wakeAt or within 3 days warns.
+// An account without room only fails the check when no account has room. a.signIn: a sign-in ending before wakeAt or within 3 days warns;
+// said: the line about jobs that can't run already has the command.
 export function accountChecks(list, clock, wakeAt) {
   const any = list.some(x => x.loggedIn && x.room?.ok);
-  return list.map(({ id, label, loggedIn, installed, broken, a = {}, room }) => {
+  return list.map(({ id, label, loggedIn, installed, broken, a = {}, room, said }) => {
     const ok = loggedIn && room?.ok ? true : any ? 'warn' : false;
     if (!loggedIn) return { id: `acct-${id}`, label, ok, detail: installed === false ? 'Not installed' : broken ? 'Its settings file is broken. Accounts shows the fix' : 'Logged out' };
     const used = [a.utilization != null && `${Math.round(a.utilization * 100)}% used`, a.resetsAt && `resets ${clock(a.resetsAt)}`].filter(Boolean);
     const verdict = room?.ok ? 'will have room' : `no room: ${room?.why ?? 'unknown'}${room?.until ? `, back at ${clock(room.until)}` : ''}`;
     const s = a.signIn, ending = s && (s.at <= wakeAt || s.days <= 3);
     return { id: `acct-${id}`, label, ok: ending && ok === true ? 'warn' : ok,
-      detail: [...used, verdict].join(', ').replace(/^./, c => c.toUpperCase()) + (ending ? `. ${s.text}. To renew it, run: ${s.fix}` : '') };
+      detail: [...used, verdict].join(', ').replace(/^./, c => c.toUpperCase()) + (ending ? `. ${s.text}${said ? '' : `. To renew it, run: ${s.fix}`}` : '') };
   });
+}
+// ---- jobs that can't run because the account they are set to can't be used ----
+export const recurDue = (x, evening) => x.on && dueOn(x.days, evening);
+const SIGNED_OUT = 'signed out', GONE = 'no longer on this machine', ENDS = 'sign-in ends before the night starts';
+// accounts: { id: { label, signedOut, loginExpiresAt } }, all of this machine's; none at all means nobody looked yet. null: it can be used, or
+// the hub doesn't know (no answer so far, a Codex login): never a guess. startAt: the night's start, left out once it is over
+function accountTrouble(id, accounts, startAt) {
+  const a = accounts[id];
+  if (!a) return Object.keys(accounts).length ? GONE : null;
+  return a.signedOut ? SIGNED_OUT : Date.parse(a.loginExpiresAt) <= startAt ? ENDS : null;
+}
+const nameIn = (id, accounts) => accounts[id]?.label ?? accountName(id), jobs = n => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+// Tonight's tasks that will be skipped, one row per account: [{ id, label, reason, jobs: their titles, ends? }]. tasks, recurring: the night
+// lists as saved; evening: tonight's, 0 to 6. A task without an account runs on any, so it never counts.
+export function cantRun({ tasks = [], recurring = [], evening, accounts, startAt }) {
+  const out = new Map();
+  for (const t of [...tasks.filter(t => t.status === 'queued'), ...recurring.filter(x => recurDue(x, evening))]) {
+    const reason = t.account && accountTrouble(t.account, accounts, startAt);
+    if (!reason) continue;
+    if (!out.has(t.account)) out.set(t.account, { id: t.account, label: nameIn(t.account, accounts), reason, jobs: [], ...(reason === ENDS && { ends: accounts[t.account].loginExpiresAt }) });
+    out.get(t.account).jobs.push(t.title);
+  }
+  return [...out.values()];
+}
+// those rows in words, for the Night tab and the notification (machine: its name, left out on its own screen)
+export function cantRunText(list, machine) {
+  const [first, ...more] = list.flatMap(x => x.jobs), on = machine ? ` on ${machine}` : '';
+  const why = ({ label, reason }) => reason === ENDS ? `${label}’s sign-in${on} ends before the night starts` : reason === GONE ? `${label} is no longer on ${machine ?? 'this machine'}` : `${label} is signed out${on}`;
+  const what = `${cut(first, 60).replace(/[.\s]+$/, '')}${more.length ? `, and ${more.length} more` : ''}`;
+  return { title: `${jobs(more.length + 1)} can’t run tonight`, why: list.map(why).join(', '), jobs: /[…!?]$/.test(what) ? what : `${what}.` };
+}
+// why a step set to account id was never reached: null when that account only reached its night budget. room: nightRoom of each usable account
+export const waitReason = (id, room, accounts) => room[id] ? null : accountTrouble(id, accounts) ?? 'not ready';
+// why a night ends with these steps left and nothing to run them on
+export function leftWhy(steps, room, accounts) {
+  const need = new Map(); let rest = 0;
+  for (const s of steps) { if (s.account && !room[s.account]) need.set(s.account, (need.get(s.account) ?? 0) + 1); else rest++; }
+  const out = [...need].map(([id, n]) => `${jobs(n)} ${n === 1 ? 'needs' : 'need'} ${nameIn(id, accounts)}, which is ${waitReason(id, room, accounts)}.`);
+  if (rest) out.push(!Object.keys(room).length ? (Object.values(accounts).some(a => a.signedOut) ? 'No account is signed in.' : 'No account was ready.')
+    : out.length ? 'The rest needs an account that reached its night budget.'
+    : Object.values(room).some(x => x.ok) ? 'What’s left needs an account that reached its night budget.' : 'Every account reached its night budget.');
+  return out.join(' ');
 }
 // `git status --porcelain -b` of the hub repo → { ok, detail }. The hub updates itself with `git pull --ff-only`:
 // a diverged branch can't fast-forward, and uncommitted changes can block it.

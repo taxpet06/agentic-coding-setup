@@ -149,11 +149,17 @@ Each night it works through this list, in this order. Steps in different project
 
 - A card at the top of the Night tab checks what a night needs: times, accounts, disk space, updates, and whether the machine stays awake with the lid closed.
 - One green line means all is well. Otherwise each problem says what to fix. The check never changes anything.
+- When tasks are set to an account that can't be used, one yellow line says so: `2 jobs can’t run tonight: Claude personal is signed out`. It has **Sign in** and the command to copy, and goes away once you've signed in.
+  - Such a task also says `Waits for Claude personal, signed out` in **Up next** or **Repeating**.
+  - It says the same kind of thing for an account that is no longer on this machine, or whose sign-in ends before the night starts.
 
 ### Test before bedtime
 
 - 45 minutes before a scheduled night, the hub sends one tiny request on each Claude account that is logged in, so a broken setup shows up while you're still awake.
 - If no Claude account starts, you get one notification: `Tonight’s night shift won’t start`, with the reason. If only some fail, it's a warning on the card.
+- If tonight's tasks need an account that is signed out, you get `2 jobs can’t run tonight`, with the account and the first task. Tap it to open **Accounts** and sign in.
+  - It comes once per sign-out, not every evening. After you sign in, the next sign-out gets its own.
+  - If you sign in later, even while the night is working, the tasks still run that night.
 
 ### When Claude can't start
 
@@ -199,6 +205,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - It's at the top of the Night tab: each step's summary, screenshots, changes and usage, plus a PDF. The last 30 days are under it.
 - Each finished step shows its result in one sentence under its title, or why it failed. Tap the row for the full summary.
+- A task that wasn't reached says what it waits for, with the reason: `waiting for Claude personal, signed out`. The night's own reason says it too: `2 jobs need Claude personal, which is signed out.`
 - When a night had to choose while you were away, its step has a closed **Assumptions** fold with up to three short reasons. `None.` creates no fold.
 - A step may work for 2 hours. It is told when it has to be finished, and if it is still going then, it gets one last short turn of up to 10 minutes to write its ending. The report shows it in yellow as `Ran out of time: finished part of it`, with what it did, what it has for you and what is **Left to do**. If that last turn fails too, the step is shown as failed.
 - What is left carries on by itself: a repeating task starts from there the next time it runs, and a one-off task stays in **Up next** until it is finished (it says `ran out of time, carries on next`). Remove it there if you don't want the rest.
