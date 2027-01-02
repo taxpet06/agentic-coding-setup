@@ -431,7 +431,7 @@ function archiveThread(t) {
   threads.delete(t.id);
   clearTimeout(saveTimers.get(t.id)); saveTimers.delete(t.id); // a pending save would write the file back after the move
   for (const res of watchers.get(t.id) ?? []) res.end(); // other open tabs reconnect and see that the thread is gone
-  watchers.delete(t.id);
+  watchers.delete(t.id); revs.delete(t.id);
   publishStatus();
   return true;
 }
@@ -454,6 +454,7 @@ function eventStream(req, res, clients, snapshot) {
   res.on('close', () => { clearInterval(ping); clients.delete(res); });
 }
 function emit(id, ev, whole) { // whole: makes the event for a page that didn't ask for ?newturn=1 (an app from before)
+  if (!threads.has(id)) return; // archived meanwhile: a turn's last events come after its git calls
   const rev = revOf(id) + 1, pages = [...watchers.get(id) ?? []]; revs.set(id, rev);
   const old = whole && pages.some(res => !res.newTurn) ? whole() : ev; // before anything is sent: if it throws, no page has a turn that never started
   for (const res of pages) send(res, `data: ${JSON.stringify({ ...(res.newTurn ? ev : old), rev })}\n\n`);
@@ -1002,10 +1003,11 @@ async function makePractice(t, turn) {
 }
 
 // When the app last said the owner was really looking at a thread (`here` in POST /threads/<id>/seen). In memory only, so a restart forgets it.
-const hereAt = new Map(); // thread id -> time
+// Keyed by the thread itself: it goes when an archived thread does, but not before that thread's last turn has decided on its push
+const hereAt = new WeakMap(); // thread -> time
 // did they see this turn end? The app says so right after the end, so a push that finished faster gives it until 3 s after the end
 async function ownerSaw(t, turn) {
-  const saw = () => hereAt.get(t.id) >= turn.endedAt;
+  const saw = () => hereAt.get(t) >= turn.endedAt;
   while (!saw() && Date.now() < turn.endedAt + 3000) await new Promise(r => setTimeout(r, 100));
   return saw();
 }
@@ -3323,7 +3325,7 @@ async function local(req, res, parts) {
   }
   if (t && c === 'seen' && m === 'POST') { // read state, shared by every device
     const at = Date.now();
-    if ((await body(req)).here === true) hereAt.set(t.id, at); // never in the thread file
+    if ((await body(req)).here === true) hereAt.set(t, at); // never in the thread file
     t.seenAt = at; saveThread(t, false, false); publishStatus();
     return json(res, 200, { seenAt: t.seenAt });
   }

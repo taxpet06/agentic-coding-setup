@@ -6335,6 +6335,52 @@ test('a failed archive keeps the thread visible and can be retried', { skip: pro
   assert.equal((await reader.read()).done, true, 'another tab gets to reconnect and find that the thread is gone');
 });
 
+test('an archived thread leaves nothing behind in the hub: not after a reply that is still finishing, not after a late read request; a failed archive changes nothing', { timeout: 60_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), http = await import('node:http');
+  // in the hub's process: pushes land in a file, and `kept` lists every key its Maps hold, so an id left in any of them shows
+  const lib = pathToFileURL(path.join(import.meta.dirname, 'node_modules/web-push/src/web-push-lib.js')).href;
+  const n = await nightHub(t, { env: T => { fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(lib)};
+WebPushLib.prototype.sendNotification = async (sub, payload) => { fs.appendFileSync(${JSON.stringify(path.join(T, 'pushes'))}, payload + '\\n'); return { statusCode: 201 }; };
+if (process.argv[1]?.endsWith('server.mjs')) {
+  const maps = new Set(), set = Map.prototype.set, out = ${JSON.stringify(path.join(T, 'kept'))};
+  Map.prototype.set = function (k, v) { if (typeof k === 'string') maps.add(this); return set.call(this, k, v); };
+  setInterval(() => { fs.writeFileSync(out + '.tmp', [...maps].flatMap(m => [...m.keys()]).join('\\n')); fs.renameSync(out + '.tmp', out); }, 50).unref();
+}\n`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; } });
+  fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: [{ endpoint: 'https://push.example/phone', keys: { p256dh: 'x', auth: 'x' } }] }));
+  // each turn adds a file, and the look at what changed waits for `go`: time to archive the thread before its last events
+  const f = x => path.join(n.T, x), till = async (what, ok) => { for (let i = 0; ; i++) { const v = await ok(); if (v) return v; assert.ok(i < 300, `never: ${what}`); await settled(50); } };
+  fs.writeFileSync(f('work.sh'), 'echo x > "new-$$.txt"\n');
+  fs.writeFileSync(path.join(n.bin, 'git'), `#!/bin/sh\ncase "$*" in *numstat*) touch '${f('looking')}'; while [ ! -e '${f('go')}' ]; do sleep 0.05; done;; esac\nPATH=/usr/bin:/bin exec git "$@"\n`, { mode: 0o755 });
+  n.mode('ok'); await n.start();
+  const status = async (id, method = 'GET') => (await fetch(`${n.base()}threads/${id}`, { method })).status, rev = async id => (await n.call(`threads/${id}`)).rev;
+  const kept = async id => { await settled(200); return n.read('kept').filter(x => x === id).length; };
+  const log = () => fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8');
+
+  const { id } = await n.call('threads', 'POST', { text: 'Go' });
+  await till('the look at the changes', () => fs.existsSync(f('looking')));
+  const dest = path.join(n.state, 'threads', 'archive', `${id}.json`), before = await rev(id);
+  await n.call(`threads/${id}/seen`, 'POST', { here: true }); // the owner watched it end
+  fs.mkdirSync(dest, { recursive: true }); // a folder in the way
+  assert.equal(await status(id, 'DELETE'), 500);
+  assert.equal(await rev(id), before, 'a failed archive keeps the revision');
+  await n.call(`threads/${id}`, 'PATCH', { title: 'Renamed' });
+  assert.equal(await rev(id), before + 1, 'and the next event is the very next one');
+  assert.ok(await kept(id) > 0, 'a live thread is there');
+
+  // a read request that is halfway in when the thread goes
+  const late = new Promise((ok, no) => { const body = '{"here":true}', r = http.request(`${n.base()}threads/${id}/seen`, { method: 'POST', headers: { 'content-length': body.length } }, x => { x.resume(); x.on('end', ok); });
+    r.on('error', no); r.write(body.slice(0, 5)); till('archived', () => !fs.existsSync(path.join(n.state, 'threads', `${id}.json`))).then(() => r.end(body.slice(5)), no); });
+  await settled(200); fs.rmdirSync(dest);
+  assert.equal(await status(id, 'DELETE'), 200);
+  await late; assert.equal(await kept(id), 0, 'after the late read request');
+  fs.writeFileSync(f('go'), ''); // the reply's last events
+  await till('a decision about the push', () => /no push, |notify /.test(log()));
+  assert.match(log(), /no push, the owner was looking at the thread: hub · done/, 'watched to its end, then archived: still no buzz');
+  assert.deepEqual([n.read('pushes'), await kept(id), await status(id)], [[], 0, 404]);
+  assert.deepEqual([fs.existsSync(path.join(n.state, 'threads', `${id}.json`)), fs.statSync(dest).isFile()], [false, true]);
+});
+
 test('pruning archives only old, finished night threads and shrinks the live thread payload', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), n = await nightHub(t, { main: true }), dir = path.join(n.state, 'threads'), archive = path.join(dir, 'archive');
   const now = Date.now(), old = now - 31 * 86_400_000, ended = old + 86_400_000, key = '2020-01-01';

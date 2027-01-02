@@ -673,7 +673,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Only the plain `<project> · done` is ever skipped, and the hub decides that before sending. Never filter in `sw.js`: iOS expects every push to show something and can withdraw the permission.
 - The app's `seen` request carries `here`: page visible, `document.hasFocus()`, and input in the last 60 s (`ownerHere` in `app.js`, one passive listener, no timers). The installed iPhone/iPad app doesn't ask `hasFocus()`.
 - The `scroll` event doesn't count as input, because a streaming reply scrolls the page by itself. Wheel, touch and keys do. A mouse event without movement doesn't count either.
-- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart.
+- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart. It is a WeakMap on the thread itself, so an archived thread's time goes with it, but only after its last turn has decided on the push.
 - `ownerSaw`: a `here: true` that arrived after the turn ended skips the push. When the git push is done sooner, it waits for that request until 3 s after the turn's end. No request, an old app (no body) or a slow line: it notifies.
 - `agent.log` gets `no push, the owner was looking at the thread: <project> · done` for each skip, next to the `notify` lines of those sent.
 
@@ -857,7 +857,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **First load**: event streams are never compressed (iPhone Safari may hold a compressed one back), so the big part is fetched by itself (`status.js` `firstLoad`).
   - The app opens the stream with `?snap=0`. The hub's first event is then only `{ type: 'ready', rev, now }`, and the app fetches `GET /api/threads/<id>` or, for the thread list, `GET /api/status`. Both are gzipped and answer 304 when nothing changed (`server.mjs` `tagged`). `now` is there because a 304 brings back the old copy with its old clock, which would put a running timer wrong.
   - Every event has a revision (`rev`), one per thread and one for the list, up by one each time. Events that arrive during the fetch wait; then only those above the fetched copy's `rev` are shown. A reconnect does the same.
-  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before.
+  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before. A thread's revision is dropped once it is archived, and `emit` ignores a thread that is gone; a failed archive keeps it.
   - Old and new code mix: an app without `?snap=0` gets everything as the first event, and a hub that ignores it sends that too, which the app shows as is.
   - A new turn sends only what is new, to a page that asks for it (next point).
   - Measured 2026-12-29 on a copy of the real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 15 openings or more (other work on the machine made some slower):
