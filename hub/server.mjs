@@ -111,7 +111,7 @@ fs.writeFileSync(path.join(STATE, 'agent.pid'), String(process.pid));
 const SYSTEMD = !!process.env.INVOCATION_ID;
 delete process.env.INVOCATION_ID;
 // the hub's own code as it was at start-up; self-update (end of file) and /api/version, which answers from the first request, compare against it
-const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'backup.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
+const CODE = ['server.mjs', 'lib.mjs', 'platform.mjs', 'mcp.mjs', 'claude-profile.mjs', 'backup.mjs', 'shrink.mjs', 'cli.mjs', 'package-lock.json'].map(f => path.join(import.meta.dirname, f));
 const codeStamp = () => CODE.map(f => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0).join(',');
 const bornStamp = codeStamp();
 
@@ -2797,9 +2797,10 @@ async function nightApi(req, res, [b, c]) {
   throw new HttpError(404, 'Not found');
 }
 
-// what the app is running: when this changes (an update was pulled), an open app reloads onto it
-const codeFiles = () => [import.meta.dirname, PUBLIC, path.join(PUBLIC, 'vendor'), path.join(PUBLIC, 'themes')].flatMap(d => { try { return fs.readdirSync(d).map(f => path.join(d, f)); } catch { return []; } });
-const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => `${f}:${fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
+// what the app is running: when this changes (an update was pulled), an open app reloads onto it. Only what the hub runs (CODE) or serves
+// (public), never a folder's own time: a log, a test or a deleted temp file is not an update
+const codeFiles = () => { try { return [...CODE, ...fs.readdirSync(PUBLIC, { recursive: true }).map(f => path.join(PUBLIC, f))]; } catch { return CODE; } };
+const codeVersion = () => crypto.createHash('sha1').update(codeFiles().map(f => [f, fs.statSync(f, { throwIfNoEntry: false })]).filter(([, s]) => !s?.isDirectory()).map(([f, s]) => `${f}:${s?.mtimeMs}`).join('|')).digest('hex').slice(0, 12);
 let pullWanted = false;
 // What's new: one git call per since value, kept until the code on disk moves (a pull), so the app's start-up never waits on git twice
 let newsFor = null; const newsCache = new Map();

@@ -2480,6 +2480,43 @@ test('GET /changes: an invalid since is refused before git sees it; a missing or
   }
 });
 
+test('GET /version: only files the hub runs or serves count as new code, not a log, a test or a temp file', { timeout: 30_000 }, async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path'), net = await import('node:net');
+  const { spawn } = await import('node:child_process');
+  const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-version-')), dir = path.join(T, 'hub'), at = f => path.join(dir, f);
+  fs.mkdirSync(dir);
+  for (const f of fs.readdirSync(import.meta.dirname)) if (f === 'public' || /\.(mjs|json)$/.test(f)) fs.cpSync(path.join(import.meta.dirname, f), at(f), { recursive: true });
+  fs.symlinkSync(path.join(import.meta.dirname, 'node_modules'), at('node_modules'));
+  // every module server.mjs imports has to be on its list (CODE), or an edit to it never restarts the hub
+  const modules = ['server.mjs', 'mcp.mjs', 'cli.mjs', ...[...fs.readFileSync(at('server.mjs'), 'utf8').matchAll(/ from '\.\/([\w-]+\.mjs)'/g)].map(m => m[1])];
+  const served = ['public/app.js', 'public/sw.js', 'public/vendor/marked.js', 'public/themes/koi.css', 'public/icon-512.png', 'public/contour-map.svg'];
+  assert.ok(modules.includes('lib.mjs') && modules.includes('shrink.mjs'));
+  const born = new Date(1_700_000_000_000), later = new Date(1_700_000_060_000);
+  for (const f of [...modules, ...served]) fs.utimesSync(at(f), born, born); // whole seconds, so a change can be undone exactly
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const h = spawn(process.execPath, [at('server.mjs')], { env: { ...process.env, HOME: T, HUB_DIR: T, HUB_PORT: String(port), HUB_STATE: path.join(T, 'state'), HUB_NTFY_TOPIC: '' }, stdio: 'ignore' });
+  t.after(() => stopAndRemove(T, h));
+  const version = () => fetch(`http://127.0.0.1:${port}/api/version`).then(r => r.json());
+  for (let i = 0; !(await version().then(() => true, () => false)); i++) { assert.ok(i < 150, 'hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const { code, pending } = await version();
+  assert.equal(pending, false);
+  for (const f of ['agent.log', 'scratch.mjs', 'test.mjs', 'smoke.test.mjs']) {
+    fs.appendFileSync(at(f), '\n'); fs.utimesSync(at(f), later, later);
+    assert.deepEqual(await version().then(v => [v.code, v.pending]), [code, false], f);
+  }
+  for (const d of ['public', 'public/themes', 'public/vendor']) { fs.writeFileSync(at(`${d}/tmp`), ''); fs.rmSync(at(`${d}/tmp`)); }
+  assert.equal((await version()).code, code, 'a temp file that came and went');
+  for (const f of [...served, ...modules]) {
+    fs.utimesSync(at(f), later, later);
+    const v = await version();
+    assert.notEqual(v.code, code, f); assert.equal(v.pending, modules.includes(f), `${f}: only the server's own code waits for a restart`);
+    fs.utimesSync(at(f), born, born);
+    assert.equal((await version()).code, code, `${f} undone`);
+  }
+  fs.writeFileSync(at('public/themes/new.css'), '');
+  assert.notEqual((await version()).code, code, 'a new theme');
+});
+
 test('ciSummary: the current streak of failed GitHub runs, newest first', async () => {
   const { ciSummary } = await import('./lib.mjs');
   const r = (conclusion, day, status = 'completed') => ({ conclusion, status, workflowName: 'sync', createdAt: `2026-12-${day}T10:00:00Z`, url: `https://x/${day}` });

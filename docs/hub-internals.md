@@ -1140,6 +1140,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - An edit or the hooks' `git pull` counts as a code change. The restart waits for running turns and pushes, so a hub never keeps starting turns against files that moved.
 - The dismissable note reads "Hub update ready. It starts when the running turn finishes (N running)." While it shows, the app checks every 5 seconds instead of 20, and reloads once the hub has restarted.
 - `GET /api/version` reports `pending`, `waitingOn` and `pushing`.
+- Its `code` is the app's version: open apps reload when it moves. It follows the files the hub runs (`CODE` in `server.mjs`, the same list that triggers the restart) and everything in `hub/public`. Tests, logs and temp files beside them don't count. A new module that `server.mjs` imports goes in `CODE`; a test checks that.
 - `hub/approve.mjs` stays as a stub of `mcp.mjs` for hubs still on older code.
 
 ## What's new
