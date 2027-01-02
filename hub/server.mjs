@@ -1381,23 +1381,25 @@ async function askApproval(req, res) {
 const PUSHF = path.join(STATE, 'push.json');
 let push = readJSON(PUSHF, null);
 if (!push) { const k = webpush.generateVAPIDKeys(); push = { publicKey: k.publicKey, privateKey: k.privateKey, subs: [] }; writeJSON(PUSHF, push, 0o600); }
-// returns what went wrong, one line per phone the push service refused ([] = all delivered to the push service)
+// returns one { state, why } per phone: 'sent' (the push service has it), or lib.pushFailure's word and what went wrong
 // every hub holds every phone (shared through /api/push/adopt and /api/push/subs), each with the VAPID keys it was made
 // with, so any machine that's on can notify you; ownOnly: a relay from an older hub that sends to the rest itself
-async function sendPush(payload, { ownOnly = false } = {}) {
-  const failed = [], subs = push.subs.filter(s => !ownOnly || !s.vapid);
-  if (!subs.length) return failed;
+// until: when the message stops being useful, for a phone that is off now (an hour when not given); late: a new try, so "still offline" isn't logged each time
+async function sendPush(payload, { ownOnly = false, until, late } = {}) {
+  const subs = push.subs.filter(s => !ownOnly || !s.vapid);
+  if (!subs.length) return [];
   const subject = me.dns ? `https://${me.dns}` : 'mailto:hub@example.com';
   const dead = [];
-  await Promise.all(subs.map(s => webpush.sendNotification(s, JSON.stringify(payload), { TTL: 3600, urgency: 'normal',
+  const out = await Promise.all(subs.map(s => webpush.sendNotification(s, JSON.stringify(payload), { urgency: 'normal',
+    ...(until ? { TTL: Math.min(86_400, Math.max(1, Math.ceil((until - Date.now()) / 1000))), timeout: MIN } : { TTL: 3600 }), // timeout: one that hangs must not hold up the next try for ever
     vapidDetails: { subject, publicKey: s.vapid?.publicKey ?? push.publicKey, privateKey: s.vapid?.privateKey ?? push.privateKey } })
-    .catch(e => {
-      const host = new URL(s.endpoint).host, why = `${host}: ${e.statusCode ?? e.code ?? e.message}${e.body ? ` ${String(e.body).slice(0, 120)}` : ''}`;
-      if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint); else log('push failed', why);
-      failed.push(why);
+    .then(() => ({ state: 'sent' }), e => {
+      const host = new URL(s.endpoint).host, why = `${host}: ${e.statusCode ?? e.code ?? e.message}${e.body ? ` ${String(e.body).slice(0, 120)}` : ''}`, state = lib.pushFailure(e);
+      if (e.statusCode === 404 || e.statusCode === 410) dead.push(s.endpoint); else if (!late || state !== 'unreached') log('push failed', why);
+      return { state, why };
     })));
   if (dead.length) { push.subs = push.subs.filter(s => !dead.includes(s.endpoint)); push.gone = [...(push.gone ?? []), ...dead].slice(-200); writeJSON(PUSHF, push, 0o600); }
-  return failed;
+  return out;
 }
 const sharedSubs = () => push.subs.map(s => ({ ...s, vapid: s.vapid ?? { publicKey: push.publicKey, privateKey: push.privateKey } }));
 function adoptSubs(list) {
@@ -1408,12 +1410,14 @@ const peerHubs = async fresh => (await devices(fresh).catch(() => [])).filter(d 
 async function syncSubs() { // catch up on phones that signed up while this machine was off
   for (const d of await peerHubs()) if ((d.info?.version ?? 1) >= 2) adoptSubs(await getJSON(`http://${d.ip}:${PORT}/api/push/subs`, 4000).catch(() => []));
 }
-async function notify(payload) {
-  log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
+async function notify(payload, { until, late } = {}) { // → sendPush's answer. until, late: only for the three kinds that may wait (remind)
+  if (!late) log('notify', payload.title); // which buzzes went out (agent.log), for "why didn't I hear about it"
   payload = { ...payload, badge: unread() }; // the app icon's number (sw.js)
-  await sendPush({ ...payload, device: me.id }).catch(e => log('push failed', e.message));
+  const out = await sendPush({ ...payload, device: me.id }, { until, late }).catch(e => { log('push failed', e.message); return []; });
+  if (until && lib.pushWaits(out)) return out; // it goes out later, to the older hubs below too
   for (const d of await devices().catch(() => [])) // phones subscribed through another device's app still hear about this one
     if (d.hub && !d.self && (d.info?.version ?? 1) < 2) getJSON(`http://${d.ip}:${PORT}/api/push/relay`, 4000, { method: 'POST', body: { ...payload, device: me.id } }).catch(() => {});
+  return out;
 }
 
 // ---------- devices on the tailnet ----------
@@ -2402,8 +2406,7 @@ async function nightTick(now = Date.now()) {
     const s = night.settings, w = lib.nightWindow(now, s.sleep, s.wake, nightZone()), next = lib.nightNext(r, now, w, s.enabled, !!nightRun(w.key));
     if (next.notify) {
       r.notified = true; saveRun(r); tonight = null;
-      let body = 'It is ready to read.'; try { body = morningText(r, now); } catch (e) { log('morning report text', e); } // it is sent once, so a bad line in a file must not lose it
-      if (MAIN_HUB) notify({ title: 'Morning report', body, tag: `night-${r.key}`, url: `/#/d/${me.id}/night?key=${r.key}` }).catch(() => {}); // a private copy may hold a copy of push.json
+      if (MAIN_HUB) remind({ kind: 'report', id: r.key }); // a private copy may hold a copy of push.json
     }
     if (next.start && !MAIN_HUB) nightSay(`not starting ${w.key} on schedule: this hub's state is ${STATE}, not ${MAIN_STATE}, so it is a private copy and only the machine's real hub runs nights (Start now still works)`);
     else if (next.start) startNight(w.key, w.wakeAt, now);
@@ -2435,7 +2438,7 @@ function remindUpcoming(now = Date.now()) {
   if (!due.length) return;
   for (const x of due) { const y = list.find(i => i.id === x.id); y.remindedAt = [...(y.remindedAt ?? []), x.slot]; }
   writeJSON(UPCOMINGF, list);
-  for (const x of due) notify({ title: x.days ? 'Due in 2 days' : 'Due today', body: x.action, tag: `upcoming-${x.id}-${x.days}`, url: '/#/threads' }).catch(() => {});
+  for (const x of due) remind({ kind: 'due', id: x.id, slot: x.slot });
 }
 // A Claude sign-in about to end: one push 3 days before and one on the last day, at 9:00 (lib.signInReminders), recorded
 // before sending and only by the real hub, as above. Each machine reminds about its own sign-ins.
@@ -2445,8 +2448,62 @@ function remindSignIn(now = Date.now()) {
   const sent = readJSON(SIGNINF, {}), due = lib.signInReminders(accountIds().map(id => ({ id, loginExpiresAt: providerState[id]?.loginExpiresAt })), sent, now, nightZone());
   if (!due.length) return;
   writeJSON(SIGNINF, { ...sent, ...Object.fromEntries(due.map(x => [x.key, now])) });
-  for (const x of due) notify({ title: `${labelOf(x.id)}: sign-in ${x.when}`, body: `Tap to sign in, or run this on ${me.id}: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` }).catch(() => {});
+  for (const x of due) remind({ kind: 'signin', id: x.id, slot: x.key.slice(x.id.length + 1) });
 }
+// Those two and the morning report wait in late.json when no phone could be reached because this machine is offline, and go out when
+// the connection is back, if they still help. [{ kind: 'due' | 'signin' | 'report', id, slot, until, title, at }]; id: the line, account or
+// night; until: a report's end; title: for the log; at: the last try. No text: it is made again from the lists as they are then.
+const LATEF = path.join(STATE, 'late.json'), LATE_MS = 5 * MIN;
+const late = () => { const l = readJSON(LATEF, []); return Array.isArray(l) ? l : []; };
+const sameLate = (a, b) => a.kind === b.kind && a.id === b.id;
+function unwait(x) { const list = late(), rest = list.filter(y => !sameLate(x, y)); if (rest.length < list.length) writeJSON(LATEF, rest); return rest.length < list.length; }
+function wordsNow(x, now) { // what it says now, or lib's { hold } or { drop }
+  const tz = nightZone();
+  if (x.kind === 'due') return { tag: `upcoming-${x.id}-${x.slot.split(':')[1]}`, url: '/#/threads', ...lib.dueNow(x, upcoming().filter(notSignIn), now, tz) };
+  if (x.kind === 'signin') {
+    const w = lib.signInNow(x, signIns().find(a => a.id === x.id), now, tz);
+    return { ...w, title: w.when && `${labelOf(x.id)}: sign-in ${w.when}`, body: `Tap to sign in, or run this on ${me.id}: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.id}:${x.slot}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` };
+  }
+  const r = runOf(x.id);
+  if (x.until && (r?.status !== 'reported' || !r.notified || now >= x.until || nightKeys().some(k => k !== x.id && nightRow(k).startAt > r.startAt))) return { drop: 'a night has started since' };
+  let body = 'It is ready to read.'; try { body = morningText(r, now); } catch (e) { log('morning report text', e); } // it is sent once, so a bad line in a file must not lose it
+  return { title: 'Morning report', body, tag: `night-${x.id}`, url: `/#/d/${me.id}/night?key=${x.id}`, until: x.until ?? lib.reportUntil(now, night.settings, tz), rank: 20 };
+}
+const payloadOf = ({ title, body, tag, url }) => ({ title, body, tag, url });
+async function remind(x) { // the first try
+  try {
+    const w = wordsNow(x, Date.now());
+    if (!w.title) return;
+    unwait(x); // an older one about the same thing: this one replaces it
+    if (!lib.pushWaits(await notify(payloadOf(w), { until: w.until }))) return;
+    unwait(x); writeJSON(LATEF, [...late(), { ...x, ...(x.kind === 'report' && { until: w.until }), title: w.title, at: Date.now() }]);
+    log('no connection, waiting to send:', w.title);
+  } catch (e) { log('remind', e); }
+}
+let lateBusy = false;
+async function lateTick() {
+  if (lateBusy || !MAIN_HUB || !push.subs.length || !late().length) return;
+  lateBusy = true;
+  try {
+    await accountsKnown;
+    const now = Date.now(), list = late(), go = [], hold = [];
+    if (list.some(x => now >= x.at && now - x.at < LATE_MS)) return;
+    for (const x of list) {
+      const w = wordsNow(x, now);
+      if (w.drop) log('no longer worth sending:', x.title, `(${w.drop})`);
+      else if (!w.title) hold.push(x);
+      else if (!go.some(g => g.x.kind === x.kind && g.id && g.id === w.id)) go.push({ ...w, x }); // two lines joined meanwhile are one
+    }
+    if (hold.length < list.length) writeJSON(LATEF, hold); // out of the file before sending: a crash can lose one, never repeat it
+    if (!go.length) return;
+    const note = lib.lateNote(go, now), titles = go.map(g => g.title).join(', '), out = await notify(payloadOf(note), { until: note.until, late: true });
+    if (lib.pushWaits(out)) { const more = late(); writeJSON(LATEF, [...go.map(g => ({ ...g.x, title: g.title, at: Date.now() })).filter(x => !more.some(y => sameLate(x, y))), ...more]); }
+    else log(out.some(x => x.state === 'sent') ? 'sent late:' : 'late, but refused or unsure, so not tried again:', titles);
+  } catch (e) { log('late', e); }
+  finally { lateBusy = false; }
+}
+// the owner did something on that report, so its notification has nothing left to say. Just having the Night tab open doesn't count: a window left open asks every 5 s
+const sawReport = key => { if (MAIN_HUB && unwait({ kind: 'report', id: key })) log('no longer worth sending:', 'Morning report', '(already opened)'); };
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
 function stayAwake(on) {
@@ -2721,6 +2778,7 @@ async function nightApi(req, res, [b, c]) {
     const want = new URL(req.url, 'http://x').searchParams.get('key'), keys = nightKeys();
     if (want && !KEY.test(want)) throw new HttpError(404, 'No such night');
     const key = want ?? tonight?.key ?? keys[0];
+    if (want) sawReport(want);
     const r = await mergeNow(key && runOf(key)), forYou = lib.forYouOf(r)?.filter(notSignIn);
     const runs = keys.map(nightRow);
     const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
@@ -2758,6 +2816,7 @@ async function nightApi(req, res, [b, c]) {
   if (b === 'answer' && m === 'POST') { // yes or no to a question of a report ({ key, id }) or of Loose ends ({ id }); null takes it back
     const p = await body(req), to = p.answer;
     if (to !== 'yes' && to !== 'no' && to !== null) throw new HttpError(400, 'Answer yes, no or null.');
+    if (p.key) sawReport(p.key);
     const { line, by, end } = lineOf(str(p.key, 40), str(p.id, 100)), had = night.tasks.findLast(t => t.yes && t.status !== 'failed' && lib.sameLine(t.yes, line));
     const waiting = had?.status === 'queued', busy = had?.status === 'running', list = declined(), rest = lib.unanswer(list, line);
     if (to !== 'yes' && (busy || (to === null && had?.status === 'done' && rest.length === list.length))) throw new HttpError(409, 'Too late: the night has already started on that one.');
@@ -2777,7 +2836,7 @@ async function nightApi(req, res, [b, c]) {
     if (typeof p.done !== 'boolean') throw new HttpError(400, 'Say done: true or false.');
     const r = key && KEY.test(key) ? runOf(key) : null, x = lib.forYouOf(r)?.find(y => y.lines.includes(id));
     if (!x) throw new HttpError(404, 'No such item.');
-    lib.tickItem(r, x, p.done); saveRun(r);
+    lib.tickItem(r, x, p.done); saveRun(r); sawReport(key);
     const list = upcoming(), twin = lib.upcomingTwin(x, list);
     if (twin && !twin.removed && twin.done !== p.done) {
       const back = !p.done && !!twin.settledBy;
@@ -2890,6 +2949,7 @@ async function nightApi(req, res, [b, c]) {
   if (b === 'merge' && m === 'POST') { // 'Merge now': no agent, only what lib.mergeReady allows; answers at once, the progress is in the run
     const q = await body(req), key = str(q.key, 40), r = key && KEY.test(key) && runOf(key);
     if (!r) throw new HttpError(404, 'No such night');
+    sawReport(key);
     if (!MAIN_HUB || !ours(r)) throw new HttpError(403, 'This is a private copy of the hub, so it can’t merge.');
     if (merging === key) return json(res, 202, { mergeRun: r.mergeRun ?? null }); // a second tap or a second device joins the one that runs
     const busy = merging ? 'Another night is being merged.' : lib.mergeBusy({ turns: running.size, pushing: pushing || pulling, installing, setup: applying, testing: mergeJob, night: tonight?.status === 'running' });
@@ -2911,6 +2971,7 @@ async function nightApi(req, res, [b, c]) {
     const q = await body(req), key = str(q.key, 40);
     const r = key && KEY.test(key) && nightRun(key);
     if (!r) throw new HttpError(404, 'No such night');
+    sawReport(key);
     const trees = Object.entries(r.trees ?? {}).filter(([, d]) => fs.existsSync(d));
     if (!trees.length) throw new HttpError(409, 'That night left no branch to review.');
     const now = await mergeNow(r);
@@ -3083,7 +3144,7 @@ async function local(req, res, parts) {
   if (a === 'push' && b === 'subs' && m === 'GET') { if (!fromPeer(req)) throw new HttpError(403, 'Hubs only'); return json(res, 200, sharedSubs()); }
   if (a === 'push' && b === 'adopt' && m === 'POST') { if (!fromPeer(req)) throw new HttpError(403, 'Hubs only'); adoptSubs((await body(req)).subs); return json(res, 200, { ok: true }); }
   if (a === 'push' && b === 'test' && m === 'POST') { // the app shows what the push service said, so a refusal isn't silent
-    const subs = push.subs.length, failed = await sendPush({ title: 'Hub', body: `Notifications from ${me.id} work.`, url: '/' });
+    const subs = push.subs.length, failed = (await sendPush({ title: 'Hub', body: `Notifications from ${me.id} work.`, url: '/' })).filter(x => x.why).map(x => x.why);
     return json(res, 200, { ok: subs > 0 && !failed.length, subs, failed });
   }
   if (a === 'push' && b === 'relay' && m === 'POST') {
@@ -3727,6 +3788,7 @@ let ciBusy = false; const ciTick = async () => { if (ciBusy) return; ciBusy = tr
 setTimeout(ciTick, 30_000).unref(); setInterval(ciTick, 60_000).unref();
 setInterval(nightTick, 60_000).unref(); remindUpcoming(); setInterval(remindUpcoming, 60_000).unref();
 const joinTick = () => joinSaved().catch(e => log('coming up', e.message)); setTimeout(joinTick, 5_000).unref(); setInterval(joinTick, 60_000).unref();
+setInterval(lateTick, 60_000).unref();
  remindSignIn(); setInterval(remindSignIn, 60_000).unref(); setTimeout(nightTick, 15_000).unref(); // after the first usage poll
 if (merging) runMerge(runOf(merging), true).catch(e => log('merge now', e)); // a restart cut it off
 const prune = () => pruneNights().catch(e => log('night prune', e.message));

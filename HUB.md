@@ -435,6 +435,14 @@ Turning notifications on through one hub covers all of them, even when that one 
 
 A reply that finishes while you're looking at its thread sends no notification. "Looking" means Hub is in front and you touched, typed, scrolled or moved the mouse in the last minute. A window left open while you're away still buzzes your phone. These always notify, also while you're looking: a failed turn, `done, not pushed`, `done, not saved`, "needs you", "Claude asks", a stuck or interrupted turn, reminders, sign-ins and the morning report.
 
+If the computer has no internet when a deadline reminder, a sign-in reminder or the morning report is due, it sends it once the connection is back.
+
+- It tries again every 5 minutes. If several waited, you get one notification: `Due today: Send the Globex form, and 3 more. This PC was offline.` Tap it to open **Threads**.
+- What no longer helps is left out: a line you ticked, removed or moved, a day that is over, a sign-in you renewed, a report you already used or one from before a newer night.
+- `Due in 2 days` becomes `Due tomorrow` if it goes out a day late. Late reminders wait until 9:00, so none buzzes you at night.
+- Nothing is sent twice. If the connection breaks in the middle of sending, that one isn't tried again.
+- A phone that is off gets these three when it's back on, as long as they still help, for up to a day. Other notifications are kept for an hour.
+
 ## Accounts
 
 ### Which account runs

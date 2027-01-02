@@ -469,7 +469,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Night agents are told what is already open (up to 15) and asked not to list it again unless something changed.
 - If a later night repeats an item's exact text with another date, the item moves to that date. A ticked item stays ticked.
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
-- Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
+- Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it. Without internet they [go out late](#notifications-from-any-machine).
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
 - **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
 - It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
@@ -708,6 +708,22 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart. It is a WeakMap on the thread itself, so an archived thread's time goes with it, but only after its last turn has decided on the push.
 - `ownerSaw`: a `here: true` that arrived after the turn ended skips the push. When the git push is done sooner, it waits for that request until 3 s after the turn's end. No request, an old app (no body) or a slow line: it notifies.
 - `agent.log` gets `no push, the owner was looking at the thread: <project> · done` for each skip, next to the `notify` lines of those sent.
+
+**Late ones, after no internet** (`server.mjs` `remind`, `lateTick`, `wordsNow`; `lib.mjs` `pushFailure`, `pushWaits`, `dueNow`, `signInNow`, `reportUntil`, `lateNote`)
+
+- Why: on December 31, 2026 and January 1, 2027 twelve notifications were lost, because each is recorded as sent before it goes out. That order stays: a restart must never repeat one.
+- `sendPush` answers per phone: `sent`, `refused` (there is a status code), `unreached` (`EAI_AGAIN`, `ENOTFOUND`, `ENETUNREACH`, `EHOSTUNREACH`, `ECONNREFUSED`, and not while reading or writing) or `unsure` (a timeout, a reset, anything else). Only when every phone is `unreached` does a message wait. One phone that got it, or might have, ends it.
+- Only the three kinds that go through `remind` can wait: deadline, sign-in, morning report. The rest is stale within minutes. Only the real hub (`MAIN_HUB`) does any of it.
+- `~/.claude/hub/late.json`: `[{ kind: 'due' | 'signin' | 'report', id, slot, until, title, at }]`. No text: `wordsNow` makes it again from the lists as they are then. `slot` is the one in `remindedAt` or `signin-reminders.json`; `at` is the last try, so the 5 minutes also hold after a restart.
+- One entry per line, account or night. A newer reminder about the same thing replaces the one that waits.
+- `lateTick` runs every minute, one at a time. It writes the file without the messages, sends, and puts them back only when they are all `unreached` again. A crash in between loses them.
+- Nothing about a deadline or a sign-in goes out before 9:00 in the night's zone; it stays in the file.
+- The sign-in reminder of 3 days before is dropped on the last day, which has its own. An account that is signed out, or whose end has passed, reads `sign-in has ended`.
+- A report waits until the next night starts, or for a day when the night shift is off. It is dropped sooner after a tick, an answer, **Merge now** or **Review and merge** on it, or when it is opened by its own address (`?key=`). The Night tab alone doesn't count: it asks every 5 seconds, also in a window nobody is looking at.
+- Time to live at the push service: until the message stops being true (midnight, the next night), at most 24 hours. An hour for all the others. These three also give up on a connection after a minute of silence.
+- An older hub that needs the relay hears a waiting message only when it finally goes out.
+- `agent.log`: `no connection, waiting to send: <title>`, `sent late: <titles>`, `no longer worth sending: <title> (<why>)`, `late, but refused or unsure, so not tried again: <titles>`. Never the text. A try that still finds no connection logs nothing.
+- The tests put a push service of their own and a clock in the hub's process (`no internet at 9:00: …`).
 
 ## Which account runs
 

@@ -5356,6 +5356,143 @@ test('a private copy never sends the sign-in reminder', { timeout: 30_000 }, asy
   assert.ok(!fs.existsSync(path.join(n.state, 'signin-reminders.json')));
 });
 
+test('a push that failed: refused, never reached the service, or unsure; only “never reached it” on every phone makes a message wait', async () => {
+  const { pushFailure, pushWaits } = await import('./lib.mjs'), { createECDH, randomBytes } = await import('node:crypto');
+  const e = (code, more) => Object.assign(new Error(code), { code, ...more });
+  for (const code of ['EAI_AGAIN', 'ENOTFOUND', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED']) assert.equal(pushFailure(e(code, { syscall: 'connect' })), 'unreached', code);
+  for (const x of [e('ETIMEDOUT'), e('ECONNRESET'), e('EPIPE'), e('ENETUNREACH', { syscall: 'read' }), new Error('Socket timeout'), e('ECONNREFUSED', { errors: [e('ECONNREFUSED'), e('ETIMEDOUT')] })]) assert.equal(pushFailure(x), 'unsure', x.message);
+  for (const statusCode of [403, 410, 500]) assert.equal(pushFailure({ statusCode }), 'refused');
+  // what the real library says when nothing listens: one address, and a name with two
+  const ns = await import('web-push'), push = ns.default ?? ns, v = push.generateVAPIDKeys(), phone = createECDH('prime256v1'); phone.generateKeys();
+  for (const host of ['127.0.0.1', 'localhost']) assert.equal(await push.sendNotification({ endpoint: `https://${host}:1/x`, keys: { p256dh: phone.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') } }, 'x',
+    { TTL: 60, timeout: 60_000, vapidDetails: { subject: 'mailto:t@example.com', ...v } }).then(() => 'sent', pushFailure), 'unreached', host);
+  assert.deepEqual([[], ['unreached'], ['unreached', 'unreached'], ['unreached', 'sent'], ['unreached', 'refused'], ['unsure']].map(l => pushWaits(l.map(state => ({ state })))), [false, true, true, false, false, false]);
+});
+
+test('a waiting reminder: what it says now, when it is dropped, how long it is good for, and several as one', async () => {
+  const { dueNow, signInNow, reportUntil, lateNote } = await import('./lib.mjs'), at = (d, h, m = 0) => Date.UTC(2027, 0, d, h, m), zone = 'Europe/Athens'; // two hours ahead of UTC
+  const line = (more = {}) => [{ id: 'a', action: 'Send the Globex form', due: '2027-01-10', done: false, ...more }], due = (n, now, list = line()) => dueNow({ id: 'a', slot: `2027-01-10:${n}` }, list, now, zone);
+  const says = w => w.title ? [w.title, w.until] : w.drop ? 'drop' : 'hold';
+  assert.deepEqual(says(due(0, at(10, 9))), ['Due today', at(10, 22)], 'good until midnight in the night’s zone');
+  assert.equal(says(due(0, at(10, 22))), 'drop', 'its day is over there, not yet in UTC');
+  assert.deepEqual(says(due(2, at(8, 9))), ['Due in 2 days', at(8, 22)]); assert.deepEqual(says(due(2, at(9, 9))), ['Due tomorrow', at(9, 22)]);
+  assert.equal(says(due(2, at(9, 1))), 'hold', 'back at 3 at night: it goes out at 9:00'); assert.equal(says(due(2, at(10, 9))), 'drop', 'the reminder of the day covers it');
+  for (const more of [{ done: true }, { done: true, removed: true }, { settledBy: 'A night' }, { due: '2027-01-11' }]) assert.equal(says(due(0, at(10, 9), line(more))), 'drop', JSON.stringify(more));
+  assert.equal(says(due(0, at(10, 9), [])), 'drop');
+  assert.equal(due(0, at(10, 9), [{ id: 'b', action: 'Send all the forms', due: '2027-01-10', also: line() }]).body, 'Send all the forms', 'joined meanwhile: the row it is in now');
+
+  const ends = d => ({ id: 'personal', loginExpiresAt: new Date(at(d, 15)).toISOString() }), sign = (n, now, a = ends(10)) => { const w = signInNow({ slot: `2027-01-10:${n}` }, a, now, zone); return w.when ? [w.when, w.until] : w.drop ? 'drop' : 'hold'; };
+  assert.deepEqual(sign(3, at(7, 9)), ['ends in 3 days', at(7, 22)]); assert.deepEqual(sign(3, at(8, 9)), ['ends in 2 days', at(8, 22)]); assert.equal(sign(3, at(10, 9)), 'drop');
+  assert.deepEqual(sign(0, at(10, 9)), ['ends today', at(10, 22)]); assert.deepEqual(sign(0, at(12, 9)), ['has ended', at(13, 9)]); assert.equal(sign(0, at(12, 5)), 'hold');
+  assert.equal(sign(0, at(10, 9), ends(30)), 'drop', 'signed in again'); assert.equal(sign(0, at(10, 9), null), 'drop');
+  assert.equal(sign(0, at(10, 9), { id: 'personal' }), 'hold', 'not looked at yet'); assert.equal(sign(0, at(11, 9), { id: 'personal', signedOut: true })[0], 'has ended');
+
+  const s = { enabled: true, sleep: '01:00', wake: '08:00' };
+  assert.equal(reportUntil(at(10, 5, 45), s, zone), at(10, 23), 'from 15 minutes before wake-up to the next night'); assert.equal(reportUntil(at(10, 9), s, zone), at(10, 23));
+  assert.equal(reportUntil(at(10, 9), { ...s, enabled: false }, zone), at(11, 9));
+
+  const d = (title, body, rank) => ({ title, body, rank, until: rank, tag: 't', url: '/x' }), report = d('Morning report', 'All 2 jobs finished.', 20), out = d('Claude personal: sign-in ends today', 'Tap to sign in', 10);
+  assert.equal(lateNote([report], 5), report, 'a lone one is itself');
+  const all = lateNote([report, out, d('Due in 2 days', 'Book the hall', 2), d('Due today', 'Send the Globex form.', 0)], 5);
+  assert.deepEqual(all, { title: '4 late notifications', body: 'Due today: Send the Globex form, and 3 more. This PC was offline.', tag: 'late-5', url: '/#/threads', until: 0 });
+  assert.equal(lateNote([report, out], 5).body, 'Claude personal: sign-in ends today, and 1 more. This PC was offline.');
+});
+
+test('no internet at 9:00: reminders and the morning report wait and go out once when it is back; ticked, moved, old, opened and refused ones don’t; nor do a restart or a private copy repeat or send any', { timeout: 180_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), push = pathToFileURL(path.join(import.meta.dirname, 'node_modules/web-push/src/web-push-lib.js')).href;
+  const day0 = Date.parse(dayKey(Date.now(), 'UTC')), day = k => dayKey(day0 + k * 86_400_000, 'UTC'), line = (id, action, k, more) => ({ id, action, due: day(k), done: false, remindedAt: [], ...more });
+  // in the hub's process: a push service per phone that works, is out of reach or refuses (T/net-<phone>); a clock the test sets (T/clock); the minute ticks every 100 ms
+  const env = T => { const f = x => JSON.stringify(path.join(T, x)); fs.writeFileSync(path.join(T, 'stub.mjs'), `import fs from 'node:fs'; import { WebPushLib } from ${JSON.stringify(push)};
+WebPushLib.prototype.sendNotification = async (sub, payload, o) => { const phone = sub.endpoint.split('/').at(-1), net = fs.readFileSync(${f('net-')} + phone, 'utf8'), p = JSON.parse(payload);
+  fs.appendFileSync(${f('tried')}, phone + '\\n');
+  if (/^\\d+$/.test(net)) throw Object.assign(new Error('refused'), { statusCode: Number(net) });
+  if (net === 'hang') return new Promise(() => {});
+  if (net !== 'ok') throw Object.assign(new Error(net), { code: net });
+  fs.appendFileSync(${f('pushes')}, JSON.stringify({ phone, title: p.title, body: p.body, url: p.url, ttl: o.TTL }) + '\\n'); return { statusCode: 201 }; };
+if (process.argv[1]?.endsWith('server.mjs')) {
+  const now = Date.now, every = setInterval; let off = 0, last = ''; const look = () => { let s = ''; try { s = fs.readFileSync(${f('clock')}, 'utf8'); } catch {} if (s && s !== last) { last = s; off = Number(s) - now(); } };
+  look(); every(look, 20).unref(); Date.now = () => now() + off;
+  globalThis.setInterval = (fn, ms, ...a) => every(fn, ms === 60_000 ? 100 : ms, ...a);
+}\n`);
+    return { NODE_OPTIONS: `--import=${pathToFileURL(path.join(T, 'stub.mjs')).href}` }; };
+  const hub = async (lines, { phones = ['one'], net = 'EAI_AGAIN', at = [0, 9], ...o } = {}) => {
+    const n = await nightHub(t, { main: true, env, ...o, settings: { tz: 'UTC', enabled: false, sleep: '00:30', wake: '08:00' } }), put = (f, v) => { fs.writeFileSync(path.join(n.T, `${f}.tmp`), v); fs.renameSync(path.join(n.T, `${f}.tmp`), path.join(n.T, f)); };
+    fs.writeFileSync(path.join(n.state, 'push.json'), JSON.stringify({ publicKey: 'x', privateKey: 'x', subs: phones.map(p => ({ endpoint: `https://push.example/${p}`, keys: { p256dh: 'x', auth: 'x' } })) }));
+    if (lines) fs.writeFileSync(path.join(n.state, 'upcoming.json'), JSON.stringify(lines));
+    const h = { ...n, net: (v, p = 'one') => put(`net-${p}`, v), clock: (k, hh, mm = 0) => put('clock', String(day0 + k * 86_400_000 + (hh * 60 + mm) * 60_000)),
+      waits: () => { try { return n.json(path.join(n.state, 'late.json')); } catch { return []; } }, got: () => n.read('pushes').map(l => JSON.parse(l)), tries: () => n.read('tried').length,
+      log: () => fs.readFileSync(path.join(n.state, 'agent.log'), 'utf8'), till: async (what, ok) => { for (let i = 0; !await ok(); i++) { assert.ok(i < 300, `never: ${what}; ${JSON.stringify([h.waits(), h.got()])}`); await settled(50); } } };
+    for (const p of phones) h.net(net, p); h.clock(...at); n.mode('ok');
+    return h;
+  };
+  const quiet = async n => { const had = n.tries(); await settled(600); assert.equal(n.tries(), had, 'nothing more is sent'); };
+  const words = n => n.got().map(p => [p.title, p.body]);
+
+  const morning = async () => {
+    const n = await hub([line('a', 'Send the Globex form.', 0), line('b', 'Pay the rent', 0), line('c', 'Book the hall', 2), line('d', 'Water the plants', 0)]); await n.start();
+    await n.till('four wait', () => n.waits().length === 4);
+    assert.deepEqual(n.waits().map(x => [x.kind, x.id, x.slot, x.title]).sort(), [['due', 'a', `${day(0)}:0`, 'Due today'], ['due', 'b', `${day(0)}:0`, 'Due today'], ['due', 'c', `${day(2)}:2`, 'Due in 2 days'], ['due', 'd', `${day(0)}:0`, 'Due today']]);
+    n.clock(0, 9, 3); await quiet(n); assert.equal(n.tries(), 4, 'not within 5 minutes');
+    n.clock(0, 9, 7); await n.till('a second try', () => n.tries() === 5); await n.till('all back in line', () => n.waits().length === 4); await quiet(n);
+    await n.stop(); n.clock(0, 9, 9); await n.start(); await quiet(n); assert.equal(n.waits().length, 4, 'a restart keeps them, and the 5 minutes');
+    await n.call('upcoming/d', 'POST', { done: true }); n.net('ok'); n.clock(0, 11);
+    await n.till('the late one', () => n.got().length);
+    assert.deepEqual(words(n), [['3 late notifications', 'Due today: Pay the rent, and 2 more. This PC was offline.']]); // the list's own order: same day, then the alphabet
+    const { url, ttl } = n.got()[0]; assert.equal(url, '/#/threads'); assert.ok(ttl > 46_700 && ttl <= 46_800, `${ttl} s: until midnight, 13 hours`);
+    await n.till('sent late, in the log', () => /sent late: Due today, Due today, Due in 2 days/.test(n.log()));
+    assert.deepEqual(n.waits(), []); await n.stop(); n.clock(0, 12); await n.start(); await quiet(n); assert.equal(n.got().length, 1, 'once');
+    assert.match(n.log(), /no connection, waiting to send: Due today/); assert.match(n.log(), /no longer worth sending: Due today \(ticked/);
+    assert.ok(!/Globex|rent|hall|plants/.test(n.log())); // never the text
+  };
+  const nextDay = async () => {
+    const n = await hub([line('a', 'Send the Globex form', 0), line('c', 'Book the hall', 2), line('m', 'Call Initech', 2)]); await n.start();
+    await n.till('three wait', () => n.waits().length === 3);
+    await n.call('upcoming/m', 'PATCH', { due: day(5) });
+    n.net('ok'); n.clock(1, 3); await n.till('the old ones go', () => n.waits().length === 1); await quiet(n); assert.deepEqual(n.got(), [], 'no buzz at 3 at night');
+    n.clock(1, 10); await n.till('the one that still helps', () => n.got().length); await quiet(n);
+    assert.deepEqual(words(n), [['Due tomorrow', 'Book the hall']]);
+    n.clock(2, 9); await n.till('the day itself', () => n.got().length > 1); await quiet(n);
+    assert.deepEqual(words(n).slice(1), [['Due today', 'Book the hall']], 'the normal reminder, once');
+  };
+  const twoPhones = async () => {
+    const n = await hub([line('a', 'Send the Globex form', 0)], { phones: ['one', 'two'] }); n.net('ok', 'two'); await n.start();
+    await n.till('one phone has it', () => n.got().length); n.net('ok'); n.clock(0, 11); await quiet(n);
+    assert.deepEqual([n.got().map(p => p.phone), n.waits()], [['two'], []]);
+  };
+  const refused = async () => {
+    for (const net of ['403', 'ECONNRESET']) {
+      const n = await hub([line('a', 'Send the Globex form', 0)], { net }); await n.start();
+      await n.till('a try', () => n.tries()); n.net('ok'); n.clock(0, 11); await quiet(n); assert.deepEqual([n.got(), n.waits()], [[], []], net);
+    }
+  };
+  const crash = async () => { // killed in the middle of the late one: it may be lost, never sent twice
+    const n = await hub([line('a', 'Send the Globex form', 0)]); await n.start(); await n.till('it waits', () => n.waits().length === 1);
+    n.net('hang'); n.clock(0, 11); await n.till('the late try', () => n.tries() === 2); assert.deepEqual(n.waits(), [], 'out of the file before it is sent');
+    await n.kill(); n.net('ok'); n.clock(0, 12); await n.start(); await quiet(n); assert.deepEqual(n.got(), []);
+  };
+  const copy = async () => {
+    const n = await hub([line('a', 'Send the Globex form', 0, { remindedAt: [`${day(0)}:0`] })], { main: false, net: 'ok' });
+    fs.writeFileSync(path.join(n.state, 'late.json'), JSON.stringify([{ kind: 'due', id: 'a', slot: `${day(0)}:0`, title: 'Due today', at: 0 }]));
+    await n.start(); await quiet(n); assert.deepEqual([n.tries(), n.waits().length], [0, 1]);
+  };
+  const report = async () => {
+    const n = await hub(null, { tasks: ['A'], at: [0, 10] }), again = async () => { await n.call('night/start', 'POST'); await n.until(x => x.run?.status === 'reported' && n.waits().length); return n.waits()[0]; };
+    await n.start();
+    const { id } = await again(); n.net('ok'); n.clock(0, 10, 20); await n.till('the report', () => n.got().length); await quiet(n);
+    assert.equal(n.got().length, 1); assert.deepEqual([n.got()[0].title, n.got()[0].url.endsWith(`/night?key=${id}`)], ['Morning report', true], 'a lone report still opens itself');
+    n.net('ENOTFOUND'); n.clock(0, 10, 40); const second = (await again()).id; assert.notEqual(second, id);
+    await n.call(`night?key=${second}`); assert.deepEqual(n.waits(), [], 'opened'); n.net('ok'); n.clock(0, 10, 50); await quiet(n); assert.equal(n.got().length, 1);
+    n.net('ENOTFOUND'); n.clock(0, 11); await again(); n.net('ok'); n.clock(1, 12); await n.till('too old', () => !n.waits().length); await quiet(n); assert.equal(n.got().length, 1);
+  };
+  const signIn = async () => {
+    const n = await hub(null), says = k => n.auth({ loggedIn: true, loginExpiresAt: new Date(day0 + k * 86_400_000 + 20 * 3_600_000).toISOString() });
+    says(3); await n.start(); await n.till('it waits', () => n.waits().length === 1); assert.equal(n.waits()[0].kind, 'signin');
+    await n.stop(); n.clock(0, 9, 30); await n.start(); await n.till('another try', () => n.tries() > 1); await n.till('back in line', () => n.waits().length === 1);
+    await n.stop(); says(30); n.net('ok'); n.clock(0, 11); await n.start(); await n.till('signed in again', () => !n.waits().length); await quiet(n); assert.deepEqual(n.got(), []);
+  };
+  await Promise.all([morning(), nextDay(), twoPhones(), refused(), crash(), copy(), report(), signIn()]); // hubs of their own, side by side
+});
+
 test('failedReason: the newest line about this repo, also when a session start emptied the file meanwhile', async () => {
   const { failedReason } = await import('./lib.mjs');
   const line = (dir, why) => `2026-01-02 03:04 ${dir}: ${why}\n`, B = s => Buffer.from(s);

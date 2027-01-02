@@ -1349,6 +1349,47 @@ export function upcomingReminders(list, now = Date.now(), tz = 'UTC') {
   return upcomingLive(list, now, tz).filter(upcomingOpen).flatMap(x => [[2, addDays(x.due, -2)], [0, x.due]]
     .filter(([n, day]) => day === today && !(x.remindedAt ?? []).includes(`${x.due}:${n}`)).map(([n]) => ({ id: x.id, slot: `${x.due}:${n}`, days: n, action: x.action })));
 }
+// ---------- a reminder, sign-in reminder or morning report that couldn't leave (no connection) ----------
+// how one push to one phone failed: 'refused' by the push service (it answered), 'unreached' (the connection never came to be, so
+// nothing was sent), or 'unsure' (a timeout, a connection that broke later: it may have arrived, so it is never sent again)
+const UNREACHED = new Set(['EAI_AGAIN', 'ENOTFOUND', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED']);
+export const pushFailure = e => e.statusCode ? 'refused' // errors: one per address node tried
+  : (e.errors?.length ? e.errors : [e]).every(x => UNREACHED.has(x.code) && !['read', 'write'].includes(x.syscall)) ? 'unreached' : 'unsure';
+// out: 'sent' or one of those, per phone. With no phones there is nothing to wait for
+export const pushWaits = out => out.length > 0 && out.every(x => x.state === 'unreached');
+// What a waiting message says now: { title, until (when it stops being true), rank, ... }, { hold: true } (not yet) or { drop: why }.
+// slot: '<due>:2' or '<due>:0', as in remindedAt
+export function dueNow({ id, slot }, list, now, tz) {
+  const [due, n] = slot.split(':'), x = upcomingFind(list, id), left = Math.round((Date.parse(due) - Date.parse(dayKey(now, tz))) / DAY);
+  if (!x || !upcomingOpen(x)) return { drop: 'ticked, removed or sorted' };
+  if (x.due !== due) return { drop: 'moved to another date' };
+  if (left < 0) return { drop: 'its day is over' };
+  if (!left && n !== '0') return { drop: 'the reminder of the day itself covers it' };
+  if (zoneParts(now, tz).hour < 9) return { hold: true };
+  return { id: x.id, title: left ? left === 1 ? 'Due tomorrow' : `Due in ${left} days` : 'Due today', body: x.action, until: atClock(now, '00:00', 1, tz), rank: left };
+}
+// slot: '<date>:3' or '<date>:0', the end of a signInReminders key. account: one of server.mjs signIns(), undefined when it is gone
+export function signInNow({ slot }, account, now, tz) {
+  const [date, n] = slot.split(':'), e = signInEnds(account?.loginExpiresAt, now, tz);
+  if (!account || (e && e.date !== date)) return { drop: account ? 'signed in again' : 'that account is gone' };
+  if (!e && !account.signedOut) return { hold: true }; // no answer about it yet
+  if (e && e.at > now && n !== '0' && dayKey(now, tz) >= lastSignInDay(e, tz)) return { drop: 'the reminder of the last day covers it' };
+  if (zoneParts(now, tz).hour < 9) return { hold: true };
+  const over = !e || e.at <= now;
+  return { when: over ? 'has ended' : signInWhen(e, now), until: over ? now + DAY : atClock(now, '00:00', 1, tz), rank: 10 };
+}
+// a morning report is news until the next night starts; without a night shift, for a day
+export function reportUntil(now, { enabled, sleep, wake }, tz) {
+  const w = nightWindow(now, sleep, wake, tz);
+  return enabled ? Math.min(now + DAY, w.inside ? nightWindow(w.wakeAt, sleep, wake, tz).startAt : w.startAt) : now + DAY;
+}
+// what waited, as one notification: a lone one as it is, else the most urgent in full and how many more
+export function lateNote(list, now = Date.now()) {
+  const [x, ...more] = list.toSorted((a, b) => a.rank - b.rank);
+  if (!more.length) return x;
+  const first = x.rank < 10 ? `${x.title}: ${x.body}` : x.title;
+  return { title: `${list.length} late notifications`, body: `${first.replace(/[.\s]+$/, '')}, and ${more.length} more. This PC was offline.`, tag: `late-${now}`, url: '/#/threads', until: x.until };
+}
 // ---------- the morning report's notification ----------
 export const CANT_START = 'Claude couldn’t start: '; // how a blocked night's why begins (server.mjs finishNight)
 export const NO_NET = 'No internet from '; // the same for a night that lost its connection
@@ -1566,6 +1607,8 @@ export function signInEnds(iso, now = Date.now(), tz = localZone()) {
 }
 // works without the claude-<name> launchers, which bootstrap only writes for two profiles (win: PowerShell)
 export const signInCommand = (id, win = false) => win ? `$env:CLAUDE_CONFIG_DIR="$HOME\\.claude-${id}"; claude auth login` : `CLAUDE_CONFIG_DIR=~/.claude-${id} claude auth login`;
+const signInWhen = (e, now) => e.at <= now ? 'has ended' : e.days === 0 ? 'ends today' : e.days === 1 ? 'ends tomorrow' : `ends in ${e.days} days`;
+const lastSignInDay = (e, tz) => zoneParts(e.at, tz).hour < 9 ? addDays(e.date, -1) : e.date; // it ends before 9:00: that morning is too late
 // pushes owed now, from 9:00 in tz: 3 days before the date, and on the last day. sent: { '<account>:<date>:<3|0>': when }, so
 // a new sign-in (a new date) starts fresh. list: [{ id, loginExpiresAt }]
 export function signInReminders(list, sent, now = Date.now(), tz = localZone()) {
@@ -1574,9 +1617,7 @@ export function signInReminders(list, sent, now = Date.now(), tz = localZone()) 
   return list.flatMap(({ id, loginExpiresAt }) => {
     const e = signInEnds(loginExpiresAt, now, tz);
     if (!e) return [];
-    const last = zoneParts(e.at, tz).hour < 9 ? addDays(e.date, -1) : e.date; // it ends before 9:00: that morning is too late
-    return [[3, addDays(e.date, -3)], [0, last]].map(([n, day]) => ({ id, key: `${id}:${e.date}:${n}`, day,
-      when: e.at <= now ? 'has ended' : e.days === 0 ? 'ends today' : e.days === 1 ? 'ends tomorrow' : `ends in ${e.days} days` }))
+    return [[3, addDays(e.date, -3)], [0, lastSignInDay(e, tz)]].map(([n, day]) => ({ id, key: `${id}:${e.date}:${n}`, day, when: signInWhen(e, now) }))
       .filter(x => x.day === today && !sent[x.key]);
   });
 }
