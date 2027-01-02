@@ -2974,8 +2974,8 @@ test('a reply from another hub keeps its file safety headers, name and cache; wi
 
 test('slowRoute: only the requests another hub may take minutes over', async () => {
   const { slowRoute } = await import('./lib.mjs');
-  for (const r of ['projects', 'scan', 'transcribe', 'sync/push', 'sync', 'doctor?fresh=1', 'fs/pdf', 'fs/pdfpage?path=%2Fa.pdf&page=1']) assert.ok(slowRoute(r), r);
-  for (const r of ['threads', 'info', 'events', 'fs/raw?path=/projects', 'threads/doctor', 'fs?path=/scan', 'night']) assert.ok(!slowRoute(r), r);
+  for (const r of ['projects', 'scan', 'transcribe', 'sync/push', 'sync', 'doctor?fresh=1', 'fs/pdf', 'fs/pdfpage?path=%2Fa.pdf&page=1', 'accounts/personal/signin', 'accounts/personal/signin-code']) assert.ok(slowRoute(r), r);
+  for (const r of ['threads', 'info', 'events', 'fs/raw?path=/projects', 'threads/doctor', 'fs?path=/scan', 'night', 'accounts/personal/reset']) assert.ok(!slowRoute(r), r);
 });
 
 // a fake tailnet: this hub on 127.0.0.1, a fake second hub on 127.0.0.2 (Linux answers on all of 127.0.0.0/8)
@@ -4923,7 +4923,7 @@ test('Merge now: two repos, a double tap, a changed graph and a held-back file: 
   assert.equal(x.git(x.n.repo, 'status', '--porcelain'), '?? holiday.csv', 'held back, still there');
   assert.deepEqual(x.fs.readdirSync(x.path.join(x.night, 'notes')).sort(), ['audit.md', 'recipes-1-audit.md']);
   for (let i = 0; !x.n.read('ran').length; i++) { assert.ok(i < 100, `the waiting message never ran: ${JSON.stringify(th)}`); await settled(100); }
-  let last; for (let i = 0; /^A push is running/.test((last = await x.tap()).error); i++) { assert.ok(i < 100, 'that message’s push never ended'); await settled(100); }
+  let last; for (let i = 0; /^(An agent is working|A push is running)/.test((last = await x.tap()).error); i++) { assert.ok(i < 100, 'that message’s turn or push never ended'); await settled(100); }
   assert.equal(last.error, 'Nothing is left to merge.'); assert.deepEqual((await x.view()).merge, []);
 });
 
@@ -5166,7 +5166,7 @@ test('which sign-in lines the hub takes over: the real wordings, never another m
 
   const lines = (now, a = accounts) => signInLines(a, 'dell-wsl', { now: Date.parse(now), tz: 'Europe/Bucharest' });
   assert.deepEqual(lines('2026-12-22T12:00:00Z'), [], 'more than 7 days');
-  assert.deepEqual(lines('2026-12-24T12:00:00Z'), [{ id: 'signin-personal', action: 'Sign in to Claude personal again on dell-wsl', due: '2026-12-30', done: false, command: 'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login' }]);
+  assert.deepEqual(lines('2026-12-24T12:00:00Z'), [{ id: 'signin-personal', action: 'Sign in to Claude personal again on dell-wsl', due: '2026-12-30', done: false, account: 'personal', command: 'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login' }]);
   assert.deepEqual(lines('2026-12-31T12:00:00Z').map(x => x.due), ['2026-12-30'], 'ended: still there, overdue');
   assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal' }]), [], 'an older Claude Code');
   assert.deepEqual(lines('2026-12-24T12:00:00Z', [{ id: 'personal', label: 'Claude personal', signedOut: true }]).map(x => [x.action, x.due, x.signedOut]), [['Claude personal is signed out on dell-wsl', '2026-12-24', true]]);
@@ -5220,6 +5220,108 @@ test('Coming up keeps one line per Claude sign-in itself: soon, renewed, a faile
   says('personal', { loggedIn: true, loginExpiresAt: expires(30) }); await recheck(async () => !(await mine()).length);
   assert.deepEqual(await rest(), kept, 'signed in again: gone');
   await n.stop(); says('personal', null); await n.start(); assert.deepEqual(await mine(), [], 'the first check after a start failed: not signed out');
+});
+
+test('signing in from the app: only Anthropic’s own link, whole; a code is one line; the email is read apart', async () => {
+  const { signInLink, signInCode, authEmail } = await import('./lib.mjs'), ok = 'https://claude.ai/oauth/authorize?code=true&state=x';
+  assert.equal(signInLink(`Opening browser to sign in…\nIf the browser didn't open, visit:\n${ok}\nPaste code here if prompted > `), ok);
+  assert.equal(signInLink(`visit:\n${ok}`), null, 'cut off: the rest may still come');
+  assert.equal(signInLink(`\x1b]8;;${ok}\x07here\x1b]8;;\x07 `), ok, 'as a terminal link');
+  for (const good of ['https://platform.claude.com/x', 'https://claude.com/', 'https://console.anthropic.com/y']) assert.equal(signInLink(`${good}\n`), good);
+  for (const bad of ['http://claude.ai/x', 'https://claude.ai.evil.com/x', 'https://evilclaude.ai/x', 'https://claude.ai@evil.com/x', 'https://evil.com\\@claude.ai/x', 'https://evil@claude.ai/x', 'https://evil.com/?claude.ai', 'javascript:alert(1)//claude.ai'])
+    assert.equal(signInLink(`${bad}\n`), null, bad);
+  assert.equal(signInLink(`https://docs.example.com/help\n${ok}\n`), ok, 'another address first');
+  assert.deepEqual(['  ab#cd\n', 'x'.repeat(2000), 'x'.repeat(2001), 'a\nb', 'a\rb', 'a\u2028b', 'a\0b', '  ', '', null, 7, ['a']].map(x => signInCode(x)?.length ?? null), [5, 2000, ...Array(10).fill(null)]);
+  assert.deepEqual(['{"loggedIn":true,"email":"a@b.co"}', '{"email":"<b>"}', '{"email":5}', '{}', 'no', undefined].map(authEmail), ['a@b.co', null, null, null, null, null]);
+});
+
+test('signing in from the app: the link, a half code, the real one, and every way it can go wrong; the code and the link are never kept', { timeout: 120_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const waits = { HUB_LOGIN_LINK_MS: '60000', HUB_LOGIN_LIFE_MS: '600000' }, n = await nightHub(t, { main: true, accounts: ['personal', 'school'], env: () => waits });
+  fs.mkdirSync(path.join(n.home, '.codex'));
+  const says = (id, x) => fs.writeFileSync(path.join(n.T, `auth-${id}`), JSON.stringify(x)), mode = m => fs.writeFileSync(path.join(n.T, 'login-mode'), m);
+  // a stand-in for `claude auth login` (2.1.358, without a terminal). It never writes down what it is given
+  fs.writeFileSync(path.join(n.bin, 'claude'), `#!/bin/sh
+a=\${CLAUDE_CONFIG_DIR##*.claude-}
+if [ "$1 $2" = "auth status" ]; then cat "${n.T}/auth-$a"; grep -q true "${n.T}/auth-$a"; exit $?; fi
+[ "$1 $2" = "auth login" ] || exit 1
+echo "$$ $a \${BROWSER##*/}" >> "${n.T}/logins"; mode=$(cat "${n.T}/login-mode")
+echo "Opening browser to sign in…"
+[ $mode = nolink ] && exec sleep 100
+host=claude.ai; [ $mode = otherhost ] && host=claude.ai.evil.example
+printf "If the browser didn't open, visit:\nhttps://$host/oauth/auth"; sleep 0.1; printf "orize?state=LINK-$$\nPaste code here if prompted > "
+while read -r code; do case "$code" in
+  'CODE-GOOD#x') [ $mode = zero ] || echo '{"loggedIn":true,"email":"WHO@example.com"}' > "${n.T}/auth-$a"; echo "Login successful."; exit 0;;
+  *'#'*) echo "Login failed: 400 for $code" >&2; exit 1;;
+  *) echo "That doesn't look like the full code. Copy all of it, including the # in the middle." >&2;;
+esac; done
+`, { mode: 0o755 });
+  fs.writeFileSync(path.join(n.bin, 'codex'), `#!/bin/sh\n[ -f "${n.T}/slow" ] && { rm "${n.T}/slow"; sleep 3; }\nexit 0\n`, { mode: 0o755 });
+  const ask = async (id, method = 'GET', code) => { const r = await fetch(`${n.base()}accounts/${id}/signin${code === undefined ? '' : '-code'}`, { method, headers: { 'content-type': 'application/json' }, body: code === undefined ? undefined : JSON.stringify({ code }) }); return [r.status, await r.json()]; };
+  const pids = () => n.read('logins').map(l => Number(l.split(' ')[0])), up = pid => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch (e) { return e.code === 'ENOENT' && process.platform !== 'linux'; } };
+  const dead = async (pid, why) => { for (let i = 0; up(pid); i++) { assert.ok(i < 100, `${why}: still running`); await settled(50); } };
+  const line = async id => (await n.call('upcoming?v=2')).list.find(x => x.account === id), login = async id => (await n.call('info')).accounts[id].login;
+  const out = { loggedIn: false, loginExpiresAt: null }, cmd = 'CLAUDE_CONFIG_DIR=~/.claude-school claude auth login';
+  fs.mkdirSync(n.state, { recursive: true }); fs.writeFileSync(path.join(n.state, 'signed-in.json'), '{"school":true}');
+  says('personal', { loggedIn: true, loginExpiresAt: expires(30) }); says('school', out); mode('ok');
+  await n.start(); await n.call('upcoming');
+
+  // only a Claude account of this machine
+  for (const id of ['codex', 'nope', '..%2Fx', '__proto__']) for (const a of [[id, 'POST'], [id], [id, 'DELETE'], [id, 'POST', 'a#b']]) assert.equal((await ask(...a))[0], 404, a.join());
+  assert.deepEqual([await login('personal'), await login('school'), (await line('school')).command, await line('personal')], [undefined, cmd, cmd, undefined], 'offered only where it is needed');
+  assert.deepEqual([await ask('school'), (await ask('school', 'POST', 'CODE-GOOD#x'))[0]], [[200, { url: null }], 410], 'nothing open yet');
+
+  // the link; what isn't a code never reaches claude; half a code; the real one
+  const [st, { url }] = await ask('school', 'POST'), [first] = pids();
+  assert.deepEqual([st, url], [200, `https://claude.ai/oauth/authorize?state=LINK-${first}`]);
+  assert.equal(n.read('logins')[0], `${first} school true`, 'its own profile, and no browser on this machine');
+  assert.deepEqual(await ask('school'), [200, { url }], 'the app asks again after a reload');
+  for (const bad of ['', 'a\nCODE-GOOD#x', 'x'.repeat(2001), null]) assert.deepEqual(await ask('school', 'POST', bad), [400, { error: 'Paste the code from the page: one line, at most 2000 characters.' }]);
+  assert.deepEqual(await ask('school', 'POST', 'CODE-HALF'), [400, { error: 'That doesn’t look like the full code. Copy all of it, including the # in the middle.' }]);
+  assert.deepEqual(await ask('school'), [200, { url }], 'still waiting');
+  const [ok, got] = await ask('school', 'POST', ' CODE-GOOD#x ');
+  assert.deepEqual([ok, got.email, got.accounts.school.loggedIn, got.accounts.school.login], [200, 'WHO@example.com', true, undefined]);
+  assert.deepEqual([await line('school'), await login('school'), (await ask('school'))[1].url], [undefined, undefined, null], 'gone at once');
+  assert.ok(!JSON.stringify(await n.call('info')).includes('WHO@'));
+
+  // a refused code, also for an account that is still signed in for 3 days; exit 0 without being signed in
+  says('school', { loggedIn: true, loginExpiresAt: expires(3) }); await n.stop(); await n.start(); await n.call('upcoming');
+  assert.equal((await line('school')).command, cmd); await ask('school', 'POST');
+  assert.deepEqual(await ask('school', 'POST', 'CODE-BAD#y'), [410, { error: 'Claude didn’t accept that code. Start again for a new link.' }]);
+  assert.deepEqual(await ask('school'), [200, { url: null }]);
+  says('school', out); mode('zero'); await ask('school', 'POST');
+  assert.deepEqual(await ask('school', 'POST', 'CODE-GOOD#x'), [410, { error: 'Claude finished, but the account doesn’t show as signed in. Start again.' }]);
+  assert.equal((await line('school')).signedOut, true);
+
+  // a check that began before a sign-in and ends after it doesn't bring "signed out" back
+  mode('ok'); await ask('personal', 'POST'); await ask('school', 'POST'); const slow = path.join(n.T, 'slow'); fs.writeFileSync(slow, '');
+  const before = ask('personal', 'POST', 'CODE-BAD#y'); for (let i = 0; fs.existsSync(slow); i++) { assert.ok(i < 100, 'no check'); await settled(50); } await settled(500);
+  assert.equal((await ask('school', 'POST', 'CODE-GOOD#x'))[0], 200); assert.equal((await before)[0], 410);
+  assert.equal((await n.call('info')).accounts.school.loggedIn, true); says('school', out);
+
+  // cancel; started twice: the newest counts
+  mode('ok'); await ask('school', 'POST'); const third = pids().at(-1);
+  assert.equal((await ask('school', 'DELETE'))[0], 200); await dead(third, 'cancelled');
+  assert.deepEqual([(await ask('school', 'POST', 'CODE-GOOD#x'))[0], (await ask('school'))[1].url], [410, null]);
+  await ask('school', 'POST'); const old = pids().at(-1), both = await ask('school', 'POST'); await dead(old, 'started again');
+  assert.equal(both[1].url, `https://claude.ai/oauth/authorize?state=LINK-${pids().at(-1)}`); assert.deepEqual(await ask('school'), both);
+  const same = await Promise.all([ask('school', 'POST'), ask('school', 'POST')]); assert.deepEqual(same.map(r => r[0]), [409, 200]); assert.deepEqual(await ask('school'), same[1]);
+  const open = pids().at(-1); await n.stop(); await dead(open, 'the hub stopped');
+
+  // no link, a link to somebody else's page, and nobody coming back
+  Object.assign(waits, { HUB_LOGIN_LINK_MS: '700' }); await n.start(); await n.call('upcoming');
+  for (const m of ['nolink', 'otherhost']) {
+    mode(m); assert.deepEqual(await ask('school', 'POST'), [409, { error: 'Claude gave no sign-in link. Use the command instead.' }], m);
+    await dead(pids().at(-1), m); assert.deepEqual([(await ask('school'))[1].url, (await line('school')).command], [null, cmd]);
+  }
+  await n.stop(); Object.assign(waits, { HUB_LOGIN_LINK_MS: '60000', HUB_LOGIN_LIFE_MS: '1500' }); mode('ok'); await n.start(); await n.call('upcoming');
+  assert.equal((await ask('school', 'POST'))[0], 200); await dead(pids().at(-1), 'too late');
+  assert.deepEqual([(await ask('school'))[1].url, (await ask('school', 'POST', 'CODE-GOOD#x'))[0]], [null, 410]);
+
+  await n.stop();
+  const files = fs.readdirSync(n.home, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath ?? e.path, e.name));
+  assert.ok(files.some(f => f.endsWith('agent.log')));
+  for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'latin1'), /CODE-|LINK-|WHO@/, f);
 });
 
 test('a sign-in check without an answer after a start is asked again soon: until it answers, at most 5 times, and not for an account that answered before', { timeout: 60_000 }, async t => {
@@ -6843,6 +6945,12 @@ exit 1
     for (const [who, how] of Object.entries({ 'Funnel, no login': served(), 'another login': served('other@x'), 'another’s machine': direct('127.0.0.4'), 'an unknown machine': direct('127.0.0.5'), 'a rebinding page': { headers: { host: 'evil.example' } } }))
       assert.deepEqual(await get(p, how), [403, '{"error":"Only the tailnet owner can use this hub."}'], `${p}: ${who}`);
     for (const [who, how] of Object.entries({ owner: served('o@x'), 'the owner’s machine': direct('127.0.0.2'), 'this machine': {} })) assert.equal((await get(p, how))[0], 200, `${p}: ${who}`);
+  }
+  // signing in to Claude from the app: the same gate, for every step; the owner gets past it (this machine has no such account)
+  for (const [method, p] of [['GET', 'accounts/x/signin'], ['POST', 'accounts/x/signin'], ['DELETE', 'accounts/x/signin'], ['POST', 'accounts/x/signin-code'], ['POST', 'd/me/accounts/x/signin-code']]) {
+    const ask = ({ host = '127.0.0.1', from, headers } = {}) => new Promise((ok, no) => http.request({ method, host, port, path: `/api/${p}`, localAddress: from, headers: { 'content-type': 'application/json', ...headers }, agent: false }, r => { r.resume(); r.on('end', () => ok(r.statusCode)); }).on('error', no).end(method === 'POST' ? '{"code":"a#b"}' : undefined));
+    assert.deepEqual(await Promise.all([served(), served('other@x'), direct('127.0.0.4'), direct('127.0.0.5'), { headers: { host: 'evil.example' } }, { headers: { origin: 'https://evil.example' } }].slice(0, method === 'GET' ? 5 : 6).map(ask)), Array(method === 'GET' ? 5 : 6).fill(403), `${method} ${p}`);
+    assert.deepEqual(await Promise.all([served('o@x'), direct('127.0.0.2'), {}].map(ask)), [404, 404, 404], `${method} ${p}: the owner`);
   }
 });
 

@@ -1536,6 +1536,22 @@ export function authStatus(stdout) {
   const at = typeof s?.loginExpiresAt === 'string' ? Date.parse(s.loginExpiresAt) : NaN;
   return { loggedIn: !!s?.loggedIn, ...(typeof s?.loggedIn !== 'boolean' && { failed: true }), ...(Number.isFinite(at) ? { loginExpiresAt: new Date(at).toISOString() } : {}) };
 }
+// the same answer's email, for the one reply that says who just signed in. Never kept
+export function authEmail(stdout) {
+  let s; try { s = JSON.parse(stdout); } catch {}
+  return typeof s?.email === 'string' && /^[^\s@]{1,100}@[^\s@]{1,200}$/.test(s.email) ? s.email : null;
+}
+// the sign-in page's address in what `claude auth login` printed so far, or null: https, on one of Anthropic's own hosts, and whole
+// (something follows it), because the output comes in pieces
+export function signInLink(out) {
+  for (const [link] of String(out).matchAll(/https:\/\/[^\s\x1b\x07]+(?=[\s\x1b\x07])/g)) {
+    let u; try { u = new URL(link); } catch { continue; }
+    if (!u.username && !u.password && /^(?:[\w-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)$/.test(u.hostname)) return u.href;
+  }
+  return null;
+}
+// the code from that page as typed in the app: one line, at most 2000 characters; else null
+export const signInCode = v => { const s = typeof v === 'string' ? v.trim() : ''; return s && s.length <= 2000 && !/[\p{Cc}\u2028\u2029]/u.test(s) ? s : null; };
 // what `codex login status` printed → its error line when Codex can't read its settings file, else undefined. Only that line, and
 // without a value it may quote from the file (a key pasted in the wrong place)
 export const codexConfigError = out => String(out ?? '').match(/^Error loading configuration.*/m)?.[0].trimEnd()
@@ -1565,13 +1581,13 @@ export function signInReminders(list, sent, now = Date.now(), tz = localZone()) 
   });
 }
 // Coming up's own sign-in lines, worked out on each read and never saved, so a new sign-in takes its line away. One per Claude
-// account that ends within 7 days or is signed out. accounts: this machine's [{ id, label, loginExpiresAt, signedOut }]
+// account that ends within 7 days or is signed out. account: the app may offer Sign in (an older hub has none). accounts: this machine's [{ id, label, loginExpiresAt, signedOut }]
 export function signInLines(accounts, machine, { now = Date.now(), tz = localZone(), win = false } = {}) {
   return accounts.flatMap(({ id, label, loginExpiresAt, signedOut }) => {
     const e = signInEnds(loginExpiresAt, now, tz);
     if (!signedOut && !e?.soon) return [];
     return [{ id: `signin-${id}`, action: signedOut ? `${label} is signed out on ${machine}` : `Sign in to ${label} again on ${machine}`,
-      due: signedOut ? dayKey(now, tz) : e.date, done: false, command: signInCommand(id, win), ...(signedOut && { signedOut: true }) }];
+      due: signedOut ? dayKey(now, tz) : e.date, done: false, account: id, command: signInCommand(id, win), ...(signedOut && { signedOut: true }) }];
   });
 }
 // Which account a line asks to sign in to again, or null. Every word left after the command, the account, this machine and the
@@ -1831,7 +1847,7 @@ export function failedReason(dir, failed, from, seen = Buffer.alloc(0)) {
   const added = seen.length ? `${seen.subarray(from)}\n${failed}` : String(failed.length < from ? failed : failed.subarray(from));
   return added.split('\n').map(l => l.replace(/^\S+ \S+ /, '')).filter(l => l.startsWith(`${dir}: `)).at(-1)?.slice(dir.length + 2) ?? null;
 }
-export const slowRoute = rest => /^(projects|scan|transcribe|sync|doctor|night\/check|fs\/(pdf|pdfinfo|pdfpage|diff|reveal))(\/|\?|$)/.test(rest);
+export const slowRoute = rest => /^(projects|scan|transcribe|sync|doctor|night\/check|accounts\/[^/]+\/signin(-code)?|fs\/(pdf|pdfinfo|pdfpage|diff|reveal))(\/|\?|$)/.test(rest);
 
 // Answer with the last value at once; once it is maxAge old, reload it behind the answer, one load at a time.
 // get(true), or nothing loaded yet: wait for a new load.

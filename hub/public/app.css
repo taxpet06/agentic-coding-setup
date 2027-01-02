@@ -270,6 +270,16 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 :is(.acct, .coming, .computers) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 :is(.acct, .coming, .computers) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
 :is(.acct, .coming, .computers) .fix .act { flex: none; min-height: 44px; }
+/* Sign in to Claude: the button and the command, then two numbered steps in the same place */
+.signin { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; margin-top: 8px; }
+.acct > .signin { grid-column: 1 / -1; }
+.signin > :is(form, .fix) { width: 100%; }
+.signin .btn.sm { min-height: 44px; text-decoration: none; }
+.signin ol { display: grid; gap: 16px; margin: 0; padding-left: 22px; }
+.signin li::marker { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.signin li > .hint { margin-top: 6px; }
+.signin .hint:empty { display: none; }
+.signin input { max-width: 480px; }
 .acct .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .acct .fill { height: 100%; background: var(--c); width: var(--w, 0%); }
 .acct.out .fill { background: var(--bad); width: 100%; }

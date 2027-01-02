@@ -286,7 +286,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
   - With fewer than 4 of them there is no row. A line the hub isn't sure about stays in the list.
   - Reminders come as before.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
-- A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
+- A Claude sign-in that ends within 7 days gets one line from the hub, with **Sign in** and the command to copy. See [When a sign-in ends](#when-a-sign-in-ends). It has no tick: it leaves by itself once you've signed in again.
 - **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
   - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
   - **Undo** puts a line back, reminders included, and no later night sorts that line again.
@@ -453,7 +453,12 @@ A reply that finishes while you're looking at its thread sends no notification. 
 ### When a sign-in ends
 
 - **Accounts** shows when each Claude sign-in runs out on that machine, and the desktop sidebar shows the earliest one.
-- From 7 days before, it turns yellow and gives the command to copy: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`.
+- From 7 days before, and when an account is signed out, it has a **Sign in** button. It works from any device, for an account on any of your machines:
+  1. Tap **Sign in**, then **Open the sign-in page**. Sign in to that account there and copy the code the page shows.
+  2. Come back to Hub, paste the code and tap **Finish**. Hub says `Signed in as …`: check that it's the right account.
+  - The two steps are still there if the phone reloaded Hub meanwhile. The link works for 10 minutes; after that, tap **Start again**.
+  - A code that is cut off or refused says so under the box.
+  - The command is there too, to copy and run on that machine: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`. A machine with an older Hub shows only that.
 - You get one notification 3 days before and one on the last day.
 - **Coming up** shows it too, one line per account. If the account is already signed out, the line says so and stays until you sign in.
 - Agents' own notes about the same sign-in are hidden. A note you wrote, or one about another machine or another job as well, stays.

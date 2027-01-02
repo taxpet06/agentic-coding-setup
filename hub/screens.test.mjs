@@ -1212,7 +1212,7 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
-test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+test('Coming up’s own sign-in line: Sign in, the command and Copy, nothing to tick; the two steps come back after a reload, in Accounts too, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-signin-')), bin = path.join(state, 'bin'), session = `hub-signin-${process.pid}`, base = `http://127.0.0.1:${port}/`;
   for (const d of ['bin', '.claude-personal', '.claude-school']) fs.mkdirSync(path.join(state, d));
@@ -1221,7 +1221,16 @@ test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on 
   const due = n => new Date(Date.now() + n * 86_400_000), day = n => due(n).toLocaleDateString('en-CA');
   fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([{ id: 'a', action: 'Renew the Claude personal sign-in on this PC with `claude auth login`', due: day(1), done: false }, { id: 'b', action: 'Pay the electricity bill', due: day(2), done: false }]));
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *school) echo '{"loggedIn":false}'; exit 1;; esac\necho '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+if [ "$2" = login ]; then
+  printf "If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?state=$$\\nPaste code here if prompted > "
+  while read -r code; do case "$code" in
+    good'#'*) echo '{"loggedIn":true,"email":"me@example.com"}' > "${state}/school"; exit 0;; *'#'*) exit 1;; *) echo "That doesn't look like the full code." >&2;;
+  esac; done; exit 1
+fi
+case "$CLAUDE_CONFIG_DIR" in *school) cat "${state}/school" 2>/dev/null || { echo '{"loggedIn":false}'; exit 1; }; exit 0;; esac
+echo '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'
+`, { mode: 0o755 });
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
   const ab = (...args) => {
     const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
@@ -1239,9 +1248,38 @@ test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on 
       const line = rows()[2], copy = line.querySelector('.fix button'), box = line.getBoundingClientRect(), c = copy.getBoundingClientRect(), edge = r => Math.round(r.querySelector('.body').getBoundingClientRect().left); copy.click(); await wait(50);
       return [rows().map(r => [r.querySelector('.name').textContent, r.querySelector('.meta').textContent, r.querySelectorAll('input').length, [...r.querySelectorAll('button')].map(b => b.textContent)]), copied, copy.textContent,
         c.height >= 44 && c.right <= box.right && line.scrollWidth <= line.clientWidth, Math.abs(edge(rows()[1]) - edge(line)) <= 1]; })()`).result,
-    [[[`Claude school is signed out on ${self}`, 'now', 0, ['Copy']], ['Pay the electricity bill', 'in 2 days', 1, ['in 2 days', 'Do it']], [`Sign in to Claude personal again on ${self}`, 'in 6 days', 0, ['Copied']]],
+    [[[`Claude school is signed out on ${self}`, 'now', 0, ['Sign in', 'Copy']], ['Pay the electricity bill', 'in 2 days', 1, ['in 2 days', 'Do it']], [`Sign in to Claude personal again on ${self}`, 'in 6 days', 0, ['Sign in', 'Copied']]],
       'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login', 'Copied', true, true], `${w} px`);
   }
+
+  // the two steps, in the school line of Coming up and in Accounts
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (f, what) => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await wait(100); } throw new Error('never: ' + (what ?? f)); };
+    const line = () => [...document.querySelectorAll('.coming .row.top, .acct')].find(r => /Claude school/.test(r.textContent)), box = () => line()?.querySelector('.signin'), form = () => box()?.querySelector('form'), btn = name => [...box().querySelectorAll('button')].find(b => b.textContent === name && !b.hidden);
+    const code = v => { const i = form().querySelector('input'); i.focus(); i.value = v; btn('Finish').click(); return until(() => box()?.querySelector('[role=alert]')?.textContent, 'an answer'); };
+    const fits = () => [...box().querySelectorAll('a, button:not([hidden]), input')].every(x => { const r = x.getBoundingClientRect(); return Math.round(r.height) >= 44 && r.left >= 0 && r.right <= innerWidth; }) && line().scrollWidth <= line().clientWidth;
+    ${body} })()`).result;
+  const shot = name => process.env.SHOTS && ab('screenshot', path.join(process.env.SHOTS, `signin-${name}.png`));
+  for (const [w, h, where] of [['390', '844', '#/threads'], ['1280', '800', `#/d/${self}?tab=accounts`]]) {
+    fs.rmSync(path.join(state, 'school'), { force: true }); // signed out again
+    fs.writeFileSync(path.join(state, '.claude-school', '.credentials.json'), w); // the hub looks again within 15 s
+    for (let i = 0; !(await fetch(`${base}api/info`).then(r => r.json())).accounts.school.signedOut; i++) { assert.ok(i < 200, 'still signed in'); await new Promise(r => setTimeout(r, 100)); }
+    ab('set', 'viewport', w, h); ab('open', `${base}${where}`); ab('reload');
+    page(`await until(box); await wait(300);`); shot(`${w}-closed`);
+    const [link, ...a] = page(`btn('Sign in').click(); await until(form); const x = form().querySelector('a'); return [x.href, x.target, x.rel, document.activeElement === x, fits(), box().querySelector('.fix')];`);
+    assert.match(link, /^https:\/\/claude\.ai\/oauth\/authorize\?state=\d+$/); assert.deepEqual(a, ['_blank', 'noopener noreferrer', true, true, null], JSON.stringify(page(`return [...box().querySelectorAll('a, button, input')].map(x => [x.textContent, x.getBoundingClientRect().height, x.getBoundingClientRect().right]).concat(line().scrollWidth, line().clientWidth);`))); shot(`${w}-open`);
+    ab('reload'); // what iOS does to an app left for the browser
+    assert.equal(page(`await until(form, 'the steps after a reload'); return form().querySelector('a').href;`), link);
+    assert.deepEqual(page(`const said = await code('WORD-half'); return [said, form().querySelector('input').value, btn('Finish').disabled, fits()];`), ['That doesn’t look like the full code. Copy all of it, including the # in the middle.', 'WORD-half', false, true]); shot(`${w}-half`);
+    // a poll that brings news doesn't take the field away, and nothing of the code is on this device
+    fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([{ id: `n${w}`, action: 'A new bill', due: day(3), done: false }]));
+    assert.deepEqual(page(`form().querySelector('input').focus(); await wait(6000); return [form()?.querySelector('input').value, document.activeElement.tagName, JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('WORD-')];`), ['WORD-half', 'INPUT', false]);
+    assert.deepEqual(page(`const said = await code('wrong#x'); return [said, btn('Finish') ?? null, !!btn('Start again'), form().querySelector('input').value];`), ['Claude didn’t accept that code. Start again for a new link.', null, true, 'wrong#x']); shot(`${w}-refused`);
+    assert.notEqual(page(`btn('Start again').click(); await until(() => btn('Finish')); return form().querySelector('a').href;`), link);
+    assert.deepEqual(page(`btn('Cancel').click(); await wait(300); return [!!form(), !!btn('Sign in'), document.activeElement.textContent, (await fetch('/api/accounts/school/signin').then(r => r.json())).url];`), [false, true, 'Sign in', null]);
+    page(`btn('Sign in').click(); await until(form); const i = form().querySelector('input'); i.focus(); i.value = 'good#x'; btn('Finish').click(); await until(() => !box(), 'the box goes'); await wait(300);`); shot(`${w}-done`);
+    assert.deepEqual(page(`return [document.querySelector('.toast').firstChild.textContent, line()?.textContent ?? null];`), ['Signed in as me@example.com', w === '390' ? null : 'Claude schoolReady. Usage shows after its first turn'], where);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
 test('night-shift threads stay behind the Night chip in every thread list and in search', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {

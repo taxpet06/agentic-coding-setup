@@ -223,7 +223,9 @@ function effectiveAccounts(now = Date.now()) {
     if (a.weekly?.resetsAt && a.weekly.resetsAt < now) a.weekly = { ...a.weekly, utilization: 0 };
     if (a.limitedUntil && a.limitedUntil < now) delete a.limitedUntil;
     const ends = lib.signInEnds(providerState[p]?.loginExpiresAt, now, nightZone());
-    out[p] = { ...a, ...providerState[p], ...(ends ? { signIn: { ...ends, fix: lib.signInCommand(p, WIN) } } : {}) };
+    out[p] = { ...a, ...providerState[p], ...(ends ? { signIn: { ...ends, fix: lib.signInCommand(p, WIN) } } : {}),
+      // login: signed out, or ending soon. The app then offers Sign in, and this command
+      ...(lib.familyOf(p) === 'claude' && providerState[p]?.installed && (!providerState[p].loggedIn || ends?.soon) ? { login: lib.signInCommand(p, WIN) } : {}) };
   }
   return out;
 }
@@ -235,8 +237,9 @@ const ready = () => accountIds().filter(p => providerState[p]?.installed && prov
 const SIGNEDINF = path.join(STATE, 'signed-in.json');
 // the Claude accounts that never answered since the start: asked again soon, at most 5 times in a row, not only at the next 10-minute check
 const SIGNIN_RETRY_MS = Number(process.env.HUB_SIGNIN_RETRY_MS) || 15_000; // tests shorten it
-let unanswered = new Set(), retries = 0, retryTimer;
-async function checkProviders() {
+let unanswered = new Set(), retries = 0, retryTimer, checksAsked = 0, checkShown = 0;
+async function checkProviders(look) { // look: { id }, which gets what that account said, with its email (signing in, below)
+  const nth = ++checksAsked;
   discoverAccounts();
   const claude = command('claude'), codex = command('codex');
   const state = {}, silent = new Set(), seenIn = readJSON(SIGNEDINF, {}), before = Object.keys(seenIn).length;
@@ -245,6 +248,7 @@ async function checkProviders() {
     if (a.family === 'claude' && claude) {
       const r = await run(claude.cmd, [...claude.pre, 'auth', 'status'], { env: { ...process.env, CLAUDE_CONFIG_DIR: a.home }, shell: claude.shell, windowsHide: true, timeout: 20_000 }).catch(e => e); // signed out exits 1 and still answers
       const said = lib.authStatus(r.stdout);
+      if (look?.id === a.id) Object.assign(look, { loggedIn: said.loggedIn, email: lib.authEmail(r.stdout) });
       if (said.failed) { // no answer: what it said last time stands
         ({ loggedIn, loginExpiresAt, signedOut } = providerState[a.id] ?? { loggedIn });
         if (!providerState[a.id]?.installed || unanswered.has(a.id)) silent.add(a.id);
@@ -256,6 +260,8 @@ async function checkProviders() {
     }
     state[a.id] = { installed: !!(a.family === 'claude' ? claude : codex), loggedIn, loginExpiresAt, signedOut, broken };
   }));
+  if (nth < checkShown) return; // a slow check from before a sign-in must not undo what a newer one saw
+  checkShown = nth;
   if (Object.keys(seenIn).length > before) writeJSON(SIGNEDINF, seenIn);
   providerState = state; accountsSeen();
   unanswered = silent; clearTimeout(retryTimer);
@@ -265,6 +271,65 @@ async function checkProviders() {
 const signIns = () => ACCTS.filter(a => a.family === 'claude').map(({ id, label }) => ({ id, label, loginExpiresAt: providerState[id]?.loginExpiresAt, signedOut: providerState[id]?.signedOut }));
 // for lists agents wrote: the hub has its own line for these. Only the tailnet name counts: a WSL shares its hostname with the Windows beside it
 const notSignIn = x => !lib.signInHidden(x, signIns(), me.ts ? me.id : null);
+// ---------- signing in to a Claude account from the app (SECURITY.md rule 14) ----------
+// `claude auth login` prints a link, then waits for the code that page gives. One attempt per account, in memory only. The link and
+// the code never go into a log, a file, /info (other hubs keep a copy of that on disk) or an error message.
+const LOGIN_LINK_MS = Number(process.env.HUB_LOGIN_LINK_MS) || 20_000, LOGIN_LIFE_MS = Number(process.env.HUB_LOGIN_LIFE_MS) || 10 * 60_000; // tests shorten them
+const signingIn = new Map(); // account id -> { child, out (what it said since the last step), url, was (signed in before), busy, over, end, heard }
+// check()'s first truthy answer, asked again whenever claude says something or ends; null after ms
+const hear = (s, ms, check) => new Promise(ok => {
+  const done = v => { clearTimeout(t); s.heard = () => {}; ok(v); }, t = setTimeout(done, ms, null);
+  s.heard = () => { const v = check(); if (v) done(v); };
+  s.heard();
+});
+function stopSignIn(id) {
+  const s = signingIn.get(id);
+  if (!s) return;
+  signingIn.delete(id); clearTimeout(s.timer); killTree(s.child);
+  s.end = { stopped: true }; s.heard();
+}
+async function startSignIn(a) {
+  const c = command('claude');
+  if (!c) throw new HttpError(409, 'Claude Code isn’t installed on this machine.');
+  stopSignIn(a.id);
+  const child = spawn(c.cmd, [...c.pre, 'auth', 'login'], { ...childOpts, shell: c.shell, stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CLAUDE_CONFIG_DIR: a.home, BROWSER: WIN ? 'where.exe' : 'true' } }); // a program that ignores the link: no page opens on this machine
+  const s = { child, out: '', url: null, was: !!providerState[a.id]?.loggedIn, heard: () => {} };
+  signingIn.set(a.id, s);
+  s.timer = setTimeout(stopSignIn, LOGIN_LIFE_MS, a.id).unref();
+  for (const o of [child.stdout, child.stderr]) o.setEncoding('utf8').on('data', d => { s.out = (s.out + d).slice(-20_000); s.heard(); });
+  child.stdin.on('error', () => {}); // it ended meanwhile
+  const ended = async code => {
+    if (s.over || s.end) return;
+    s.over = true;
+    const look = { id: a.id }; await checkProviders(look).catch(e => log('accounts', e.message));
+    if (s.end) return; // cancelled or started again during the check
+    signingIn.delete(a.id); clearTimeout(s.timer);
+    // not just exit code 0. An account that was still signed in stays so after a failed try, so there the code counts as well
+    s.end = { ok: !!look.loggedIn && (code === 0 || !s.was), code, email: look.email };
+    publishStatus(); s.heard();
+  };
+  child.on('exit', ended); child.on('error', () => ended(null));
+  const url = await hear(s, LOGIN_LINK_MS, () => lib.signInLink(s.out) || (s.end && 'none'));
+  if (s.end?.stopped) throw new HttpError(409, 'This sign-in was cancelled or started again on another screen.');
+  if (!url || url === 'none') { if (!s.end) stopSignIn(a.id); throw new HttpError(409, 'Claude gave no sign-in link. Use the command instead.'); }
+  s.out = '';
+  return s.url = url;
+}
+async function finishSignIn(a, code) {
+  const s = signingIn.get(a.id);
+  if (!s?.url) throw new HttpError(410, 'This sign-in has ended. Start again for a new link.');
+  if (s.busy) throw new HttpError(409, 'Still checking the last code.');
+  s.busy = true; s.out = '';
+  if (!s.over) s.child.stdin.write(`${code}\n`);
+  const end = await hear(s, 45_000, () => s.end || (/doesn['’]t look like the full code/i.test(s.out) && 'partial'));
+  s.busy = false; s.out = '';
+  if (end === 'partial') throw new HttpError(400, 'That doesn’t look like the full code. Copy all of it, including the # in the middle.');
+  if (!end) throw new HttpError(504, 'Claude hasn’t answered yet. Wait a moment, then press Finish again.');
+  if (end.stopped) throw new HttpError(410, 'This sign-in has ended. Start again for a new link.');
+  if (!end.ok) throw new HttpError(410, end.code === 0 ? 'Claude finished, but the account doesn’t show as signed in. Start again.' : 'Claude didn’t accept that code. Start again for a new link.');
+  return { email: end.email, accounts: effectiveAccounts() };
+}
 // Codex's own model list (visible ones, in its order), for the model picker when a Codex account is chosen
 function codexModels() {
   try {
@@ -2380,7 +2445,7 @@ function remindSignIn(now = Date.now()) {
   const sent = readJSON(SIGNINF, {}), due = lib.signInReminders(accountIds().map(id => ({ id, loginExpiresAt: providerState[id]?.loginExpiresAt })), sent, now, nightZone());
   if (!due.length) return;
   writeJSON(SIGNINF, { ...sent, ...Object.fromEntries(due.map(x => [x.key, now])) });
-  for (const x of due) notify({ title: `${labelOf(x.id)}: sign-in ${x.when}`, body: `On ${me.id}, run: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` }).catch(() => {});
+  for (const x of due) notify({ title: `${labelOf(x.id)}: sign-in ${x.when}`, body: `Tap to sign in, or run this on ${me.id}: ${lib.signInCommand(x.id, WIN)}`, tag: `signin-${x.key}`, url: `/#/d/${encodeURIComponent(me.id)}?tab=accounts` }).catch(() => {});
 }
 // While a night runs, a helper process keeps the machine from sleeping (platform.awakeHelper); stopping it lets it sleep again.
 let awake = null, awakeSaid = false;
@@ -2990,6 +3055,18 @@ async function local(req, res, parts) {
     if (!accountIds().includes(b)) throw new HttpError(404, 'No such account');
     delete accounts[b]?.limitedUntil; if (accounts[b]) accounts[b].status = 'allowed'; saveAccounts();
     return json(res, 200, effectiveAccounts());
+  }
+  if (a === 'accounts' && b && (c === 'signin' || c === 'signin-code')) {
+    const x = accountIds().includes(b) && acct(b);
+    if (x?.family !== 'claude') throw new HttpError(404, 'No such Claude account');
+    if (c === 'signin' && m === 'GET') return json(res, 200, { url: signingIn.get(b)?.url ?? null }); // is one open? A phone that reloaded the app asks
+    if (c === 'signin' && m === 'POST') return json(res, 200, { url: await startSignIn(x) });
+    if (c === 'signin' && m === 'DELETE') { stopSignIn(b); return json(res, 200, { ok: true }); }
+    if (c === 'signin-code' && m === 'POST') {
+      const code = lib.signInCode((await body(req, 20_000)).code);
+      if (!code) throw new HttpError(400, 'Paste the code from the page: one line, at most 2000 characters.');
+      return json(res, 200, await finishSignIn(x, code));
+    }
   }
   if (a === 'push' && b === 'key' && m === 'GET') return json(res, 200, { publicKey: push.publicKey });
   if (a === 'push' && b === 'subscribe' && m === 'POST') {
@@ -3698,6 +3775,7 @@ const flush = () => { for (const t of threads.values()) if (saveTimers.has(t.id)
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   for (const [, job] of running) if (job.child) killTree(job.child);
   if (mergeJob?.child) killTree(mergeJob.child);
+  for (const id of signingIn.keys()) stopSignIn(id);
   stayAwake(false);
   flush();
   process.exit(0);
@@ -3740,7 +3818,7 @@ const lockStamp = () => fs.statSync(CODE.at(-1), { throwIfNoEntry: false })?.mti
 let failedLock = null, installedLock = bornLock, brokenStamp = null;
 setInterval(async () => {
   const now = codeStamp(), steady = now === lastStamp; lastStamp = now;
-  if (installing || applying || now === bornStamp || !steady || running.size || pushing || mergeJob || merging) return; // applying, mergeJob, merging: a restart would cut ./bootstrap.sh, the merge check or Merge now off
+  if (installing || applying || now === bornStamp || !steady || running.size || signingIn.size || pushing || mergeJob || merging) return; // applying, mergeJob, merging, signingIn: a restart would cut ./bootstrap.sh, the merge check, Merge now or a sign-in off
   const lock = lockStamp();
   if (lock !== installedLock) { // new dependencies: install them first, or the new code crashes on the old node_modules
     if (lock === failedLock) return; // already failed for this lockfile; the next pull or `hub install` retries
@@ -3757,7 +3835,7 @@ setInterval(async () => {
     try { await run(process.execPath, ['--check', f], { timeout: 30_000 }); }
     catch (e) { brokenStamp = now; log(`hub code changed on disk but ${path.basename(f)} doesn't parse; staying on the running code:`, String(e.stderr || e.message).split('\n').filter(l => /^\S+:\d+$|Error/.test(l)).join(' ')); return; }
   }
-  if (running.size || pushing || merging) return; // a turn started during the check
+  if (running.size || signingIn.size || pushing || merging) return; // a turn or a sign-in started during the check
   log('hub code changed on disk; restarting onto it');
   flush();
   // systemd restarts us on a non-zero exit (Restart=on-failure); anywhere else, start the new hub ourselves first

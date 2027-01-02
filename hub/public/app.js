@@ -770,7 +770,7 @@ async function device(id, params) {
       noteInfo(id, info);
       plus.disabled = false;
       if (!projects) projects = await api(`${dev(id)}projects`);
-      if ((tab !== 'projects' || !content.querySelector('input[type="search"]')) && !same([info, threads, projects])) paint();
+      if ((tab !== 'projects' || !content.querySelector('input[type="search"]')) && !signingIn() && !same([info, threads, projects])) paint();
     } catch (e) {
       if (revision !== statusRevision) return;
       same.reset();
@@ -1404,7 +1404,7 @@ async function allThreads() {
     const ask = ++upAsk;
     const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
       canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
-    if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
+    if (closed || ask !== upAsk || upForm || signingIn()) return; // a newer answer is on its way, the form is open (it reloads when it closes), or a sign-in code is being typed
     const sig = JSON.stringify([per, mine, localDay()]);
     if (sig === upShown) return; // nothing new: a redraw would take the keyboard's place in the list
     canAdd = mine;
@@ -1480,7 +1480,8 @@ async function allThreads() {
       // a Claude sign-in that ends soon, the hub's own line: nothing to tick or change, it leaves once you signed in again
       if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
-          h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
+          x.account ? signInBox(x.device, x.account, x.command, () => { upList = upList.filter(y => y.id !== x.id || y.device !== x.device); if (!upForm) { paintComing(); loadComing(); } }) // an older hub names no account: only the command
+            : h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
       const write = (text, project) => { prepare(x.device, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
       const [label, go] = mainAct(x, text => write(text, x.project)), main = h('button', { class: 'btn quiet sm', 'aria-label': `${label}: ${x.action}`, onclick: go }, label), test = isCodingTest(x.action);
       const tick = async e => {
@@ -2023,6 +2024,54 @@ function renameButton(t, device, nameEl) {
     nameEl.replaceWith(f); f.focus(); f.select();
   } }, icon('edit', 'sm'));
 }
+// ---------- signing in to Claude again from here (server.mjs signingIn): a button, then two steps in place ----------
+// One box per account while its screen is open, so a repaint keeps the code being pasted. The code is never saved on this device;
+// after a reload (iOS, back from the browser) the hub says whether a sign-in is still open. done(accounts): it worked
+const signBoxes = new Map();
+const signingIn = () => !!document.activeElement?.closest('.signin form'); // no poll repaints under it
+function signInBox(device, account, command, done) {
+  const key = `${device}/${account}`, had = signBoxes.get(key);
+  if (had) { had.done = done; return had.el; }
+  if (!signBoxes.size) onCleanup(() => signBoxes.clear());
+  const el = h('div', { class: 'signin' }), box = { el, done }, at = `${dev(device)}accounts/${encodeURIComponent(account)}/signin`;
+  function closed(why, focus) {
+    const go = h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Sign in to ${acctLabel(account)} on ${device}`, onclick: start }, 'Sign in');
+    el.replaceChildren(...[go, why ? h('p', { class: 'hint bad', role: 'alert' }, why) : null, h('p', { class: 'hint' }, `Or run this on ${device}:`),
+      h('div', { class: 'fix' }, h('code', {}, command), copyButton(command))].filter(Boolean));
+    if (focus) go.focus({ preventScroll: true });
+  }
+  async function start(e) {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Getting the link…';
+    try { opened((await api(at, { method: 'POST' })).url, true); } catch (err) { closed(err.message, true); }
+  }
+  function opened(url, focus) {
+    if (!webLink(url)) return closed('Claude gave no sign-in link.', focus);
+    const link = h('a', { class: 'btn sm', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the sign-in page');
+    const code = h('input', { type: 'text', placeholder: 'Paste it here', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' });
+    const bad = h('p', { class: 'hint bad', role: 'alert' });
+    const go = h('button', { class: 'btn quiet sm', type: 'submit' }, 'Finish'), again = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: start }, 'Start again');
+    const finish = async e => {
+      e.preventDefault();
+      if (go.disabled || go.hidden) return;
+      if (!code.value.trim()) return code.focus();
+      go.disabled = true; go.textContent = 'Checking…'; bad.textContent = '';
+      try {
+        const { email, accounts } = await api(`${at}-code`, { method: 'POST', body: { code: code.value } });
+        signBoxes.delete(key); toast(email ? `Signed in as ${email}` : `${acctLabel(account)} is signed in`, { label: 'OK', onclick() {} }); // with a button it stays longer: time to notice a wrong account
+        return box.done(accounts);
+      } catch (err) { bad.textContent = err.message; go.hidden = err.status === 410; again.hidden = !go.hidden; } // 410: this link is used up
+      go.disabled = false; go.textContent = 'Finish';
+    };
+    el.replaceChildren(h('form', { novalidate: true, onsubmit: finish }, h('ol', {},
+      h('li', {}, link, h('p', { class: 'hint' }, `Sign in to ${acctLabel(account)} there. The page then shows a code.`)),
+      h('li', {}, field('Code from that page', code), bad,
+        h('div', { class: 'acts-row' }, go, again, h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { api(at, { method: 'DELETE' }).catch(() => {}); closed(null, true); } }, 'Cancel'))))));
+    if (focus) link.focus({ preventScroll: true });
+  }
+  signBoxes.set(key, box); closed();
+  api(at).then(r => { if (r.url && signBoxes.get(key) === box && !el.querySelector('form, :disabled')) opened(r.url); }, () => {});
+  return el;
+}
 function accountsPanel(id, info, onChange) {
   const now = info.now ?? Date.now();
   return h('div', { class: 'group' }, acctsOf(info).map(({ id: p }) => {
@@ -2031,7 +2080,7 @@ function accountsPanel(id, info, onChange) {
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const broken = a.installed && !a.loggedIn && a.broken; // Codex can't read its settings file; the setup script repairs the main account's
     const fix = broken && p === 'codex' ? `cd "${info.hubDir}" && ./bootstrap.sh` : null;
-    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? (broken ? `Can’t start: its settings file is broken (${broken.replace(/^Error loading configuration: (.*[\\/])?/, '')}).${fix ? ` To fix it, run this on ${id}:` : ' Correct that line on this machine'}` : 'Logged out: run the login once on this machine')
+    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? (broken ? `Can’t start: its settings file is broken (${broken.replace(/^Error loading configuration: (.*[\\/])?/, '')}).${fix ? ` To fix it, run this on ${id}:` : ' Correct that line on this machine'}` : a.login ? 'Signed out' : 'Logged out: run the login once on this machine')
       : out ? `Out of usage, back in ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets in ${resetIn(a.resetsAt, now)}` : ''}`
       : isCodex(p) ? 'Ready. Used once every Claude account is out' : 'Ready. Usage shows after its first turn';
     return h('div', { class: `acct${out ? ' out' : ''}`, style: { '--c': acctColor(p) } },
@@ -2040,8 +2089,9 @@ function accountsPanel(id, info, onChange) {
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
       h('div', { class: `state num${out || broken ? ' bad' : ''}` }, state),
       fix ? h('div', { class: 'fix' }, h('code', {}, fix), copyButton(fix)) : null,
-      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon ? `. To renew it, run this on ${id}:` : null) : null,
-      a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
+      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon && !a.login ? `. To renew it, run this on ${id}:` : null) : null,
+      a.login ? signInBox(id, p, a.login, accounts => onChange({ ...info, accounts })) // an older hub has no login: only the command
+        : a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
   }));
 }
 // the account picker lists that machine's accounts; fillAccounts refreshes it once the machine's /info arrives
@@ -4224,9 +4274,9 @@ if (shell) {
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing, attaching or dictating) ----------
 // a page opened from the saved copy knows its version from its own address (sw.js); one straight from the hub takes the first answer
 let codeSeen = import.meta.url.match(/\/@(\w+)\//)?.[1] ?? null, updateWait = false, updateHidden = false;
-// what a reload would lose: a field being typed in, attachments not sent yet, a dictation that is recording or being written out
+// what a reload would lose: a field being typed in, a sign-in code, attachments not sent yet, a dictation that is recording or being written out
 const busyNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]')
-  || !!document.querySelector('.thumbs:not([hidden]), .mic[aria-pressed="true"], .mic[aria-busy="true"]');
+  || !!document.querySelector('.thumbs:not([hidden]), .mic[aria-pressed="true"], .mic[aria-busy="true"], .signin input:not(:placeholder-shown)');
 // new hub code on disk restarts the hub only once no turn runs there; say so, or it looks like the update never came
 const updateNote = h('div', { class: 'note-card update-note', role: 'status', hidden: true }, icon('refresh', 'sm'), h('span', { class: 'hint' }),
   h('button', { type: 'button', class: 'qb', 'aria-label': 'Dismiss', onclick: () => { updateHidden = updateNote.hidden = true; } }, icon('x', 'sm')));

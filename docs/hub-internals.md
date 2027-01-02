@@ -735,11 +735,25 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 **The line in Coming up** (`signInLines`)
 
-- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
+- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, account, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
 - No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
 - Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
 - A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
 - With nothing to keep (the first check after a start, or a new account), the hub asks again after 15 seconds, at most 5 times in a row, then goes back to every 10 minutes. Until an answer comes the account still counts as not signed in. `server.mjs` `checkProviders`, `unanswered`; tests shorten the wait with `HUB_SIGNIN_RETRY_MS`.
+
+**Sign in from the app** (`server.mjs` `signingIn`, `app.js` `signInBox`; [SECURITY.md](../SECURITY.md) rule 14)
+
+- Checked with Claude Code 2.1.358 without a terminal: `claude auth login` prints `If the browser didn't open, visit:`, the link, and `Paste code here if prompted >`, then reads the code from stdin. Half a code gets `That doesn't look like the full code.` on stderr, and it keeps waiting. A successful sign-in and a refused code were only tried against a stand-in.
+- `POST accounts/<id>/signin` starts it and answers `{ url }`; `GET` gives the open attempt's link or null; `DELETE` cancels; `POST accounts/<id>/signin-code` sends `{ code }` and answers `{ email, accounts }`. 410 means this link is used up, so the app offers Start again; 400 means the same link still works.
+- `BROWSER` is a program that ignores the link (`true`, `where.exe` on Windows), so no page opens on the PC.
+- No link within 20 seconds: it gives up and the app shows the command. 45 seconds without a word after a code: 504, and the attempt stays open.
+- When the command ends, `checkProviders` runs with `look`, which gets that account's `loggedIn` and email for the one reply. Signed in means `loggedIn`, and exit code 0 too when the account was still signed in before: a refused renewal leaves the old sign-in working.
+- Checks can overlap (this one, the 10-minute one, the file watcher), so a check that started before one already shown is dropped (`checkShown`). Otherwise a slow one could bring "signed out" back.
+- The hub doesn't restart onto new code while an attempt is open.
+- Through another machine the routes count as slow (`slowRoute`), because the link can take longer than the 10 seconds a proxied request normally gets.
+- `/api/info` has `login` (the command) on an account that is signed out or ends within 7 days, and the line has `account`. The app draws the button only with those, so an older hub shows just the command.
+- The box is one DOM node per account while its screen is open, so a repaint keeps what was pasted; polls don't repaint while its field has the focus, and the app doesn't reload itself while there is a code in it. Leaving the screen forgets the code; coming back asks the hub.
+- Tests shorten the waits with `HUB_LOGIN_LINK_MS` and `HUB_LOGIN_LIFE_MS`.
 
 **Agents' lines about the same thing** (`signInOf`, `signInHidden`)
 
