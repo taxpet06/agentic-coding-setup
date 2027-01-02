@@ -116,7 +116,7 @@ Each night it works through this list, in this order. Steps in different project
 
 1. Your tasks for tonight from **Up next**, then your **Repeating** tasks.
 2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
-3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
+3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before. A separate agent then checks the before and after pictures and answers pass, fail or can't tell; what a picture can't show is tried in the running app. If that check wasn't possible, the report says what was missing.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
 5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which lines in **Coming up** and **Loose ends** are already done.
 6. Remember what it learned, in private notes that never go in a repo.

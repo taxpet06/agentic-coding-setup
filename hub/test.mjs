@@ -3397,6 +3397,43 @@ async function twoProjects(t) {
   for (let i = 0; n.read('who').length < 2; i++) { assert.ok(i < 100, `only ${n.read('who').length} agent working`); await n.poke(); await settled(100); }
   return { ...n, free: () => fs.rmSync(path.join(n.T, 'hold')), word: x => x.map(s => [s.title.at(-1), s.status]) };
 }
+// the real prompt and the real end of the step, with a fake agent that had no reviewer to ask
+test('the bug hunt asks a separate agent about its pictures, and ends normally when there is none or nothing to compare with', { skip: process.platform === 'win32' && 'sh fakes', timeout: 60_000 }, async t => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const hunt = async earlier => {
+    const n = await nightHub(t, { settings: { wake: utc(Date.now() + 8 * 3_600_000), skip: ['upkeep', 'research', 'audit', 'memory', 'ideas'] } });
+    for (const [key, shots] of Object.entries(earlier)) {
+      const dir = path.join(n.state, 'night', key); fs.mkdirSync(path.join(dir, 'shots'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ key, state: n.state, status: 'reported', notified: true, startAt: 1, wakeAt: 2, tz: 'UTC', cap: 100, trees: {}, steps: [] }));
+      for (const f of shots) fs.writeFileSync(path.join(dir, 'shots', f), 'png');
+    }
+    fs.writeFileSync(path.join(n.T, 'work.sh'), `mkdir -p .night/shots; echo png > .night/shots/threads-phone.png; echo 'Evidence unavailable: no reviewer, this runner cannot start an agent' > .night/review.md\n`);
+    fs.writeFileSync(path.join(n.T, 'say-'), 'The hunt is finished. Evidence unavailable: no reviewer.');
+    n.mode('ok'); await n.start(); await n.call('night/start', 'POST');
+    const { run } = await n.until(v => v.run?.status === 'reported' && v.run.report), step = run.steps.find(s => s.kind === 'bugs'), dir = path.join(n.state, 'night', run.key);
+    assert.deepEqual([step.status, step.summary, step.commit.commits], ['done', 'The hunt is finished. Evidence unavailable: no reviewer.', 0], 'done, and nothing of .night/ is committed');
+    assert.match(fs.readFileSync(path.join(dir, 'review.md'), 'utf8'), /^Evidence unavailable: no reviewer/, 'kept with the night');
+    assert.ok(fs.existsSync(path.join(dir, 'shots', 'threads-phone.png')));
+    return { said: n.json(path.join(n.state, 'threads', `${step.threadId}.json`)).turns[0].text, night: k => path.join(n.state, 'night', k, 'shots') };
+  };
+  const [failed, attached, real] = [1, 2, 3].map(daysAgo);
+  const [some, none] = await Promise.all([hunt({ [failed]: [], [attached]: ['0-threads-phone.png'], [real]: ['threads-phone.png'] }), hunt({})]);
+  assert.ok(some.said.includes(`Last night's are in ${some.night(real)}: compare them`), 'a night without hunt screenshots is passed over');
+  assert.match(none.said, /no screenshots from an earlier night on this machine: say so in your summary and carry on/);
+  assert.doesNotMatch(none.said, /Last night's are in/);
+  for (const re of [/HOME=\$PWD\/\.night\/home PATH=\$PWD\/\.night\/bin:\$PATH HUB_PORT=7799/, /made-up threads and projects, never copies of real ones/, // the pictures
+    /only if more than 20 minutes are left before the finish time above/, /one agent, one round, at most 8 behaviors/, // the budget
+    /Claude Code: the Agent tool, not a fork; Codex: spawn_agent, without forking/, /Send it only this text/, /answer PASS, FAIL or CANNOT TELL, then one specific thing you can see that decides it, and the name of the picture/,
+    /streamed reply that must not move the owner's scroll position[^\n]*interaction check by you/, /Without that check it stays CANNOT TELL, never PASS/,
+    /no tool to start an agent[^\n]*before or after picture is missing[^\n]*Finish the hunt without it, and say which evidence was unavailable/,
+    /never upload them to GitHub/, /install no review tool/]) assert.match(none.said, re);
+  const { spawnSync } = await import('node:child_process'), os = await import('node:os'), T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-hunt-')); t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+  const made = spawnSync('sh', ['-c', `${none.said.match(/`(mkdir -p \.night\/home[^`]*)`/)[1]} && .night/bin/tailscale status --json`], { cwd: T, encoding: 'utf8' });
+  assert.equal(JSON.parse(made.stdout).Self.DNSName, 'demo-hub.', 'the command in the prompt works as written: no real machine is in the pictures');
+  const toReviewer = none.said.match(/"(You check screenshots[^"]*)"/)[1];
+  assert.doesNotMatch(toReviewer, /diff|fixed|broken|changed|private copy/, 'the reviewer hears nothing that gives the answer away');
+});
+
 test('a night works on two projects at once, on two accounts; one project’s steps still take turns', { skip: process.platform === 'win32' && 'sh fakes', timeout: 60_000 }, async t => {
   const n = await twoProjects(t);
   await n.poke(); await settled(500);
