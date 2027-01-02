@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { RAN_OUT, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
+import { RAN_OUT, accountName, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, daysUntil, isFarJob, isPast, splitComing, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -27,13 +27,13 @@ function noteInfo(id, info) {
 }
 const infoOf = id => infoCache[id] ?? devicesCache?.find(d => d.id === id)?.info ?? null;
 const acctsOf = info => info?.providers?.length ? info.providers : FALLBACK;
-const acctLabel = p => ACCT[p]?.label ?? p;
+const acctLabel = p => ACCT[p]?.label ?? (p ? accountName(p) : p);
 const acctShort = p => ACCT[p]?.short ?? p;
 // the hubs' account colours (server.mjs PALETTE) are pastels made for dark; the light theme swaps each for a saturated twin
 // (mixing in black made them muddy). shortcut: a colour not in this map shows as-is, add it here when PALETTE grows
 const LIGHT_ACCT = { '#eda64a': '#e2680a', '#a995ff': '#7357ff', '#ff7aa8': '#db2f79', '#5fc8ff': '#0b8bd6', '#b8dc4a': '#4f9a00', '#ff9f6b': '#e85a14',
   '#e0a3ff': '#ac45e3', '#43cdb6': '#00977f', '#7fe3a0': '#17a34a', '#5ab0ff': '#2b78ff', '#ffd36b': '#c98500' };
-const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail|metro|koi|calibre|jacquard|papercut)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
+const acctColor = p => { const c = ACCT[p]?.color; return !c ? 'var(--text-3)' : /^(light|aero|dorfic|sumi|riso|borealis-day|doodle|banknote|kintsugi|vitrail|metro|koi|calibre|jacquard|papercut|contour|fresnel)$/.test(themeKey()) ? LIGHT_ACCT[c.toLowerCase()] ?? c : c; };
 const isCodex = p => (ACCT[p]?.family ?? (p === 'codex' || String(p).startsWith('codex-') ? 'codex' : 'claude')) === 'codex';
 // keep in step with lib.mjs MODELS / EFFORTS
 const MODELS = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-5': 'Opus 5.5', 'claude-fable-5-2': 'Fable 5.2', 'claude-sonnet-5-6': 'Sonnet 5.6', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5' };
@@ -770,7 +770,7 @@ async function device(id, params) {
       noteInfo(id, info);
       plus.disabled = false;
       if (!projects) projects = await api(`${dev(id)}projects`);
-      if ((tab !== 'projects' || !content.querySelector('input[type="search"]')) && !same([info, threads, projects])) paint();
+      if ((tab !== 'projects' || !content.querySelector('input[type="search"]')) && !signingIn() && !same([info, threads, projects])) paint();
     } catch (e) {
       if (revision !== statusRevision) return;
       same.reset();
@@ -802,7 +802,7 @@ const zoneOptions = () => zoneOpts ??= (Intl.supportedValuesOf?.('timeZone') ?? 
 function nightLine(b) {
   if (!b) return '';
   return { off: 'Off', scheduled: `${hhmm(b.sleep)} to ${hhmm(b.wake)}`, starting: 'Starting', working: `Working: ${b.step}`,
-    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
+    waiting: `Waiting for usage${b.waiting ? ` until ${timeOf(b.waiting)}` : ''}`, blocked: b.blocked?.offline ? `Paused: no internet since ${timeOf(b.blocked.since, b.zone)}` : `Paused${b.blocked ? ` until ${timeOf(b.blocked.retryAt, b.zone)}` : ''}`, reported: 'Morning report ready' }[b.state] ?? '';
 }
 const STEP_WORD = { done: 'Done', failed: 'Failed', running: 'Working', queued: 'Up next', skipped: 'Not reached', stopped: 'Stopped' };
 const stepDot = s => s.ranOut ? 'warn' : ({ done: 'on', failed: 'bad', running: 'run' })[s.status] ?? '';
@@ -837,7 +837,8 @@ function nightScreen(id, params) {
       h('div', { class: 'body' }, h('div', { class: 'name' }, { true: 'Ready for tonight', warn: 'Almost ready', false: 'Not ready yet' }[worst]),
         h('div', { class: 'meta num' }, `Checked ${timeOf(checks.at)}`)), again),
       worst === true ? null : checks.checks.map(c => h('div', { class: 'row top' }, h('span', { class: `dot ${CHECK_DOT[c.ok]}`, 'aria-hidden': 'true' }),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, c.label, h('span', { class: 'sr' }, { true: ': ok', warn: ': look at this', false: ': not ready' }[c.ok])), h('div', { class: 'meta wrap' }, c.detail)))))];
+        h('div', { class: 'body' }, h('div', { class: 'name wrap' }, c.label, h('span', { class: 'sr' }, { true: ': ok', warn: ': look at this', false: ': not ready' }[c.ok])), h('div', { class: 'meta wrap' }, c.detail),
+          ...(c.signIn ?? []).map(s => signInBox(id, s.account, s.command, () => { load(true); check(true); }))))))];
   }
   const machines = h('div', { class: 'mfilter night-m', role: 'group', 'aria-label': 'Machine', hidden: true });
   if (!key) content.before(machines);
@@ -889,7 +890,8 @@ function nightScreen(id, params) {
     options: [{ value: '', label: HUB_LIST }, ...projectOptions((projects ?? []).filter(p => p.path !== data.hub))], onPick });
   // a task that needs one account (say the one with Gmail connected) waits for it and never runs on another
   const acctPicker = value => picker({ label: 'Account', value: value ?? '', options: [{ value: '', label: 'Any account' }, ...(data.accounts ?? []).map(a => ({ value: a.id, label: a.label }))] });
-  const runsOn = t => t.account ? `Runs on ${acctShort(t.account)}` : null;
+  const out = t => !!t.account && !!data.accounts?.find(a => a.id === t.account)?.signedOut, metaOf = t => `meta${out(t) ? ' wrap' : ''}`; // the reason is never cut off
+  const runsOn = t => !t.account ? null : out(t) ? `Waits for ${acctLabel(t.account)}, signed out` : `Runs on ${acctShort(t.account)}`;
   function addForm(every = false) {
     const dkey = every ? `${draft}/every` : draft, list = every ? 'recurring' : 'tasks';
     const text = h('textarea', { rows: 2, placeholder: every ? 'Something to do every night' : 'Something to do tonight', 'aria-label': every ? 'New recurring task' : 'New task', oninput: () => saved.set(dkey, text.value) });
@@ -927,18 +929,47 @@ function nightScreen(id, params) {
     text.addEventListener('keydown', e => sendKey(e, form));
     return form;
   }
-  function backlog(tasks) {
+  // Try again or Remove on a failed task: on screen at once, and back with the hub's reason when it refuses
+  let settledAt = 0;
+  const settleFailed = async (t, again) => {
+    const now = performance.now(), fast = now - settledAt < 500, at = data.failed.indexOf(t);
+    settledAt = now;
+    if (fast || at < 0) return; // the next row slides under the finger, so a double tap (or a held Enter) would settle that one too
+    if (!again && heldTick()) { // its button goes away: focus to the row beside it
+      const all = [...content.querySelectorAll('.uplist [data-line]')].filter(x => !x.dataset.line.endsWith(':x')), i = all.findIndex(x => x.dataset.line === `task:${t.id}`);
+      (all[i + 1] ?? all[i - 1])?.focus({ preventScroll: true });
+    }
+    data.failed.splice(at, 1);
+    if (again) data.tasks.push({ ...t, status: 'queued', failedWhy: undefined });
+    answering++; ticks++; // as in answer(): no poll may paint the old row back
+    repaint();
+    try { await api(`${dev(id)}night/tasks/${t.id}`, again ? { method: 'PATCH', body: { status: 'queued' } } : { method: 'DELETE' }); }
+    catch (err) {
+      toast(err.message);
+      data.tasks = data.tasks.filter(x => x.id !== t.id); data.failed.splice(at, 0, t);
+      if (idle()) repaint();
+    }
+    ticks++; shown = ''; if (!--answering) load();
+    check();
+  };
+  function backlog(tasks, failed = []) { // failed: none from an older hub
     const lists = new Map();
-    for (const t of tasks) { const k = listOf(t); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); }
+    for (const t of [...tasks, ...failed]) { const k = listOf(t); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); }
     const order = [...lists.keys()].sort((a, b) => (a !== '') - (b !== '') || short(a).localeCompare(short(b)));
-    const row = t => t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', disabled: t.status === 'running' || t.id.startsWith('new-'),
+    const failedRow = t => {
+      const btn = (label, k, again) => h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `task:${t.id}${k}`, 'aria-label': `${label}: ${t.title}`, onclick: () => settleFailed(t, again) }, label);
+      return h('div', { class: 'row top tfail' }, h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
+        h('div', { class: 'meta' }, joinDots([h('span', { class: 'sw failed' }, t.night ? `Failed on ${shortDay(t.night)}` : 'Failed'), t.failedWhy])),
+        h('div', { class: 'acts-row' }, btn('Try again', '', true), btn('Remove', ':x', false))), h('span', { class: 'dot bad', 'aria-hidden': 'true' }));
+    };
+    const row = t => t.status === 'failed' ? failedRow(t) : t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', 'data-line': `task:${t.id}`, disabled: t.status === 'running' || t.id.startsWith('new-'),
       onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
       h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
-        h('div', { class: 'meta' }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', t.left && t.status !== 'running' ? 'ran out of time, carries on next' : null, runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
+        h('div', { class: metaOf(t) }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', t.left && t.status !== 'running' ? 'ran out of time, carries on next' : null, runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
       t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
     return [h('h2', { class: 'section' }, 'Up next'), addForm(),
-      ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
-      h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too.')];
+      ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, (n => n ? h('span', { class: 'num' }, ` · ${n}`) : null)(lists.get(k).filter(t => t.status !== 'failed').length)), h('div', { class: 'group uplist' }, lists.get(k).map(row))]),
+      h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too. One that failed stays at the end of its list until you try it again or remove it.')];
   }
   // the line under a repeating row: its nights in words, opening seven day buttons. A hub from before this sends no evening and gets no line.
   function nights(x, k, name, save) {
@@ -963,7 +994,7 @@ function nightScreen(id, params) {
     const sw = (on, label, onchange) => h('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: on, 'aria-label': label, onchange });
     const mine = data.recurring.map(t => t.id === editing ? editor(t, true) : h('div', {}, h('div', { class: `row${t.on ? '' : ' dim'}` },
       h('button', { class: 'row-main', type: 'button', disabled: t.id.startsWith('new-'), onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
-        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: 'meta' }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
+        h('div', { class: 'body' }, h('div', { class: 'name' }, t.title), h('div', { class: metaOf(t) }, [runsOn(t), listOf(t) ? short(listOf(t)) : HUB_LIST, t.on ? null : 'paused'].filter(Boolean).join(' · ')))),
       sw(t.on, t.title, e => { t.on = e.target.checked; paint(); call(`/recurring/${t.id}`, { method: 'PATCH', body: { on: t.on } }); })), nights(t, t.id, t.title, days => api(`${dev(id)}night/recurring/${t.id}`, { method: 'PATCH', body: { days } }))));
     const built = data.builtins.map(b => h('div', {}, h('div', { class: `row${b.on ? '' : ' dim'}` },
       h('div', { class: 'body' }, h('div', { class: 'name' }, b.title), h('div', { class: 'meta wrap' }, b.desc)),
@@ -1001,7 +1032,7 @@ function nightScreen(id, params) {
     } },
       h('summary', { class: `row${keep && !keep.checked ? ' dim' : ''}` }, h('span', { class: `dot ${stepDot(s)}` }),
         h('div', { class: 'body' }, h('div', { class: 'name' }, s.title), said ? h('div', { class: 'meta snip said' }, said) : null,
-          h('div', { class: 'meta num' }, ...joinDots([h('span', { class: `sw ${s.ranOut ? 'ranout' : s.status}` }, s.ranOut ? RAN_OUT : STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctShort(s.waitingFor)}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
+          h('div', { class: `meta num${s.waitingFor || (s.status === 'queued' && out(s)) ? ' wrap' : ''}` }, ...joinDots([h('span', { class: `sw ${s.ranOut ? 'ranout' : s.status}` }, s.ranOut ? RAN_OUT : STEP_WORD[s.status] ?? s.status), s.waitingFor ? `waiting for ${acctLabel(s.waitingFor)}${s.waitingWhy ? `, ${s.waitingWhy}` : ''}` : s.status === 'queued' ? runsOn(s) : null, t0, ...(s.accounts ?? []).map(acctShort), ch]))),
         keep, icon('chev', 'chev')),
       eager ? body() : null);
     return d;
@@ -1242,8 +1273,9 @@ function nightScreen(id, params) {
     return [alone ? null : h('h2', { class: 'section' }, live ? 'Tonight' : 'Morning report'),
       h('p', { class: 'hint' }, `${alone ? '' : `${day} · `}${done} of ${r.steps.length} steps done${r.why && done < r.steps.length ? ` · ${r.why}` : ''}`),
       live && data.brief.state === 'blocked' ? h('div', { class: 'group gap', role: 'status' }, h('div', { class: 'row top' }, h('span', { class: 'dot warn', 'aria-hidden': 'true' }),
-        h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
-          h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
+        data.brief.blocked.offline ? h('div', { class: 'body' }, h('div', { class: 'name wrap num' }, `Paused: no internet since ${timeOf(data.brief.blocked.since, data.brief.zone)}`), h('div', { class: 'meta wrap' }, 'It carries on by itself.'))
+          : h('div', { class: 'body' }, h('div', { class: 'name' }, 'Paused: Claude couldn’t start'), h('div', { class: 'meta wrap' }, data.brief.blocked.error),
+            h('div', { class: 'meta wrap num' }, `Next try at ${timeOf(data.brief.blocked.retryAt, data.brief.zone)}. The steps wait in line until then.`)))) : null,
       ...forYou(r),
       Object.keys(r.trees ?? {}).length && !merged ? h('p', { class: 'hint' }, 'Code changes wait on the branch ', h('code', { style: { 'white-space': 'nowrap' } }, r.branch), ' until you merge them.') : null,
       merged && !job ? h('p', { class: 'hint' }, 'Already merged.') : null,
@@ -1277,14 +1309,14 @@ function nightScreen(id, params) {
         h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })),
           h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev')))),
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
-      ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
+      ...backlog(data.tasks, data.failed), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
   // a For you tick box or Yes / No button keeps focus after a tap, and must still take what another device did
-  const heldTick = () => document.activeElement?.closest?.(':is(.foryou, .computers) [data-line]')?.dataset.line;
+  const heldTick = () => document.activeElement?.closest?.(':is(.foryou, .computers, .uplist) [data-line]')?.dataset.line;
   function repaint() {
     const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
     paint();
-    const at = k => content.querySelector(`:is(.foryou, .computers) [data-line="${CSS.escape(k)}"]`);
+    const at = k => content.querySelector(`:is(.foryou, .computers, .uplist) [data-line="${CSS.escape(k)}"]`);
     if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) ?? (held.startsWith('sort:') ? content.querySelector('.sort .btn') : held.startsWith('computers') ? at('computers') : null) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
   }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');
@@ -1293,7 +1325,9 @@ function nightScreen(id, params) {
     try {
       const got = await Promise.all([api(`${dev(id)}night${key ? `?key=${encodeURIComponent(key)}` : ''}`), projects ?? api(`${dev(id)}projects`).catch(() => []), serving ?? api('devices').then(ds => ds.find(d => d.self)?.id, () => null)]);
       if (at !== ticks || daysSaving || answering) return; // asked before a tick, an answer or a choice of nights was saved
+      const ins = d => JSON.stringify(d?.accounts), moved = data && !key && ins(got[0]) !== ins(data); // signed in or out meanwhile, maybe on another device
       [data, projects, serving] = got;
+      if (moved) check();
       const s = data.settings, here = hereZone();
       if (!key && !zoneSynced && s.tzAuto !== false && s.tz !== here) { zoneSynced = true; setting({ tz: here }); } // automatic: follow the device you're on (once a visit, so a hub that refuses can't loop)
       // the 5-second refresh never repaints under a field being typed in or a list left open, nor when nothing changed
@@ -1368,13 +1402,14 @@ async function allThreads() {
   // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
   // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
   // upSorted: the lines a night found done (settledBy; an older hub has none), in a closed row at the end. sortedOpen outlives a repaint.
-  // jobsOpen: the same for the row that holds the far-off job applications. reveal: a line just put on the list is on screen, not behind a closed row
-  let upList = [], upSorted = [], sortedOpen = false, jobsOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false, upShown = ''; // upShown: the answer on screen; '' after a change made here
+  // jobsOpen, pastOpen: the same for the rows that hold the far-off job applications and the lines past their date.
+  // reveal: a line just added, changed or brought back is on screen, not behind 'N more' or in a closed row
+  let upList = [], upSorted = [], sortedOpen = false, jobsOpen = false, pastOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false, upShown = ''; // upShown: the answer on screen; '' after a change made here
   async function loadComing() {
     const ask = ++upAsk;
     const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
       canAdd || api('upcoming?v=2').then(r => !!r.edit, () => false)]);
-    if (closed || ask !== upAsk || upForm) return; // a newer answer is on its way, or the form is open (it reloads when it closes)
+    if (closed || ask !== upAsk || upForm || signingIn()) return; // a newer answer is on its way, the form is open (it reloads when it closes), or a sign-in code is being typed
     const sig = JSON.stringify([per, mine, localDay()]);
     if (sig === upShown) return; // nothing new: a redraw would take the keyboard's place in the list
     canAdd = mine;
@@ -1383,9 +1418,31 @@ async function allThreads() {
     paintComing(); upShown = sig;
   }
   const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
-  const daysTo = x => Math.round((Date.parse(x.due) - Date.parse(localDay())) / 86_400_000);
-  const farJob = x => daysTo(x) > 2 && isJobLine(x.action); // the first reminder comes 2 days before
-  const reveal = x => { upAll = true; jobsOpen ||= farJob(x); };
+  const daysTo = x => daysUntil(x.due, localDay());
+  const reveal = x => {
+    const { shown, past, jobs } = splitComing(upList, localDay());
+    jobsOpen ||= isFarJob(x, localDay()); pastOpen ||= isPast(x, localDay()); upAll ||= ![...shown, ...past, ...jobs].includes(x);
+  };
+  const isSame = x => y => y.id === x.id && y.device === x.device;
+  const putBack = xs => { upList = [...upList.filter(y => !xs.some(isSame(y))), ...xs]; xs.forEach(reveal); };
+  // the lines past their date, all off in one go. lines: the ones the button was drawn with, so never one that came later
+  async function takeOff(lines) {
+    const send = async (xs, opt) => { const r = await Promise.allSettled(xs.map(x => api(`${dev(x.device)}upcoming/${x.id}`, opt))); return xs.filter((x, i) => r[i].status === 'fulfilled'); };
+    const redraw = () => { // upAsk: an answer on its way is older than this tap
+      upAsk++; upShown = '';
+      if (upForm || signingIn()) return;
+      paintComing(); if (document.activeElement === document.body) (coming.querySelector('.up-past > summary') ?? coming.querySelector('.act'))?.focus({ preventScroll: true });
+    };
+    const gone = await send(lines, { method: 'DELETE' }), stay = lines.length - gone.length;
+    upList = upList.filter(y => !gone.some(isSame(y))); redraw(); loadComing();
+    const failed = `${stay} couldn’t be saved and ${stay === 1 ? 'stays' : 'stay'}`;
+    toast(!gone.length ? failed : `${gone.length} removed from Coming up${stay ? `, ${failed}` : ''}`, gone.length ? { label: 'Undo', onclick: async () => {
+      putBack(gone); redraw();
+      const lost = gone.length - (await send(gone, { method: 'POST', body: { done: false } })).length;
+      if (lost) toast(`${lost} couldn’t be brought back`);
+      upAsk++; upShown = ''; loadComing();
+    } } : null);
+  }
   function editComing(x) { upForm = x; paintComing(); coming.querySelector(x === 'add' ? '.up-form input' : '.up-form input[type="date"]')?.focus(); }
   function closeComing() { upForm = null; paintComing(); loadComing(); }
   // the one small form: text and date; Add for a new one, Save and Remove for one that's there
@@ -1401,7 +1458,7 @@ async function allThreads() {
       if (!action) { toast('Say what is due'); return text.focus(); }
       if (!due.value) { toast('Pick a date'); return due.focus(); }
       run(go, async () => {
-        if (x) return Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } }));
+        if (x) return reveal(Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } })));
         const r = await api('upcoming', { method: 'POST', body: { action, due: due.value } });
         reveal(r.item); toast(`${r.added ? 'Added' : 'Already there'}, due ${dueDay(r.item.due, localDay())}`);
       });
@@ -1410,13 +1467,13 @@ async function allThreads() {
       x?.also ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.also.length} that ask for the same thing:`), h('ul', {}, x.also.map(w => h('li', {}, w.action))),
         h('button', { class: 'btn quiet sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
           const { count } = await api(`${dev(x.device)}upcoming/${x.id}/split`, { method: 'POST' });
-          reveal(x); toast(`Split into ${count}`);
+          reveal(x); upAll = true; toast(`Split into ${count}`);
         }) }, 'Split')) : null,
       h('div', { class: 'acts-row' }, go, h('button', { class: 'btn quiet sm', type: 'button', onclick: closeComing }, 'Cancel'),
         x ? h('button', { class: 'btn danger sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
           const at = `${dev(x.device)}upcoming/${x.id}`;
           await api(at, { method: 'DELETE' }); upList = upList.filter(y => y !== x);
-          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(loadComing, err => toast(err.message)) });
+          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(() => { putBack([x]); loadComing(); }, err => toast(err.message)) });
         }) }, 'Remove') : null));
   }
   // one line a night found done: what it saw, and Undo, which puts it back for good (no later night sorts it again)
@@ -1434,29 +1491,38 @@ async function allThreads() {
   function paintComing() {
     upShown = '';
     coming.hidden = !upList.length && !upSorted.length && !canAdd;
-    upList.sort((a, b) => a.due.localeCompare(b.due));
+    const { ahead, shown: first, past, jobs } = splitComing(upList, localDay()), shown = upAll ? ahead : first;
     const inDays = n => n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
-    let jobs = upList.filter(farJob); // they share one closed row, from 4 up
-    if (jobs.length < 4) jobs = [];
     const jobsSay = h('div', { class: 'body' }), sayJobs = () => { // again after each tick, so the count is right at once
       const left = jobs.filter(x => !x.done);
       jobsSay.replaceChildren(h('div', { class: 'name' }, `${left.length} job ${left.length === 1 ? 'application' : 'applications'}`),
         ...(left.length ? [h('div', { class: 'meta num up-next' }, h('span', {}, `next: ${left[0].action.replace(/^apply to /i, '')},`), h('span', {}, ` ${inDays(daysTo(left[0]))}`))] : []));
     };
+    const pastSay = h('div', { class: 'body' }), takeBtn = h('button', { class: 'btn quiet sm', type: 'button', onclick: () => {
+      takeBtn.disabled = true; for (const el of pastRow.querySelectorAll(':scope > .row.top')) el.classList.add('dim');
+      takeOff(past.filter(x => !x.done));
+    } });
+    const sayPast = () => { // the same for the lines past their date
+      const left = past.filter(x => !x.done), n = left.length ? daysTo(left[0]) : 0;
+      pastSay.replaceChildren(h('div', { class: 'name' }, h('span', { class: 'warn' }, left.length), ` past ${left.length === 1 ? 'its' : 'their'} date`),
+        ...(left.length ? [h('div', { class: 'meta num up-next' }, h('span', {}, `latest: ${left[0].action},`), h('span', {}, n === -1 ? ' yesterday' : ` ${-n} days ago`))] : []));
+      takeBtn.textContent = left.length === 1 ? 'Take it off' : `Take all ${left.length} off`; takeBtn.parentNode.hidden = !left.length || !!upForm;
+    };
     const row = x => {
       if (upForm === x) return comingForm(x);
       const n = daysTo(x);
-      const when = h('span', { class: n < 0 ? 'warn' : null }, inDays(n)), day = dueDay(x.due, localDay());
+      const when = h('span', { class: n < 0 && !past.includes(x) ? 'warn' : null }, inDays(n)), day = dueDay(x.due, localDay());
       // a Claude sign-in that ends soon, the hub's own line: nothing to tick or change, it leaves once you signed in again
       if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
-          h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
+          x.account ? signInBox(x.device, x.account, x.command, () => { upList = upList.filter(y => y.id !== x.id || y.device !== x.device); if (!upForm) { paintComing(); loadComing(); } }) // an older hub names no account: only the command
+            : h('div', { class: 'fix' }, h('code', {}, x.command), copyButton(x.command))));
       const write = (text, project) => { prepare(x.device, text); location.hash = `#/d/${encodeURIComponent(x.device)}?new=${encodeURIComponent(project ?? '')}`; };
       const [label, go] = mainAct(x, text => write(text, x.project)), main = h('button', { class: 'btn quiet sm', 'aria-label': `${label}: ${x.action}`, onclick: go }, label), test = isCodingTest(x.action);
       const tick = async e => {
         const box = e.target, done = box.checked, el = box.closest('.row');
         upAsk++; el.classList.toggle('dim', done);
-        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; sayJobs(); if (done) used('coming-tick'); }
+        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; sayJobs(); sayPast(); if (done) used('coming-tick'); }
         catch (err) { toast(err.message); box.checked = !done; el.classList.toggle('dim', !done); }
       };
       const box = h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: tick });
@@ -1469,16 +1535,20 @@ async function allThreads() {
           below ? h('div', { class: 'acts-row yn' }, openBtn, main, !test ? null : h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Practise first: ${x.action}`, onclick: () => { used('practise'); write(practiseText(x.action)); } }, 'Practise first'), appliedBtn) : null),
         below ? null : main);
     };
-    const rest = upList.filter(x => !jobs.includes(x)), shown = upAll ? rest : rest.slice(0, 3), adding = upForm === 'add';
-    sayJobs();
+    const adding = upForm === 'add', takeRow = h('div', { class: 'row' }, takeBtn);
+    sayJobs(); sayPast();
+    const pastRow = past.length ? h('details', { class: 'nstep up-past', open: pastOpen, ontoggle: e => { pastOpen = e.target.open; } },
+      h('summary', { class: 'row', onclick: e => { if (past.includes(upForm)) e.preventDefault(); } }, pastSay, icon('chev', 'chev')), past.map(row), takeRow) : null;
     const jobsRow = jobs.length ? h('details', { class: 'nstep up-jobs', open: jobsOpen, ontoggle: e => { if (e.target.open && !jobsOpen) used('jobs-row'); jobsOpen = e.target.open; } },
       h('summary', { class: 'row', onclick: e => { if (jobs.includes(upForm)) e.preventDefault(); } }, jobsSay, icon('chev', 'chev')), jobs.map(row)) : null; // the line being changed is never folded away
     const sorted = upSorted.length ? h('details', { class: 'nstep up-sorted', open: sortedOpen, ontoggle: e => { sortedOpen = e.target.open; } },
       h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'meta' }, `${upSorted.length} sorted by the night`)), icon('chev', 'chev')), upSorted.map(sortedRow)) : null;
+    const name = el => el.getAttribute('aria-label') ?? (el.matches('summary, .act') ? el.parentNode.className : null), at = coming.contains(document.activeElement) ? name(document.activeElement) : null;
     coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || sorted || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
         canAdd && !adding ? h('button', { class: 'act', type: 'button', onclick: () => editComing('add') }, icon('plus', 'sm'), 'Add a deadline') : null),
-      ...(shown.length || jobsRow || sorted || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
-        rest.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${rest.length - shown.length} more`) : null, jobsRow, sorted)] : []));
+      ...(shown.length || pastRow || jobsRow || sorted || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
+        ahead.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${ahead.length - shown.length} more`) : null, pastRow, jobsRow, sorted)] : []));
+    if (at) [...coming.querySelectorAll('summary, .act, [aria-label]')].find(el => name(el) === at)?.focus({ preventScroll: true }); // a redraw keeps the keyboard's place
   }
   const draw = keptList(content);
   function paint() {
@@ -1993,6 +2063,54 @@ function renameButton(t, device, nameEl) {
     nameEl.replaceWith(f); f.focus(); f.select();
   } }, icon('edit', 'sm'));
 }
+// ---------- signing in to Claude again from here (server.mjs signingIn): a button, then two steps in place ----------
+// One box per account while its screen is open, so a repaint keeps the code being pasted. The code is never saved on this device;
+// after a reload (iOS, back from the browser) the hub says whether a sign-in is still open. done(accounts): it worked
+const signBoxes = new Map();
+const signingIn = () => !!document.activeElement?.closest('.signin form'); // no poll repaints under it
+function signInBox(device, account, command, done) {
+  const key = `${device}/${account}`, had = signBoxes.get(key);
+  if (had) { had.done = done; return had.el; }
+  if (!signBoxes.size) onCleanup(() => signBoxes.clear());
+  const el = h('div', { class: 'signin' }), box = { el, done }, at = `${dev(device)}accounts/${encodeURIComponent(account)}/signin`;
+  function closed(why, focus) {
+    const go = h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Sign in to ${acctLabel(account)} on ${device}`, onclick: start }, 'Sign in');
+    el.replaceChildren(...[go, why ? h('p', { class: 'hint bad', role: 'alert' }, why) : null, h('p', { class: 'hint' }, `Or run this on ${device}:`),
+      h('div', { class: 'fix' }, h('code', {}, command), copyButton(command))].filter(Boolean));
+    if (focus) go.focus({ preventScroll: true });
+  }
+  async function start(e) {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Getting the link…';
+    try { opened((await api(at, { method: 'POST' })).url, true); } catch (err) { closed(err.message, true); }
+  }
+  function opened(url, focus) {
+    if (!webLink(url)) return closed('Claude gave no sign-in link.', focus);
+    const link = h('a', { class: 'btn sm', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the sign-in page');
+    const code = h('input', { type: 'text', placeholder: 'Paste it here', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done' });
+    const bad = h('p', { class: 'hint bad', role: 'alert' });
+    const go = h('button', { class: 'btn quiet sm', type: 'submit' }, 'Finish'), again = h('button', { class: 'btn quiet sm', type: 'button', hidden: true, onclick: start }, 'Start again');
+    const finish = async e => {
+      e.preventDefault();
+      if (go.disabled || go.hidden) return;
+      if (!code.value.trim()) return code.focus();
+      go.disabled = true; go.textContent = 'Checking…'; bad.textContent = '';
+      try {
+        const { email, accounts } = await api(`${at}-code`, { method: 'POST', body: { code: code.value } });
+        signBoxes.delete(key); toast(email ? `Signed in as ${email}` : `${acctLabel(account)} is signed in`, { label: 'OK', onclick() {} }); // with a button it stays longer: time to notice a wrong account
+        return box.done(accounts);
+      } catch (err) { bad.textContent = err.message; go.hidden = err.status === 410; again.hidden = !go.hidden; } // 410: this link is used up
+      go.disabled = false; go.textContent = 'Finish';
+    };
+    el.replaceChildren(h('form', { novalidate: true, onsubmit: finish }, h('ol', {},
+      h('li', {}, link, h('p', { class: 'hint' }, `Sign in to ${acctLabel(account)} there. The page then shows a code.`)),
+      h('li', {}, field('Code from that page', code), bad,
+        h('div', { class: 'acts-row' }, go, again, h('button', { class: 'btn quiet sm', type: 'button', onclick: () => { api(at, { method: 'DELETE' }).catch(() => {}); closed(null, true); } }, 'Cancel'))))));
+    if (focus) link.focus({ preventScroll: true });
+  }
+  signBoxes.set(key, box); closed();
+  api(at).then(r => { if (r.url && signBoxes.get(key) === box && !el.querySelector('form, :disabled')) opened(r.url); }, () => {});
+  return el;
+}
 function accountsPanel(id, info, onChange) {
   const now = info.now ?? Date.now();
   return h('div', { class: 'group' }, acctsOf(info).map(({ id: p }) => {
@@ -2001,7 +2119,7 @@ function accountsPanel(id, info, onChange) {
     const pct = a.utilization != null ? Math.round(a.utilization * 100) : null;
     const broken = a.installed && !a.loggedIn && a.broken; // Codex can't read its settings file; the setup script repairs the main account's
     const fix = broken && p === 'codex' ? `cd "${info.hubDir}" && ./bootstrap.sh` : null;
-    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? (broken ? `Can’t start: its settings file is broken (${broken.replace(/^Error loading configuration: (.*[\\/])?/, '')}).${fix ? ` To fix it, run this on ${id}:` : ' Correct that line on this machine'}` : 'Logged out: run the login once on this machine')
+    const state = !a.installed ? 'Not set up on this machine' : !a.loggedIn ? (broken ? `Can’t start: its settings file is broken (${broken.replace(/^Error loading configuration: (.*[\\/])?/, '')}).${fix ? ` To fix it, run this on ${id}:` : ' Correct that line on this machine'}` : a.login ? 'Signed out' : 'Logged out: run the login once on this machine')
       : out ? `Out of usage, back in ${resetIn(a.limitedUntil, now)}` : pct != null ? `${pct}% of the 5-hour window used${a.resetsAt > now ? `, resets in ${resetIn(a.resetsAt, now)}` : ''}`
       : isCodex(p) ? 'Ready. Used once every Claude account is out' : 'Ready. Usage shows after its first turn';
     return h('div', { class: `acct${out ? ' out' : ''}`, style: { '--c': acctColor(p) } },
@@ -2010,8 +2128,9 @@ function accountsPanel(id, info, onChange) {
       h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--w': `${pct ?? 0}%` } })),
       h('div', { class: `state num${out || broken ? ' bad' : ''}` }, state),
       fix ? h('div', { class: 'fix' }, h('code', {}, fix), copyButton(fix)) : null,
-      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon ? `. To renew it, run this on ${id}:` : null) : null,
-      a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
+      a.signIn ? h('div', { class: `state num${a.signIn.soon ? ' warn' : ''}` }, a.signIn.text, a.signIn.soon && !a.login ? `. To renew it, run this on ${id}:` : null) : null,
+      a.login ? signInBox(id, p, a.login, accounts => onChange({ ...info, accounts })) // an older hub has no login: only the command
+        : a.signIn?.soon ? h('div', { class: 'fix' }, h('code', {}, a.signIn.fix), copyButton(a.signIn.fix)) : null);
   }));
 }
 // the account picker lists that machine's accounts; fillAccounts refreshes it once the machine's /info arrives
@@ -2448,7 +2567,7 @@ const HIDDEN = new Set(['Skill', 'TodoWrite', 'AskUserQuestion', 'mcp__hub__atta
 
 // ---------- thread ----------
 function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search) instead of the latest
-  let t = null, live = '', liveTurn = null, settingsShown = false;
+  let t = null, live = '', liveTurn = null, settingsShown = false, archived = false;
   // new things ease in once; everything on screen at first paint just appears
   const seen = new Set(); let primed = false;
   const markNew = root => {
@@ -2852,7 +2971,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       } }, icon('x', 'sm')))));
   }
   function paintBand() {
-    if (!t) return;
+    if (!t || archived) return;
     const last = t.turns.at(-1);
     const reported = sideThreads[id]?.find(x => x.id === tid);
     const view = reported && reported.serverNow >= (t.serverNow ?? 0) ? reported : t;
@@ -2923,13 +3042,13 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     else if (running && !turn.items.some(i => (i.kind === 'approval' || i.kind === 'question') && i.status === 'pending')) el.append(h('p', { class: 'note live' }, 'Working'));
     if (turn.status === 'stopped') el.append(h('span', { class: 'stamp muted' }, 'Stopped'));
     if (turn.status === 'interrupted') el.append(h('div', {}, h('span', { class: 'stamp muted' }, 'Interrupted'), h('p', { class: 'note' }, 'The hub restarted during this turn.'),
-      t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', 'data-last': '', onclick: async e => {
+      !archived && t.turns.at(-1) === turn && t.status === 'idle' ? h('button', { class: 'btn sm', type: 'button', 'data-last': '', onclick: async e => {
         const b = e.currentTarget; b.disabled = true;
         try { await sendText('Continue where you left off. The hub restarted during your last turn, so first check what was already done (git status, files) before redoing anything.'); } catch (err) { b.disabled = false; toast(err.message); }
       } }, 'Continue') : null));
     if (!running) tagLinks(el);
     const text = turn.items.filter(i => i.kind === 'text').map(i => said(i.text)).filter(Boolean).join('\n\n');
-    const isLast = t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
+    const isLast = !archived && t.turns.at(-1) === turn, asked = t.turns[t.turns.indexOf(turn) - 1];
     const settled = !running && isLast && t.status === 'idle', canPick = settled && pickRows(el).length > 0;
     if (settled) { tagging = turn.id; tags.show(el, namedRows(el)); }
     if (canPick && picking === turn.id) markPickable(el, pickRows(el), picked, paintPick);
@@ -3016,7 +3135,7 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
     const more = fold ? h('button', { class: 'act more', type: 'button', onclick: () => { unfolded.add(turn.id); bubble.textContent = turn.text; more.remove(); } }, `Show all ${lines.length} lines`) : null;
     wrap.append(bubble, ...(more ? [more] : []),
       h('div', { class: `acts end${lastUser ? ' always' : ''}` }, copyButton(turn.text),
-        h('button', { class: 'act', type: 'button', onclick: () => startEdit(turn) }, icon('edit', 'sm'), 'Edit')));
+        archived ? null : h('button', { class: 'act', type: 'button', 'data-edit-turn': '', onclick: () => startEdit(turn) }, icon('edit', 'sm'), 'Edit')));
     return wrap;
   }
   // Claude's AskUserQuestion: pick options (or write your own), then send; Skip lets it decide
@@ -3209,7 +3328,10 @@ function thread(id, tid, jumpTo) { // jumpTo: a message to open at (from search)
       api(`${dev(id)}threads`).then(l => l.some(x => x.id === tid), () => true).then(here => {
         if (left) return;
         if (here) { retry = setTimeout(connect, 3000); return; }
+        archived = true;
+        titleBtn.disabled = true;
         connection.hidden = form.hidden = archive.hidden = true; // nothing to send to or archive
+        for (const action of turnsEl.querySelectorAll('[data-last], [data-edit-turn]')) action.remove();
         bandWhat.replaceChildren('This thread was archived or deleted.', h('a', { href: '#/threads' }, 'Back to threads'));
       });
     };
@@ -3812,7 +3934,7 @@ const sendKey = (e, form) => { if (e.key === 'Enter' && !e.isComposing && (e.met
 // Motion: the system's reduce-motion setting (Windows "Animation effects" off, iOS Reduce Motion) quiets the app unless this device says Full
 const calm = () => document.documentElement.dataset.motion !== 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Match this device ('auto', resolved by hubPick in index.html) shows one theme in light mode and another in dark mode
-const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark', metro: 'metro-dark', koi: 'koi-dark', calibre: 'calibre-dark', jacquard: 'jacquard-dark', papercut: 'papercut-dark' };
+const TWINS = { light: 'dark', sumi: 'sumi-dark', dorfic: 'dorfic-dark', riso: 'riso-dark', kintsugi: 'kintsugi-dark', 'borealis-day': 'borealis', doodle: 'doodle-dark', banknote: 'banknote-dark', vitrail: 'vitrail-dark', metro: 'metro-dark', koi: 'koi-dark', calibre: 'calibre-dark', jacquard: 'jacquard-dark', papercut: 'papercut-dark', contour: 'contour-dark', fresnel: 'fresnel-dark' };
 // its two themes: the ones picked, else this device's theme and its twin, else Default light and dark
 function themePair() {
   const cur = store.get('hub.theme'), l = Object.keys(TWINS).find(l => l === cur || TWINS[l] === cur) ?? 'light';
@@ -4191,9 +4313,9 @@ if (shell) {
 // ---------- updates: when the hub that served this page has new code, reload onto it (never under someone typing, attaching or dictating) ----------
 // a page opened from the saved copy knows its version from its own address (sw.js); one straight from the hub takes the first answer
 let codeSeen = import.meta.url.match(/\/@(\w+)\//)?.[1] ?? null, updateWait = false, updateHidden = false;
-// what a reload would lose: a field being typed in, attachments not sent yet, a dictation that is recording or being written out
+// what a reload would lose: a field being typed in, a sign-in code, attachments not sent yet, a dictation that is recording or being written out
 const busyNow = () => !!document.activeElement?.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable]')
-  || !!document.querySelector('.thumbs:not([hidden]), .mic[aria-pressed="true"], .mic[aria-busy="true"]');
+  || !!document.querySelector('.thumbs:not([hidden]), .mic[aria-pressed="true"], .mic[aria-busy="true"], .signin input:not(:placeholder-shown)');
 // new hub code on disk restarts the hub only once no turn runs there; say so, or it looks like the update never came
 const updateNote = h('div', { class: 'note-card update-note', role: 'status', hidden: true }, icon('refresh', 'sm'), h('span', { class: 'hint' }),
   h('button', { type: 'button', class: 'qb', 'aria-label': 'Dismiss', onclick: () => { updateHidden = updateNote.hidden = true; } }, icon('x', 'sm')));

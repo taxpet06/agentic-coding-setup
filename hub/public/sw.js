@@ -3,7 +3,7 @@
 // it loads its files from /@<code>/…, so the address itself says which copy: versions can't mix, even if this worker is stopped midway.
 const SHELL = 'hub-shell-v14', NOW = '/@now'; // SHELL's own cache holds one entry, NOW: the code of the newest complete copy
 // every theme's file is in the copy too, so switching works offline. One line, single quotes: the worker running before an update reads the new list from the new sw.js
-const FILES = ['index.html', 'app.css', 'app.js', 'clock.js', 'status.js', 'dictate.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'badge-96.png', 'vendor/marked.js', 'vendor/purify.js', 'themes/aero.css', 'themes/banknote.css', 'themes/borealis.css', 'themes/calibre.css', 'themes/doodle.css', 'themes/dorfic.css', 'themes/jacquard.css', 'themes/kintsugi.css', 'themes/koi.css', 'themes/metro.css', 'themes/orrery.css', 'themes/papercut.css', 'themes/riso.css', 'themes/sumi.css', 'themes/vitrail.css'];
+const FILES = ['index.html', 'app.css', 'app.js', 'clock.js', 'status.js', 'dictate.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'badge-96.png', 'vendor/marked.js', 'vendor/purify.js', 'contour-map.svg', 'fresnel-lens.svg', 'themes/aero.css', 'themes/banknote.css', 'themes/borealis.css', 'themes/calibre.css', 'themes/contour.css', 'themes/doodle.css', 'themes/dorfic.css', 'themes/fresnel.css', 'themes/jacquard.css', 'themes/kintsugi.css', 'themes/koi.css', 'themes/metro.css', 'themes/orrery.css', 'themes/papercut.css', 'themes/riso.css', 'themes/sumi.css', 'themes/vitrail.css'];
 const PATIENCE = 2000; // how long opening the app waits for the network
 
 const copyOf = code => `${SHELL}-${code}`;

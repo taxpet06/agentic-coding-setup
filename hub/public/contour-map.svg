@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="520" viewBox="0 0 780 520">
+  <defs>
+    <linearGradient id="fade" x2=".8" y2="1">
+      <stop offset=".04" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity=".47"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <mask id="edge">
+      <rect width="780" height="520" fill="url(#fade)"/>
+    </mask>
+    <path id="ridge" vector-effect="non-scaling-stroke"
+      d="M-330 268C-389 190-303 123-224 90C-160 63-169-22-99-55C-48-79-11-48 38-65C107-89 149-157 219-140C272-128 259-65 302-46C353-22 442-37 456 36C469 101 411 123 387 168C358 222 393 273 350 315C312 351 257 325 209 348C166 369 148 418 85 420C19 423-11 369-68 373C-136 379-188 406-240 372C-279 346-296 314-330 268Z"/>
+  </defs>
+  <g mask="url(#edge)" fill="none" stroke="#fff">
+    <g transform="translate(600 405) rotate(-17)">
+      <use href="#ridge" transform="scale(1.62)" opacity=".58"/>
+      <use href="#ridge" transform="scale(1.53)" opacity=".58"/>
+      <use href="#ridge" transform="scale(1.44)" opacity=".58"/>
+      <use href="#ridge" transform="scale(1.35)" stroke-width="1.8"/>
+      <use href="#ridge" transform="scale(1.26)" opacity=".58"/>
+      <use href="#ridge" transform="scale(1.17)" opacity=".58"/>
+      <use href="#ridge" transform="scale(1.08)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.99)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.9)" stroke-width="1.8"/>
+      <use href="#ridge" transform="scale(.81)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.72)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.63)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.54)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.45)" stroke-width="1.8"/>
+      <use href="#ridge" transform="scale(.36)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.27)" opacity=".58"/>
+      <use href="#ridge" transform="scale(.18)" opacity=".58"/>
+    </g>
+  </g>
+</svg>

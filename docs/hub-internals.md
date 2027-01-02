@@ -156,6 +156,13 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Step threads belong to the project `<repo> · night`.
 - Editing a task is `PATCH /api/night/tasks/<id>` or `/night/recurring/<id>`. Every field is checked before any is changed (`server.mjs` `nightApi`), so a refused edit leaves the whole task as it was, in memory and in `night.json`.
 - Built-in step prompts are `STEPS` in `server.mjs`.
+- **Hunt bugs and slow spots** ends with a second look at its pictures (`PICTURE_REVIEW` in `server.mjs`): one separate agent, one round, at most 8 behaviors, only with more than 20 minutes left. It runs inside the step, so the step's own time limit and account pay for it; nothing new is installed or scheduled.
+  - The reviewer gets one sentence per behavior (what should be true) and the before and after pictures, not the diff, the cause or the hunter's opinion. It answers `PASS`, `FAIL` or `CANNOT TELL` with what it saw and in which picture.
+  - What a still picture can't prove, such as a streamed reply leaving the scroll position alone, needs an interaction check in the running private copy with the measured numbers. Without it the answer stays `CANNOT TELL`.
+  - The prompt names both ways to start an agent (Claude Code's Agent tool, Codex's `spawn_agent`), because another account may carry the step on. No such tool, no answer in 10 minutes, a missing picture or too little time: the hunt finishes without it and says which evidence was unavailable.
+  - The private copy has its own `HOME` and a fake `tailscale` that calls the machine `demo-hub`, so no real account, project or machine is in a picture.
+  - Results are in `.night/review.md`, which `finishStep` copies to the night's folder like `research.md`. Nothing goes to GitHub.
+  - Last night's pictures come from the newest night that has hunt screenshots (`hasHuntShots`). A night whose hunt failed has an empty `shots/`, and was picked before. With none at all, the prompt says so.
 - Upkeep diffs each npm package before installing or bumping it and records what it inspected in `.night/upkeep.md`.
 - **Update dependencies and skills** compares each skill with its original GitHub repo and never runs `npx skills add` or `npx skills update`; **Look for new tools** is told that skills.sh rankings, install counts and audit badges are not evidence of quality. Fake skills topped that site and passed its audits in December 2026. Daytime threads get the same from "Installing skills" in `claude/CLAUDE.md` and `codex/AGENTS.md` (keep the two the same; a test compares them). It is there and not in `agents-skills/find-skills`, because the nightly update replaces that with the author's copy.
 - **Temporary folder**: every turn of a night's threads runs with `TMPDIR` (on Windows also `TMP` and `TEMP`) set to `<system temp>/hub-night-<key>`, for Claude and Codex, so clones and scratch files don't pile up in `/tmp`. The step prompt says so. Daytime threads keep the machine's own.
@@ -163,8 +170,23 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - It is deleted when the report is written and the merge check has finished. `pruneNights` (a minute after a start, when a night starts, and every 6 hours) deletes what a crash or a carried-on thread left.
   - After 30 days, finished night threads are moved to `threads/archive/` too, unless they are running, queued, waiting on the owner or were continued by hand. The thread list and report links then use the existing archived-thread screen; uploads are untouched.
   - It is never deleted while a turn of that night runs, and only when `lib.nightTmpOk` agrees: exactly that path, a real folder and not a link, owned by this user. A failed delete is logged and stops nothing.
+  - **Codex's browser and npm**: Codex's sandbox may write to this folder, but not to `/run/user/<uid>/agent-browser`, `~/.agent-browser` or `~/.npm`. So a Codex turn of a night also gets `AGENT_BROWSER_SOCKET_DIR` (`.ab`), `AGENT_BROWSER_SCREENSHOT_DIR` (`.shots`) and `npm_config_cache` (`.npm`), all inside it and mode 0700 (`nightTmpEnv`). The sandbox mode and its writable folders are unchanged. Claude turns aren't sandboxed and don't get them, nor do daytime threads. No usable night folder: none of the three.
+  - Before the folder is deleted, `closeNightBrowsers` runs `agent-browser close --all` with that socket folder, because a browser whose socket is gone can't be reached any more. It closes nothing else, and never follows a link. A browser that doesn't answer within 30 seconds is logged and ends by agent-browser's own limit, an hour without use.
+  - On Linux the sandbox ends every process when a shell command ends, the browser too: a page opened in one command is gone in the next, and a screenshot then shows a blank page. So the prompt tells a sandboxed Codex night turn to open, act and take the screenshot in one command.
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
+
+### Up next and Repeating
+
+- A failed task keeps everything in `night.json`, plus `night` (the night it failed in) and `failedWhy`: the first sentence of its step's summary (`lib.mjs` `failedWhy`). For tasks that failed before January 2, 2027 the real hub fills `failedWhy` in from that night's `run.json` when it starts.
+- `GET /api/night` sends them apart, as `failed`. `tasks` still holds only waiting and running ones, and both counts (`N up next`, the one after a project's name) leave failed ones out.
+- `lib.mjs` `failedTasks` hides one when a later task is waiting, running or done and has the same title for the same project, or the same yes-line (`sameLine`). A hidden one can't be tried again either.
+- **Try again** is `PATCH /api/night/tasks/<id>` with `status: "queued"`, the only status it takes. The body is read before the task is looked up, so two taps at once can't both find it failed; the second changes nothing. The task counts as added now (`at`) and goes through `putTask`, which also adds it to a running night.
+- **Remove** is the same `DELETE` as for a waiting task, so an agent's idea counts as turned down.
+- In the app both show at once (`settleFailed`) and roll back when refused. A second tap within half a second is ignored, because the next row slides up under the finger.
+- `rescueTasks` runs at the top of `startNight`, only on the real hub. A failed task whose step's last turn is `neverStarted` or `lostConnection` is queued again and gets `rescued: true`, which stays on it, so it happens once. With its run or thread gone, or the thread archived, it stays failed.
+- The ideas step hears about failed tasks in a sentence of their own (`failedNote`, up to 1300 characters), not under "already built or queued".
+- The report's own **Try again** keeps its rules. If Up next ran the task again in that same night and it finished, `requeue` takes the words `trimTasks` cut back from the step.
 
 ### Night tasks from a thread
 
@@ -197,7 +219,11 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Stays awake** says what keeps the machine awake tonight.
 - **Closing the lid** (Windows and WSL) says whether closing it while plugged in would put it to sleep, with the setting to change. From `powercfg /qh`, read at most every 5 minutes.
 - **Claude starts** is the result of the test before bedtime, once that has run.
-- `GET /api/night/check`.
+- **Jobs that can't run** (`lib.mjs` `cantRun`, `cantRunText`): waiting one-off tasks and the repeating ones due that evening, grouped by the account they are set to, when that account is signed out (`signedOut`, the test Coming up uses), no longer on this machine, or its sign-in ends before the night starts.
+  - An account that hasn't answered yet, or a logged-out Codex, is unknown and never listed. A task without an account never counts.
+  - The check `jobs` has `signIn: [{ account, command }]`, drawn with the same box as in Accounts. While it is there, the account's own row leaves the renew command out.
+  - `GET /api/night` has `signedOut` on each of its `accounts`, for the small line on a task. When that changes, the app asks for the check again.
+- `GET /api/night/check`. It waits for the first look at the accounts after a start.
 
 ## Test before bedtime
 
@@ -205,6 +231,10 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Once per night, 45 minutes before a scheduled night: one real request (Haiku, one word) per logged-in Claude account.
 - It loads your user settings with their hooks off, so a broken settings file shows up. Any answer counts.
 - Kept in `night.json` as `bedtime`, so a restart doesn't repeat it. `server.mjs` `bedtimeTest`.
+- After the test the same function looks for jobs that can't run (`cantRun`, above) and sends one notification for all of them. If no Claude account started, only the older message goes out.
+  - `bedtime.told` is `{ <account>: true }`, or the end date for a sign-in that is about to end. It is carried from night to night and saved before sending. A notification goes out only when an account isn't in it yet.
+  - `checkProviders` takes an account out once it is signed in, with another end date than the one told. A check without an answer changes nothing.
+  - Nothing is sent where the test itself doesn't run: a private copy, a machine without Claude accounts, or Windows when Claude only starts through `cmd.exe`.
 
 ## When Claude can't start
 
@@ -212,6 +242,19 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - The pause is in `run.json` (`blocked`), so it survives a hub restart. Stop still works.
 - If Claude never starts, or no try fits before 40 minutes to wake-up, the report's reason is `Claude couldn’t start: <error>` and the steps stay queued for the next night.
 - `lib.mjs` `neverStarted`, `sameError`.
+
+## When the internet goes
+
+- `lib.mjs` `lostConnection` reads only a failed turn's last error note: the known texts of Claude and Codex, or a network code such as `EAI_AGAIN`. Tool output and the agent's own text never count, so a job that met a dead website is an ordinary failure.
+- Why not `neverStarted`: both agents also print the error as normal text, so the turn looks as if it got going. On December 31, 2026 and January 1, 2027 that burned almost the whole list.
+- `finishStep` checks it before the two-in-a-row rule. If the hub can't connect either, `run.json` gets `blocked: { offline: true, error, since }`. That survives a restart, and nothing else a step running beside it does ends it.
+  - No work in the thread yet (`didWork`): `requeue`, as new.
+  - Some work: `putBack` commits it, puts its task back in Up next and keeps `threadId`. `dropped` on the step makes `startStep` say that the connection dropped. A step whose accounts all ran out goes through `putBack` too; before, its task stayed `running` and was lost if no account came back that night.
+  - The last short turn (`wrapUp`): the step keeps its result and only the rest waits.
+- `nextStep` then sends one `HEAD` request to `https://api.anthropic.com` a tick (a minute), with no data and a 5 second limit. Any HTTP answer means online. `HUB_ONLINE_URL` points it elsewhere, for tests. No agent is started to find out.
+- If the hub can connect while a step fails this way, it is that agent's own fault. The step is tried again at once, and the second time (`lost` on the step) it is an ordinary failure, so a fault only Codex has can't loop.
+- Nothing new starts later than 40 minutes before wake-up, as always. Steps still queued then are `skipped`, and their tasks stay in Up next.
+- `offline: [{ from, to }]` in `run.json` keeps every time it was gone. `offlineWhy` turns them into the report's reason, naming the longest one. `nightTrouble` puts it in the morning notification only when a step was `skipped`.
 
 ## Stays awake
 
@@ -266,6 +309,9 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - **Merge now** treats it like any other step with commits: the tests and the merge check decide. Its **Keep** switch leaves it out.
   - **Try again** shows only when it committed nothing, as for a failed step; otherwise the finished part is saved and the rest carries on.
 - **Carry on**: the left-over text is kept as `left` on the repeating or one-off task in `night.json`, and `leftNote` adds it to the next run's prompt as an agent's notes, not the owner's words. It goes when a run finishes or the owner rewrites the task. A run that failed or was never reached keeps the older one. A one-off task goes back to `queued`. Built-in steps get the last turn but carry nothing on.
+- **Jobs left for an account**: `lib.mjs` `leftWhy` writes the night's reason when nothing that is left can run: `2 jobs need Claude personal, which is signed out.`, the budget sentence, or both. An account the night could use but that had no room is a budget stop; one it couldn't use at all is not.
+  - `finishNight` saves `waitingWhy` (`waitReason`) beside `waitingFor` on such a step. It is missing for a budget stop and in reports from before January 2, 2027, which then show only the account.
+  - `nextStep` asks for the usable accounts each time, so a job runs in the same night once its account is signed in. A night with nothing else to do doesn't wait for that.
 - Reports older than 30 days are deleted. An unmerged branch stays in its repo.
 - The one sentence per step is `status.js` `stepLine(step.summary)`, worked out each time it is shown (no stored field, no model call), so old reports have it too. It skips headings, labels, tables and code, and cuts near 160 characters. `stepPrompt` asks agents to put what is different for the owner in that first sentence.
 - `stepPrompt` asks for an `Assumptions:` section after the required first sentence and before `For you:`. `lib.mjs` `parseAssumptions` keeps `step.summary` unchanged, saves up to three bullets in `step.assumptions`, and puts the display-only version in `step.summaryBody`; headings inside fenced code and malformed headings do not count. Old reports use `summary` as their body.
@@ -362,7 +408,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **Do it** also fills in the project when the step named the repo.
 - Ticks are kept by the machine that ran the night, in that night's `run.json` (`ticks`, by item id), through `POST /api/night/tick` with `{ key, id, done }`.
 - A night from before this list existed still shows one line per step, with the ticks saved in that browser.
-- A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**.
+- A line with a real deadline ends with `(due YYYY-MM-DD)`, a date in the night's time zone. The hub takes the date off the line and keeps the item in **Coming up**. The PDF prints it after the action, as `(due Jan 9; <step>)`.
 
 **Nice to do** (`[optional]` on a line, `optional: true` on the item)
 
@@ -423,21 +469,27 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Coming up
 
-- The list shows up to 3 items, with **N more** for the rest.
+- `splitComing` (`status.js`, no browser needed) takes the open lines and today's date (`localDay`) and gives `{ ahead, shown, past, jobs }`. `paintComing` (`app.js`) draws `shown`, **N more**, then the two closed rows. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
+  - `shown`: the first 3 lines still ahead, or every line due today or tomorrow when that is more. An overdue line in the list (one alone, or the hub's own sign-in line) shows without taking a place. `ahead` is the whole list with **N more** open, so N is `ahead` minus `shown`.
+- **Lines past their date** (`.up-past`): from 2 up, latest first. One alone stays in the list, after today and tomorrow. A sign-in line (`command`) is never in the row and doesn't count towards the 2.
+  - `pastOpen`, `sayPast` and the tap that can't fold a line being changed work as in the applications row below. Only the count is yellow.
+  - **Take all N off** (`takeOff`) sends `DELETE /api/upcoming/<id>` for each line to its own machine. It uses the lines the button was drawn with, minus the ticked ones, so a line that arrived later is never taken. Lines that couldn't be saved stay, and the notice counts them. Undo sends `{ done: false }` for the ones that went. The button is hidden while any line is being changed, so a redraw can't wipe the form.
+- `reveal` puts a line that was just added, changed, split or brought back by Undo in sight: it opens the row the line is in, or **N more** when it would be behind that.
+- A redraw keeps the keyboard's place: what had the focus is found again by its label, or by its row for the row heads.
 - An item goes away 7 days after its due date, or 7 days after it was ticked.
-- **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`) after **N more**. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
-  - 2 days matches the first reminder. Under 4 such lines, no row. The 3 shown and **N more** count only the lines outside it.
+- **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`), the last before the sorted ones.
+  - 2 days matches the first reminder. Under 4 such lines, no row.
   - `isJobLine` says no when in doubt, so the line stays in sight. `apply to` needs a name with a capital or a job word after it; `apply for` and a bare `and apply` need a job word. No for a visa, loan, university and the like, for a line that starts with cancel, check, register, renew or sign, and for one with a coding test, an interview or a second form in it. The exception is a line that starts with `apply to` or `apply for` and mentions interviews only as a remark on how the company works (`INTERVIEW_REMARK`: `they interview as applications arrive`, `interviews are rolling`).
-  - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. `reveal` opens it for a line just added, split or brought back by Undo. While a line inside is being changed, a tap on the row doesn't close it.
+  - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. While a line inside is being changed, a tap on the row doesn't close it.
   - A tick changes the count and `next:` at once (`sayJobs`); the ticked line leaves on the next load, like the others. Opening the row counts as `jobs-row` in [What you use](#what-you-use).
 - The Threads tab asks once a minute and redraws only when the answer changed (`upShown`), so a tap or the keyboard's place in the list isn't lost. The reply is compressed, and an unchanged one is a 304 (`tagged`).
-- Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days` in yellow.
+- Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days`, in yellow when it is in the list itself.
 - Kept by the machine that ran the night in `~/.claude/hub/upcoming.json`, served at `GET /api/upcoming`, ticked with `POST /api/upcoming/<id>`.
 - The app asks every machine that's on through the per-machine route and shows them together. A tick counts on every device, and moving the night shift to another machine doesn't hide the old list.
 - Night agents are told what is already open (up to 15) and asked not to list it again unless something changed.
 - If a later night repeats an item's exact text with another date, the item moves to that date. A ticked item stays ticked.
 - Similar wording on the same day also merges, also when only one of the two names a repo, but never across two different repos (`openNote`, `similarAction`).
-- Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it.
+- Reminders go out at 9:00 in the night's time zone. Each one sent is written down, so a restart never repeats it. Without internet they [go out late](#notifications-from-any-machine).
 - `lib.mjs` `upcomingAdd`, `upcomingLive`, `upcomingReminders`.
 - **Practise first** shows on a row whose text passes `isCodingTest` (`status.js`): coding test, coding assessment, online assessment, HackerRank, CodeSignal, Codility or CoderPad. Then both buttons sit under the text (`.acts-row.yn`, as in For you), so the sentence keeps the full width on a phone.
 - It fills the new-thread box with `practiseText` and opens the form with no project, also when the row has one, so Auto routes it by `looksLikeLeetCode` to `~/leetcode`. Nothing is sent.
@@ -566,6 +618,16 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - It is saved from the `click`, not the `toggle` event, which also fires when the app opens the folder. The click comes before the change, so the opposite of `d.open` is stored.
   - It never closes around a rename box or the row the keyboard is on; the next redraw after that closes it.
   - Until 2026-12-24 an automatic opening was saved as `1` too. Those values were kept, so such a folder stays open until it is tapped closed.
+- **What one status change costs** with History open on desktop (sidebar and Threads tab both full). The page asks every row for its relative time again; setting up a date formatter for each label older than a day was about 90% of the page's script time, so `clock.js` `dayText` keeps two and makes new ones when the device's time zone offset changes. Test: `rows.test.mjs` counts the formatters one change sets up.
+  - Measured 2027-01-02 on dell-wsl, 1280x800, made-up threads marked read one at a time. Script and server work are averages per change; blocked means tasks over 50 ms:
+
+    | | Page script before | after | Blocked before | after | Server (`publishStatus`), not changed |
+    |---|---|---|---|---|---|
+    | 220 threads | 25 ms | 3.5 ms | none | none | 1.5 ms |
+    | 220 threads, CPU 4x slower, 20 changes | 137 ms | 17 ms | 21 tasks, 3.1 s in all | none | |
+    | 3,200 threads, 8 changes | 428 ms | 46 ms | 11 tasks, 4.6 s in all | 6 tasks, 0.4 s in all | 9 to 11 ms |
+  - **By project** draws only the last 24 hours, which need no date: 4 to 5 ms with 3,200 threads, before and after.
+  - Left alone: the hub still draws up and compares every summary per change, and `mergeStatus` takes under 1 ms with 3,200. What is left in the page is mostly `keptList` comparing each row's contents (32 of the 46 ms).
 
 ## Thread names
 
@@ -663,9 +725,25 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - Only the plain `<project> · done` is ever skipped, and the hub decides that before sending. Never filter in `sw.js`: iOS expects every push to show something and can withdraw the permission.
 - The app's `seen` request carries `here`: page visible, `document.hasFocus()`, and input in the last 60 s (`ownerHere` in `app.js`, one passive listener, no timers). The installed iPhone/iPad app doesn't ask `hasFocus()`.
 - The `scroll` event doesn't count as input, because a streaming reply scrolls the page by itself. Wheel, touch and keys do. A mouse event without movement doesn't count either.
-- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart.
+- `server.mjs` keeps the time of the last `here: true` per thread in `hereAt`: in memory only, not in the thread file or the `What you use` counts, and gone after a restart. It is a WeakMap on the thread itself, so an archived thread's time goes with it, but only after its last turn has decided on the push.
 - `ownerSaw`: a `here: true` that arrived after the turn ended skips the push. When the git push is done sooner, it waits for that request until 3 s after the turn's end. No request, an old app (no body) or a slow line: it notifies.
 - `agent.log` gets `no push, the owner was looking at the thread: <project> · done` for each skip, next to the `notify` lines of those sent.
+
+**Late ones, after no internet** (`server.mjs` `remind`, `lateTick`, `wordsNow`; `lib.mjs` `pushFailure`, `pushWaits`, `dueNow`, `signInNow`, `reportUntil`, `lateNote`)
+
+- Why: on December 31, 2026 and January 1, 2027 twelve notifications were lost, because each is recorded as sent before it goes out. That order stays: a restart must never repeat one.
+- `sendPush` answers per phone: `sent`, `refused` (there is a status code), `unreached` (`EAI_AGAIN`, `ENOTFOUND`, `ENETUNREACH`, `EHOSTUNREACH`, `ECONNREFUSED`, and not while reading or writing) or `unsure` (a timeout, a reset, anything else). Only when every phone is `unreached` does a message wait. One phone that got it, or might have, ends it.
+- Only the three kinds that go through `remind` can wait: deadline, sign-in, morning report. The rest is stale within minutes. Only the real hub (`MAIN_HUB`) does any of it.
+- `~/.claude/hub/late.json`: `[{ kind: 'due' | 'signin' | 'report', id, slot, until, title, at }]`. No text: `wordsNow` makes it again from the lists as they are then. `slot` is the one in `remindedAt` or `signin-reminders.json`; `at` is the last try, so the 5 minutes also hold after a restart.
+- One entry per line, account or night. A newer reminder about the same thing replaces the one that waits.
+- `lateTick` runs every minute, one at a time. It writes the file without the messages, sends, and puts them back only when they are all `unreached` again. A crash in between loses them.
+- Nothing about a deadline or a sign-in goes out before 9:00 in the night's zone; it stays in the file.
+- The sign-in reminder of 3 days before is dropped on the last day, which has its own. An account that is signed out, or whose end has passed, reads `sign-in has ended`.
+- A report waits until the next night starts, or for a day when the night shift is off. It is dropped sooner after a tick, an answer, **Merge now** or **Review and merge** on it, or when it is opened by its own address (`?key=`). The Night tab alone doesn't count: it asks every 5 seconds, also in a window nobody is looking at.
+- Time to live at the push service: until the message stops being true (midnight, the next night), at most 24 hours. An hour for all the others. These three also give up on a connection after a minute of silence.
+- An older hub that needs the relay hears a waiting message only when it finally goes out.
+- `agent.log`: `no connection, waiting to send: <title>`, `sent late: <titles>`, `no longer worth sending: <title> (<why>)`, `late, but refused or unsure, so not tried again: <titles>`. Never the text. A try that still finds no connection logs nothing.
+- The tests put a push service of their own and a clock in the hub's process (`no internet at 9:00: …`).
 
 ## Which account runs
 
@@ -693,11 +771,25 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 **The line in Coming up** (`signInLines`)
 
-- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
+- `GET /api/upcoming` adds it on each read: `{ id: 'signin-<account>', action, due, account, command }`, plus `signedOut`. It is never saved, so it can't go stale. The read waits for the first look at the accounts after a start.
 - No tick, because the line leaves by itself. An app from before this still draws one, and ticking it answers 409 with the reason. An older hub sends no `command`, so nothing changes there.
 - Signed out means Claude answered `loggedIn: false` for an account this hub has seen signed in (`~/.claude/hub/signed-in.json`). Claude exits 1 then, but still prints its answer.
 - A check without an answer (a crash, a timeout) keeps what the last one said, `loggedIn` included, so one bad check no longer shows the account as logged out for 10 minutes.
 - With nothing to keep (the first check after a start, or a new account), the hub asks again after 15 seconds, at most 5 times in a row, then goes back to every 10 minutes. Until an answer comes the account still counts as not signed in. `server.mjs` `checkProviders`, `unanswered`; tests shorten the wait with `HUB_SIGNIN_RETRY_MS`.
+
+**Sign in from the app** (`server.mjs` `signingIn`, `app.js` `signInBox`; [SECURITY.md](../SECURITY.md) rule 14)
+
+- Checked with Claude Code 2.1.358 without a terminal: `claude auth login` prints `If the browser didn't open, visit:`, the link, and `Paste code here if prompted >`, then reads the code from stdin. Half a code gets `That doesn't look like the full code.` on stderr, and it keeps waiting. A successful sign-in and a refused code were only tried against a stand-in.
+- `POST accounts/<id>/signin` starts it and answers `{ url }`; `GET` gives the open attempt's link or null; `DELETE` cancels; `POST accounts/<id>/signin-code` sends `{ code }` and answers `{ email, accounts }`. 410 means this link is used up, so the app offers Start again; 400 means the same link still works.
+- `BROWSER` is a program that ignores the link (`true`, `where.exe` on Windows), so no page opens on the PC.
+- No link within 20 seconds: it gives up and the app shows the command. 45 seconds without a word after a code: 504, and the attempt stays open.
+- When the command ends, `checkProviders` runs with `look`, which gets that account's `loggedIn` and email for the one reply. Signed in means `loggedIn`, and exit code 0 too when the account was still signed in before: a refused renewal leaves the old sign-in working.
+- Checks can overlap (this one, the 10-minute one, the file watcher), so a check that started before one already shown is dropped (`checkShown`). Otherwise a slow one could bring "signed out" back.
+- The hub doesn't restart onto new code while an attempt is open.
+- Through another machine the routes count as slow (`slowRoute`), because the link can take longer than the 10 seconds a proxied request normally gets.
+- `/api/info` has `login` (the command) on an account that is signed out or ends within 7 days, and the line has `account`. The app draws the button only with those, so an older hub shows just the command.
+- The box is one DOM node per account while its screen is open, so a repaint keeps what was pasted; polls don't repaint while its field has the focus, and the app doesn't reload itself while there is a code in it. Leaving the screen forgets the code; coming back asks the hub.
+- Tests shorten the waits with `HUB_LOGIN_LINK_MS` and `HUB_LOGIN_LIFE_MS`.
 
 **Agents' lines about the same thing** (`signInOf`, `signInHidden`)
 
@@ -847,7 +939,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - **First load**: event streams are never compressed (iPhone Safari may hold a compressed one back), so the big part is fetched by itself (`status.js` `firstLoad`).
   - The app opens the stream with `?snap=0`. The hub's first event is then only `{ type: 'ready', rev, now }`, and the app fetches `GET /api/threads/<id>` or, for the thread list, `GET /api/status`. Both are gzipped and answer 304 when nothing changed (`server.mjs` `tagged`). `now` is there because a 304 brings back the old copy with its old clock, which would put a running timer wrong.
   - Every event has a revision (`rev`), one per thread and one for the list, up by one each time. Events that arrive during the fetch wait; then only those above the fetched copy's `rev` are shown. A reconnect does the same.
-  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before.
+  - Revisions live in memory and start at the clock (`REV0`), so after a restart they are higher than any from before. A thread's revision is dropped once it is archived, and `emit` ignores a thread that is gone; a failed archive keeps it.
   - Old and new code mix: an app without `?snap=0` gets everything as the first event, and a hub that ignores it sends that too, which the app shows as is.
   - A new turn sends only what is new, to a page that asks for it (next point).
   - Measured 2026-12-29 on a copy of the real threads, phone size, CPU 4x slower, 5 Mbit/s with 40 ms each way, middle of 15 openings or more (other work on the machine made some slower):
@@ -1140,6 +1232,7 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 - An edit or the hooks' `git pull` counts as a code change. The restart waits for running turns and pushes, so a hub never keeps starting turns against files that moved.
 - The dismissable note reads "Hub update ready. It starts when the running turn finishes (N running)." While it shows, the app checks every 5 seconds instead of 20, and reloads once the hub has restarted.
 - `GET /api/version` reports `pending`, `waitingOn` and `pushing`.
+- Its `code` is the app's version: open apps reload when it moves. It follows the files the hub runs (`CODE` in `server.mjs`, the same list that triggers the restart) and everything in `hub/public`. Tests, logs and temp files beside them don't count. A new module that `server.mjs` imports goes in `CODE`; a test checks that.
 - `hub/approve.mjs` stays as a stub of `mcp.mjs` for hubs still on older code.
 
 ## What's new

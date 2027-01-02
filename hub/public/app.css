@@ -108,6 +108,10 @@
 :root[data-theme="jacquard"][data-shade="dark"] { --bg: #180c1c; --panel: #251529; --accent: #ffa9cf; --logo-tile: url(#hub-jac-dark); --logo-ring: rgba(255, 214, 240, 0.16); }
 :root[data-theme="papercut"] { --bg: #fbfaf9; --panel: #ffffff; --accent: #3b1a72; --logo-tile: url(#hub-cut); --logo-ring: rgba(43, 20, 84, 0.12); --logo-arms: none; --logo-core: none; }
 :root[data-theme="papercut"][data-shade="dark"] { --bg: #17113a; --panel: #251c52; --accent: #ffd363; --logo-tile: url(#hub-cut-dark); --logo-ring: rgba(226, 214, 255, 0.16); }
+:root[data-theme="contour"] { --bg: #f1efe9; --panel: #fdfcf8; --accent: #303632; --logo-tile: url(#hub-contour); --logo-ring: rgba(48, 54, 50, 0.19); --logo-arms: none; --logo-core: none; }
+:root[data-theme="contour"][data-shade="dark"] { --bg: #181918; --panel: #232422; --accent: #eee9dc; --logo-tile: url(#hub-contour-dark); --logo-ring: rgba(238, 233, 220, 0.21); }
+:root[data-theme="fresnel"] { --bg: #eef1f2; --panel: #fafbfc; --accent: #28363d; --logo-tile: url(#hub-fresnel); --logo-ring: rgba(40, 54, 61, 0.22); --logo-arms: none; --logo-core: none; }
+:root[data-theme="fresnel"][data-shade="dark"] { --bg: #14191c; --panel: #20272b; --accent: #edf2f2; --logo-tile: url(#hub-fresnel-dark); --logo-ring: rgba(237, 242, 242, 0.24); }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -185,7 +189,7 @@ a.row:active, button.row:active { background: var(--press); }
 .foryou .name { white-space: normal; overflow-wrap: anywhere; } /* an action is a sentence: let it wrap */
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
 .row.top > .up-key { width: 18px; color: var(--text-3); } /* as wide as the tick box in the other rows */
-.foryou .acts-row { flex-wrap: wrap; margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
+:is(.foryou, .tfail) .acts-row { flex-wrap: wrap; margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 /* 'Sort them': one loose end at a time. The text keeps a height, so the buttons stay under the same finger from card to card */
 .sort { padding: 14px; }
 .sort > .num, .sort .meta { color: var(--text-2); font-size: 14px; }
@@ -214,6 +218,7 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .up-next { display: flex; column-gap: 4px; } /* the days stay in sight when the name is cut */
 .up-next > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .up-next > :last-child { flex: none; }
+.up-past > summary .warn { color: var(--warn); }
 .up-form { display: grid; gap: 10px; padding: 14px; }
 .up-also { font-size: 14px; color: var(--text-2); }
 .up-also p { margin: 0; }
@@ -263,9 +268,19 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .acct .state { color: var(--text-2); font-size: 14px; grid-column: 1 / -1; }
 .acct .state.bad { color: var(--bad); }
 .acct .state.warn, .signins .warn { color: var(--warn); }
-:is(.acct, .coming, .computers) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-:is(.acct, .coming, .computers) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
-:is(.acct, .coming, .computers) .fix .act { flex: none; min-height: 44px; }
+:is(.acct, .coming, .computers, .checks) .fix { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+:is(.acct, .coming, .computers, .checks) .fix code { font-family: var(--mono); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
+:is(.acct, .coming, .computers, .checks) .fix .act { flex: none; min-height: 44px; }
+/* Sign in to Claude: the button and the command, then two numbered steps in the same place */
+.signin { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; margin-top: 8px; }
+.acct > .signin { grid-column: 1 / -1; }
+.signin > :is(form, .fix) { width: 100%; }
+.signin .btn.sm { min-height: 44px; text-decoration: none; }
+.signin ol { display: grid; gap: 16px; margin: 0; padding-left: 22px; }
+.signin li::marker { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.signin li > .hint { margin-top: 6px; }
+.signin .hint:empty { display: none; }
+.signin input { max-width: 480px; }
 .acct .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--panel-2); overflow: hidden; }
 .acct .fill { height: 100%; background: var(--c); width: var(--w, 0%); }
 .acct.out .fill { background: var(--bad); width: 100%; }
@@ -567,7 +582,7 @@ body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .out-list { margin: 0 0 16px; }
 .out-list .out-line { margin-top: 2px; }
 .out-list .out-acts { margin-top: 8px; }
-body:not(.wide) :is(.out-acts .btn, .foryou .btn.sm) { min-height: 44px; } /* also in a narrow window with a mouse; a touch screen gets it further down. Not .sort-b, which is taller */
+body:not(.wide) :is(.out-acts .btn, .foryou .btn.sm, .tfail .btn) { min-height: 44px; } /* also in a narrow window with a mouse; a touch screen gets it further down. Not .sort-b, which is taller */
 .acts-row.yn .btn { min-width: 52px; }
 .foryou .up-meta + .acts-row.yn { margin-top: 0; } /* 'Ask about it' above already leaves a tap's height */
 

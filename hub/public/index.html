@@ -18,7 +18,7 @@
    TOPS: [colour of the page's top edge, iOS status bar style, top edge once scrolled if it changes]. That colour is the one
    source for theme-color (what Chrome paints behind the desktop app's window controls, and Safari's bar) and for the app's
    own top strip (--strip), so the controls' backdrop always melts into the app. iOS reads the status bar style only at launch. */
-const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'], orrery: ['#08090d', 'black-translucent'], riso: ['#f3efe6', 'default'], 'riso-dark': ['#13162c', 'black-translucent'], kintsugi: ['#f3f6fb', 'default'], 'kintsugi-dark': ['#0b1748', 'black-translucent'], borealis: ['#060d16', 'black-translucent'], 'borealis-day': ['#eef5f9', 'default'], doodle: ['#faf8f2', 'default'], 'doodle-dark': ['#141418', 'black-translucent'], banknote: ['#e8f0e9', 'default'], 'banknote-dark': ['#100b1e', 'black-translucent'], vitrail: ['#f5eeec', 'default'], 'vitrail-dark': ['#160c12', 'black-translucent'], metro: ['#f2f4f1', 'default'], 'metro-dark': ['#11151b', 'black-translucent'], koi: ['#e2f4f2', 'default'], 'koi-dark': ['#071718', 'black-translucent'], calibre: ['#eceff3', 'default'], 'calibre-dark': ['#141213', 'black-translucent'], jacquard: ['#fbf3f8', 'default'], 'jacquard-dark': ['#180c1c', 'black-translucent'], papercut: ['#fbfaf9', 'default'], 'papercut-dark': ['#17113a', 'black-translucent'] };
+const TOPS = { light: ['#f4f4f6', 'default'], aero: ['#4aaef5', 'black-translucent', '#cbebfd'], dorfic: ['#f8f8f6', 'default'], 'dorfic-dark': ['#0d0f14', 'black-translucent'], sumi: ['#f3eee3', 'default'], 'sumi-dark': ['#161411', 'black-translucent'], orrery: ['#08090d', 'black-translucent'], riso: ['#f3efe6', 'default'], 'riso-dark': ['#13162c', 'black-translucent'], kintsugi: ['#f3f6fb', 'default'], 'kintsugi-dark': ['#0b1748', 'black-translucent'], borealis: ['#060d16', 'black-translucent'], 'borealis-day': ['#eef5f9', 'default'], doodle: ['#faf8f2', 'default'], 'doodle-dark': ['#141418', 'black-translucent'], banknote: ['#e8f0e9', 'default'], 'banknote-dark': ['#100b1e', 'black-translucent'], vitrail: ['#f5eeec', 'default'], 'vitrail-dark': ['#160c12', 'black-translucent'], metro: ['#f2f4f1', 'default'], 'metro-dark': ['#11151b', 'black-translucent'], koi: ['#e2f4f2', 'default'], 'koi-dark': ['#071718', 'black-translucent'], calibre: ['#eceff3', 'default'], 'calibre-dark': ['#141213', 'black-translucent'], jacquard: ['#fbf3f8', 'default'], 'jacquard-dark': ['#180c1c', 'black-translucent'], papercut: ['#fbfaf9', 'default'], 'papercut-dark': ['#17113a', 'black-translucent'], contour: ['#f1efe9', 'default'], 'contour-dark': ['#181918', 'black-translucent'], fresnel: ['#eef1f2', 'default'], 'fresnel-dark': ['#14191c', 'black-translucent'] };
 // a "-dark" key is a shade of its theme: data-theme carries the theme (all its rules apply), data-shade="dark" re-lights it
 const themeKey = () => { const r = document.documentElement.dataset; return r.theme ? r.theme + (r.shade ? `-${r.shade}` : '') : 'dark'; };
 function hubStrip(scrolled) {
@@ -137,7 +137,7 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v11M7 11l5 5 5-5M5 19.5h14"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.2 21 19.5H3z"/><path d="M12 10v4.3M12 17v.1"/></symbol>
-    <!-- the Hub mark; each theme paints it through its --logo-* values in app.css (same shape everywhere) -->
+    <!-- the Hub mark; themes paint it through --logo-* values in app.css. Custom cuts draw the entire mark on the tile. -->
     <symbol id="i-hub" viewBox="0 0 256 256">
       <g style="filter: var(--logo-filter, none)">
       <rect width="256" height="256" rx="56" style="fill: var(--logo-tile)"/>
@@ -147,6 +147,38 @@ try { hubTheme(localStorage.getItem('hub.theme') ?? 'auto'); if (localStorage.ge
       </g>
       <path style="fill: var(--logo-gloss, none)" d="M0 56A56 56 0 0 1 56 0H200A56 56 0 0 1 256 56V118C186 142 70 142 0 118Z"/>
     </symbol>
+    <!-- Contour: two ridges converge around a copper survey point. The line weights hold at favicon size. -->
+    <g id="hub-contour-ridges" fill="none" stroke-linecap="round">
+      <path d="M56 52C48 93 86 98 86 127S50 166 57 204M200 52C208 93 170 98 170 127S206 166 199 204" stroke-width="14" opacity=".58"/>
+      <path d="M84 48C77 85 109 98 109 114M109 142C109 160 77 173 84 208M172 48C179 85 147 98 147 114M147 142C147 160 179 173 172 208" stroke-width="16"/>
+    </g>
+    <pattern id="hub-contour" width="256" height="256" patternUnits="userSpaceOnUse">
+      <rect width="256" height="256" fill="#faf7ec"/>
+      <use href="#hub-contour-ridges" stroke="#363c37"/>
+      <circle cx="128" cy="128" r="15" fill="#9e553a"/>
+    </pattern>
+    <pattern id="hub-contour-dark" width="256" height="256" patternUnits="userSpaceOnUse">
+      <rect width="256" height="256" fill="#2a2a27"/>
+      <use href="#hub-contour-ridges" stroke="#eee9dc"/>
+      <circle cx="128" cy="128" r="15" fill="#e9a485"/>
+    </pattern>
+    <!-- Fresnel: matched banks of stepped prisms focus on the amber bull's-eye. -->
+    <g id="hub-fresnel-prisms">
+      <path id="hub-fresnel-bank" d="M56 49H111V68L73 93H46V62ZM46 110H76L91 128L76 146H46ZM46 163H73L111 188V207H56L46 194Z"/>
+      <use href="#hub-fresnel-bank" transform="translate(256 0) scale(-1 1)"/>
+    </g>
+    <pattern id="hub-fresnel" width="256" height="256" patternUnits="userSpaceOnUse">
+      <rect width="256" height="256" fill="#dbe4e6"/>
+      <use href="#hub-fresnel-prisms" fill="#304e58"/>
+      <circle cx="128" cy="128" r="25" fill="#965a27"/>
+      <circle cx="128" cy="128" r="14" fill="#ffda99"/>
+    </pattern>
+    <pattern id="hub-fresnel-dark" width="256" height="256" patternUnits="userSpaceOnUse">
+      <rect width="256" height="256" fill="#1e3037"/>
+      <use href="#hub-fresnel-prisms" fill="#adc8cb"/>
+      <circle cx="128" cy="128" r="25" fill="#e1a665"/>
+      <circle cx="128" cy="128" r="14" fill="#ffedc5"/>
+    </pattern>
     <linearGradient id="hub-gel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fd6ff"/><stop offset=".5" stop-color="#2c9df0"/><stop offset=".52" stop-color="#0c78d6"/><stop offset="1" stop-color="#36b0ff"/></linearGradient>
     <linearGradient id="hub-gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
     <linearGradient id="hub-gloss-soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset="1" stop-color="#fff" stop-opacity=".03"/></linearGradient>

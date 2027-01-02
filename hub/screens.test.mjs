@@ -165,6 +165,14 @@ test('screens recover and make room', { skip: !hasBrowser && 'agent-browser is n
         if (!await until(row)) return 'no row'; row().querySelector('summary').click(); if (!await until(btn)) return 'no button'; btn().click(); return [btn().textContent, posts];
       } finally { window.fetch = real; }`), ['Retrying…', [{ key: '2026-01-03-2300', id: 'bad' }]]);
   });
+  await t.test('a night without internet says since when, in the night’s own time zone, and that it carries on by itself', () => {
+    assert.deepEqual(page(`const real = window.fetch, reply = v => new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } }), since = Date.parse('2026-01-04T00:20:00Z');
+      const run = { key: '2026-01-04-0100', branch: 'night/2026-01-04-0100', status: 'running', startAt: 1, wakeAt: 2, tz: 'Europe/Athens', trees: {}, steps: [{ id: 'a', title: 'Waiting step', status: 'queued' }] };
+      window.fetch = async (u, o) => /night$/.test(u) ? reply({ settings: { enabled: false }, brief: { state: 'blocked', zone: 'Europe/Athens', blocked: { offline: true, since, error: 'x' } }, hub: '/r/hub', recurring: [], builtins: [], tasks: [], accounts: [], runs: [], run, merge: [], included: [], preview: false, declined: [], yes: [], now: 1 }) : real(u, o);
+      try { location.hash = ''; location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/night`)}; const card = () => [...document.querySelectorAll('#app main [role=status]')].find(x => x.textContent.includes('no internet'));
+        if (!await until(card)) return 'no card'; const clean = s => s.replace(/\\s/g, ' '); return [...card().querySelectorAll('.name, .meta')].map(x => clean(x.textContent)).concat(clean(document.querySelector('#app .subtitle').textContent).split(' · ')[1]);
+      } finally { window.fetch = real; }`), ['Paused: no internet since 2:20 AM', 'It carries on by itself.', 'Paused: no internet since 2:20 AM']);
+  });
   await t.test('phone: an open file has one row of buttons, and More opens and closes the rest', () => {
     ab('set', 'viewport', '390', '844');
     const file = path.join(import.meta.dirname, 'package.json');
@@ -455,6 +463,60 @@ test('Yes and No on a question: shown at once with focus kept, taken back by Und
   assert.deepEqual(tasks(), []);
 });
 
+test('a failed task in Up next: its row, Try again and Remove at once with focus kept, a refused one comes back, a double tap takes one, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-failed-')), base = `http://127.0.0.1:${port}/`, s = `hub-failed-${process.pid}`;
+  const long = 'Repaint the long fence behind the garden shed before the rain comes, first the north side and then the south side', why = 'The paint shop was closed on that day, so only a small part of the north side is done and the rest still waits for a second tin of paint.';
+  const task = (id, title, status, more) => ({ id, title, prompt: `${title}, all of it`, source: 'you', status, at: 1, ...more }), failed = (id, title, more) => task(id, title, 'failed', { night: '2026-12-27', failedWhy: why, ...more });
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ recurring: [], settings: { enabled: false, tz: 'UTC', tzAuto: false },
+    tasks: [failed('f1', long), failed('f2', 'Mow the lawn', { failedWhy: '' }), failed('f3', 'Trim the hedge'), failed('g1', 'Water the plants', { repo: '/r/garden', project: 'garden' }), task('q1', 'Sweep the yard', 'queued')] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const btn = l => document.querySelector('.uplist [aria-label="' + l + '"]'), rows = () => [...document.querySelectorAll('.uplist')].map(g => [...g.children].map(r => (r.matches('.tfail') ? 'x ' : '') + r.querySelector('.name').textContent.slice(0, 16)));
+    const line = () => document.activeElement?.dataset.line, heads = () => [...document.querySelectorAll('h3.sub')].map(x => x.textContent).slice(0, 2), rest = () => new Promise(r => setTimeout(r, 600));
+    await until(() => document.querySelector('.uplist')); ${body} })()`).result;
+  const saved = () => JSON.parse(fs.readFileSync(path.join(state, 'night.json'), 'utf8')).tasks.map(x => `${x.id ?? ''} ${x.status}`);
+  const waitFor = async ok => { for (let i = 0; !ok(); i++) { assert.ok(i < 60, `the hub never saved it: ${saved()}`); await new Promise(r => setTimeout(r, 50)); } };
+  const first = 'Repaint the long';
+  for (const [w, h] of [[390, 844], [320, 700], [1280, 900]]) {
+    ab('set', 'viewport', String(w), String(h)); ab('open', `${base}#/d/${encodeURIComponent(self)}/night`);
+    const v = page(`const r = document.querySelector('.tfail'), one = e => e.offsetHeight < 30 && getComputedStyle(e).textOverflow === 'ellipsis', bs = [...document.querySelectorAll('.tfail .btn')];
+      return { rows: rows(), heads: heads(), meta: [...document.querySelectorAll('.tfail .meta')].map(x => x.textContent), one: one(r.querySelector('.name')) && one(r.querySelector('.meta')), labels: [...r.querySelectorAll('.btn')].map(x => x.textContent),
+        tap: bs.every(x => x.offsetHeight >= 44 && x.offsetWidth >= 44), side: bs.every((x, i) => !(i % 2) || x.offsetTop === bs[i - 1].offsetTop), fits: document.documentElement.scrollWidth <= innerWidth };`);
+    assert.deepEqual(v, { rows: [['Sweep the yard', `x ${first}`, 'x Mow the lawn', 'x Trim the hedge'], ['x Water the plants']], heads: ['This setup and the hub · 1', 'garden'],
+      meta: [`Failed on Dec 27 · ${why}`, 'Failed on Dec 27', `Failed on Dec 27 · ${why}`, `Failed on Dec 27 · ${why}`], one: true, labels: ['Try again', 'Remove'], tap: w < 1000 ? true : v.tap, side: true, fits: true }, `${w} px`);
+  }
+
+  // a repaint by the poll, with focus on a button: another task joins the list
+  page(`btn('Remove: Mow the lawn').focus();`);
+  await fetch(`${base}api/night/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"Feed the cat"}' });
+  assert.deepEqual(page(`await until(() => rows()[0].includes('Feed the cat')); return [rows()[0].slice(0, 2), line()];`), [['Sweep the yard', 'Feed the cat'], 'task:f2:x']);
+
+  // Try again: a waiting row before the hub has answered, focus on it, and the second tap is not a second go
+  assert.deepEqual(page(`await rest(); const b = btn('Try again: ${long}'); b.focus(); b.click(); b.click(); return [rows()[0], heads()[0], line()];`),
+    [['Sweep the yard', 'Feed the cat', first, 'x Mow the lawn', 'x Trim the hedge'], 'This setup and the hub · 3', 'task:f1']);
+  await waitFor(() => saved().includes('f1 queued')); assert.equal(saved().filter(x => x.startsWith('f1')).length, 1);
+
+  // refused: back where it was, with the reason, and focus on the button again
+  assert.deepEqual(page(`await rest(); const real = window.fetch; window.fetch = async (u, o) => o?.method === 'PATCH' ? new Response('{"error":"test: the disk is full"}', { status: 500, headers: { 'content-type': 'application/json' } }) : real(u, o);
+    const b = btn('Try again: Mow the lawn'); b.focus(); b.click(); const at = rows()[0]; await until(() => btn('Try again: Mow the lawn')); window.fetch = real; return [at.slice(2), rows()[0].slice(2), line(), /the disk is full/.test(document.body.innerText)];`),
+    [[first, 'Mow the lawn', 'x Trim the hedge'], [first, 'x Mow the lawn', 'x Trim the hedge'], 'task:f2', true]);
+  assert.ok(saved().includes('f2 failed'));
+
+  // Remove: the next row slides up under the finger, and a double tap must not take that one too
+  assert.deepEqual(page(`await rest(); const b = btn('Remove: Mow the lawn'); b.focus(); b.click(); btn('Remove: Trim the hedge').click(); return [rows()[0].slice(2), line()];`), [[first, 'x Trim the hedge'], 'task:f3']);
+  await waitFor(() => !saved().some(x => x.startsWith('f2'))); assert.ok(saved().includes('f3 failed'));
+  ab('reload'); assert.deepEqual(page('return rows();')[0], ['Sweep the yard', 'Feed the cat', first, 'x Trim the hedge']);
+});
+
 test('Sort them: Loose ends one card at a time, every answer with its Undo, a refused one comes back, and stopping halfway carries on later', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sort-')), state = path.join(T, 'state'), home = path.join(T, 'home'), bin = path.join(T, 'bin'), base = `http://127.0.0.1:${port}/`, s = `hub-sort-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
@@ -691,6 +753,17 @@ test('Pinned threads: kept after a reload, 8 at most, gone when archived, and th
     ab('set', 'viewport', String(w), String(h)); page(`localStorage.setItem('hub.pins', '["p0","p1","p2"]'); localStorage.setItem('hub.theme', '${theme}'); location.hash = '#/threads'; return 1;`); ab('reload');
     page(`await until(() => pins().length); await wait(600); return 1;`); shot(`pins-${k}`);
   }
+  await t.test('an archived thread stays read-only even when a different thread updates', async () => {
+    ab('set', 'viewport', '1280', '800');
+    assert.equal(page(`location.hash = ${JSON.stringify(`#/d/${encodeURIComponent(self)}/t/p4`)}; return await until(() => document.querySelector('.thread .turn'));`), true);
+    assert.equal((await fetch(`${base}api/threads/p4`, { method: 'DELETE' })).status, 200);
+    assert.equal(page(`return await until(() => document.querySelector('.band').textContent.includes('was archived'));`), true);
+    assert.equal(page(`const q = document.querySelector('#side .side-q'); q.value = 'Bike'; q.dispatchEvent(new Event('input'));
+      return await until(() => document.querySelector('#side .side-tl')?.textContent.includes('Bike repair'));`), true);
+    assert.equal((await fetch(`${base}api/threads/p8`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Bike is fixed' }) })).status, 200);
+    assert.deepEqual(page(`const updated = await until(() => document.querySelector('#side .side-tl')?.textContent.includes('Bike is fixed'));
+      return [updated, document.querySelector('.band').textContent.includes('was archived'), [...document.querySelectorAll('.turns .acts button')].filter(b => b.offsetHeight).map(b => b.textContent.trim())];`), [true, true, ['Copy']]);
+  });
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
@@ -1014,6 +1087,88 @@ test('Coming up: far-off job applications share one closed row, with the count, 
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
+test('Coming up: lines past their date share one closed row, with every button inside, Take all off and its Undo, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pastrow-')), session = `hub-pastrow-${process.pid}`, base = `http://127.0.0.1:${port}/`, file = path.join(state, 'upcoming.json');
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, read = () => JSON.parse(fs.readFileSync(file, 'utf8')), open = () => read().filter(x => !x.done).map(x => x.id).sort().join(' ');
+  const line = (id, action, n, more) => ({ id, action, due: day(n), done: false, remindedAt: [], ...more }), put = l => fs.writeFileSync(file, JSON.stringify(l));
+  const today = ['Charge the camera', 'Feed the cat', 'Mow the lawn', 'Post the parcel', 'Wash the car'];
+  const ahead = [line('a1', 'Pay the water bill', 1), line('a2', 'Book the dentist', 2), line('a3', 'Return the library books', 5), line('a4', 'Renew the bus pass', 9)];
+  const list = [line('p1', 'Send the Globex form', -1), line('p2', 'Apply to Initech’s internship in Oslo', -2, { link: 'https://careers.example.com/jobs/41' }), line('p3', 'Call the plumber', -2), line('p4', 'Take the Hooli coding test', -3), line('p5', 'Sell the old bike', -4), line('p6', 'Cancel the music trial', -6), ...ahead,
+    ...['Umbrella', 'Vandelay', 'Wonka', 'Stark'].map((c, i) => line(`j${i}`, `Apply to ${c}’s internship`, 10 + i))];
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`));
+  // main(): the lines outside the rows; said(): the row's two lines; inside(): the lines in it
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const box = () => document.querySelector('.up-past'), head = () => box().querySelector('summary'), text = x => x?.textContent, main = () => [...document.querySelectorAll('.coming .group > .row')].map(r => text(r.querySelector('.name') ?? r));
+    const said = () => [...head().querySelectorAll('.name, .meta')].map(text), inside = () => [...document.querySelectorAll('.up-past > div.row .name')].map(text), take = () => [...box().querySelectorAll('.btn')].find(b => /^Take (all|it)/.test(b.textContent) && b.offsetParent);
+    const line = s => [...document.querySelectorAll('.coming .row')].find(r => text(r.querySelector('.name'))?.includes(s)), btn = s => [...document.querySelectorAll('.up-form button, .toast button')].find(b => b.textContent === s), toast = () => document.querySelector('.toast')?.firstChild.textContent;
+    const move = (s, d) => { line(s).querySelector('.up-meta button').click(); document.querySelector('.up-form input[type=date]').value = d; btn('Save').click(); };
+    const refuse = (re, m) => { const real = window.fetch; window.fetch = (u, o) => re.test(u) && o?.method === m ? Promise.resolve(new Response('{"error":"The disk is full."}', { status: 500, headers: { 'content-type': 'application/json' } })) : real(u, o); return () => { window.fetch = real; }; }; ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  for (const [k, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
+    put(list); ab('set', 'viewport', String(w), String(h)); ab('open', `${base}?${k}#/threads`);
+    // closed at first: what is still ahead has the 3 places, then N more, this row and the applications row; only the count is yellow
+    assert.deepEqual(page(`await until(box); const g = [...box().parentNode.children], days = head().querySelector('.up-next > :last-child').getBoundingClientRect(), colour = s => getComputedStyle(head().querySelector(s)).color;
+      return [main(), box().open, said(), g.slice(-3).map(x => x.className.split(' ').pop()), head().offsetHeight >= 44, days.width > 0 && days.right <= innerWidth, colour('.name .warn') !== colour('.name'), head().querySelectorAll('.warn').length, document.documentElement.scrollWidth <= innerWidth];`),
+    [['Pay the water bill', 'Book the dentist', 'Return the library books', '1 more'], false, ['6 past their date', 'latest: Send the Globex form, yesterday'], ['row', 'up-past', 'up-jobs'], true, true, true, 1, true], k);
+    shot(`past-${k}-closed`);
+    // open with the keyboard: the latest first, each line with its own buttons, the last button last
+    page('await until(box); head().focus();'); ab('press', 'Enter');
+    assert.deepEqual(page(`await until(() => box().open); const has = s => [...line(s).querySelectorAll('.btn, a.btn')].map(text), b = [...box().querySelectorAll('.btn, .up-meta button')].filter(x => x.offsetParent);
+      return [inside(), has('Globex'), has('Initech'), has('Hooli'), box().querySelectorAll('.check input').length, box().querySelectorAll('.up-meta button').length, text(take()), box().lastChild.contains(take()), ${k === 'phone'} ? b.filter(x => x.offsetHeight < 44).map(text) : []];`),
+    [['Send the Globex form', 'Apply to Initech’s internship in Oslo', 'Call the plumber', 'Take the Hooli coding test', 'Sell the old bike', 'Cancel the music trial'], ['Do it'], ['Open', 'Prepare answers', 'I applied'], ['Do it', 'Practise first'], 6, 6, 'Take all 6 off', true, []], k);
+    shot(`past-${k}-open`);
+    // the minute’s check, its timer caught so the test needn’t wait: nothing new leaves the page alone, something new redraws it. Open and with the keyboard’s place kept both times
+    page(`location.hash = '#/night'; await until(() => !box()); const real = window.setInterval; window.setInterval = (f, ms, ...a) => { if (ms === 5000) window.tick5 = f; return real(f, ms, ...a); }; location.hash = '#/threads'; await until(box); window.setInterval = real; return box().open;`);
+    const minute = `for (let i = 0; i < 12; i++) await window.tick5(); await wait(300);`;
+    assert.deepEqual(page(`const out = [box().open]; head().click(); head().focus(); const was = box(); ${minute} return [...out, box() === was, box().open, document.activeElement === head()];`), [false, true, true, true], k + ': closed again after leaving the screen');
+    put(read().map(x => x.id === 'a1' ? { ...x, action: 'Pay the gas bill' } : x));
+    assert.deepEqual(page(`const was = box(); ${minute} const out = [main()[0], box() === was, box().open, document.activeElement === head()]; line('plumber').querySelector('.check input').focus(); return out;`), ['Pay the gas bill', false, true, true], k);
+    put(read().map(x => x.id === 'a1' ? { ...x, action: 'Pay the water bill' } : x));
+    assert.deepEqual(page(`${minute} return [main()[0], document.activeElement === line('plumber').querySelector('.check input')];`), ['Pay the water bill', true], k);
+    // changing a date happens in place, never folded away and without Take all meanwhile; a date ahead moves the line to the list, where it is in sight
+    assert.deepEqual(page(`line('old bike').querySelector('.up-meta button').click(); const out = [!!box().querySelector('.up-form'), !!take()]; head().click(); await wait(100); out.push(box().open);
+      document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(3))}; btn('Save').click(); await until(() => main().includes('Sell the old bike')); return [...out, box().open, said()[0], text(take()), main()];`),
+    [true, false, true, true, '5 past their date', 'Take all 5 off', ['Pay the water bill', 'Book the dentist', 'Sell the old bike', '2 more']], k);
+    assert.deepEqual(page(`move('music trial', ${JSON.stringify(day(30))}); await until(() => main().includes('Cancel the music trial')); return [said()[0], main().at(-1), main().length];`), ['4 past their date', 'Cancel the music trial', 6], k + ': a far one opens the list instead of landing behind N more');
+    // a tick changes the count, the latest and the button at once
+    assert.deepEqual(page(`const b = line('Globex').querySelector('.check input'); b.click(); await until(() => said()[0].startsWith('3')); const out = [said(), text(take()), box().open]; b.click(); await until(() => said()[0].startsWith('4')); return [...out, said()[1], text(take())];`),
+      [['3 past their date', 'latest: Apply to Initech’s internship in Oslo, 2 days ago'], 'Take all 3 off', true, 'latest: Send the Globex form, yesterday', 'Take all 4 off'], k);
+    // one line can’t be saved and another arrived since the button was drawn: both stay, and Undo brings the rest back
+    put([...read(), line('p7', 'Water the plants', -1)]);
+    assert.deepEqual(page(`const again = refuse(/upcoming\\/p3$/, 'DELETE'); const b = take(); b.click(); const out = [b.disabled]; await until(() => toast()?.includes('removed')); again(); out.push(toast()); await until(() => inside().length === 2); return [...out, inside(), said()[0], box().open];`),
+      [true, '3 removed from Coming up, 1 couldn’t be saved and stays', ['Water the plants', 'Call the plumber'], '2 past their date', true], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p3 p5 p6 p7', k);
+    shot(`past-${k}-notice`);
+    assert.deepEqual(page(`btn('Undo').click(); const out = [said()[0], box().open]; await wait(600); return [...out, said()[0], inside().length, text(take())];`), ['5 past their date', true, '5 past their date', 5, 'Take all 5 off'], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p1 p2 p3 p4 p5 p6 p7', k);
+    // all of them off: no row, nothing else touched, the keyboard isn’t lost; an Undo the hub refuses says so
+    assert.deepEqual(page(`take().focus(); take().click(); await until(() => !box()); const out = [!!box(), toast(), main().length, document.activeElement.textContent]; const again = refuse(/upcoming\\/p1$/, 'POST');
+      btn('Undo').click(); await until(() => toast()?.includes('brought back')); again(); await until(() => inside().length === 4); return [...out, toast(), said()[0], box().open];`),
+    [false, '5 removed from Coming up', 6, 'Add a deadline', '1 couldn’t be brought back', '4 past their date', true], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p2 p3 p4 p5 p6 p7', k);
+    // nothing can be saved: nothing leaves, and there is nothing to undo
+    assert.deepEqual(page(`const again = refuse(/upcoming\\/p/, 'DELETE'); take().click(); await until(() => toast()?.includes('stay')); again(); await wait(300); return [toast(), !!btn('Undo'), inside().length, take().disabled, box().querySelectorAll('.dim').length];`), ['4 couldn’t be saved and stay', false, 4, false, 0], k);
+    // one alone is no row: after what is due today and tomorrow, still yellow. 5 due today are all in sight
+    put([line('p1', 'Send the Globex form', -1), ...today.map((x, i) => line(`t${i}`, x, 0)), ...ahead]); ab('open', `${base}?${k}1#/threads`);
+    assert.deepEqual(page(`await until(() => line('Globex')); return [!!box(), main(), text(line('Globex').querySelector('.warn'))];`), [false, today.concat('Pay the water bill', 'Send the Globex form', '3 more'), 'overdue 1 day'], k);
+    shot(`past-${k}-single`);
+    // Remove and Undo on a line behind N more: it comes back in sight. Two past their date, brought back one at a time, land in an open row
+    assert.deepEqual(page(`[...document.querySelectorAll('.coming button')].find(b => b.textContent === '3 more').click(); line('bus pass').querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => btn('Undo')); const out = [main().length]; btn('Undo').click(); await until(() => line('bus pass')); return [...out, main().length];`), [9, 10], k);
+    put([line('p1', 'Send the Globex form', -1), line('p3', 'Call the plumber', -2)]); ab('open', `${base}?${k}2#/threads`);
+    assert.deepEqual(page(`await until(box); const out = [box().open, main()]; head().click(); line('plumber').querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => !box()); out.push(main()); btn('Undo').click(); await until(box); return [...out, box().open, said()[0]];`),
+      [false, [], ['Send the Globex form'], true, '2 past their date'], k);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; after it I applied ticks the line and types the message, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-open-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-open-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
@@ -1139,7 +1294,7 @@ test('Prepare answers instead of Do it on a job line, in Coming up, its closed r
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
-test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+test('Coming up’s own sign-in line: Sign in, the command and Copy, nothing to tick; the two steps come back after a reload, in Accounts too, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-signin-')), bin = path.join(state, 'bin'), session = `hub-signin-${process.pid}`, base = `http://127.0.0.1:${port}/`;
   for (const d of ['bin', '.claude-personal', '.claude-school']) fs.mkdirSync(path.join(state, d));
@@ -1148,7 +1303,16 @@ test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on 
   const due = n => new Date(Date.now() + n * 86_400_000), day = n => due(n).toLocaleDateString('en-CA');
   fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([{ id: 'a', action: 'Renew the Claude personal sign-in on this PC with `claude auth login`', due: day(1), done: false }, { id: 'b', action: 'Pay the electricity bill', due: day(2), done: false }]));
   fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *school) echo '{"loggedIn":false}'; exit 1;; esac\necho '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+if [ "$2" = login ]; then
+  printf "If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?state=$$\\nPaste code here if prompted > "
+  while read -r code; do case "$code" in
+    good'#'*) echo '{"loggedIn":true,"email":"me@example.com"}' > "${state}/school"; exit 0;; *'#'*) exit 1;; *) echo "That doesn't look like the full code." >&2;;
+  esac; done; exit 1
+fi
+case "$CLAUDE_CONFIG_DIR" in *school) cat "${state}/school" 2>/dev/null || { echo '{"loggedIn":false}'; exit 1; }; exit 0;; esac
+echo '{"loggedIn":true,"loginExpiresAt":"${due(6).toISOString()}"}'
+`, { mode: 0o755 });
   const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
   const ab = (...args) => {
     const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
@@ -1166,9 +1330,87 @@ test('Coming up’s own sign-in line: the command and Copy, nothing to tick, on 
       const line = rows()[2], copy = line.querySelector('.fix button'), box = line.getBoundingClientRect(), c = copy.getBoundingClientRect(), edge = r => Math.round(r.querySelector('.body').getBoundingClientRect().left); copy.click(); await wait(50);
       return [rows().map(r => [r.querySelector('.name').textContent, r.querySelector('.meta').textContent, r.querySelectorAll('input').length, [...r.querySelectorAll('button')].map(b => b.textContent)]), copied, copy.textContent,
         c.height >= 44 && c.right <= box.right && line.scrollWidth <= line.clientWidth, Math.abs(edge(rows()[1]) - edge(line)) <= 1]; })()`).result,
-    [[[`Claude school is signed out on ${self}`, 'now', 0, ['Copy']], ['Pay the electricity bill', 'in 2 days', 1, ['in 2 days', 'Do it']], [`Sign in to Claude personal again on ${self}`, 'in 6 days', 0, ['Copied']]],
+    [[[`Claude school is signed out on ${self}`, 'now', 0, ['Sign in', 'Copy']], ['Pay the electricity bill', 'in 2 days', 1, ['in 2 days', 'Do it']], [`Sign in to Claude personal again on ${self}`, 'in 6 days', 0, ['Sign in', 'Copied']]],
       'CLAUDE_CONFIG_DIR=~/.claude-personal claude auth login', 'Copied', true, true], `${w} px`);
   }
+
+  // the two steps, in the school line of Coming up and in Accounts
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async (f, what) => { for (let i = 0; i < 100; i++) { const v = await f(); if (v) return v; await wait(100); } throw new Error('never: ' + (what ?? f)); };
+    const line = () => [...document.querySelectorAll('.coming .row.top, .acct')].find(r => /Claude school/.test(r.textContent)), box = () => line()?.querySelector('.signin'), form = () => box()?.querySelector('form'), btn = name => [...box().querySelectorAll('button')].find(b => b.textContent === name && !b.hidden);
+    const code = v => { const i = form().querySelector('input'); i.focus(); i.value = v; btn('Finish').click(); return until(() => box()?.querySelector('[role=alert]')?.textContent, 'an answer'); };
+    const fits = () => [...box().querySelectorAll('a, button:not([hidden]), input')].every(x => { const r = x.getBoundingClientRect(); return Math.round(r.height) >= 44 && r.left >= 0 && r.right <= innerWidth; }) && line().scrollWidth <= line().clientWidth;
+    ${body} })()`).result;
+  const shot = name => process.env.SHOTS && ab('screenshot', path.join(process.env.SHOTS, `signin-${name}.png`));
+  for (const [w, h, where] of [['390', '844', '#/threads'], ['1280', '800', `#/d/${self}?tab=accounts`]]) {
+    fs.rmSync(path.join(state, 'school'), { force: true }); // signed out again
+    fs.writeFileSync(path.join(state, '.claude-school', '.credentials.json'), w); // the hub looks again within 15 s
+    for (let i = 0; !(await fetch(`${base}api/info`).then(r => r.json())).accounts.school.signedOut; i++) { assert.ok(i < 200, 'still signed in'); await new Promise(r => setTimeout(r, 100)); }
+    ab('set', 'viewport', w, h); ab('open', `${base}${where}`); ab('reload');
+    page(`await until(box); await wait(300);`); shot(`${w}-closed`);
+    const [link, ...a] = page(`btn('Sign in').click(); await until(form); const x = form().querySelector('a'); return [x.href, x.target, x.rel, document.activeElement === x, fits(), box().querySelector('.fix')];`);
+    assert.match(link, /^https:\/\/claude\.ai\/oauth\/authorize\?state=\d+$/); assert.deepEqual(a, ['_blank', 'noopener noreferrer', true, true, null], JSON.stringify(page(`return [...box().querySelectorAll('a, button, input')].map(x => [x.textContent, x.getBoundingClientRect().height, x.getBoundingClientRect().right]).concat(line().scrollWidth, line().clientWidth);`))); shot(`${w}-open`);
+    ab('reload'); // what iOS does to an app left for the browser
+    assert.equal(page(`await until(form, 'the steps after a reload'); return form().querySelector('a').href;`), link);
+    assert.deepEqual(page(`const said = await code('WORD-half'); return [said, form().querySelector('input').value, btn('Finish').disabled, fits()];`), ['That doesn’t look like the full code. Copy all of it, including the # in the middle.', 'WORD-half', false, true]); shot(`${w}-half`);
+    // a poll that brings news doesn't take the field away, and nothing of the code is on this device
+    fs.writeFileSync(path.join(state, 'upcoming.json'), JSON.stringify([{ id: `n${w}`, action: 'A new bill', due: day(3), done: false }]));
+    assert.deepEqual(page(`form().querySelector('input').focus(); await wait(6000); return [form()?.querySelector('input').value, document.activeElement.tagName, JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('WORD-')];`), ['WORD-half', 'INPUT', false]);
+    assert.deepEqual(page(`const said = await code('wrong#x'); return [said, btn('Finish') ?? null, !!btn('Start again'), form().querySelector('input').value];`), ['Claude didn’t accept that code. Start again for a new link.', null, true, 'wrong#x']); shot(`${w}-refused`);
+    assert.notEqual(page(`btn('Start again').click(); await until(() => btn('Finish')); return form().querySelector('a').href;`), link);
+    assert.deepEqual(page(`btn('Cancel').click(); await wait(300); return [!!form(), !!btn('Sign in'), document.activeElement.textContent, (await fetch('/api/accounts/school/signin').then(r => r.json())).url];`), [false, true, 'Sign in', null]);
+    page(`btn('Sign in').click(); await until(form); const i = form().querySelector('input'); i.focus(); i.value = 'good#x'; btn('Finish').click(); await until(() => !box(), 'the box goes'); await wait(300);`); shot(`${w}-done`);
+    assert.deepEqual(page(`return [document.querySelector('.toast').firstChild.textContent, line()?.textContent ?? null];`), ['Signed in as me@example.com', w === '390' ? null : 'Claude schoolReady. Usage shows after its first turn'], where);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
+test('a job set to a signed-out account: one yellow line with Sign in and the command, its own small line, and the reason in the report, on two phones and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-cantrun-')), bin = path.join(state, 'bin'), session = `hub-cantrun-${process.pid}`, base = `http://127.0.0.1:${port}/`, night = path.join(state, 'night');
+  for (const d of ['bin', '.claude-oak', '.claude-pinecone']) fs.mkdirSync(path.join(state, d));
+  for (const d of ['.claude-oak', '.claude-pinecone']) fs.writeFileSync(path.join(state, d, '.claude.json'), '{}');
+  fs.writeFileSync(path.join(state, 'signed-in.json'), '{"oak":true,"pinecone":true}');
+  const job = (id, title, account) => ({ id, title, prompt: title, source: 'you', status: 'queued', at: 1, account });
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ settings: { enabled: true, tz: 'UTC', tzAuto: false }, tasks: [job('a', 'Check my email for replies from the garden club', 'pinecone'), job('b', 'Sweep the yard', 'oak')], recurring: [{ id: 'r', title: 'Sort the post', prompt: 'Sort the post', on: true, account: 'pinecone' }] }));
+  const step = (id, title, more) => ({ id, kind: 'task', title, source: 'you', status: 'skipped', ...more });
+  const run = (key, why, steps, at) => { fs.mkdirSync(path.join(night, key), { recursive: true }); fs.writeFileSync(path.join(night, key, 'run.json'), JSON.stringify({ key, state, branch: `night/${key}`, status: 'reported', notified: true, why, startAt: at, endedAt: at + 1e6, wakeAt: at + 2e6, tz: 'UTC', trees: {}, steps })); };
+  run('2026-12-20', 'What’s left needs an account that reached its night budget.', [step('o', 'An older job', { waitingFor: 'pinecone' })], Date.now() - 2e8); // from before the reason was kept
+  run('2026-12-21', '1 job needs Claude pinecone, which is signed out. The rest needs an account that reached its night budget.', [step('x', 'Check my email', { account: 'pinecone', waitingFor: 'pinecone', waitingWhy: 'signed out' }), step('y', 'Water the plants', { account: 'oak', waitingFor: 'oak' })], Date.now() - 1e8);
+  fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\ncase "$CLAUDE_CONFIG_DIR" in *pinecone) cat "${state}/pinecone" 2>/dev/null || { echo '{"loggedIn":false}'; exit 1; }; exit 0;; esac\necho '{"loggedIn":true}'\n`, { mode: 0o755 });
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state, HUB_NTFY_TOPIC: '', PATH: [bin, process.env.PATH].join(path.delimiter) }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id, at = `#/d/${encodeURIComponent(self)}/night`;
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await wait(100); } throw new Error('never: ' + f); };
+    const row = (all, text) => [...document.querySelectorAll(all)].find(r => r.querySelector('.name')?.textContent.includes(text)), line = () => row('.checks .row', 'can’t run'), meta = (all, text) => row(all, text)?.querySelector('.meta').textContent; ${body} })()`).result;
+  const shot = name => process.env.SHOTS && ab('screenshot', path.join(process.env.SHOTS, `cantrun-${name}.png`));
+  ab('open', `${base}${at}`);
+  for (const [w, h] of [['390', '844'], ['320', '700'], ['1280', '900']]) {
+    ab('set', 'viewport', w, h); ab('open', `${base}${at}`); ab('reload');
+    assert.deepEqual(page(`await until(line); const l = line(), n = l.querySelector('.name'), edge = l.getBoundingClientRect().right;
+      return [[...document.querySelectorAll('.checks .name')].filter(x => x.textContent.includes('can’t run')).length, n.firstChild.textContent, l.querySelector('.meta').textContent, l.querySelector('.dot').className, [...l.querySelectorAll('button')].map(b => b.textContent), l.querySelector('code').textContent,
+        [...l.querySelectorAll('button, code, .name')].every(x => x.getBoundingClientRect().right <= edge) && n.scrollWidth <= n.clientWidth && document.documentElement.scrollWidth <= innerWidth, [...l.querySelectorAll('button')].every(b => b.offsetHeight >= 44)];`),
+    [1, '2 jobs can’t run tonight: Claude pinecone is signed out', 'Check my email for replies from the garden club, and 1 more.', 'dot warn', ['Sign in', 'Copy'], 'CLAUDE_CONFIG_DIR=~/.claude-pinecone claude auth login', true, true], `${w} px`);
+    page(`line().scrollIntoView({ block: 'center' });`); shot(`${w}-ready`);
+    assert.deepEqual(page(`return [meta('.uplist .row', 'Check my email'), meta('.uplist .row', 'Sweep').toLowerCase(), meta('.row', 'Sort the post'), meta('.nstep .row', 'Check my email'), meta('.nstep .row', 'Water')];`),
+      ['Yours · Waits for Claude pinecone, signed out', 'yours · runs on oak', 'Waits for Claude pinecone, signed out · This setup and the hub', 'Not reached · waiting for Claude pinecone, signed out', 'Not reached · waiting for Claude oak'], `${w} px`);
+    assert.deepEqual(page(`return [...document.querySelectorAll('.uplist .meta, .nstep .meta')].filter(x => /signed out/.test(x.textContent)).map(x => x.scrollWidth <= x.clientWidth);`), [true, true], `${w} px: the reason is never cut off`);
+    page(`row('.uplist .row', 'Check my email').scrollIntoView({ block: 'center' });`); shot(`${w}-upnext`);
+    page(`row('.nstep .row', 'Check my email').scrollIntoView({ block: 'center' });`); shot(`${w}-report`);
+    ab('open', `${base}${at}?key=2026-12-20`);
+    assert.equal(page(`await until(() => row('.nstep .row', 'An older job')); return meta('.nstep .row', 'An older job');`), 'Not reached · waiting for Claude pinecone', 'a report from before');
+  }
+  // signed in meanwhile, maybe on another device: both lines go by themselves
+  ab('open', `${base}${at}`); page(`await until(line);`);
+  fs.writeFileSync(path.join(state, 'pinecone'), '{"loggedIn":true}'); fs.writeFileSync(path.join(state, '.claude-pinecone', '.credentials.json'), '{}');
+  assert.equal(page(`await until(() => !line() && document.querySelector('.checks')); return meta('.uplist .row', 'Check my email').toLowerCase();`), 'yours · runs on pinecone');
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
 test('night-shift threads stay behind the Night chip in every thread list and in search', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {

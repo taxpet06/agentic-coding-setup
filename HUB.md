@@ -116,7 +116,7 @@ Each night it works through this list, in this order. Steps in different project
 
 1. Your tasks for tonight from **Up next**, then your **Repeating** tasks.
 2. Update dependencies and skills: the copies in this repo only, each compared with its original GitHub repo. Nothing is installed on the machine, and nothing comes from the skills.sh list.
-3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before.
+3. Hunt bugs and slow spots in the Hub app, with phone and desktop screenshots compared against the night before. A separate agent then checks the before and after pictures and answers pass, fail or can't tell; what a picture can't show is tried in the running app. If that check wasn't possible, the report says what was missing.
 4. Look for new tools: a shortlist with a verdict each. Nothing is installed.
 5. Check every project: sync problems, dependency audits, tests in throwaway copies, where you left off, and which lines in **Coming up** and **Loose ends** are already done.
 6. Remember what it learned, in private notes that never go in a repo.
@@ -129,6 +129,11 @@ Each night it works through this list, in this order. Steps in different project
 ### Up next and Repeating
 
 - **Up next** has one list per project. Tap a task to change it or move it to another project.
+- A task that failed stays at the end of its project's list, with `Failed on Dec 27`, the reason and two buttons:
+  - **Try again** puts it back in line. If a night is running, it joins that night.
+  - **Remove** takes it off for good. There is no Undo, as with the other tasks here.
+  - It goes away by itself when a newer task with the same name, or for the same question, is in line or done.
+- A task that failed only because the internet was gone or Claude couldn't start goes back in line by itself when the next night starts. This happens once per task; after that it waits for you.
 - **Do it tonight** in a thread's **/** panel adds a task without leaving the thread.
 - Or ask any daytime Claude or Codex thread, such as "check every job opening each night". The thread shows `Added to the night shift: <task> · Every night · Recruiting`. Tap the text to open the Night tab. **Undo** takes the task off again.
 - You can also ask it to make a waiting one-off task repeat. The one-off goes away, and **Undo** brings it back.
@@ -144,16 +149,30 @@ Each night it works through this list, in this order. Steps in different project
 
 - A card at the top of the Night tab checks what a night needs: times, accounts, disk space, updates, and whether the machine stays awake with the lid closed.
 - One green line means all is well. Otherwise each problem says what to fix. The check never changes anything.
+- When tasks are set to an account that can't be used, one yellow line says so: `2 jobs can’t run tonight: Claude personal is signed out`. It has **Sign in** and the command to copy, and goes away once you've signed in.
+  - Such a task also says `Waits for Claude personal, signed out` in **Up next** or **Repeating**.
+  - It says the same kind of thing for an account that is no longer on this machine, or whose sign-in ends before the night starts.
 
 ### Test before bedtime
 
 - 45 minutes before a scheduled night, the hub sends one tiny request on each Claude account that is logged in, so a broken setup shows up while you're still awake.
 - If no Claude account starts, you get one notification: `Tonight’s night shift won’t start`, with the reason. If only some fail, it's a warning on the card.
+- If tonight's tasks need an account that is signed out, you get `2 jobs can’t run tonight`, with the account and the first task. Tap it to open **Accounts** and sign in.
+  - It comes once per sign-out, not every evening. After you sign in, the next sign-out gets its own.
+  - If you sign in later, even while the night is working, the tasks still run that night.
 
 ### When Claude can't start
 
 - If two steps in a row fail before doing anything, with the same error, the night pauses and says **Paused: Claude couldn’t start**, with the error and the time of the next try.
 - It tries again every 20 minutes and carries on once a step gets going.
+
+### When the internet goes
+
+- The night pauses as soon as one job fails because this computer has no internet. The Night tab says **Paused: no internet since 2:20 AM**, and **It carries on by itself.**
+- The hub checks once a minute. When the internet is back, a job that hadn't started starts fresh, and a half done one carries on in the same thread.
+- No waiting job is marked failed because of it. If the internet stays away until 40 minutes before you wake up, the jobs left wait for the next night.
+- The report says when it was gone: `No internet from 2:20 AM to 5:10 AM`, or `No internet from 2:20 AM, so 9 jobs wait for the next night`.
+- One exception: a job that had already run out of time and was only writing its ending keeps the result it had.
 
 ### Stays awake
 
@@ -161,7 +180,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### Usage
 
-- Steps run on whichever account still has night budget and isn't busy with another step: the Claude account with the least of its week used goes first, and Codex comes last.
+- Steps run on whichever account still has night budget and isn't busy with another step: the Claude account with the least of its week used goes first, and Codex comes last. A step on Codex can open a browser, take screenshots and run npm too.
 - A usage window that refills before you wake up may be used to the end. Any other, the weekly window included, stops at the cap you set (50% by default).
 - When every account is capped, the night waits for the next reset.
 - The **Account** picker makes a task run on one account only, say the one that can read your Gmail.
@@ -170,7 +189,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Night threads never ask you anything. Questions and permission prompts are declined and listed in the report.
 - The night sends one notification, `Morning report`, 15 minutes before wake-up. A night you started by hand sends it when it ends. Tap it to open the report. It says what matters most first and leaves out the rest:
-  1. Why the night couldn't work, if Claude couldn't start or no job finished.
+  1. Why the night couldn't work: Claude couldn't start, no job finished, or the internet was gone and jobs were left.
   2. What is due today, in its own words: `Due today: Send the Globex form and 2 more.` With nothing due today, what is overdue.
   3. How many other lines in the report need you: `3 more things need you.` **Nice to do** and lines you ticked, answered or put off don't count.
   4. How many jobs failed or ran out of time.
@@ -186,6 +205,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - It's at the top of the Night tab: each step's summary, screenshots, changes and usage, plus a PDF. The last 30 days are under it.
 - Each finished step shows its result in one sentence under its title, or why it failed. Tap the row for the full summary.
+- A task that wasn't reached says what it waits for, with the reason: `waiting for Claude personal, signed out`. The night's own reason says it too: `2 jobs need Claude personal, which is signed out.`
 - When a night had to choose while you were away, its step has a closed **Assumptions** fold with up to three short reasons. `None.` creates no fold.
 - A step may work for 2 hours. It is told when it has to be finished, and if it is still going then, it gets one last short turn of up to 10 minutes to write its ending. The report shows it in yellow as `Ran out of time: finished part of it`, with what it did, what it has for you and what is **Left to do**. If that last turn fails too, the step is shown as failed.
 - What is left carries on by itself: a repeating task starts from there the next time it runs, and a one-off task stays in **Up next** until it is finished (it says `ran out of time, carries on next`). Remove it there if you don't want the rest.
@@ -240,7 +260,7 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 ### For you
 
-- The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision.
+- The report gathers what needs you at the top: a push, a payment, a deadline, a login, a decision. In the PDF, a line with a deadline shows its date.
 - **Do it** opens a new thread already filled in. Nothing is sent until you tap Start. If a message you typed there was never sent, a note says it was replaced, and **Undo** brings it back.
 - A line that asks you to apply for a job has **Prepare answers** instead, here and in **Coming up**, **Loose ends** and **Sort them**. It opens a new thread in that line's project with a request typed in: find the form's questions, and write each answer ready to paste.
   - You read it and press **Start**; nothing is sent before that. The box grows with the message, so you can read it first.
@@ -267,13 +287,19 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- The list shows the next 3 lines you can still do in time, or all of them when more than 3 are due today or tomorrow. **N more** opens the rest.
+- Lines whose date has passed wait together in one closed row, such as `6 past their date`, with the newest under it: `latest: Send the Globex form, yesterday`.
+  - Open it and every line has its usual buttons. Give one a new date and it goes back to the list.
+  - **Take all 6 off**, at the end of the row, removes them in one go. **Undo** brings them back. If one can't be saved, it stays and the notice says so.
+  - One overdue line on its own stays in the list, after what is due today and tomorrow.
+  - They still leave by themselves 7 days after their date.
 - Job applications due in more than 2 days share one closed row, such as `24 job applications`, with the first one under it: `next: Globex’s internship in Leeds, in 5 days`. So a bill or an event isn't lost among them.
   - Tap the row to open it. Every line inside has its usual buttons, and the row stays open until you close it or leave the screen.
-  - An application that is overdue or due within 2 days is in the list itself, with everything else.
+  - An application due within 2 days is in the list itself, with everything else. An overdue one is with the lines past their date.
   - With fewer than 4 of them there is no row. A line the hub isn't sure about stays in the list.
   - Reminders come as before.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).
-- A Claude sign-in that ends within 7 days gets one line from the hub, with the command to copy. It has no tick: it leaves by itself once you've signed in again.
+- A Claude sign-in that ends within 7 days gets one line from the hub, with **Sign in** and the command to copy. See [When a sign-in ends](#when-a-sign-in-ends). It has no tick: it leaves by itself once you've signed in again.
 - **Check every project** looks at the 15 open lines due soonest each night. One it can prove is done, such as an application your job tracker shows as sent, leaves the list and sends no more reminders.
   - It isn't gone: a closed row at the end says `2 sorted by the night`. Open it to see each line and what the night saw.
   - **Undo** puts a line back, reminders included, and no later night sorts that line again.
@@ -422,6 +448,14 @@ Turning notifications on through one hub covers all of them, even when that one 
 
 A reply that finishes while you're looking at its thread sends no notification. "Looking" means Hub is in front and you touched, typed, scrolled or moved the mouse in the last minute. A window left open while you're away still buzzes your phone. These always notify, also while you're looking: a failed turn, `done, not pushed`, `done, not saved`, "needs you", "Claude asks", a stuck or interrupted turn, reminders, sign-ins and the morning report.
 
+If the computer has no internet when a deadline reminder, a sign-in reminder or the morning report is due, it sends it once the connection is back.
+
+- It tries again every 5 minutes. If several waited, you get one notification: `Due today: Send the Globex form, and 3 more. This PC was offline.` Tap it to open **Threads**.
+- What no longer helps is left out: a line you ticked, removed or moved, a day that is over, a sign-in you renewed, a report you already used or one from before a newer night.
+- `Due in 2 days` becomes `Due tomorrow` if it goes out a day late. Late reminders wait until 9:00, so none buzzes you at night.
+- Nothing is sent twice. If the connection breaks in the middle of sending, that one isn't tried again.
+- A phone that is off gets these three when it's back on, as long as they still help, for up to a day. Other notifications are kept for an hour.
+
 ## Accounts
 
 ### Which account runs
@@ -440,7 +474,12 @@ A reply that finishes while you're looking at its thread sends no notification. 
 ### When a sign-in ends
 
 - **Accounts** shows when each Claude sign-in runs out on that machine, and the desktop sidebar shows the earliest one.
-- From 7 days before, it turns yellow and gives the command to copy: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`.
+- From 7 days before, and when an account is signed out, it has a **Sign in** button. It works from any device, for an account on any of your machines:
+  1. Tap **Sign in**, then **Open the sign-in page**. Sign in to that account there and copy the code the page shows.
+  2. Come back to Hub, paste the code and tap **Finish**. Hub says `Signed in as …`: check that it's the right account.
+  - The two steps are still there if the phone reloaded Hub meanwhile. The link works for 10 minutes; after that, tap **Start again**.
+  - A code that is cut off or refused says so under the box.
+  - The command is there too, to copy and run on that machine: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude auth login`. A machine with an older Hub shows only that.
 - You get one notification 3 days before and one on the last day.
 - **Coming up** shows it too, one line per account. If the account is already signed out, the line says so and stays until you sign in.
 - Agents' own notes about the same sign-in are hidden. A note you wrote, or one about another machine or another job as well, stays.
