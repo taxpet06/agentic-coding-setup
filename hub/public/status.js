@@ -163,6 +163,21 @@ export function isJobLine(text) {
   const what = m[3] ?? m[1]; // what he applies to; for a bare 'apply', the words before it
   return !NOT_A_JOB.test(what) && (JOB_WORD.test(what) || m[2]?.toLowerCase() === 'to' && /^(the )?[A-Z0-9]/.test(what));
 }
+export const daysUntil = (due, today) => Math.round((Date.parse(due) - Date.parse(today)) / 86_400_000);
+export const isFarJob = (x, today) => daysUntil(x.due, today) > 2 && isJobLine(x.action); // the first reminder comes 2 days before
+export const isPast = (x, today) => daysUntil(x.due, today) < 0 && !x.command; // the hub's own sign-in lines (command) can still be done
+// Coming up in parts. ahead: the list with 'N more' open, shown: what is in sight without it (3 lines, or all due today and tomorrow).
+// An overdue line never takes one of those places. past (latest first) and jobs each share a closed row, from 2 and 4 up
+export function splitComing(list, today) {
+  const sorted = [...list].sort((a, b) => a.due.localeCompare(b.due)), days = x => daysUntil(x.due, today), late = x => isPast(x, today);
+  let jobs = sorted.filter(x => isFarJob(x, today)), past = sorted.filter(late).sort((a, b) => b.due.localeCompare(a.due));
+  if (jobs.length < 4) jobs = [];
+  if (past.length < 2) past = [];
+  const rest = sorted.filter(x => !jobs.includes(x) && !past.includes(x)), soon = rest.filter(x => days(x) < 2 && !late(x));
+  const ahead = [...soon, ...rest.filter(late), ...rest.filter(x => days(x) > 1)];
+  let places = Math.max(3, soon.filter(x => days(x) >= 0).length);
+  return { ahead, shown: ahead.filter(x => days(x) < 0 || places-- > 0), past, jobs };
+}
 // 'Prepare answers' on such a line: what it types. The address has its own line, so nothing sticks to it. 'job application' is there for Auto:
 // it is what a project's topic words look for (lib.mjs matchProject), as a third of these lines name no project
 export function answersText(action, link) {

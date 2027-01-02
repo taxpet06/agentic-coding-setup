@@ -260,6 +260,29 @@ test('Practise first: which Coming up rows name a coding test, and what the butt
   assert.equal(looksLikeLeetCode(practiseText('Do the Acme online assessment')), true, 'Auto sends it to ~/leetcode');
 });
 
+test('Coming up in parts: lines still ahead are in sight, and lines past their date share a row from 2 up', async () => {
+  const { splitComing } = await import('./public/status.js');
+  const today = '2026-03-01', on = (id, n, more) => ({ id, action: `Return book ${id}`, due: new Date(Date.parse(today) + n * 86_400_000).toISOString().slice(0, 10), ...more }), job = (id, n) => on(id, n, { action: `Apply to Globex ${id}` });
+  const split = (...list) => { const before = JSON.stringify(list), r = splitComing(list, today); assert.equal(JSON.stringify(list), before, 'the list itself stays as it is'); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map(x => x.id).join(' ')])); };
+  assert.deepEqual(split(), { ahead: '', shown: '', past: '', jobs: '' });
+  assert.deepEqual(split(on('d', 9), on('a', 0), on('c', 5), on('b', 1)), { ahead: 'a b c d', shown: 'a b c', past: '', jobs: '' }, 'none overdue');
+  // one stays in the list, after today and tomorrow, and takes no place from the lines ahead
+  assert.deepEqual(split(on('late', -2), on('a', 0), on('b', 1), on('c', 2), on('d', 3)), { ahead: 'a b late c d', shown: 'a b late c', past: '', jobs: '' });
+  assert.deepEqual(split(on('x', -1), on('y', -3), on('a', 4)), { ahead: 'a', shown: 'a', past: 'x y', jobs: '' }, 'two: a row, the latest first');
+  assert.deepEqual(split(...[-7, -1, -3, -3, -2, -5].map((n, i) => on(`p${i}`, n)), ...[1, 2, 3, 4].map(n => on(`a${n}`, n))), { ahead: 'a1 a2 a3 a4', shown: 'a1 a2 a3', past: 'p1 p4 p2 p3 p5 p0', jobs: '' });
+  assert.deepEqual(split(...[1, 2, 3, 4, 5].map(i => on(`t${i}`, 0)), on('late', -1), on('next', 2)), { ahead: 't1 t2 t3 t4 t5 late next', shown: 't1 t2 t3 t4 t5 late', past: '', jobs: '' }, 'all 5 due today are in sight');
+  assert.equal(split(on('a', 0), on('b', 0), on('c', 1), on('d', 1), on('e', 2)).shown, 'a b c d', 'tomorrow too');
+  // the hub's own sign-in line never goes in the row and doesn't count towards one
+  const key = on('key', -1, { command: 'claude auth login' });
+  assert.deepEqual(split(key, on('x', -1), on('a', 1), on('b', 2), on('c', 3), on('d', 4)), { ahead: 'key a x b c d', shown: 'key a x b c', past: '', jobs: '' });
+  assert.deepEqual(split(key, on('x', -1), on('y', -2)), { ahead: 'key', shown: 'key', past: 'x y', jobs: '' });
+  assert.deepEqual(split(on('x', -1), on('y', -2)), { ahead: '', shown: '', past: 'x y', jobs: '' }, 'only overdue ones');
+  assert.deepEqual(split(on('x', -1)), { ahead: 'x', shown: 'x', past: '', jobs: '' });
+  // job applications: in their row from 4 up, when due in more than 2 days; an overdue one is past its date like any other
+  assert.deepEqual(split(job('j1', 3), job('j2', 4), job('j3', 5), job('j4', 6), job('near', 2), job('x', -1), job('y', -1)), { ahead: 'near', shown: 'near', past: 'x y', jobs: 'j1 j2 j3 j4' });
+  assert.deepEqual(split(job('j1', 3), job('j2', 4), job('j3', 5)), { ahead: 'j1 j2 j3', shown: 'j1 j2 j3', past: '', jobs: '' });
+});
+
 test('job applications row: which Coming up lines ask to apply for a job, and in doubt it is no', async () => {
   const { isJobLine } = await import('./public/status.js');
   for (const yes of ['Apply to Acme’s software internship in Leeds', 'Apply to Globex. New: an older copy of the ad was only for students at one university, so it may still be a no', 'Apply to Initech, Hooli and Umbrella, with Hooli first because it fills early',

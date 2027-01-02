@@ -1,7 +1,7 @@
 import { marked } from './vendor/marked.js';
 import DOMPurify from './vendor/purify.js';
 import { syncClock, serverNow, ago, since } from './clock.js';
-import { RAN_OUT, accountName, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
+import { RAN_OUT, accountName, dueDay, WEEK, DAY_NAMES, nightsText, nextNight, stateOf, providerOf, STATE_WORD, firstLoad, askAboutThread, syncLine, pushWhy, behindHubs, looksLikeCode, showNextSteps, NEXT_STEPS, unchecked, placeholderAt, filePathIn, homeOf, PATH_IN_TEXT, rowLabel, pickedLine, fileLabels, markRows, trayWords, markedText, fileProject, commentQuote, reportText, looksLikeLeetCode, isCodingTest, isJobLine, daysUntil, isFarJob, isPast, splitComing, practiseText, answersText, looksLikeJob, webLink, appliedText, jobName, jobsLeft, jobsSaid, stillThere, saveNotesText, visibleThemes, mergeStatus, isUnread, unreadCount, replyStatus, mergeReady, mergeResult, stepLine, THEMES, nightDay as shortDay, yesNo, sameLine, sortOrder, placeholders, quoteText, textSize, PIN_MAX, pinIds, pinToggle } from './status.js';
 import { createDictation, speechSupported, createRecorder, recorderSupported } from './dictate.js';
 // Hub PWA. Talks to the hub agent that served it; other devices are reached through it at /api/d/<device>/...
 const app = document.getElementById('app');
@@ -1402,8 +1402,9 @@ async function allThreads() {
   // Asked once a minute, not every 5 s. A tick dims the row (untick to undo); done ones leave on the next load.
   // upForm: 'add', or the item being changed; its fields are never painted over. canAdd: the hub serving the app is new enough.
   // upSorted: the lines a night found done (settledBy; an older hub has none), in a closed row at the end. sortedOpen outlives a repaint.
-  // jobsOpen: the same for the row that holds the far-off job applications. reveal: a line just put on the list is on screen, not behind a closed row
-  let upList = [], upSorted = [], sortedOpen = false, jobsOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false, upShown = ''; // upShown: the answer on screen; '' after a change made here
+  // jobsOpen, pastOpen: the same for the rows that hold the far-off job applications and the lines past their date.
+  // reveal: a line just added, changed or brought back is on screen, not behind 'N more' or in a closed row
+  let upList = [], upSorted = [], sortedOpen = false, jobsOpen = false, pastOpen = false, upAll = false, loads = 0, upForm = null, upAsk = 0, canAdd = false, upShown = ''; // upShown: the answer on screen; '' after a change made here
   async function loadComing() {
     const ask = ++upAsk;
     const [per, mine] = await Promise.all([Promise.all(on.map(d => api(`${dev(d)}upcoming?v=2`).then(r => (r.list ?? r).map(x => ({ ...x, device: d, edit: !!r.edit })), () => []))), // offline: none
@@ -1417,9 +1418,31 @@ async function allThreads() {
     paintComing(); upShown = sig;
   }
   const localDay = () => new Date().toLocaleDateString('en-CA'); // this device's date, as YYYY-MM-DD
-  const daysTo = x => Math.round((Date.parse(x.due) - Date.parse(localDay())) / 86_400_000);
-  const farJob = x => daysTo(x) > 2 && isJobLine(x.action); // the first reminder comes 2 days before
-  const reveal = x => { upAll = true; jobsOpen ||= farJob(x); };
+  const daysTo = x => daysUntil(x.due, localDay());
+  const reveal = x => {
+    const { shown, past, jobs } = splitComing(upList, localDay());
+    jobsOpen ||= isFarJob(x, localDay()); pastOpen ||= isPast(x, localDay()); upAll ||= ![...shown, ...past, ...jobs].includes(x);
+  };
+  const isSame = x => y => y.id === x.id && y.device === x.device;
+  const putBack = xs => { upList = [...upList.filter(y => !xs.some(isSame(y))), ...xs]; xs.forEach(reveal); };
+  // the lines past their date, all off in one go. lines: the ones the button was drawn with, so never one that came later
+  async function takeOff(lines) {
+    const send = async (xs, opt) => { const r = await Promise.allSettled(xs.map(x => api(`${dev(x.device)}upcoming/${x.id}`, opt))); return xs.filter((x, i) => r[i].status === 'fulfilled'); };
+    const redraw = () => { // upAsk: an answer on its way is older than this tap
+      upAsk++; upShown = '';
+      if (upForm || signingIn()) return;
+      paintComing(); if (document.activeElement === document.body) (coming.querySelector('.up-past > summary') ?? coming.querySelector('.act'))?.focus({ preventScroll: true });
+    };
+    const gone = await send(lines, { method: 'DELETE' }), stay = lines.length - gone.length;
+    upList = upList.filter(y => !gone.some(isSame(y))); redraw(); loadComing();
+    const failed = `${stay} couldn’t be saved and ${stay === 1 ? 'stays' : 'stay'}`;
+    toast(!gone.length ? failed : `${gone.length} removed from Coming up${stay ? `, ${failed}` : ''}`, gone.length ? { label: 'Undo', onclick: async () => {
+      putBack(gone); redraw();
+      const lost = gone.length - (await send(gone, { method: 'POST', body: { done: false } })).length;
+      if (lost) toast(`${lost} couldn’t be brought back`);
+      upAsk++; upShown = ''; loadComing();
+    } } : null);
+  }
   function editComing(x) { upForm = x; paintComing(); coming.querySelector(x === 'add' ? '.up-form input' : '.up-form input[type="date"]')?.focus(); }
   function closeComing() { upForm = null; paintComing(); loadComing(); }
   // the one small form: text and date; Add for a new one, Save and Remove for one that's there
@@ -1435,7 +1458,7 @@ async function allThreads() {
       if (!action) { toast('Say what is due'); return text.focus(); }
       if (!due.value) { toast('Pick a date'); return due.focus(); }
       run(go, async () => {
-        if (x) return Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } }));
+        if (x) return reveal(Object.assign(x, await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'PATCH', body: { ...(action !== x.action && { action }), ...(due.value !== x.due && { due: due.value }) } })));
         const r = await api('upcoming', { method: 'POST', body: { action, due: due.value } });
         reveal(r.item); toast(`${r.added ? 'Added' : 'Already there'}, due ${dueDay(r.item.due, localDay())}`);
       });
@@ -1444,13 +1467,13 @@ async function allThreads() {
       x?.also ? h('div', { class: 'up-also' }, h('p', {}, `Joined from ${x.also.length} that ask for the same thing:`), h('ul', {}, x.also.map(w => h('li', {}, w.action))),
         h('button', { class: 'btn quiet sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
           const { count } = await api(`${dev(x.device)}upcoming/${x.id}/split`, { method: 'POST' });
-          reveal(x); toast(`Split into ${count}`);
+          reveal(x); upAll = true; toast(`Split into ${count}`);
         }) }, 'Split')) : null,
       h('div', { class: 'acts-row' }, go, h('button', { class: 'btn quiet sm', type: 'button', onclick: closeComing }, 'Cancel'),
         x ? h('button', { class: 'btn danger sm', type: 'button', onclick: e => run(e.currentTarget, async () => {
           const at = `${dev(x.device)}upcoming/${x.id}`;
           await api(at, { method: 'DELETE' }); upList = upList.filter(y => y !== x);
-          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(loadComing, err => toast(err.message)) });
+          toast('Removed from Coming up', { label: 'Undo', onclick: () => api(at, { method: 'POST', body: { done: false } }).then(() => { putBack([x]); loadComing(); }, err => toast(err.message)) });
         }) }, 'Remove') : null));
   }
   // one line a night found done: what it saw, and Undo, which puts it back for good (no later night sorts it again)
@@ -1468,19 +1491,27 @@ async function allThreads() {
   function paintComing() {
     upShown = '';
     coming.hidden = !upList.length && !upSorted.length && !canAdd;
-    upList.sort((a, b) => a.due.localeCompare(b.due));
+    const { ahead, shown: first, past, jobs } = splitComing(upList, localDay()), shown = upAll ? ahead : first;
     const inDays = n => n < 0 ? `overdue ${-n} ${n === -1 ? 'day' : 'days'}` : n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
-    let jobs = upList.filter(farJob); // they share one closed row, from 4 up
-    if (jobs.length < 4) jobs = [];
     const jobsSay = h('div', { class: 'body' }), sayJobs = () => { // again after each tick, so the count is right at once
       const left = jobs.filter(x => !x.done);
       jobsSay.replaceChildren(h('div', { class: 'name' }, `${left.length} job ${left.length === 1 ? 'application' : 'applications'}`),
         ...(left.length ? [h('div', { class: 'meta num up-next' }, h('span', {}, `next: ${left[0].action.replace(/^apply to /i, '')},`), h('span', {}, ` ${inDays(daysTo(left[0]))}`))] : []));
     };
+    const pastSay = h('div', { class: 'body' }), takeBtn = h('button', { class: 'btn quiet sm', type: 'button', onclick: () => {
+      takeBtn.disabled = true; for (const el of pastRow.querySelectorAll(':scope > .row.top')) el.classList.add('dim');
+      takeOff(past.filter(x => !x.done));
+    } });
+    const sayPast = () => { // the same for the lines past their date
+      const left = past.filter(x => !x.done), n = left.length ? daysTo(left[0]) : 0;
+      pastSay.replaceChildren(h('div', { class: 'name' }, h('span', { class: 'warn' }, left.length), ` past ${left.length === 1 ? 'its' : 'their'} date`),
+        ...(left.length ? [h('div', { class: 'meta num up-next' }, h('span', {}, `latest: ${left[0].action},`), h('span', {}, n === -1 ? ' yesterday' : ` ${-n} days ago`))] : []));
+      takeBtn.textContent = left.length === 1 ? 'Take it off' : `Take all ${left.length} off`; takeBtn.parentNode.hidden = !left.length || !!upForm;
+    };
     const row = x => {
       if (upForm === x) return comingForm(x);
       const n = daysTo(x);
-      const when = h('span', { class: n < 0 ? 'warn' : null }, inDays(n)), day = dueDay(x.due, localDay());
+      const when = h('span', { class: n < 0 && !past.includes(x) ? 'warn' : null }, inDays(n)), day = dueDay(x.due, localDay());
       // a Claude sign-in that ends soon, the hub's own line: nothing to tick or change, it leaves once you signed in again
       if (x.command) return h('div', { class: 'row top' }, h('span', { class: 'lead up-key' }, icon('refresh')),
         h('div', { class: 'body' }, h('div', { class: 'name' }, x.action), h('div', { class: 'meta num' }, x.signedOut ? h('span', { class: 'warn' }, 'now') : when),
@@ -1491,7 +1522,7 @@ async function allThreads() {
       const tick = async e => {
         const box = e.target, done = box.checked, el = box.closest('.row');
         upAsk++; el.classList.toggle('dim', done);
-        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; sayJobs(); if (done) used('coming-tick'); }
+        try { await api(`${dev(x.device)}upcoming/${x.id}`, { method: 'POST', body: { done } }); x.done = done; sayJobs(); sayPast(); if (done) used('coming-tick'); }
         catch (err) { toast(err.message); box.checked = !done; el.classList.toggle('dim', !done); }
       };
       const box = h('input', { type: 'checkbox', checked: !!x.done, 'aria-label': `Done: ${x.action}`, onchange: tick });
@@ -1504,16 +1535,20 @@ async function allThreads() {
           below ? h('div', { class: 'acts-row yn' }, openBtn, main, !test ? null : h('button', { class: 'btn quiet sm', type: 'button', 'aria-label': `Practise first: ${x.action}`, onclick: () => { used('practise'); write(practiseText(x.action)); } }, 'Practise first'), appliedBtn) : null),
         below ? null : main);
     };
-    const rest = upList.filter(x => !jobs.includes(x)), shown = upAll ? rest : rest.slice(0, 3), adding = upForm === 'add';
-    sayJobs();
+    const adding = upForm === 'add', takeRow = h('div', { class: 'row' }, takeBtn);
+    sayJobs(); sayPast();
+    const pastRow = past.length ? h('details', { class: 'nstep up-past', open: pastOpen, ontoggle: e => { pastOpen = e.target.open; } },
+      h('summary', { class: 'row', onclick: e => { if (past.includes(upForm)) e.preventDefault(); } }, pastSay, icon('chev', 'chev')), past.map(row), takeRow) : null;
     const jobsRow = jobs.length ? h('details', { class: 'nstep up-jobs', open: jobsOpen, ontoggle: e => { if (e.target.open && !jobsOpen) used('jobs-row'); jobsOpen = e.target.open; } },
       h('summary', { class: 'row', onclick: e => { if (jobs.includes(upForm)) e.preventDefault(); } }, jobsSay, icon('chev', 'chev')), jobs.map(row)) : null; // the line being changed is never folded away
     const sorted = upSorted.length ? h('details', { class: 'nstep up-sorted', open: sortedOpen, ontoggle: e => { sortedOpen = e.target.open; } },
       h('summary', { class: 'row' }, h('div', { class: 'body' }, h('div', { class: 'meta' }, `${upSorted.length} sorted by the night`)), icon('chev', 'chev')), upSorted.map(sortedRow)) : null;
+    const name = el => el.getAttribute('aria-label') ?? (el.matches('summary, .act') ? el.parentNode.className : null), at = coming.contains(document.activeElement) ? name(document.activeElement) : null;
     coming.replaceChildren(h('div', { class: 'coming-head' }, upList.length || sorted || adding ? h('h2', { class: 'section' }, 'Coming up') : null,
         canAdd && !adding ? h('button', { class: 'act', type: 'button', onclick: () => editComing('add') }, icon('plus', 'sm'), 'Add a deadline') : null),
-      ...(shown.length || jobsRow || sorted || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
-        rest.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${rest.length - shown.length} more`) : null, jobsRow, sorted)] : []));
+      ...(shown.length || pastRow || jobsRow || sorted || adding ? [h('div', { class: 'group foryou' }, adding ? comingForm(null) : null, shown.map(row),
+        ahead.length > shown.length ? h('button', { class: 'row', type: 'button', onclick: () => { upAll = true; paintComing(); } }, `${ahead.length - shown.length} more`) : null, pastRow, jobsRow, sorted)] : []));
+    if (at) [...coming.querySelectorAll('summary, .act, [aria-label]')].find(el => name(el) === at)?.focus({ preventScroll: true }); // a redraw keeps the keyboard's place
   }
   const draw = keptList(content);
   function paint() {

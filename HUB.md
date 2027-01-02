@@ -287,9 +287,15 @@ While a night runs, the machine doesn't go to sleep. The screen can still turn o
 
 - Dated items stay at the top of the **Threads** screen until you tick them, each with how long is left.
 - You get a notification at 9:00 two days before the date and another on the day, if notifications are on.
+- The list shows the next 3 lines you can still do in time, or all of them when more than 3 are due today or tomorrow. **N more** opens the rest.
+- Lines whose date has passed wait together in one closed row, such as `6 past their date`, with the newest under it: `latest: Send the Globex form, yesterday`.
+  - Open it and every line has its usual buttons. Give one a new date and it goes back to the list.
+  - **Take all 6 off**, at the end of the row, removes them in one go. **Undo** brings them back. If one can't be saved, it stays and the notice says so.
+  - One overdue line on its own stays in the list, after what is due today and tomorrow.
+  - They still leave by themselves 7 days after their date.
 - Job applications due in more than 2 days share one closed row, such as `24 job applications`, with the first one under it: `next: Globex’s internship in Leeds, in 5 days`. So a bill or an event isn't lost among them.
   - Tap the row to open it. Every line inside has its usual buttons, and the row stays open until you close it or leave the screen.
-  - An application that is overdue or due within 2 days is in the list itself, with everything else.
+  - An application due within 2 days is in the list itself, with everything else. An overdue one is with the lines past their date.
   - With fewer than 4 of them there is no row. A line the hub isn't sure about stays in the list.
   - Reminders come as before.
 - An item about a coding test also has **Practise first**. It opens a new thread with a request for a mock test typed in; you press **Start**. See [LeetCode practice](#leetcode-practice).

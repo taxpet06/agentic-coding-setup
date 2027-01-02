@@ -466,15 +466,21 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
 
 ## Coming up
 
-- The list shows up to 3 items, with **N more** for the rest.
+- `splitComing` (`status.js`, no browser needed) takes the open lines and today's date (`localDay`) and gives `{ ahead, shown, past, jobs }`. `paintComing` (`app.js`) draws `shown`, **N more**, then the two closed rows. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
+  - `shown`: the first 3 lines still ahead, or every line due today or tomorrow when that is more. An overdue line in the list (one alone, or the hub's own sign-in line) shows without taking a place. `ahead` is the whole list with **N more** open, so N is `ahead` minus `shown`.
+- **Lines past their date** (`.up-past`): from 2 up, latest first. One alone stays in the list, after today and tomorrow. A sign-in line (`command`) is never in the row and doesn't count towards the 2.
+  - `pastOpen`, `sayPast` and the tap that can't fold a line being changed work as in the applications row below. Only the count is yellow.
+  - **Take all N off** (`takeOff`) sends `DELETE /api/upcoming/<id>` for each line to its own machine. It uses the lines the button was drawn with, minus the ticked ones, so a line that arrived later is never taken. Lines that couldn't be saved stay, and the notice counts them. Undo sends `{ done: false }` for the ones that went. The button is hidden while any line is being changed, so a redraw can't wipe the form.
+- `reveal` puts a line that was just added, changed, split or brought back by Undo in sight: it opens the row the line is in, or **N more** when it would be behind that.
+- A redraw keeps the keyboard's place: what had the focus is found again by its label, or by its row for the row heads.
 - An item goes away 7 days after its due date, or 7 days after it was ticked.
-- **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`) after **N more**. Only the screen changes: the saved list, the reminders and the notes for night agents know nothing about it.
-  - 2 days matches the first reminder. Under 4 such lines, no row. The 3 shown and **N more** count only the lines outside it.
+- **Job applications** (`isJobLine` in `status.js`, `paintComing` in `app.js`): lines that ask to apply for a job and are due more than 2 days from now, by calendar date (`localDay`), go in one closed row (`.up-jobs`), the last before the sorted ones.
+  - 2 days matches the first reminder. Under 4 such lines, no row.
   - `isJobLine` says no when in doubt, so the line stays in sight. `apply to` needs a name with a capital or a job word after it; `apply for` and a bare `and apply` need a job word. No for a visa, loan, university and the like, for a line that starts with cancel, check, register, renew or sign, and for one with a coding test, an interview or a second form in it. The exception is a line that starts with `apply to` or `apply for` and mentions interviews only as a remark on how the company works (`INTERVIEW_REMARK`: `they interview as applications arrive`, `interviews are rolling`).
-  - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. `reveal` opens it for a line just added, split or brought back by Undo. While a line inside is being changed, a tap on the row doesn't close it.
+  - `jobsOpen` keeps it open through a repaint, until the Threads screen is left. While a line inside is being changed, a tap on the row doesn't close it.
   - A tick changes the count and `next:` at once (`sayJobs`); the ticked line leaves on the next load, like the others. Opening the row counts as `jobs-row` in [What you use](#what-you-use).
 - The Threads tab asks once a minute and redraws only when the answer changed (`upShown`), so a tap or the keyboard's place in the list isn't lost. The reply is compressed, and an unchanged one is a 304 (`tagged`).
-- Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days` in yellow.
+- Time left reads `in 11 days`, `tomorrow`, `today`, or `overdue 2 days`, in yellow when it is in the list itself.
 - Kept by the machine that ran the night in `~/.claude/hub/upcoming.json`, served at `GET /api/upcoming`, ticked with `POST /api/upcoming/<id>`.
 - The app asks every machine that's on through the per-machine route and shows them together. A tick counts on every device, and moving the night shift to another machine doesn't hide the old list.
 - Night agents are told what is already open (up to 15) and asked not to list it again unless something changed.

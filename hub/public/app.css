@@ -218,6 +218,7 @@ body.wide .sort-b .btn { min-width: 92px; padding: 0 16px; }
 .up-next { display: flex; column-gap: 4px; } /* the days stay in sight when the name is cut */
 .up-next > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .up-next > :last-child { flex: none; }
+.up-past > summary .warn { color: var(--warn); }
 .up-form { display: grid; gap: 10px; padding: 14px; }
 .up-also { font-size: 14px; color: var(--text-2); }
 .up-also p { margin: 0; }

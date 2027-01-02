@@ -1087,6 +1087,88 @@ test('Coming up: far-off job applications share one closed row, with the count, 
   assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
 });
 
+test('Coming up: lines past their date share one closed row, with every button inside, Take all off and its Undo, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-pastrow-')), session = `hub-pastrow-${process.pid}`, base = `http://127.0.0.1:${port}/`, file = path.join(state, 'upcoming.json');
+  const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); }, read = () => JSON.parse(fs.readFileSync(file, 'utf8')), open = () => read().filter(x => !x.done).map(x => x.id).sort().join(' ');
+  const line = (id, action, n, more) => ({ id, action, due: day(n), done: false, remindedAt: [], ...more }), put = l => fs.writeFileSync(file, JSON.stringify(l));
+  const today = ['Charge the camera', 'Feed the cat', 'Mow the lawn', 'Post the parcel', 'Wash the car'];
+  const ahead = [line('a1', 'Pay the water bill', 1), line('a2', 'Book the dentist', 2), line('a3', 'Return the library books', 5), line('a4', 'Renew the bus pass', 9)];
+  const list = [line('p1', 'Send the Globex form', -1), line('p2', 'Apply to Initech’s internship in Oslo', -2, { link: 'https://careers.example.com/jobs/41' }), line('p3', 'Call the plumber', -2), line('p4', 'Take the Hooli coding test', -3), line('p5', 'Sell the old bike', -4), line('p6', 'Cancel the music trial', -6), ...ahead,
+    ...['Umbrella', 'Vandelay', 'Wonka', 'Stark'].map((c, i) => line(`j${i}`, `Apply to ${c}’s internship`, 10 + i))];
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HOME: state, HUB_DIR: state, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', session, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const shot = name => process.env.HUB_SHOTS && ab('screenshot', path.join(process.env.HUB_SHOTS, `${name}.png`));
+  // main(): the lines outside the rows; said(): the row's two lines; inside(): the lines in it
+  const page = body => ab('eval', `(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), until = async f => { for (let i = 0; i < 80 && !f(); i++) await wait(100); return !!f(); };
+    const box = () => document.querySelector('.up-past'), head = () => box().querySelector('summary'), text = x => x?.textContent, main = () => [...document.querySelectorAll('.coming .group > .row')].map(r => text(r.querySelector('.name') ?? r));
+    const said = () => [...head().querySelectorAll('.name, .meta')].map(text), inside = () => [...document.querySelectorAll('.up-past > div.row .name')].map(text), take = () => [...box().querySelectorAll('.btn')].find(b => /^Take (all|it)/.test(b.textContent) && b.offsetParent);
+    const line = s => [...document.querySelectorAll('.coming .row')].find(r => text(r.querySelector('.name'))?.includes(s)), btn = s => [...document.querySelectorAll('.up-form button, .toast button')].find(b => b.textContent === s), toast = () => document.querySelector('.toast')?.firstChild.textContent;
+    const move = (s, d) => { line(s).querySelector('.up-meta button').click(); document.querySelector('.up-form input[type=date]').value = d; btn('Save').click(); };
+    const refuse = (re, m) => { const real = window.fetch; window.fetch = (u, o) => re.test(u) && o?.method === m ? Promise.resolve(new Response('{"error":"The disk is full."}', { status: 500, headers: { 'content-type': 'application/json' } })) : real(u, o); return () => { window.fetch = real; }; }; ${body} })()`).result;
+  t.after(async () => { spawnSync('agent-browser', ['--session', session, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  for (const [k, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]]) {
+    put(list); ab('set', 'viewport', String(w), String(h)); ab('open', `${base}?${k}#/threads`);
+    // closed at first: what is still ahead has the 3 places, then N more, this row and the applications row; only the count is yellow
+    assert.deepEqual(page(`await until(box); const g = [...box().parentNode.children], days = head().querySelector('.up-next > :last-child').getBoundingClientRect(), colour = s => getComputedStyle(head().querySelector(s)).color;
+      return [main(), box().open, said(), g.slice(-3).map(x => x.className.split(' ').pop()), head().offsetHeight >= 44, days.width > 0 && days.right <= innerWidth, colour('.name .warn') !== colour('.name'), head().querySelectorAll('.warn').length, document.documentElement.scrollWidth <= innerWidth];`),
+    [['Pay the water bill', 'Book the dentist', 'Return the library books', '1 more'], false, ['6 past their date', 'latest: Send the Globex form, yesterday'], ['row', 'up-past', 'up-jobs'], true, true, true, 1, true], k);
+    shot(`past-${k}-closed`);
+    // open with the keyboard: the latest first, each line with its own buttons, the last button last
+    page('await until(box); head().focus();'); ab('press', 'Enter');
+    assert.deepEqual(page(`await until(() => box().open); const has = s => [...line(s).querySelectorAll('.btn, a.btn')].map(text), b = [...box().querySelectorAll('.btn, .up-meta button')].filter(x => x.offsetParent);
+      return [inside(), has('Globex'), has('Initech'), has('Hooli'), box().querySelectorAll('.check input').length, box().querySelectorAll('.up-meta button').length, text(take()), box().lastChild.contains(take()), ${k === 'phone'} ? b.filter(x => x.offsetHeight < 44).map(text) : []];`),
+    [['Send the Globex form', 'Apply to Initech’s internship in Oslo', 'Call the plumber', 'Take the Hooli coding test', 'Sell the old bike', 'Cancel the music trial'], ['Do it'], ['Open', 'Prepare answers', 'I applied'], ['Do it', 'Practise first'], 6, 6, 'Take all 6 off', true, []], k);
+    shot(`past-${k}-open`);
+    // the minute’s check, its timer caught so the test needn’t wait: nothing new leaves the page alone, something new redraws it. Open and with the keyboard’s place kept both times
+    page(`location.hash = '#/night'; await until(() => !box()); const real = window.setInterval; window.setInterval = (f, ms, ...a) => { if (ms === 5000) window.tick5 = f; return real(f, ms, ...a); }; location.hash = '#/threads'; await until(box); window.setInterval = real; return box().open;`);
+    const minute = `for (let i = 0; i < 12; i++) await window.tick5(); await wait(300);`;
+    assert.deepEqual(page(`const out = [box().open]; head().click(); head().focus(); const was = box(); ${minute} return [...out, box() === was, box().open, document.activeElement === head()];`), [false, true, true, true], k + ': closed again after leaving the screen');
+    put(read().map(x => x.id === 'a1' ? { ...x, action: 'Pay the gas bill' } : x));
+    assert.deepEqual(page(`const was = box(); ${minute} const out = [main()[0], box() === was, box().open, document.activeElement === head()]; line('plumber').querySelector('.check input').focus(); return out;`), ['Pay the gas bill', false, true, true], k);
+    put(read().map(x => x.id === 'a1' ? { ...x, action: 'Pay the water bill' } : x));
+    assert.deepEqual(page(`${minute} return [main()[0], document.activeElement === line('plumber').querySelector('.check input')];`), ['Pay the water bill', true], k);
+    // changing a date happens in place, never folded away and without Take all meanwhile; a date ahead moves the line to the list, where it is in sight
+    assert.deepEqual(page(`line('old bike').querySelector('.up-meta button').click(); const out = [!!box().querySelector('.up-form'), !!take()]; head().click(); await wait(100); out.push(box().open);
+      document.querySelector('.up-form input[type=date]').value = ${JSON.stringify(day(3))}; btn('Save').click(); await until(() => main().includes('Sell the old bike')); return [...out, box().open, said()[0], text(take()), main()];`),
+    [true, false, true, true, '5 past their date', 'Take all 5 off', ['Pay the water bill', 'Book the dentist', 'Sell the old bike', '2 more']], k);
+    assert.deepEqual(page(`move('music trial', ${JSON.stringify(day(30))}); await until(() => main().includes('Cancel the music trial')); return [said()[0], main().at(-1), main().length];`), ['4 past their date', 'Cancel the music trial', 6], k + ': a far one opens the list instead of landing behind N more');
+    // a tick changes the count, the latest and the button at once
+    assert.deepEqual(page(`const b = line('Globex').querySelector('.check input'); b.click(); await until(() => said()[0].startsWith('3')); const out = [said(), text(take()), box().open]; b.click(); await until(() => said()[0].startsWith('4')); return [...out, said()[1], text(take())];`),
+      [['3 past their date', 'latest: Apply to Initech’s internship in Oslo, 2 days ago'], 'Take all 3 off', true, 'latest: Send the Globex form, yesterday', 'Take all 4 off'], k);
+    // one line can’t be saved and another arrived since the button was drawn: both stay, and Undo brings the rest back
+    put([...read(), line('p7', 'Water the plants', -1)]);
+    assert.deepEqual(page(`const again = refuse(/upcoming\\/p3$/, 'DELETE'); const b = take(); b.click(); const out = [b.disabled]; await until(() => toast()?.includes('removed')); again(); out.push(toast()); await until(() => inside().length === 2); return [...out, inside(), said()[0], box().open];`),
+      [true, '3 removed from Coming up, 1 couldn’t be saved and stays', ['Water the plants', 'Call the plumber'], '2 past their date', true], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p3 p5 p6 p7', k);
+    shot(`past-${k}-notice`);
+    assert.deepEqual(page(`btn('Undo').click(); const out = [said()[0], box().open]; await wait(600); return [...out, said()[0], inside().length, text(take())];`), ['5 past their date', true, '5 past their date', 5, 'Take all 5 off'], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p1 p2 p3 p4 p5 p6 p7', k);
+    // all of them off: no row, nothing else touched, the keyboard isn’t lost; an Undo the hub refuses says so
+    assert.deepEqual(page(`take().focus(); take().click(); await until(() => !box()); const out = [!!box(), toast(), main().length, document.activeElement.textContent]; const again = refuse(/upcoming\\/p1$/, 'POST');
+      btn('Undo').click(); await until(() => toast()?.includes('brought back')); again(); await until(() => inside().length === 4); return [...out, toast(), said()[0], box().open];`),
+    [false, '5 removed from Coming up', 6, 'Add a deadline', '1 couldn’t be brought back', '4 past their date', true], k);
+    assert.equal(open(), 'a1 a2 a3 a4 j0 j1 j2 j3 p2 p3 p4 p5 p6 p7', k);
+    // nothing can be saved: nothing leaves, and there is nothing to undo
+    assert.deepEqual(page(`const again = refuse(/upcoming\\/p/, 'DELETE'); take().click(); await until(() => toast()?.includes('stay')); again(); await wait(300); return [toast(), !!btn('Undo'), inside().length, take().disabled, box().querySelectorAll('.dim').length];`), ['4 couldn’t be saved and stay', false, 4, false, 0], k);
+    // one alone is no row: after what is due today and tomorrow, still yellow. 5 due today are all in sight
+    put([line('p1', 'Send the Globex form', -1), ...today.map((x, i) => line(`t${i}`, x, 0)), ...ahead]); ab('open', `${base}?${k}1#/threads`);
+    assert.deepEqual(page(`await until(() => line('Globex')); return [!!box(), main(), text(line('Globex').querySelector('.warn'))];`), [false, today.concat('Pay the water bill', 'Send the Globex form', '3 more'), 'overdue 1 day'], k);
+    shot(`past-${k}-single`);
+    // Remove and Undo on a line behind N more: it comes back in sight. Two past their date, brought back one at a time, land in an open row
+    assert.deepEqual(page(`[...document.querySelectorAll('.coming button')].find(b => b.textContent === '3 more').click(); line('bus pass').querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => btn('Undo')); const out = [main().length]; btn('Undo').click(); await until(() => line('bus pass')); return [...out, main().length];`), [9, 10], k);
+    put([line('p1', 'Send the Globex form', -1), line('p3', 'Call the plumber', -2)]); ab('open', `${base}?${k}2#/threads`);
+    assert.deepEqual(page(`await until(box); const out = [box().open, main()]; head().click(); line('plumber').querySelector('.up-meta button').click(); btn('Remove').click(); await until(() => !box()); out.push(main()); btn('Undo').click(); await until(box); return [...out, box().open, said()[0]];`),
+      [false, [], ['Send the Globex form'], true, '2 past their date'], k);
+  }
+  assert.deepEqual(ab('errors').errors.map(e => e.text.split('\n')[0]), []);
+});
+
 test('Open on a line with a link: Coming up, For you, Loose ends and Sort them; after it I applied ticks the line and types the message, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-open-')), bin = path.join(state, 'bin'), jobs = path.join(state, 'jobs'), base = `http://127.0.0.1:${port}/`, session = `hub-open-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';
