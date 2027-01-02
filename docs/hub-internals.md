@@ -173,6 +173,18 @@ machine-a: hub-agent (hub/server.mjs, :7787, loopback + tailnet IP only)
   - Only the machine's real hub does any of this. A private copy leaves `TMPDIR` alone, since it could share the key and the temp folder with the real night.
   - Keep the name short: Chrome puts a socket in it, and those paths stop at about 100 characters.
 
+### Up next and Repeating
+
+- A failed task keeps everything in `night.json`, plus `night` (the night it failed in) and `failedWhy`: the first sentence of its step's summary (`lib.mjs` `failedWhy`). For tasks that failed before January 2, 2027 the real hub fills `failedWhy` in from that night's `run.json` when it starts.
+- `GET /api/night` sends them apart, as `failed`. `tasks` still holds only waiting and running ones, and both counts (`N up next`, the one after a project's name) leave failed ones out.
+- `lib.mjs` `failedTasks` hides one when a later task is waiting, running or done and has the same title for the same project, or the same yes-line (`sameLine`). A hidden one can't be tried again either.
+- **Try again** is `PATCH /api/night/tasks/<id>` with `status: "queued"`, the only status it takes. The body is read before the task is looked up, so two taps at once can't both find it failed; the second changes nothing. The task counts as added now (`at`) and goes through `putTask`, which also adds it to a running night.
+- **Remove** is the same `DELETE` as for a waiting task, so an agent's idea counts as turned down.
+- In the app both show at once (`settleFailed`) and roll back when refused. A second tap within half a second is ignored, because the next row slides up under the finger.
+- `rescueTasks` runs at the top of `startNight`, only on the real hub. A failed task whose step's last turn is `neverStarted` or `lostConnection` is queued again and gets `rescued: true`, which stays on it, so it happens once. With its run or thread gone, or the thread archived, it stays failed.
+- The ideas step hears about failed tasks in a sentence of their own (`failedNote`, up to 1300 characters), not under "already built or queued".
+- The report's own **Try again** keeps its rules. If Up next ran the task again in that same night and it finished, `requeue` takes the words `trimTasks` cut back from the step.
+
 ### Night tasks from a thread
 
 - Daytime Claude and Codex threads have two tools (`mcp.mjs`): `night_tasks` reads this machine's lists, `add_night_task { task, when, project?, replaces? }` adds to them. Night steps don't get them and are refused.

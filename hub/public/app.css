@@ -189,7 +189,7 @@ a.row:active, button.row:active { background: var(--press); }
 .foryou .name { white-space: normal; overflow-wrap: anywhere; } /* an action is a sentence: let it wrap */
 .foryou .check { align-items: flex-start; padding-top: 2px; } /* tick box beside the first line; the label keeps its tap height */
 .row.top > .up-key { width: 18px; color: var(--text-3); } /* as wide as the tick box in the other rows */
-.foryou .acts-row { flex-wrap: wrap; margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
+:is(.foryou, .tfail) .acts-row { flex-wrap: wrap; margin-top: 8px; } /* Do it · Not now under the action, so the sentence keeps the full width on a phone */
 /* 'Sort them': one loose end at a time. The text keeps a height, so the buttons stay under the same finger from card to card */
 .sort { padding: 14px; }
 .sort > .num, .sort .meta { color: var(--text-2); font-size: 14px; }
@@ -571,7 +571,7 @@ body:not(.wide) :is(.unpushed-card .btn, .row-acts > .act) { min-height: 44px; }
 .out-list { margin: 0 0 16px; }
 .out-list .out-line { margin-top: 2px; }
 .out-list .out-acts { margin-top: 8px; }
-body:not(.wide) :is(.out-acts .btn, .foryou .btn.sm) { min-height: 44px; } /* also in a narrow window with a mouse; a touch screen gets it further down. Not .sort-b, which is taller */
+body:not(.wide) :is(.out-acts .btn, .foryou .btn.sm, .tfail .btn) { min-height: 44px; } /* also in a narrow window with a mouse; a touch screen gets it further down. Not .sort-b, which is taller */
 .acts-row.yn .btn { min-width: 52px; }
 .foryou .up-meta + .acts-row.yn { margin-top: 0; } /* 'Ask about it' above already leaves a tap's height */
 

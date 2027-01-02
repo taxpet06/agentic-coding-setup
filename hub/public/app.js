@@ -927,18 +927,47 @@ function nightScreen(id, params) {
     text.addEventListener('keydown', e => sendKey(e, form));
     return form;
   }
-  function backlog(tasks) {
+  // Try again or Remove on a failed task: on screen at once, and back with the hub's reason when it refuses
+  let settledAt = 0;
+  const settleFailed = async (t, again) => {
+    const now = performance.now(), fast = now - settledAt < 500, at = data.failed.indexOf(t);
+    settledAt = now;
+    if (fast || at < 0) return; // the next row slides under the finger, so a double tap (or a held Enter) would settle that one too
+    if (!again && heldTick()) { // its button goes away: focus to the row beside it
+      const all = [...content.querySelectorAll('.uplist [data-line]')].filter(x => !x.dataset.line.endsWith(':x')), i = all.findIndex(x => x.dataset.line === `task:${t.id}`);
+      (all[i + 1] ?? all[i - 1])?.focus({ preventScroll: true });
+    }
+    data.failed.splice(at, 1);
+    if (again) data.tasks.push({ ...t, status: 'queued', failedWhy: undefined });
+    answering++; ticks++; // as in answer(): no poll may paint the old row back
+    repaint();
+    try { await api(`${dev(id)}night/tasks/${t.id}`, again ? { method: 'PATCH', body: { status: 'queued' } } : { method: 'DELETE' }); }
+    catch (err) {
+      toast(err.message);
+      data.tasks = data.tasks.filter(x => x.id !== t.id); data.failed.splice(at, 0, t);
+      if (idle()) repaint();
+    }
+    ticks++; shown = ''; if (!--answering) load();
+    check();
+  };
+  function backlog(tasks, failed = []) { // failed: none from an older hub
     const lists = new Map();
-    for (const t of tasks) { const k = listOf(t); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); }
+    for (const t of [...tasks, ...failed]) { const k = listOf(t); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); }
     const order = [...lists.keys()].sort((a, b) => (a !== '') - (b !== '') || short(a).localeCompare(short(b)));
-    const row = t => t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', disabled: t.status === 'running' || t.id.startsWith('new-'),
+    const failedRow = t => {
+      const btn = (label, k, again) => h('button', { class: 'btn quiet sm', type: 'button', 'data-line': `task:${t.id}${k}`, 'aria-label': `${label}: ${t.title}`, onclick: () => settleFailed(t, again) }, label);
+      return h('div', { class: 'row top tfail' }, h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
+        h('div', { class: 'meta' }, joinDots([h('span', { class: 'sw failed' }, t.night ? `Failed on ${shortDay(t.night)}` : 'Failed'), t.failedWhy])),
+        h('div', { class: 'acts-row' }, btn('Try again', '', true), btn('Remove', ':x', false))), h('span', { class: 'dot bad', 'aria-hidden': 'true' }));
+    };
+    const row = t => t.status === 'failed' ? failedRow(t) : t.id === editing ? editor(t) : h('button', { class: 'row', type: 'button', 'data-line': `task:${t.id}`, disabled: t.status === 'running' || t.id.startsWith('new-'),
       onclick: () => { editing = t.id; paint(); content.querySelector('form.edit textarea')?.focus(); } },
       h('div', { class: 'body' }, h('div', { class: 'name' }, t.title),
         h('div', { class: 'meta' }, [t.status === 'running' ? 'Working on it now' : t.source === 'you' ? 'Yours' : 'Agent idea', t.left && t.status !== 'running' ? 'ran out of time, carries on next' : null, runsOn(t), t.status !== 'running' && t.source !== 'you' ? t.why : null].filter(Boolean).join(' · '))),
       t.status === 'running' ? h('span', { class: 'dot run', 'aria-hidden': 'true' }) : icon('edit', 'sm'));
     return [h('h2', { class: 'section' }, 'Up next'), addForm(),
-      ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, h('span', { class: 'num' }, ` · ${lists.get(k).length}`)), h('div', { class: 'group' }, lists.get(k).map(row))]),
-      h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too.')];
+      ...order.flatMap(k => [h('h3', { class: 'sub' }, k ? short(k) : HUB_LIST, (n => n ? h('span', { class: 'num' }, ` · ${n}`) : null)(lists.get(k).filter(t => t.status !== 'failed').length)), h('div', { class: 'group uplist' }, lists.get(k).map(row))]),
+      h('p', { class: 'hint gap' }, 'For tonight only, done once. Yours go first; tap one to change it or move it to another project. The agents’ own ideas land here too. One that failed stays at the end of its list until you try it again or remove it.')];
   }
   // the line under a repeating row: its nights in words, opening seven day buttons. A hub from before this sends no evening and gets no line.
   function nights(x, k, name, save) {
@@ -1278,14 +1307,14 @@ function nightScreen(id, params) {
         h('div', { class: 'body' }, h('div', { class: 'name' }, new Date(x.startAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })),
           h('div', { class: 'meta num' }, `${x.done} of ${x.steps} steps done${x.status === 'running' ? ' · working' : ''}`)), icon('chev', 'chev')))),
         h('p', { class: 'hint gap' }, 'Older reports are deleted. A branch you haven’t merged stays in its repo.')] : []),
-      ...backlog(data.tasks), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
+      ...backlog(data.tasks, data.failed), ...everyNight(), ...schedule(data.settings, data.brief)].filter(Boolean));
   }
   // a For you tick box or Yes / No button keeps focus after a tap, and must still take what another device did
-  const heldTick = () => document.activeElement?.closest?.(':is(.foryou, .computers) [data-line]')?.dataset.line;
+  const heldTick = () => document.activeElement?.closest?.(':is(.foryou, .computers, .uplist) [data-line]')?.dataset.line;
   function repaint() {
     const held = heldTick(), day = document.activeElement?.dataset?.nights; // day: the same for a row's nights
     paint();
-    const at = k => content.querySelector(`:is(.foryou, .computers) [data-line="${CSS.escape(k)}"]`);
+    const at = k => content.querySelector(`:is(.foryou, .computers, .uplist) [data-line="${CSS.escape(k)}"]`);
     if (held || day) (held ? at(held) ?? at(held.replace(/:yn\d$/, ':yn0')) ?? (held.startsWith('sort:') ? content.querySelector('.sort .btn') : held.startsWith('computers') ? at('computers') : null) : content.querySelector(`[data-nights="${CSS.escape(day)}"]`))?.focus({ preventScroll: true });
   }
   const idle = () => (!content.contains(document.activeElement) || document.activeElement === document.body || heldTick()) && !editing && !content.querySelector('.pk-panel:not([hidden])');

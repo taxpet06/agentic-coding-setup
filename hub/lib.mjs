@@ -1426,6 +1426,11 @@ const DONE_KEYS = ['id', 'title', 'source', 'status', 'at', 'night', 'project', 
 export function trimTasks(tasks) {
   return tasks.map(t => t.status === 'done' ? Object.fromEntries(DONE_KEYS.filter(k => t[k] !== undefined).map(k => [k, t[k]])) : t);
 }
+// the failed tasks Up next still shows (failedWhy: the reason in one line): all but those a later task replaced, one with the same title for the
+// same project, or the same yes-line, that waits, runs or is done
+export const failedTasks = tasks => tasks.filter((t, i) => t.status === 'failed' && !tasks.slice(i + 1).some(o => o.status !== 'failed'
+  && ((plainLine(o.title) === plainLine(t.title) && (o.project ?? '') === (t.project ?? '')) || (t.yes && o.yes && sameLine(t.yes, o.yes)))));
+export const failedWhy = summary => stepLine(summary) || titleOf(summary, 160); // a few bare words are no sentence to stepLine, but still the reason
 // what the night backlog already holds (built, queued or dropped), newest first, so the ideas step doesn't propose it again
 export function builtTitles(tasks, max = 60, chars = 4000) {
   const out = [], have = new Set();
@@ -1455,6 +1460,12 @@ export function refusedAdd(list, entries, at = Date.now()) {
 export function refusedNote(list) {
   const t = builtTitles(Array.isArray(list) ? list.filter(Boolean) : [], REFUSED_MAX, 1300);
   return t.length ? `\nThe owner turned these down at Review and merge (don't propose them again or anything close to them, unless you can say clearly what is different): ${t.join('; ')}.` : '';
+}
+
+// and about the failed ones, which are neither built nor new ('' when there are none)
+export function failedNote(tasks) {
+  const t = builtTitles(failedTasks(tasks), REFUSED_MAX, 1300);
+  return t.length ? `\nFailed, the owner can try them again (they are not built; don't propose them again): ${t.join('; ')}.` : '';
 }
 
 // ---------- what the owner uses: a number per feature (status.js FEATURES) per day ----------

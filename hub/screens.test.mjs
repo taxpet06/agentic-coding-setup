@@ -463,6 +463,60 @@ test('Yes and No on a question: shown at once with focus kept, taken back by Und
   assert.deepEqual(tasks(), []);
 });
 
+test('a failed task in Up next: its row, Try again and Remove at once with focus kept, a refused one comes back, a double tap takes one, on a phone and a desktop', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 90_000 }, async t => {
+  const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-failed-')), base = `http://127.0.0.1:${port}/`, s = `hub-failed-${process.pid}`;
+  const long = 'Repaint the long fence behind the garden shed before the rain comes, first the north side and then the south side', why = 'The paint shop was closed on that day, so only a small part of the north side is done and the rest still waits for a second tin of paint.';
+  const task = (id, title, status, more) => ({ id, title, prompt: `${title}, all of it`, source: 'you', status, at: 1, ...more }), failed = (id, title, more) => task(id, title, 'failed', { night: '2026-12-27', failedWhy: why, ...more });
+  fs.writeFileSync(path.join(state, 'night.json'), JSON.stringify({ recurring: [], settings: { enabled: false, tz: 'UTC', tzAuto: false },
+    tasks: [failed('f1', long), failed('f2', 'Mow the lawn', { failedWhy: '' }), failed('f3', 'Trim the hedge'), failed('g1', 'Water the plants', { repo: '/r/garden', project: 'garden' }), task('q1', 'Sweep the yard', 'queued')] }));
+  const hub = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], { env: { ...process.env, HUB_PORT: String(port), HUB_STATE: state }, stdio: 'ignore' });
+  t.after(async () => { spawnSync('agent-browser', ['--session', s, 'close'], { stdio: 'ignore', timeout: 15_000 }); await stopAndRemove(state, hub); });
+  for (let i = 0; !(await fetch(base).then(r => r.ok, () => false)); i++) { assert.ok(i < 100, 'the throwaway hub did not start'); await new Promise(r => setTimeout(r, 100)); }
+  const self = (await fetch(`${base}api/devices`).then(r => r.json())).find(d => d.self).id;
+  const ab = (...args) => {
+    const r = spawnSync('agent-browser', ['--session', s, '--json', ...args], { encoding: 'utf8', timeout: 30_000 }), out = JSON.parse(r.stdout.trim().split('\n').at(-1) || 'null');
+    if (!out?.success) throw new Error(`agent-browser ${args[0]} failed: ${out?.error ?? r.stderr}`);
+    return out.data;
+  };
+  const page = body => ab('eval', `(async () => { const until = async f => { for (let i = 0; i < 80 && !f(); i++) await new Promise(r => setTimeout(r, 100)); return !!f(); };
+    const btn = l => document.querySelector('.uplist [aria-label="' + l + '"]'), rows = () => [...document.querySelectorAll('.uplist')].map(g => [...g.children].map(r => (r.matches('.tfail') ? 'x ' : '') + r.querySelector('.name').textContent.slice(0, 16)));
+    const line = () => document.activeElement?.dataset.line, heads = () => [...document.querySelectorAll('h3.sub')].map(x => x.textContent).slice(0, 2), rest = () => new Promise(r => setTimeout(r, 600));
+    await until(() => document.querySelector('.uplist')); ${body} })()`).result;
+  const saved = () => JSON.parse(fs.readFileSync(path.join(state, 'night.json'), 'utf8')).tasks.map(x => `${x.id ?? ''} ${x.status}`);
+  const waitFor = async ok => { for (let i = 0; !ok(); i++) { assert.ok(i < 60, `the hub never saved it: ${saved()}`); await new Promise(r => setTimeout(r, 50)); } };
+  const first = 'Repaint the long';
+  for (const [w, h] of [[390, 844], [320, 700], [1280, 900]]) {
+    ab('set', 'viewport', String(w), String(h)); ab('open', `${base}#/d/${encodeURIComponent(self)}/night`);
+    const v = page(`const r = document.querySelector('.tfail'), one = e => e.offsetHeight < 30 && getComputedStyle(e).textOverflow === 'ellipsis', bs = [...document.querySelectorAll('.tfail .btn')];
+      return { rows: rows(), heads: heads(), meta: [...document.querySelectorAll('.tfail .meta')].map(x => x.textContent), one: one(r.querySelector('.name')) && one(r.querySelector('.meta')), labels: [...r.querySelectorAll('.btn')].map(x => x.textContent),
+        tap: bs.every(x => x.offsetHeight >= 44 && x.offsetWidth >= 44), side: bs.every((x, i) => !(i % 2) || x.offsetTop === bs[i - 1].offsetTop), fits: document.documentElement.scrollWidth <= innerWidth };`);
+    assert.deepEqual(v, { rows: [['Sweep the yard', `x ${first}`, 'x Mow the lawn', 'x Trim the hedge'], ['x Water the plants']], heads: ['This setup and the hub · 1', 'garden'],
+      meta: [`Failed on Dec 27 · ${why}`, 'Failed on Dec 27', `Failed on Dec 27 · ${why}`, `Failed on Dec 27 · ${why}`], one: true, labels: ['Try again', 'Remove'], tap: w < 1000 ? true : v.tap, side: true, fits: true }, `${w} px`);
+  }
+
+  // a repaint by the poll, with focus on a button: another task joins the list
+  page(`btn('Remove: Mow the lawn').focus();`);
+  await fetch(`${base}api/night/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"Feed the cat"}' });
+  assert.deepEqual(page(`await until(() => rows()[0].includes('Feed the cat')); return [rows()[0].slice(0, 2), line()];`), [['Sweep the yard', 'Feed the cat'], 'task:f2:x']);
+
+  // Try again: a waiting row before the hub has answered, focus on it, and the second tap is not a second go
+  assert.deepEqual(page(`await rest(); const b = btn('Try again: ${long}'); b.focus(); b.click(); b.click(); return [rows()[0], heads()[0], line()];`),
+    [['Sweep the yard', 'Feed the cat', first, 'x Mow the lawn', 'x Trim the hedge'], 'This setup and the hub · 3', 'task:f1']);
+  await waitFor(() => saved().includes('f1 queued')); assert.equal(saved().filter(x => x.startsWith('f1')).length, 1);
+
+  // refused: back where it was, with the reason, and focus on the button again
+  assert.deepEqual(page(`await rest(); const real = window.fetch; window.fetch = async (u, o) => o?.method === 'PATCH' ? new Response('{"error":"test: the disk is full"}', { status: 500, headers: { 'content-type': 'application/json' } }) : real(u, o);
+    const b = btn('Try again: Mow the lawn'); b.focus(); b.click(); const at = rows()[0]; await until(() => btn('Try again: Mow the lawn')); window.fetch = real; return [at.slice(2), rows()[0].slice(2), line(), /the disk is full/.test(document.body.innerText)];`),
+    [[first, 'Mow the lawn', 'x Trim the hedge'], [first, 'x Mow the lawn', 'x Trim the hedge'], 'task:f2', true]);
+  assert.ok(saved().includes('f2 failed'));
+
+  // Remove: the next row slides up under the finger, and a double tap must not take that one too
+  assert.deepEqual(page(`await rest(); const b = btn('Remove: Mow the lawn'); b.focus(); b.click(); btn('Remove: Trim the hedge').click(); return [rows()[0].slice(2), line()];`), [[first, 'x Trim the hedge'], 'task:f3']);
+  await waitFor(() => !saved().some(x => x.startsWith('f2'))); assert.ok(saved().includes('f3 failed'));
+  ab('reload'); assert.deepEqual(page('return rows();')[0], ['Sweep the yard', 'Feed the cat', first, 'x Trim the hedge']);
+});
+
 test('Sort them: Loose ends one card at a time, every answer with its Undo, a refused one comes back, and stopping halfway carries on later', { skip: !hasBrowser && 'agent-browser is not installed', timeout: 120_000 }, async t => {
   const port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const T = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-sort-')), state = path.join(T, 'state'), home = path.join(T, 'home'), bin = path.join(T, 'bin'), base = `http://127.0.0.1:${port}/`, s = `hub-sort-${process.pid}`, at = Date.now() - 1e6, key = '2026-12-21';

@@ -1511,8 +1511,10 @@ const PDFPAGES = path.join(os.tmpdir(), 'hub-pdfpages'); // the PDF viewer's pag
 // Only the machine's real hub (default STATE) runs nights on schedule; a private copy (HUB_STATE=…, like the bug-hunt
 // step's) may hold a copy of the real night.json and run.json, so it neither starts a night nor drives one it didn't start.
 const MAIN_STATE = path.join(HOME, '.claude/hub'), MAIN_HUB = path.resolve(STATE) === path.resolve(MAIN_STATE);
-if (MAIN_HUB) { // tasks finished before trimming existed
-  const tasks = lib.trimTasks(night.tasks);
+// the last step that worked on a task, from the record of the night it failed in; undefined once that is gone
+const stepOf = task => task.night ? nightRun(task.night)?.steps?.findLast(s => s.taskId === task.id) : undefined;
+if (MAIN_HUB) { // tasks finished before trimming existed, and failed before their reason was kept
+  const tasks = lib.trimTasks(night.tasks).map(t => t.status === 'failed' && t.failedWhy === undefined ? { ...t, failedWhy: lib.failedWhy(stepOf(t)?.summary) } : t);
   if (JSON.stringify(tasks) !== JSON.stringify(night.tasks)) { night.tasks = tasks; saveNight(); }
 }
 const ours = r => path.resolve(r.state ?? MAIN_STATE) === path.resolve(STATE);
@@ -1594,7 +1596,7 @@ Write .night/audit.md and attach it.` },
 3. Build its graph with graphify (use the graphify skill) on ${MEMORY}, so it lands in ${path.join(MEMORY, 'graphify-out', 'graph.json')}.
 ${(({ keep, skip }) => `4. Merge it with these project graphs, and only these: \`graphify merge-graphs ${path.join(MEMORY, 'graphify-out', 'graph.json')}${keep.map(g => ` ${JSON.stringify(g)}`).join('')} --out ${MEMORY_GRAPH}\`. Check that one query works on it.${skip.length ? `\nLeft out of the merge (don't add them back): ${skip.map(x => `${x.name} (${x.why})`).join('; ')}. Say so in one line each in .night/memory.md.` : ''}`)(lib.memoryGraphs(projects(), HOME, g => { try { return fs.statSync(g).size; } catch {} }))}
 Write .night/memory.md: what you added, changed and dropped in notes.md (no secrets), and how many projects went into the merged graph.` },
-  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. docs/hub-internals.md is only for checking how a specific feature works: read just its section, never the whole file. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks))}${lib.refusedNote(night.refused)}${usedNote()}
+  ideas: { title: 'Find improvements', desc: 'Ideas for the hub that join Up next and get built the same night', prompt: () => `Find ways to make the Hub app and this setup better for how the owner works. Read PRODUCT.md, DESIGN.md, HUB.md, the recent threads in ~/.claude/hub/threads/ (what the owner asks for, what fails, what they repeat) and tonight's notes in .night/. docs/hub-internals.md is only for checking how a specific feature works: read just its section, never the whole file. Propose up to 5 improvements or new features, best first, each small enough for one agent to build and test in about an hour.${(t => t.length ? `\nAlready built or queued (don't propose these again, or anything that overlaps them; improving one of them is fine if you say what is new): ${t.join('; ')}.` : '')(lib.builtTitles(night.tasks.filter(t => t.status !== 'failed')))}${lib.failedNote(night.tasks)}${lib.refusedNote(night.refused)}${usedNote()}
 Write them to ${IDEAS}. Don't build them in this step: the hub queues them next.` },
 };
 // A step cut off by the time limit gets one last short turn to write its ending (finishStep). It may run into the 15 minutes
@@ -1721,7 +1723,18 @@ function syncRecurring(x) {
   saveRun(tonight);
 }
 
+// Failed tasks whose turn never really started, or lost its connection, wait in line again. Once per task (rescued), so a broken one can't
+// come back every night; without its run or thread nobody can tell why it failed, so it stays failed
+function rescueTasks() {
+  for (const t of lib.failedTasks(night.tasks)) {
+    const turn = !t.rescued && threads.get(stepOf(t)?.threadId)?.turns.findLast(x => x.role === 'assistant');
+    if (!turn || !(lib.neverStarted(turn) || lib.lostConnection(turn))) continue;
+    log(`night shift: "${t.title}" is back in line: it never got going, or lost its connection, in ${t.night}`);
+    backInLine(t); t.rescued = true; saveNight();
+  }
+}
 function startNight(key, wakeAt, now = Date.now(), manual = false) {
+  if (MAIN_HUB) rescueTasks();
   const queued = night.tasks.filter(t => t.status === 'queued'), evening = lib.eveningOf(now, nightZone());
   const r = { key, state: STATE, startAt: now, wakeAt, tz: nightZone(), cap: night.settings.cap, branch: `night/${key}`, trees: {}, rounds: 1, usageStart: lib.usageSnap(effectiveAccounts()), status: 'running', manual,
     steps: [...queued.filter(t => t.source === 'you').map(taskStep), ...night.recurring.filter(x => recurDue(x, evening)).map(recurStep), ...builtinSteps(['upkeep', 'bugs', 'research', 'audit', 'memory'], evening),
@@ -1806,13 +1819,15 @@ const ONLINE_URL = process.env.HUB_ONLINE_URL || 'https://api.anthropic.com'; //
 const online = () => fetch(ONLINE_URL, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) }).then(() => true, () => false); // any answer counts, an error page too
 // the pause for a lost connection is over (it is back, or the night ends): the report says from when to when
 const offlineOver = r => { (r.offline ??= []).push({ from: r.blocked.since, to: Date.now() }); r.blocked = null; };
+const backInLine = task => { task.status = 'queued'; delete task.night; delete task.failedWhy; };
 // a step that never got going, back in the queue as new: a fresh thread, and its task waiting again. One the owner took off the list since stays off.
 function requeue(r, step) {
   if (step.recurringId && !night.recurring.some(x => x.id === step.recurringId && recurDue(x, lib.eveningOf(r.startAt, r.tz)))) { r.steps = r.steps.filter(s => s !== step); return; }
   for (const k of ['threadId', 'on', 'startedAt', 'endedAt', 'before', 'base', 'accounts', 'spent', 'summary', 'forYou', 'settled', 'checks', 'dueChecks', 'notes', 'files', 'commit', 'wrapUp', 'ranOut', 'lost', 'dropped']) delete step[k];
   step.status = 'queued';
   const task = step.taskId && night.tasks.find(x => x.id === step.taskId);
-  if (task) { task.status = 'queued'; delete task.night; saveNight(); }
+  if (task?.status === 'done') Object.assign(task, { prompt: step.prompt, why: step.why, repo: step.repo, account: step.account }); // Up next ran it again after this step failed, and trimTasks cut it
+  if (task) { backInLine(task); saveNight(); }
 }
 // a step cut off in the middle, back in the queue with its thread, which carries on. What it did is committed and its task waits
 // again right away: when nothing can start any more before morning, neither is lost
@@ -1906,7 +1921,7 @@ async function finishStep(r, step) {
     const keep = { research: 'research.md', bugs: 'review.md' }[step.kind]; // stays with the night after its worktree is gone
     if (keep && fs.existsSync(path.join(dir, '.night', keep))) fs.copyFileSync(path.join(dir, '.night', keep), path.join(NIGHT, r.key, keep));
   }
-  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' && !step.ranOut ? 'failed' : 'queued'; task.night = r.key; night.tasks = lib.trimTasks(night.tasks); } // out of time: stays in Up next, and carries on the next night
+  if (task) { task.status = step.status === 'done' ? 'done' : step.status === 'failed' && !step.ranOut ? 'failed' : 'queued'; task.night = r.key; if (task.status === 'failed') task.failedWhy = lib.failedWhy(step.summary); night.tasks = lib.trimTasks(night.tasks); } // out of time: stays in Up next, and carries on the next night
   if (job) saveNight();
   saveRun(r);
 }
@@ -2645,7 +2660,7 @@ async function nightApi(req, res, [b, c]) {
     const runs = keys.map(nightRow);
     const retry = r && !want ? r.steps.filter(s => !retryableNightStep(r, s)).map(s => s.id) : [];
     const v = { settings: night.settings, brief: nightBrief(), hub: HUB_DIR, recurring: night.recurring, evening: eveningNow(),
-      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
+      builtins: Object.entries(STEPS).map(([kind, x]) => ({ kind, title: x.title, desc: x.desc, on: !night.settings.skip.includes(kind), days: night.settings.days[kind] })), tasks: night.tasks.filter(t => t.status === 'queued' || t.status === 'running'), failed: lib.failedTasks(night.tasks), accounts: accountIds().map(p => ({ id: p, label: labelOf(p) })), runs, run: r ? { ...r, ...(forYou && { forYou }) } : null, merge: mergeLines(r), computers: await computersFor(key && runOf(key)), included: includedLines(r), preview: await previewable(r), declined: declined(), yes: yesses(r?.startAt), ...(!want && r && { loose: looseShown(r) }), now: Date.now() };
     v.retry = retry;
     return tagged(req, res, v); // polled every 5 s with a ~200 KB report
   }
@@ -2736,17 +2751,21 @@ async function nightApi(req, res, [b, c]) {
     const task = addTask({ text: from?.prompt ?? taskText(p.text), title: from?.title, where, account: p.account });
     return json(res, 201, from?.project && !where.repo ? { ...task, missing: from.project } : task);
   }
-  if (b === 'tasks' && c && m === 'PATCH') {
-    const task = night.tasks.find(t => t.id === c);
+  if (b === 'tasks' && c && m === 'PATCH') { // status 'queued': Try again on a failed one
+    const p = await body(req), task = night.tasks.find(t => t.id === c);
     if (!task) throw new HttpError(404, 'That task is already gone.');
     if (task.status === 'running') throw new HttpError(409, 'That one is running now. Edit it after this step.');
-    const p = await body(req), set = {}; // checked whole before any of it is kept: a refused edit changes nothing
+    const again = p.status !== undefined && task.status !== 'queued'; // a second tap finds it queued already
+    const set = {}; // checked whole before any of it is kept: a refused edit changes nothing
+    if (p.status !== undefined && p.status !== 'queued') throw new HttpError(400, 'A task can only go back in line.');
+    if (again && !lib.failedTasks(night.tasks).includes(task)) throw new HttpError(409, task.status === 'failed' ? 'A newer one like it is already in line or done.' : 'That one is already done.');
     if (p.account !== undefined) set.account = accountOf(p.account).account;
     if (p.text !== undefined) { set.prompt = taskText(p.text); if (set.prompt !== task.prompt) set.left = undefined; if (p.title === undefined && task.source === 'you') set.title = taskTitle(set.prompt); }
     if (p.title !== undefined) { set.title = str(p.title, 1000)?.trim().replace(/\s+/g, ' ').slice(0, 120); if (!set.title) throw new HttpError(400, 'A task needs a name.'); }
     if (p.project !== undefined) Object.assign(set, { repo: undefined, project: undefined }, projectOf(p.project));
     Object.assign(task, set);
-    saveNight();
+    if (again) { night.tasks = night.tasks.filter(t => t !== task); backInLine(task); task.at = Date.now(); putTask(task); } // as if it was added now: last in line, or next when a night is on
+    else saveNight();
     const step = tonight?.steps.find(s => s.taskId === c && s.status === 'queued');
     if (step) { Object.assign(step, { title: task.title, prompt: task.prompt, repo: task.repo, account: task.account }); saveRun(tonight); }
     return json(res, 200, task);

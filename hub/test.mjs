@@ -1592,6 +1592,21 @@ test('the ideas step hears what the backlog already holds: newest first, deduped
   assert.deepEqual(builtTitles([]), []);
 });
 
+test('failed night tasks: a later one like it hides the old one, and the ideas step hears of them apart', async () => {
+  const { failedTasks, failedNote, failedWhy } = await import('./lib.mjs'), x = (id, title, status, more) => ({ id, title, status, at: 1, ...more }), ids = (...list) => failedTasks(list).map(t => t.id);
+  for (const status of ['queued', 'running', 'done']) assert.deepEqual(ids(x('a', 'Paint the fence', 'failed'), x('b', 'paint the fence.', status)), [], status);
+  assert.deepEqual(ids(x('b', 'Paint', 'done'), x('a', 'Paint', 'failed')), ['a'], 'an earlier one that went well hides nothing');
+  assert.deepEqual(ids(x('a', 'Paint', 'failed'), x('b', 'Paint', 'failed')), ['a', 'b']);
+  assert.deepEqual(ids(x('a', 'Run the tests', 'failed', { project: 'one' }), x('b', 'Run the tests', 'done', { project: 'two' })), ['a'], 'another project’s is another task');
+  const yes = (action, also) => ({ yes: { action, ...(also && { also }) } });
+  assert.deepEqual(ids(x('a', 'Yes: Sell it?', 'failed', yes('Sell it?')), x('b', 'Yes: Sell the bike?', 'queued', yes('Sell the bike?', ['Sell it?']))), [], 'the same question in other words');
+
+  assert.equal(failedNote([x('a', 'Paint', 'done')]), '');
+  assert.match(failedNote([x('a', 'Paint', 'failed'), x('b', 'Mow', 'done')]), /^\nFailed, the owner can try them again \(.*don't propose them again\): Paint\.$/);
+  assert.ok(failedNote(Array.from({ length: 99 }, (_, i) => x(`${i}`, `${i}`.padEnd(98, 'x'), 'failed'))).length < 1500);
+  assert.equal(failedWhy('## Result\n\n**The site** refused the login. More about it.'), 'The site refused the login.'); assert.equal(failedWhy('exited with code 1'), 'exited with code 1'); assert.equal(failedWhy(undefined), '');
+});
+
 test('trimTasks: a finished night task keeps only what is still read; the rest keep everything', () => {
   const full = status => ({ id: status, title: `T ${status}`, why: 'w', prompt: 'p', source: 'agent', status, at: 1, from: 'k0', night: 'k1', repo: '/r', project: 'r', account: 'claude' });
   const before = ['done', 'failed', 'queued', 'running'].map(full), after = trimTasks(before);
@@ -3193,8 +3208,9 @@ test('the morning notification goes out once, also after a restart: a night by h
 test('a failed step can be retried once from the latest report, but stale, missing and duplicate retries are refused', { timeout: 60_000 }, async t => {
   const fs = await import('node:fs'), path = await import('node:path');
   const n = await nightHub(t, { main: true }), key = '2099-12-31-2300', tree = path.join(n.T, 'retry-tree');
+  n.edit(n.file, v => { v.tasks = [{ id: 'redone', title: 'Failed step', source: 'you', status: 'done', at: 1 }]; }); // Try again in Up next ran it a second time, that same night
   await n.start(); fs.mkdirSync(tree);
-  const step = { id: 'failed-step', title: 'Failed step', prompt: 'Do the thing', repo: n.repo, status: 'failed', summary: 'It failed.' };
+  const step = { id: 'failed-step', taskId: 'redone', title: 'Failed step', prompt: 'Do the thing', repo: n.repo, status: 'failed', summary: 'It failed.' };
   const run = { key, state: n.state, branch: `night/${key}`, status: 'reported', startAt: Date.now() - 1000, endedAt: Date.now(), wakeAt: Date.now(), tz: 'UTC', trees: { [n.repo]: tree }, steps: [step] };
   const file = path.join(n.state, 'night', key, 'run.json'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(run));
   fs.rmSync(tree, { recursive: true });
@@ -3202,6 +3218,7 @@ test('a failed step can be retried once from the latest report, but stale, missi
   fs.mkdirSync(tree); await n.kill(); await n.start();
   const first = await n.call('night/retry', 'POST', { key, id: step.id });
   assert.equal(first.id, step.id);
+  const task = n.json(n.file).tasks[0]; assert.deepEqual([task.status, task.prompt, task.repo], ['queued', 'Do the thing', n.repo], 'a done task that waits again has its words back');
   const queued = n.json(file); assert.deepEqual([queued.steps[0].status, queued.steps[0].failures.length], ['queued', 1]);
   const duplicate = await n.call('night/retry', 'POST', { key, id: step.id });
   assert.match(duplicate.error, /already queued/); assert.deepEqual(n.json(file).steps.map(s => [s.id, s.failures.length]), [[step.id, 1]]);
@@ -3210,6 +3227,78 @@ test('a failed step can be retried once from the latest report, but stale, missi
   assert.match((await n.call('night/retry', 'POST', { key: old.key, id: step.id })).error, /latest finished report/);
 });
 const utc = ms => new Date(ms).toISOString().slice(11, 16);
+
+// a real hub (main) with tasks that failed in the night of 2026-03-01. fail: { word: its last turn's items }; noRun, noThread: the words whose run or thread is gone
+async function failedHub(t, fail, { noRun = [], noThread = [], ...o } = {}) {
+  const fs = await import('node:fs'), path = await import('node:path'), words = Object.keys(fail), key = '2026-03-01', at = Date.now() - 60_000;
+  const n = await nightHub(t, { main: true, tasks: words, settings: { wake: utc(Date.now() + 8 * 3_600_000) }, ...o });
+  n.edit(n.file, v => { for (const x of v.tasks) Object.assign(x, { status: 'failed', night: noRun.includes(x.title.at(-1)) ? '2026-02-01' : key }); });
+  fs.mkdirSync(path.join(n.state, 'night', key), { recursive: true }); fs.mkdirSync(path.join(n.state, 'threads'), { recursive: true });
+  const steps = words.map(w => ({ id: `s-${w}`, kind: 'task', taskId: `t-${w}`, title: `Task ${w}`, prompt: `Do WORD-${w}`, status: 'failed', threadId: `th-${w}`, summary: (fail[w].findLast(i => i.kind === 'text') ?? fail[w].at(-1)).text }));
+  fs.writeFileSync(path.join(n.state, 'night', key, 'run.json'), JSON.stringify({ key, state: n.state, branch: `night/${key}`, status: 'reported', notified: true, startAt: at, endedAt: at, wakeAt: at, tz: 'UTC', trees: {}, steps }));
+  for (const w of words.filter(x => !noThread.includes(x))) fs.writeFileSync(path.join(n.state, 'threads', `th-${w}.json`), JSON.stringify({ id: `th-${w}`, title: 'Night', status: 'idle', night: key, createdAt: at, updatedAt: at, sessions: {}, queue: [], project: { name: 'x · night', path: n.repo },
+    turns: [{ id: 'u', role: 'user', text: 'Do it', at }, { id: 'a', role: 'assistant', provider: 'personal', status: 'failed', startedAt: at, endedAt: at, items: fail[w] }] }));
+  n.mode('ok'); await n.start();
+  return { ...n, task: w => n.json(n.file).tasks.find(x => x.id === `t-${w}`), states: () => Object.fromEntries(n.json(n.file).tasks.map(x => [x.title.at(-1), x.status])) };
+}
+const errNote = text => ({ kind: 'note', tone: 'error', text }), toolItem = { kind: 'tool', name: 'Bash', detail: 'ls' };
+
+test('a night starts with what a lost connection or a start that never happened took away, once per task; an ordinary failure, a missing run and a missing thread stay failed', { timeout: 120_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const lost = [{ kind: 'text', text: NO_API }, errNote(NO_API)];
+  const n = await failedHub(t, { A: lost, B: [errNote('settings.json: Settings file could not be read')], C: [toolItem, { kind: 'text', text: 'The site refused the login. More about it.' }, errNote('exited with code 1')], D: lost, E: lost, F: lost }, { noRun: ['D'], noThread: ['E'] });
+  n.edit(n.file, v => { v.tasks.find(x => x.id === 't-F').rescued = true; }); await n.stop(); await n.start(); // F had its turn already
+  let v = await n.call('night');
+  assert.deepEqual([v.tasks, v.failed.map(x => [x.title.at(-1), x.prompt, x.night])], [[], ['A', 'B', 'C', 'D', 'E', 'F'].map(w => [w, `Do WORD-${w}`, w === 'D' ? '2026-02-01' : '2026-03-01'])], 'each with all it needs to run');
+  assert.deepEqual(['A', 'C', 'D'].map(w => v.failed.find(x => x.id === `t-${w}`).failedWhy), [NO_API, 'The site refused the login.', ''], 'the reasons of tasks that failed before they were kept');
+  assert.match((await n.call('night/check')).checks.find(c => c.id === 'queue').detail, /^0 up next/, 'failed ones aren’t counted'); assert.equal(v.brief.queued, 0);
+
+  await n.call('night/start', 'POST');
+  v = await n.until(x => x.run?.key !== '2026-03-01' && x.run?.status === 'reported');
+  assert.deepEqual(v.run.steps.map(s => [s.title, s.status]), [['Task A', 'done'], ['Task B', 'done']]);
+  assert.deepEqual(n.states(), { A: 'done', B: 'done', C: 'failed', D: 'failed', E: 'failed', F: 'failed' });
+});
+
+test('a task put back once isn’t put back again when it loses its connection in the next night too', { timeout: 120_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), n = await failedHub(t, { A: [errNote(NO_API)] });
+  fs.writeFileSync(`${n.T}/hang-WORD-A`, '');
+  await n.call('night/start', 'POST');
+  let v = await n.until(x => x.run?.steps[0]?.status === 'running');
+  assert.deepEqual([n.task('A').rescued, n.task('A').failedWhy, n.task('A').night], [true, undefined, undefined]);
+  await n.stop(); // that night ended the same way: the task failed, and its thread says why
+  const key = v.run.key, run = `${n.state}/night/${key}/run.json`;
+  n.edit(run, r => { Object.assign(r, { status: 'reported', notified: true, endedAt: Date.now() }); r.steps[0].status = 'failed'; });
+  n.edit(`${n.state}/threads/${v.run.steps[0].threadId}.json`, x => { x.status = 'idle'; x.queue = []; Object.assign(x.turns.at(-1), { status: 'failed', items: [errNote(NO_API)] }); });
+  n.edit(n.file, x => { Object.assign(x.tasks[0], { status: 'failed', night: key, failedWhy: 'x' }); });
+  fs.rmSync(`${n.T}/hang-WORD-A`); fs.renameSync(`${n.state}/night/${key}`, `${n.state}/night/2026-03-02`); n.edit(`${n.state}/night/2026-03-02/run.json`, r => { r.key = '2026-03-02'; }); n.edit(n.file, x => { x.tasks[0].night = '2026-03-02'; });
+  await n.start(); await n.call('night/start', 'POST');
+  v = await n.until(x => x.run?.status === 'reported' && x.run.key !== '2026-03-02');
+  assert.deepEqual([v.run.steps, n.task('A').status, v.failed.map(x => x.id)], [[], 'failed', ['t-A']]);
+});
+
+test('Try again on a failed task: outside a night, during one, a double tap, a running one, a replaced one, and Remove', { timeout: 120_000, skip: process.platform === 'win32' && 'sh fakes' }, async t => {
+  const fs = await import('node:fs'), ordinary = [toolItem, { kind: 'text', text: 'It broke in the middle.' }], n = await failedHub(t, { A: ordinary, B: ordinary, C: ordinary, D: ordinary });
+  const again = w => n.call(`night/tasks/t-${w}`, 'PATCH', { status: 'queued' }), count = (v, w) => v.run.steps.filter(s => s.taskId === `t-${w}`).length;
+  const two = await Promise.all([again('A'), again('A')]); assert.deepEqual(two.map(x => x.status), ['queued', 'queued']);
+  let v = await n.call('night');
+  assert.deepEqual([v.tasks.map(x => [x.id, x.prompt, x.night, x.failedWhy]), v.failed.map(x => x.id)], [[['t-A', 'Do WORD-A', undefined, undefined]], ['t-B', 't-C', 't-D']]);
+  assert.match((await n.call('night/tasks/t-B', 'PATCH', { status: 'done' })).error, /only go back in line/); assert.equal(n.task('B').status, 'failed');
+  assert.match((await n.call('night/tasks/t-B', 'PATCH', { status: 'queued', text: ' ' })).error, /Say what to do/); assert.equal(n.task('B').status, 'failed', 'a refused one stays as it was');
+
+  fs.writeFileSync(`${n.T}/hang-WORD-A`, ''); await n.call('night/start', 'POST');
+  await n.until(x => x.run?.steps[0]?.status === 'running' && x.run.key !== '2026-03-01');
+  assert.match((await again('A')).error, /running now/);
+  await Promise.all([again('B'), again('B')]); v = await n.call('night');
+  assert.deepEqual([count(v, 'A'), count(v, 'B'), v.run.steps.find(s => s.taskId === 't-B').prompt], [1, 1, 'Do WORD-B'], 'it joins this night, once');
+
+  // the same task added by hand meanwhile: the old one is hidden and can't come back beside it
+  await n.call('night/tasks', 'POST', { text: 'Task C' }); v = await n.call('night');
+  assert.deepEqual(v.failed.map(x => x.id), ['t-D']); assert.match((await again('C')).error, /newer one/);
+  assert.deepEqual(await n.call('night/tasks/t-D', 'DELETE'), { ok: true }); assert.match((await again('D')).error, /already gone/);
+
+  fs.rmSync(`${n.T}/hang-WORD-A`); await n.call(`threads/${v.run.steps[0].threadId}/stop`, 'POST');
+  v = await n.until(x => x.run?.status === 'reported');
+  assert.equal(n.task('B').status, 'done'); assert.deepEqual(v.failed, [], 'and a done one with the same title hides it too'); assert.match((await again('B')).error, /already done/);
+});
 
 test('Left to do: the lines after it, up to the next section; none is empty, no line is null', async () => {
   const { leftFrom, leftNote, LEFT_MAX, forYouList } = await import('./lib.mjs');
@@ -3483,6 +3572,7 @@ test('Claude and Codex lose the connection together, each with its own words: bo
   await n.call('night/start', 'POST');
   v = await n.until(x => { assert.notEqual(x.brief.state, 'blocked'); return x.run?.status === 'reported' && x.run.startAt > first; });
   assert.deepEqual([n.word(v), n.read('codex-tries').length, v.run.why], [[['C', 'failed'], ['D', 'done']], 4, 'Every step is done.']);
+  assert.deepEqual(v.failed.map(x => [x.title, x.night, !!x.failedWhy]), [['Do WORD-C', v.run.key, true]], 'and Up next keeps it, with the reason');
 });
 
 test('a connection that never comes back: the jobs wait for the next night, a half done one too, and none is failed', { timeout: 120_000, skip: NO_SH }, async t => {

@@ -129,6 +129,11 @@ Each night it works through this list, in this order. Steps in different project
 ### Up next and Repeating
 
 - **Up next** has one list per project. Tap a task to change it or move it to another project.
+- A task that failed stays at the end of its project's list, with `Failed on Dec 27`, the reason and two buttons:
+  - **Try again** puts it back in line. If a night is running, it joins that night.
+  - **Remove** takes it off for good. There is no Undo, as with the other tasks here.
+  - It goes away by itself when a newer task with the same name, or for the same question, is in line or done.
+- A task that failed only because the internet was gone or Claude couldn't start goes back in line by itself when the next night starts. This happens once per task; after that it waits for you.
 - **Do it tonight** in a thread's **/** panel adds a task without leaving the thread.
 - Or ask any daytime Claude or Codex thread, such as "check every job opening each night". The thread shows `Added to the night shift: <task> · Every night · Recruiting`. Tap the text to open the Night tab. **Undo** takes the task off again.
 - You can also ask it to make a waiting one-off task repeat. The one-off goes away, and **Undo** brings it back.
